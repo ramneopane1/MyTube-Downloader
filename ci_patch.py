@@ -1,11 +1,22 @@
-import os, sys, glob, re, subprocess, urllib.request
+import os, glob, re, subprocess, urllib.request
+
+def wipe_cached_venvs():
+    patterns = [
+        ".buildozer/android/platform/build-*/build/venv",
+        "MyTube-Downloader/.buildozer/android/platform/build-*/build/venv",
+    ]
+    venvs = []
+    for pat in patterns:
+        venvs.extend(glob.glob(pat))
+    for v in sorted(set(venvs)):
+        print(f"[PATCH] Removing stale/corrupt venv: {v}")
+        subprocess.run(["rm", "-rf", v], check=False)
 
 def fix_charset_reqs():
     os.environ["PIP_NO_BINARY"] = "charset-normalizer"
     patterns = [
         ".buildozer/**/requirements.txt",
         "MyTube-Downloader/.buildozer/**/requirements.txt",
-        "../*/.buildozer/**/requirements.txt",
     ]
     files = []
     for pat in patterns:
@@ -23,9 +34,8 @@ def fix_charset_reqs():
 def ensure_android_sdk_tools():
     sdk_root = os.path.expanduser("~/.buildozer/android/platform/android-sdk")
     bt_dir = os.path.join(sdk_root, "build-tools")
-    has_aidl = bool(glob.glob(os.path.join(bt_dir, "*", "aidl")))
-    if not has_aidl:
-        print("[PATCH] Installing Android SDK build-tools;34.0.0 via sdkmanager...")
+    if not glob.glob(os.path.join(bt_dir, "*", "aidl")):
+        print("[PATCH] Installing Android SDK build-tools;34.0.0 ...")
         sdkmanager = os.path.join(sdk_root, "cmdline-tools", "latest", "bin", "sdkmanager")
         if not os.path.exists(sdkmanager):
             hits = glob.glob(os.path.join(sdk_root, "**", "sdkmanager"), recursive=True)
@@ -37,41 +47,50 @@ def ensure_android_sdk_tools():
                 check=False
             )
 
-def repair_venvs(force_all=False):
+def repair_venvs():
     patterns = [
-        ".buildozer/android/platform/build-*/build/venv/bin/python",
-        "MyTube-Downloader/.buildozer/android/platform/build-*/build/venv/bin/python",
-        "../*/.buildozer/android/platform/build-*/build/venv/bin/python",
+        ".buildozer/android/platform/build-*/build/venv",
+        "MyTube-Downloader/.buildozer/android/platform/build-*/build/venv",
     ]
-    pys = []
+    venvs = []
     for pat in patterns:
-        pys.extend(glob.glob(pat))
+        venvs.extend(glob.glob(pat))
     get_pip = "/tmp/get-pip.py"
-    for py in sorted(set(pys)):
+    for venv_dir in sorted(set(venvs)):
+        py = os.path.join(venv_dir, "bin", "python")
         if not os.path.exists(py):
             continue
-        chk = subprocess.run([py, "-c", "from pip._internal.utils.logging import capture_logging"], capture_output=True)
-        if force_all or chk.returncode != 0:
-            print(f"[PATCH] Repairing pip in {py} ...")
-            if not os.path.exists(get_pip):
-                urllib.request.urlretrieve("https://bootstrap.pypa.io/get-pip.py", get_pip)
-            subprocess.run([py, get_pip, "--force-reinstall", "--break-system-packages"], check=False)
-            subprocess.run([py, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel", "--break-system-packages"], check=False)
+        chk = subprocess.run([py, "-m", "pip", "--version"], capture_output=True, text=True)
+        if chk.returncode == 0:
+            print(f"[PATCH] pip healthy in {venv_dir}: {chk.stdout.strip()}")
+            continue
+        print(f"[PATCH] Broken pip detected in {venv_dir}, clean-reinstalling pip...")
+        for sp in glob.glob(os.path.join(venv_dir, "lib", "python*", "site-packages")):
+            for item in (
+                glob.glob(os.path.join(sp, "pip"))
+                + glob.glob(os.path.join(sp, "pip-*.dist-info"))
+                + glob.glob(os.path.join(sp, "pip-*.egg-info"))
+            ):
+                subprocess.run(["rm", "-rf", item], check=False)
+        if not os.path.exists(get_pip):
+            urllib.request.urlretrieve("https://bootstrap.pypa.io/get-pip.py", get_pip)
+        subprocess.run([py, get_pip, "--no-warn-script-location"], check=False)
+        chk2 = subprocess.run([py, "-m", "pip", "--version"], capture_output=True, text=True)
+        print(f"[PATCH] Post-repair pip check: rc={chk2.returncode} {chk2.stdout.strip()}")
 
 def main():
     os.environ["PIP_NO_BINARY"] = "charset-normalizer"
     ensure_android_sdk_tools()
-    repair_venvs(force_all=True)
+    wipe_cached_venvs()
     fix_charset_reqs()
     cmd = ["buildozer", "-v", "android", "debug"]
-    for _ in range(3):
-        repair_venvs()
-        fix_charset_reqs()
+    for attempt in range(1, 3):
+        print(f"[PATCH] Starting Buildozer attempt {attempt}...")
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
             return
         ensure_android_sdk_tools()
-        repair_venvs(force_all=True)
+        repair_venvs()
         fix_charset_reqs()
     raise SystemExit(1)
 
