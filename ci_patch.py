@@ -69,6 +69,39 @@ except Exception:
     pass
 """
 
+MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
+        <activity
+            android:name="com.clipflowapps.clipflowsaver.BrowserSnifferActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:hardwareAccelerated="true"
+            android:theme="@android:style/Theme.NoTitleBar" />
+        <activity
+            android:name="com.clipflowapps.clipflowsaver.ShareProxyActivity"
+            android:label="MyTube Downloader"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name="com.clipflowapps.clipflowsaver.DownloadKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- MYTUBE_COMPONENTS_END -->"""
+
+REQUIRED_COMPONENTS = (
+    "com.clipflowapps.clipflowsaver.BrowserSnifferActivity",
+    "com.clipflowapps.clipflowsaver.ShareProxyActivity",
+    "com.clipflowapps.clipflowsaver.DownloadKeepAliveService",
+)
+
 def _is_java17(jdk_dir):
     java_bin = os.path.join(jdk_dir, "bin", "java")
     if not os.path.exists(java_bin):
@@ -102,6 +135,44 @@ def ensure_java17():
         print(f"[PATCH] Forced JAVA_HOME={jdk17} (Java 17)", flush=True)
     else:
         print("[PATCH] WARNING: Java 17 not found!", flush=True)
+
+def patch_android_manifests():
+    targets = set(glob.glob(".buildozer/android/platform/**/AndroidManifest.tmpl.xml", recursive=True))
+    targets.update(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest.xml"))
+    patched = 0
+    for mf in sorted(targets):
+        try:
+            txt = open(mf, encoding="utf-8", errors="ignore").read()
+            if "</application>" not in txt:
+                continue
+            if "MYTUBE_COMPONENTS_START" in txt:
+                new_txt = re.sub(
+                    r"(?s)[ \t]*<!-- MYTUBE_COMPONENTS_START -->.*?<!-- MYTUBE_COMPONENTS_END -->",
+                    MANIFEST_COMPONENTS,
+                    txt,
+                )
+            elif "BrowserSnifferActivity" in txt:
+                continue
+            else:
+                new_txt = txt.replace("</application>", MANIFEST_COMPONENTS + "\n    </application>", 1)
+            if new_txt != txt:
+                open(mf, "w", encoding="utf-8").write(new_txt)
+                print(f"[PATCH] Registered Browser/Share/Service in {mf}", flush=True)
+                patched += 1
+        except Exception as e:
+            print(f"[PATCH] Skipped manifest {mf}: {e}", flush=True)
+    return patched
+
+def manifest_has_components():
+    mfs = sorted(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest.xml"))
+    if not mfs:
+        return False
+    for mf in mfs:
+        txt = open(mf, encoding="utf-8", errors="ignore").read()
+        if all(c in txt for c in REQUIRED_COMPONENTS):
+            print(f"[PATCH] Verified all custom components in {mf}", flush=True)
+            return True
+    return False
 
 def install_req_sanitizer():
     with open("/tmp/clean_p4a_reqs.py", "w", encoding="utf-8") as f:
@@ -193,18 +264,25 @@ def main():
     ensure_android_sdk_tools()
     repair_venvs()
     install_req_sanitizer()
+    patch_android_manifests()
     cmd = ["buildozer", "-v", "android", "debug"]
-    for attempt in range(1, 4):
+    for attempt in range(1, 5):
         print(f"[PATCH] Starting Buildozer attempt {attempt}...", flush=True)
         ensure_java17()
         install_req_sanitizer()
+        patch_android_manifests()
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
-            print("[PATCH] Buildozer SUCCEEDED!", flush=True)
-            return
+            if manifest_has_components():
+                print("[PATCH] Buildozer SUCCEEDED with all custom components!", flush=True)
+                return
+            print("[PATCH] Custom components missing in manifest after cold build - patching & repackaging...", flush=True)
+            patch_android_manifests()
+            continue
         ensure_android_sdk_tools()
         repair_venvs()
         install_req_sanitizer()
+        patch_android_manifests()
     raise SystemExit(1)
 
 if __name__ == "__main__":

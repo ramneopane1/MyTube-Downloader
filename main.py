@@ -485,10 +485,11 @@ def download_direct_http(url, dst_path, headers, check_cancel_fn, on_progress):
 
 
 def res_label(h):
-    if h >= 2160: return "4K (2160p)"
-    if h >= 1440: return "2K (1440p)"
-    if h >= 1080: return "1080p Full HD"
-    if h >= 720: return "720p HD"
+    if h >= 4320: return f"8K ({h}p)"
+    if h >= 2160: return f"4K ({h}p)"
+    if h >= 1440: return f"2K ({h}p)"
+    if h >= 1080: return f"{h}p Full HD"
+    if h >= 720: return f"{h}p HD"
     return f"{h}p"
 
 
@@ -595,6 +596,8 @@ def parse_formats(formats, duration=0, info_headers=None, info_obj=None):
             if not fallback_combined_id: fallback_combined_id = fid
 
     mp3_src_id = best_m4a_id or best_any_audio_id or fallback_combined_id
+    if not mp3_src_id and fallback_generic_videos:
+        mp3_src_id = max(fallback_generic_videos, key=lambda x: x[0])[1]
     dur = float(duration or 0)
     if dur <= 0:
         for f in formats:
@@ -633,6 +636,8 @@ def parse_formats(formats, duration=0, info_headers=None, info_obj=None):
         except Exception: pass
 
     video_items = []
+    if any(qh >= 480 for qh in video_by_h):
+        video_by_h = {qh: v for qh, v in video_by_h.items() if qh >= 480}
     for q, (_, _, fid, needs_merge, a_id, v_ext) in sorted(video_by_h.items(), key=lambda x: x[0], reverse=True):
         v_sz = size_cache.get(fid, 0); a_sz = size_cache.get(a_id, 0) if (needs_merge and a_id) else 0
         total_sz = (v_sz + a_sz) if v_sz > 0 else 0
