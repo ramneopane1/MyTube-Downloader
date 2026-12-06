@@ -69,11 +69,44 @@ except Exception:
     pass
 """
 
+def _is_java17(jdk_dir):
+    java_bin = os.path.join(jdk_dir, "bin", "java")
+    if not os.path.exists(java_bin):
+        return False
+    r = subprocess.run([java_bin, "-version"], capture_output=True, text=True)
+    return 'version "17.' in (r.stderr + r.stdout)
+
+def ensure_java17():
+    cur = os.environ.get("JAVA_HOME", "")
+    if cur and _is_java17(cur):
+        os.environ["PATH"] = os.path.join(cur, "bin") + ":" + os.environ.get("PATH", "")
+        print(f"[PATCH] Using JAVA_HOME={cur} (Java 17)", flush=True)
+        return
+
+    candidates = []
+    if os.environ.get("JAVA_HOME_17_X64"):
+        candidates.append(os.environ["JAVA_HOME_17_X64"])
+    candidates += sorted(glob.glob("/opt/hostedtoolcache/Java*/*17*/x64"))
+    candidates += sorted(glob.glob("/usr/lib/jvm/*17*"))
+    jdk17 = next((d for d in candidates if d and _is_java17(d)), None)
+
+    if not jdk17:
+        print("[PATCH] Installing openjdk-17-jdk...", flush=True)
+        subprocess.run(["sudo", "apt-get", "update"], check=False)
+        subprocess.run(["sudo", "apt-get", "install", "-y", "openjdk-17-jdk"], check=False)
+        jdk17 = next((d for d in sorted(glob.glob("/usr/lib/jvm/*17*")) if _is_java17(d)), None)
+
+    if jdk17:
+        os.environ["JAVA_HOME"] = jdk17
+        os.environ["PATH"] = os.path.join(jdk17, "bin") + ":" + os.environ.get("PATH", "")
+        print(f"[PATCH] Forced JAVA_HOME={jdk17} (Java 17)", flush=True)
+    else:
+        print("[PATCH] WARNING: Java 17 not found!", flush=True)
+
 def install_req_sanitizer():
     with open("/tmp/clean_p4a_reqs.py", "w", encoding="utf-8") as f:
         f.write(CLEAN_REQS_SCRIPT)
 
-    # Layer 1: Hook right before shprint(sh.bash, '-c', ...) in p4a build.py
     pat = re.compile(r"""(?m)^([ \t]*)(shprint\(sh\.bash,\s*['"]-c['"],)""")
     for py_path in sorted(set(glob.glob(".buildozer/android/platform/python-for-android/pythonforandroid/**/*.py", recursive=True))):
         try:
@@ -89,7 +122,6 @@ def install_req_sanitizer():
         except Exception as e:
             print(f"[PATCH] Skipped {py_path}: {e}", flush=True)
 
-    # Layer 2: Hook venv/bin/pip scripts directly
     pip_hook = "import os as _os, subprocess as _sp, sys as _sys\nif _os.path.exists('requirements.txt') and _os.path.exists('/tmp/clean_p4a_reqs.py'): _sp.run([_sys.executable, '/tmp/clean_p4a_reqs.py'], check=False)\n"
     for pip_bin in sorted(set(glob.glob(".buildozer/android/platform/build-*/build/venv/bin/pip*"))):
         if not os.path.isfile(pip_bin) or os.path.islink(pip_bin):
@@ -104,7 +136,6 @@ def install_req_sanitizer():
         except Exception as e:
             print(f"[PATCH] Skipped pip script {pip_bin}: {e}", flush=True)
 
-    # Layer 3: Install sitecustomize.py in hostpython3 & venv site-packages
     targets = list(glob.glob(".buildozer/android/platform/build-*/build/other_builds/hostpython3/**/lib/python3.*", recursive=True))
     targets += list(glob.glob(".buildozer/android/platform/build-*/build/venv/lib/python3.*/site-packages"))
     for d in sorted(set(targets)):
@@ -158,12 +189,14 @@ def repair_venvs():
 
 def main():
     os.environ.pop("PIP_NO_BINARY", None)
+    ensure_java17()
     ensure_android_sdk_tools()
     repair_venvs()
     install_req_sanitizer()
     cmd = ["buildozer", "-v", "android", "debug"]
     for attempt in range(1, 4):
         print(f"[PATCH] Starting Buildozer attempt {attempt}...", flush=True)
+        ensure_java17()
         install_req_sanitizer()
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
