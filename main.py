@@ -808,6 +808,8 @@ class MyTubeApp(App):
         return False
 
     def start_overlay_fetch(self, url, move_back=False):
+        self._overlay_aborted = False
+        self._overlay_fetch_active = True
         if self.active_download_count() == 0:
             update_fg_download_notification("MyTube Downloader", "Qualities load ho rahi hain...", progress=-1, show_stop=False)
         self.show_native_overlay("Qualities load ho rahi hain...", "2–3 second ruko...", is_loading=True, move_back=move_back)
@@ -876,7 +878,65 @@ class MyTubeApp(App):
             self._overlay_view = None; self._overlay_lp = None; self._overlay_listeners = []
         _close()
 
+
+try:
+    from jnius import PythonJavaClass as _PJC, java_method as _jm
+    class _OverlayKeyListener(_PJC):
+        __javainterfaces__ = ['android/view/View$OnKeyListener']
+        __javacontext__ = 'app'
+        def __init__(self, cb):
+            super().__init__()
+            self.cb = cb
+        @_jm('(Landroid/view/View;ILandroid/view/KeyEvent;)Z')
+        def onKey(self, v, key_code, event):
+            if key_code == 4:
+                if event is None or event.getAction() == 1:
+                    try: self.cb()
+                    except Exception: pass
+                return True
+            return False
+
+    class _OverlayFocusListener(_PJC):
+        __javainterfaces__ = ['android/view/ViewTreeObserver$OnWindowFocusChangeListener']
+        __javacontext__ = 'app'
+        def __init__(self, cb):
+            super().__init__()
+            self.cb = cb
+            self.had_focus = False
+            self.t0 = time.monotonic()
+        @_jm('(Z)V')
+        def onWindowFocusChanged(self, has_focus):
+            if has_focus:
+                self.had_focus = True
+            elif self.had_focus and (time.monotonic() - self.t0) > 0.45:
+                try: self.cb()
+                except Exception: pass
+except Exception:
+    _OverlayKeyListener = None
+    _OverlayFocusListener = None
+
+try:
+    from jnius import PythonJavaClass as _PJC2, java_method as _jm2
+    class _OverlayBackCallback(_PJC2):
+        __javainterfaces__ = ['android/window/OnBackInvokedCallback']
+        __javacontext__ = 'app'
+        def __init__(self, cb):
+            super().__init__()
+            self.cb = cb
+        @_jm2('()V')
+        def onBackInvoked(self):
+            try: self.cb()
+            except Exception: pass
+except Exception:
+    _OverlayBackCallback = None
+
     def show_native_overlay(self, title_text, meta_text, items=None, url=None, used_client=None, is_loading=False, move_back=False, retry_url=None, custom_headers=None):
+        if title_text != "Qualities load ho rahi hain..." and getattr(self, "_overlay_aborted", False):
+            self._overlay_aborted = False
+            self._overlay_fetch_active = False
+            return False
+        if title_text != "Qualities load ho rahi hain...":
+            self._overlay_fetch_active = False
         if not can_draw_overlays(): return False
         @run_on_ui_thread
         def _show():
@@ -950,11 +1010,32 @@ class MyTubeApp(App):
                     _Color = autoclass('android.graphics.Color')
                     backdrop = LinearLayout(ctx); backdrop.setOrientation(1); backdrop.setGravity(80)
                     backdrop.setBackgroundColor(_Color.argb(150, 0, 0, 0)); backdrop.setClickable(True)
-                    bg_lst = OverlayClickListener(lambda: self.dismiss_native_overlay()); listeners.append(bg_lst); backdrop.setOnClickListener(bg_lst)
+                    def _auto_dismiss(_target=backdrop):
+                        if self._overlay_view is _target:
+                            if getattr(self, '_overlay_fetch_active', False): self._overlay_aborted = True
+                            self.dismiss_native_overlay()
+                    bg_lst = OverlayClickListener(_auto_dismiss); listeners.append(bg_lst); backdrop.setOnClickListener(bg_lst)
                     card_lst = OverlayClickListener(lambda: None); listeners.append(card_lst); root_ll.setClickable(True); root_ll.setOnClickListener(card_lst)
+                    backdrop.setFocusable(True); backdrop.setFocusableInTouchMode(True)
+                    if _OverlayKeyListener is not None:
+                        _kl = _OverlayKeyListener(_auto_dismiss); listeners.append(_kl); backdrop.setOnKeyListener(_kl)
+                    if _OverlayFocusListener is not None:
+                        try:
+                            _fl = _OverlayFocusListener(_auto_dismiss); listeners.append(_fl)
+                            backdrop.getViewTreeObserver().addOnWindowFocusChangeListener(_fl)
+                        except Exception: pass
                     backdrop.addView(root_ll, LinearLayoutParams(-1, -2))
-                    lp = WMLayoutParams(-1, -1, 2038, 8, -3)
+                    lp = WMLayoutParams(-1, -1, 2038, 0, -3)
                     self._overlay_view = backdrop; self._overlay_lp = lp; wm.addView(backdrop, lp)
+                    try: backdrop.requestFocus()
+                    except Exception: pass
+                    if _OverlayBackCallback is not None:
+                        try:
+                            _disp = backdrop.findOnBackInvokedDispatcher()
+                            if _disp is not None:
+                                _bc = _OverlayBackCallback(_auto_dismiss); listeners.append(_bc)
+                                _disp.registerOnBackInvokedCallback(0, _bc)
+                        except Exception: pass
                 if move_back:
                     try:
                         mActivity = PythonActivity.mActivity
@@ -1187,7 +1268,7 @@ class MyTubeApp(App):
     def download_worker(self, job_id, cancel_ev, start_gen, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay=False, custom_headers=None):
         wdir = None; uid = f"j{job_id}_{int(time.time() * 1000)}"; sem_acquired = False; final_ui_msg = None
         def check_cancelled():
-            while JNIUS_READY and ShareBridge is not None and ShareBridge.isJobPaused(job_id):
+            while globals().get("ShareBridge") is not None and ShareBridge.isJobPaused(job_id):
                 if self.is_job_cancelled(job_id, cancel_ev, start_gen): raise DownloadCancelled()
                 time.sleep(0.35)
             if self.is_job_cancelled(job_id, cancel_ev, start_gen): raise DownloadCancelled()
