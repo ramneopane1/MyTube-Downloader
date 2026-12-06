@@ -787,9 +787,9 @@ class MyTubeApp(App):
         except Exception: pass
 
     def build(self):
-        self.title = "MyTube Downloader v6.5"
+        self.title = "MyTube Downloader v6.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v6.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
@@ -1094,12 +1094,34 @@ class MyTubeApp(App):
                 p = ShareBridge.consumePendingUrl()
                 if p: url = str(p)
             except Exception: pass
-        if (not url) and intent and ANDROID_READY:
+        if intent and ANDROID_READY:
             try: action = str(intent.getAction() or "")
             except Exception: action = ""
-            if action in ("android.intent.action.SEND", "android.intent.action.VIEW"):
-                url = extract_url_from_intent(intent, PythonActivity.mActivity)
-                try: intent.removeExtra(Intent.EXTRA_TEXT); intent.setAction(Intent.ACTION_MAIN)
+            try: from_history = bool(int(intent.getFlags()) & 0x00100000)
+            except Exception: from_history = False
+            is_share_action = action in (
+                "android.intent.action.SEND",
+                "android.intent.action.VIEW",
+                "android.intent.action.SEND_MULTIPLE",
+            )
+            if (not url) and is_share_action and (not from_history):
+                try: url = extract_url_from_intent(intent, PythonActivity.mActivity)
+                except Exception: url = None
+            if is_share_action:
+                try:
+                    intent.removeExtra("android.intent.extra.TEXT")
+                    intent.removeExtra("android.intent.extra.SUBJECT")
+                    intent.removeExtra("android.intent.extra.STREAM")
+                    intent.setAction("android.intent.action.MAIN")
+                    intent.setData(None)
+                    try: intent.setClipData(None)
+                    except Exception: pass
+                except Exception: pass
+                try:
+                    _IntentCls = autoclass("android.content.Intent")
+                    _clean = _IntentCls("android.intent.action.MAIN")
+                    if PythonActivity.mActivity:
+                        PythonActivity.mActivity.setIntent(_clean)
                 except Exception: pass
         if not url: return False
         if url.startswith("http://"): url = "https://" + url[7:]
