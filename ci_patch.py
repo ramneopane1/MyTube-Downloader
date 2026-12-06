@@ -38,6 +38,7 @@ def repair_venvs():
             subprocess.run([py, get_pip, "--force-reinstall", "--break-system-packages"], check=False)
 
 def main():
+    os.environ["PIP_NO_BINARY"] = "charset-normalizer"
     ensure_android_sdk_tools()
     repair_venvs()
     cmd = ["buildozer", "-v", "android", "debug"]
