@@ -1,4 +1,24 @@
-import os, sys, glob, subprocess, urllib.request
+import os, sys, glob, re, subprocess, urllib.request
+
+def fix_charset_reqs():
+    os.environ["PIP_NO_BINARY"] = "charset-normalizer"
+    patterns = [
+        ".buildozer/**/requirements.txt",
+        "MyTube-Downloader/.buildozer/**/requirements.txt",
+        "../*/.buildozer/**/requirements.txt",
+    ]
+    files = []
+    for pat in patterns:
+        files.extend(glob.glob(pat, recursive=True))
+    for req_path in sorted(set(files)):
+        try:
+            txt = open(req_path, encoding="utf-8", errors="ignore").read()
+            new_txt = re.sub(r"(?im)^charset[-_]normalizer.*$", "charset-normalizer==2.1.1", txt)
+            if new_txt != txt:
+                open(req_path, "w", encoding="utf-8").write(new_txt)
+                print(f"[PATCH] Locked charset-normalizer==2.1.1 in {req_path}")
+        except Exception:
+            pass
 
 def ensure_android_sdk_tools():
     sdk_root = os.path.expanduser("~/.buildozer/android/platform/android-sdk")
@@ -41,13 +61,16 @@ def main():
     os.environ["PIP_NO_BINARY"] = "charset-normalizer"
     ensure_android_sdk_tools()
     repair_venvs()
+    fix_charset_reqs()
     cmd = ["buildozer", "-v", "android", "debug"]
-    for _ in range(2):
-        res = subprocess.run(cmd)
+    for _ in range(3):
+        fix_charset_reqs()
+        res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
             return
         ensure_android_sdk_tools()
         repair_venvs()
+        fix_charset_reqs()
     raise SystemExit(1)
 
 if __name__ == "__main__":
