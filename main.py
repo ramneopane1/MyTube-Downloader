@@ -741,7 +741,7 @@ class MyTubeApp(App):
         self.fetch_btn.bind(on_press=lambda *_: self.start_fetch_in_app())
         root.add_widget(self.fetch_btn)
 
-        self.browser_btn = Button(text="Browser (AdBlock + Sniffer)", size_hint_y=None, height=dp(50), background_color=(0.45, 0.22, 0.72, 1), font_size="16sp", bold=True)
+        self.browser_btn = Button(text="Google Browser", size_hint_y=None, height=dp(50), background_color=(0.45, 0.22, 0.72, 1), font_size="16sp", bold=True)
         self.browser_btn.bind(on_press=lambda *_: open_sniffer_browser())
         root.add_widget(self.browser_btn)
 
@@ -757,7 +757,7 @@ class MyTubeApp(App):
         self.stop_btn.bind(on_press=lambda *_: self.stop_all_downloads())
         root.add_widget(self.stop_btn)
 
-        self.status_lbl = Label(text="Ready! Strict HTTPS + AdBlock + Multi-Download ON.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
+        self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
         root.add_widget(self.status_lbl)
         root.add_widget(BoxLayout())
@@ -1069,7 +1069,7 @@ class MyTubeApp(App):
     def fetch_formats(self, url, target_ui="app", custom_headers=None, fallback_title="", is_direct=False):
         if target_ui == "overlay": time.sleep(0.45)
         is_yt = ("youtube.com" in url.lower() or "youtu.be" in url.lower())
-        candidates = [None, None, ["android_sdkless"], ["web_safari"], ["tv_embedded"]] if is_yt else [None]
+        candidates = [None, None, ["android_sdkless", ['web']], ["web_safari"], ["tv_embedded"]] if is_yt else [None]
         best_result = None; last_err = None
 
         for idx, client in enumerate(candidates):

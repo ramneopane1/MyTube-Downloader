@@ -269,7 +269,7 @@ public class BrowserSnifferActivity extends Activity {
         topBar.addView(backBtn);
 
         urlBar = new EditText(this);
-        urlBar.setHint("Website link ya Google search..."); urlBar.setHintTextColor(Color.parseColor("#8A93A5"));
+        urlBar.setHint("Search Google or type URL"); urlBar.setHintTextColor(Color.parseColor("#8A93A5"));
         urlBar.setTextColor(Color.WHITE); urlBar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         urlBar.setSingleLine(true); urlBar.setSelectAllOnFocus(true);
         urlBar.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -321,7 +321,7 @@ public class BrowserSnifferActivity extends Activity {
         bottomBar.setPadding(dp(8), dp(8), dp(8), dp(10));
 
         sniffBtn = new Button(this);
-        sniffBtn.setText("Video play karo (Sniffer ON)"); sniffBtn.setAllCaps(false); sniffBtn.setTextColor(Color.WHITE);
+        sniffBtn.setText("Download"); sniffBtn.setAllCaps(false); sniffBtn.setTextColor(Color.WHITE);
         sniffBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); sniffBtn.setTypeface(Typeface.DEFAULT_BOLD);
         sniffBtn.setBackground(roundBg("#3B4252", 10));
         LinearLayout.LayoutParams sniffLp = new LinearLayout.LayoutParams(0, dp(46), 1.0f);
@@ -330,7 +330,7 @@ public class BrowserSnifferActivity extends Activity {
         bottomBar.addView(sniffBtn);
 
         pageBtn = new Button(this);
-        pageBtn.setText("Page"); pageBtn.setAllCaps(false); pageBtn.setTextColor(Color.WHITE);
+        pageBtn.setText("Link"); pageBtn.setAllCaps(false); pageBtn.setTextColor(Color.WHITE);
         pageBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); pageBtn.setTypeface(Typeface.DEFAULT_BOLD);
         pageBtn.setBackground(roundBg("#1976D2", 10));
         LinearLayout.LayoutParams pageLp = new LinearLayout.LayoutParams(dp(64), dp(46));
@@ -529,8 +529,8 @@ public class BrowserSnifferActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 if (sniffBtn == null) return;
-                if (totalCount > 0) { sniffBtn.setText("Video Mila! (" + realCount + ")"); sniffBtn.setBackground(roundBg("#1E8E4B", 10)); }
-                else { sniffBtn.setText("Video play karo (Sniffer ON)"); sniffBtn.setBackground(roundBg("#3B4252", 10)); }
+                if (totalCount > 0) { sniffBtn.setText("Download (" + realCount + ")"); sniffBtn.setBackground(roundBg("#1E8E4B", 10)); }
+                else { sniffBtn.setText("Download"); sniffBtn.setBackground(roundBg("#3B4252", 10)); }
             }
         });
     }
