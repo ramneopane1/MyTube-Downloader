@@ -884,6 +884,10 @@ class MyTubeApp(App):
                 ctx = get_app_context()
                 if not ctx: return
                 wm = cast(WindowManager, ctx.getSystemService(Context.WINDOW_SERVICE))
+                if self._overlay_view is not None:
+                    try: wm.removeView(self._overlay_view)
+                    except Exception: pass
+                    self._overlay_view = None
                 dm = ctx.getResources().getDisplayMetrics()
                 density, screen_h = float(dm.density), int(dm.heightPixels)
                 dpx = lambda v: int(v * density)
@@ -943,8 +947,14 @@ class MyTubeApp(App):
 
                 if already_attached: wm.updateViewLayout(root_ll, self._overlay_lp)
                 else:
-                    lp = WMLayoutParams(-1, -2, 2038, 8 | 32 | 2, -3); lp.gravity = 80; lp.dimAmount = 0.50
-                    self._overlay_view = root_ll; self._overlay_lp = lp; wm.addView(root_ll, lp)
+                    _Color = autoclass('android.graphics.Color')
+                    backdrop = LinearLayout(ctx); backdrop.setOrientation(1); backdrop.setGravity(80)
+                    backdrop.setBackgroundColor(_Color.argb(150, 0, 0, 0)); backdrop.setClickable(True)
+                    bg_lst = OverlayClickListener(lambda: self.dismiss_native_overlay()); listeners.append(bg_lst); backdrop.setOnClickListener(bg_lst)
+                    card_lst = OverlayClickListener(lambda: None); listeners.append(card_lst); root_ll.setClickable(True); root_ll.setOnClickListener(card_lst)
+                    backdrop.addView(root_ll, LinearLayoutParams(-1, -2))
+                    lp = WMLayoutParams(-1, -1, 2038, 8, -3)
+                    self._overlay_view = backdrop; self._overlay_lp = lp; wm.addView(backdrop, lp)
                 if move_back:
                     try:
                         mActivity = PythonActivity.mActivity
@@ -1177,6 +1187,9 @@ class MyTubeApp(App):
     def download_worker(self, job_id, cancel_ev, start_gen, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay=False, custom_headers=None):
         wdir = None; uid = f"j{job_id}_{int(time.time() * 1000)}"; sem_acquired = False; final_ui_msg = None
         def check_cancelled():
+            while JNIUS_READY and ShareBridge is not None and ShareBridge.isJobPaused(job_id):
+                if self.is_job_cancelled(job_id, cancel_ev, start_gen): raise DownloadCancelled()
+                time.sleep(0.35)
             if self.is_job_cancelled(job_id, cancel_ev, start_gen): raise DownloadCancelled()
         def is_cancelled_bool(): return self.is_job_cancelled(job_id, cancel_ev, start_gen)
         def set_job_stage(stage_txt, notif_title, pct=-1):
@@ -1200,6 +1213,7 @@ class MyTubeApp(App):
 
             def make_hook(stage_label):
                 def hook(d):
+                    check_cancelled()
                     check_cancelled()
                     if d["status"] == "downloading":
                         emit_progress(stage_label, d.get("downloaded_bytes") or 0, d.get("total_bytes") or d.get("total_bytes_estimate") or 0)

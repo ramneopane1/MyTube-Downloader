@@ -36,9 +36,13 @@ public class ShareBridge {
     }
 
     public static int getCancelAllGen() { return sCancelAllGen; }
-    public static void requestCancelAll() { sCancelAllGen++; }
-    public static void requestCancelJob(int jobId) { sCancelledJobs.add(jobId); }
-    public static void clearJob(int jobId) { sCancelledJobs.remove(jobId); }
+    private static final java.util.Set<Integer> sPausedJobs = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Integer, Boolean>());
+    public static void togglePauseJob(int jobId) { Integer k = Integer.valueOf(jobId); if (!sPausedJobs.remove(k)) sPausedJobs.add(k); }
+    public static boolean isJobPaused(int jobId) { return sPausedJobs.contains(Integer.valueOf(jobId)); }
+    public static void clearPauseJob(int jobId) { sPausedJobs.remove(Integer.valueOf(jobId)); }
+    public static void requestCancelAll() { sPausedJobs.clear(); sCancelAllGen++; }
+    public static void requestCancelJob(int jobId) { sPausedJobs.remove(Integer.valueOf(jobId)); sCancelledJobs.add(jobId); }
+    public static void clearJob(int jobId) { sPausedJobs.remove(Integer.valueOf(jobId)); sCancelledJobs.remove(jobId); }
     public static boolean isJobCancelled(int jobId, int startGen) {
         return (sCancelAllGen > startGen) || sCancelledJobs.contains(jobId);
     }

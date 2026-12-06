@@ -17,6 +17,8 @@ public class DownloadKeepAliveService extends Service {
     public static final String ACTION_UPDATE = "com.clipflowapps.clipflowsaver.DL_UPDATE";
     public static final String ACTION_CANCEL_ALL = "com.clipflowapps.clipflowsaver.DL_CANCEL_ALL";
     public static final String ACTION_CANCEL_JOB = "com.clipflowapps.clipflowsaver.DL_CANCEL_JOB";
+    public static final String ACTION_PAUSE_RESUME_JOB = "com.clipflowapps.clipflowsaver.ACTION_PAUSE_RESUME_JOB";
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, String[]> sLastJobMeta = new java.util.concurrent.ConcurrentHashMap<Integer, String[]>();
     private static final String CHANNEL_ID = "mytube_dl_channel";
     private static final String DONE_CHANNEL_ID = "mytube_done_channel";
     private static final int FG_NOTIF_ID = 101;
@@ -47,7 +49,8 @@ public class DownloadKeepAliveService extends Service {
         String mime = (mediaMime != null && !mediaMime.isEmpty()) ? mediaMime : "video/mp4";
         Uri uri = Uri.parse(mediaUri);
         Intent viewIntent = new Intent(Intent.ACTION_VIEW);
-        viewIntent.setDataAndTypeAndNormalize(uri, mime);
+        String chooserMime = mime.startsWith("audio/") ? "audio/*" : (mime.startsWith("video/") ? "video/*" : mime);
+        viewIntent.setDataAndTypeAndNormalize(uri, chooserMime);
         viewIntent.addCategory(Intent.CATEGORY_DEFAULT);
         viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         Intent chooser = Intent.createChooser(viewIntent, mime.startsWith("audio/") ? "MP3 / Audio Player Chuno" : "Video Player Chuno");
@@ -77,12 +80,21 @@ public class DownloadKeepAliveService extends Service {
                 .setSmallIcon(ctx.getApplicationInfo().icon).setContentIntent(buildOpenAppPi(ctx, JOB_NOTIF_BASE + jobId))
                 .setOnlyAlertOnce(true).setOngoing(true);
             if (progress < 0) builder.setProgress(100, 0, true); else builder.setProgress(100, Math.min(100, progress), false);
-            builder.addAction(0, "Stop", cancelPi);
+            boolean isPaused = ShareBridge.isJobPaused(jobId);
+        String rawText = (text != null) ? text.replace("Paused | ", "") : "";
+        sLastJobMeta.put(Integer.valueOf(jobId), new String[]{(title != null ? title : "Downloading"), rawText, String.valueOf(progress)});
+        if (isPaused) { builder.setContentText("Paused | " + rawText); }
+        Intent pauseIntent = new Intent(ctx, DownloadKeepAliveService.class);
+        pauseIntent.setAction(ACTION_PAUSE_RESUME_JOB);
+        pauseIntent.putExtra("job_id", jobId);
+        PendingIntent pausePi = PendingIntent.getService(ctx, JOB_NOTIF_BASE + 5000 + jobId, pauseIntent, piFlags);
+        builder.addAction(0, isPaused ? "Resume" : "Pause", pausePi);
+        builder.addAction(0, "Cancel", cancelPi);
             nm.notify(JOB_NOTIF_BASE + jobId, builder.build());
         } catch (Exception ignored) {}
     }
 
-    public static void cancelJobNotif(Context ctx, int jobId) {
+    public static void cancelJobNotif(Context ctx, int jobId) { sLastJobMeta.remove(Integer.valueOf(jobId));
         if (ctx == null) return;
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -144,6 +156,19 @@ public class DownloadKeepAliveService extends Service {
         if (ACTION_CANCEL_ALL.equals(action)) {
             ShareBridge.requestCancelAll();
             try { showForeground(buildFgNotif("MyTube Downloader", "Sab downloads rok raha hai...", -1, false)); } catch (Exception ignored) {}
+            return START_NOT_STICKY;
+        }
+        if (ACTION_PAUSE_RESUME_JOB.equals(action)) {
+            int pjid = intent.getIntExtra("job_id", -1);
+            if (pjid > 0) {
+                ShareBridge.togglePauseJob(pjid);
+                String[] meta = sLastJobMeta.get(Integer.valueOf(pjid));
+                if (meta != null) {
+                    int p = -1;
+                    try { p = Integer.parseInt(meta[2]); } catch (Exception ignored) {}
+                    notifyJobProgress(this, pjid, meta[0], meta[1], p);
+                }
+            }
             return START_NOT_STICKY;
         }
         if (ACTION_CANCEL_JOB.equals(action)) {

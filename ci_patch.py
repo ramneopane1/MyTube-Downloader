@@ -82,7 +82,8 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -258,30 +259,94 @@ def repair_venvs():
             urllib.request.urlretrieve("https://bootstrap.pypa.io/get-pip.py", get_pip)
         subprocess.run([py, get_pip, "--no-warn-script-location"], check=False)
 
+
+def ensure_libcxx_shared():
+    import shutil
+    os.makedirs("libs/arm64-v8a", exist_ok=True)
+    dst_main = "libs/arm64-v8a/libc++_shared.so"
+    if not os.path.exists(dst_main):
+        search_roots = [
+            os.path.expanduser("~/.buildozer/android/platform"),
+            "/usr/local/lib/android/sdk/ndk",
+            "/opt",
+        ]
+        found = None
+        for root in search_roots:
+            if not os.path.isdir(root):
+                continue
+            hits = glob.glob(os.path.join(root, "**", "libc++_shared.so"), recursive=True)
+            found = next((h for h in hits if ("aarch64" in h or "arm64-v8a" in h) and os.path.isfile(h)), None)
+            if found:
+                break
+        if found:
+            shutil.copy2(found, dst_main)
+            print(f"[PATCH] Copied libc++_shared.so from {found} -> {dst_main}", flush=True)
+        else:
+            print("[PATCH] WARNING: arm64 libc++_shared.so not found yet", flush=True)
+            return
+
+    if os.path.exists("buildozer.spec"):
+        sp = open("buildozer.spec", encoding="utf-8").read()
+        if "libc++_shared.so" not in sp and "android.add_libs_arm64_v8a" in sp:
+            sp = re.sub(
+                r"(?m)^(android\.add_libs_arm64_v8a\s*=\s*.+)$",
+                r"\1, libs/arm64-v8a/libc++_shared.so",
+                sp,
+                count=1,
+            )
+            open("buildozer.spec", "w", encoding="utf-8").write(sp)
+            print("[PATCH] Added libc++_shared.so to buildozer.spec", flush=True)
+
+    for d in (
+        glob.glob(".buildozer/android/platform/build-*/dists/*/libs/arm64-v8a")
+        + glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/jniLibs/arm64-v8a")
+        + glob.glob(".buildozer/android/platform/build-*/build/libs_collections/*/arm64-v8a")
+    ):
+        try:
+            shutil.copy2(dst_main, os.path.join(d, "libc++_shared.so"))
+            print(f"[PATCH] Synced libc++_shared.so -> {d}", flush=True)
+        except Exception:
+            pass
+
+def apk_has_libcxx():
+    import zipfile
+    apks = sorted(glob.glob("bin/*.apk"), key=os.path.getmtime, reverse=True)
+    if not apks:
+        return False
+    with zipfile.ZipFile(apks[0]) as z:
+        names = set(z.namelist())
+    ok = "lib/arm64-v8a/libc++_shared.so" in names
+    print(f"[PATCH] APK {apks[0]} has libc++_shared.so: {ok}", flush=True)
+    return ok
+
 def main():
     os.environ.pop("PIP_NO_BINARY", None)
     ensure_java17()
     ensure_android_sdk_tools()
     repair_venvs()
     install_req_sanitizer()
+    ensure_libcxx_shared()
     patch_android_manifests()
     cmd = ["buildozer", "-v", "android", "debug"]
     for attempt in range(1, 5):
         print(f"[PATCH] Starting Buildozer attempt {attempt}...", flush=True)
         ensure_java17()
         install_req_sanitizer()
+        ensure_libcxx_shared()
         patch_android_manifests()
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
-            if manifest_has_components():
+            if manifest_has_components() and apk_has_libcxx():
                 print("[PATCH] Buildozer SUCCEEDED with all custom components!", flush=True)
                 return
             print("[PATCH] Custom components missing in manifest after cold build - patching & repackaging...", flush=True)
+            ensure_libcxx_shared()
             patch_android_manifests()
             continue
         ensure_android_sdk_tools()
         repair_venvs()
         install_req_sanitizer()
+        ensure_libcxx_shared()
         patch_android_manifests()
     raise SystemExit(1)
 
