@@ -140,7 +140,12 @@ def update_spec_libs():
     open("buildozer.spec", "w", encoding="utf-8").write(spec)
 
 
-def run_buildozer(check=False):
+def 
+import glob
+for _py in glob.glob(".buildozer/android/platform/build-*/build/venv/bin/python") + glob.glob("MyTube-Downloader/.buildozer/android/platform/build-*/build/venv/bin/python"):
+    subprocess.run([_py, "-m", "ensurepip", "--upgrade"], check=False)
+
+run_buildozer(check=False):
     res = subprocess.run(["buildozer", "android", "release"], input="y\n" * 50, text=True)
     if check and res.returncode != 0:
         raise RuntimeError(f"buildozer failed with code {res.returncode}")
