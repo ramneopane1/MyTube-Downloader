@@ -413,6 +413,14 @@ public class BrowserSnifferActivity extends Activity {
             }
         });
 
+        webView.setDownloadListener((dlUrl, ua, cd, mime, len) -> {
+            try {
+                if (dlUrl != null && !dlUrl.isEmpty()) {
+                    ShareBridge.dispatch(dlUrl);
+                    Toast.makeText(this, "Download shuru ho raha hai...", Toast.LENGTH_SHORT).show();
+                }
+            } catch (Exception ignored) {}
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 try {
@@ -453,7 +461,24 @@ public class BrowserSnifferActivity extends Activity {
                 if (url != null && url.startsWith("https://")) { currentPageUrl = url; urlBar.setText(url); saveLastUrl(url); }
             }
 
+            
+    private boolean isPreRollAdUrl(String u) {
+        if (u == null) return false;
+        String low = u.toLowerCase();
+        String[] bad = new String[]{
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+            "exoclick.com", "trafficjunky", "juicyads", "popads", "adsterra",
+            "propellerads", "hilltopads", "clickadu", "ad-maven", "tsyndicate",
+            "vast", "vpaid", "preroll", "pre-roll", "/ads/", "/adserver", "banner"
+        };
+        for (String b : bad) {
+            if (low.contains(b)) return true;
+        }
+        return false;
+    }
+
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                try { String _reqU = request.getUrl().toString(); if (isPreRollAdUrl(_reqU)) { return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0])); } } catch (Exception ignored) {}
                 try {
                     if (request != null && request.getUrl() != null) {
                         String reqUrl = request.getUrl().toString();

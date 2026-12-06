@@ -666,6 +666,77 @@ def parse_formats(formats, duration=0, info_headers=None, info_obj=None):
             mp3_items.append(("mp3", f"MP3 {kbps}k{fmt_size(est)}", mp3_src_id, False, None, "mp3", kbps))
     return video_items, mp3_items
 
+
+def probe_photo_or_pdf(url, custom_headers=None):
+    import urllib.request, urllib.parse, html as _html
+    hdrs = {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+        "Accept": "*/*",
+    }
+    if custom_headers:
+        hdrs.update(custom_headers)
+    low_path = urllib.parse.urlparse(url).path.lower()
+    # Direct PDF or Image link
+    for ext, lbl in ((".pdf", "PDF Document"), (".jpg", "Photo (JPG)"), (".jpeg", "Photo (JPG)"), (".png", "Photo (PNG)"), (".webp", "Photo (WEBP)"), (".gif", "Photo (GIF)")):
+        if low_path.endswith(ext):
+            clean_ext = ext.lstrip(".")
+            if clean_ext == "jpeg": clean_ext = "jpg"
+            name = os.path.basename(urllib.parse.urlparse(url).path) or f"Download.{clean_ext}"
+            return name, [(lbl, url, clean_ext)]
+
+    # Fetch page to check Content-Type or extract HD photos / PDF links
+    try:
+        req = urllib.request.Request(url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            final_url = resp.geturl()
+            if "application/pdf" in ctype:
+                return "Document.pdf", [("PDF Document", final_url, "pdf")]
+            if ctype.startswith("image/"):
+                ext = ctype.split("/")[-1].split(";")[0].strip()
+                if ext == "jpeg": ext = "jpg"
+                if ext not in ("jpg", "png", "webp", "gif"): ext = "jpg"
+                return f"Photo.{ext}", [(f"Photo ({ext.upper()})", final_url, ext)]
+            raw = resp.read(350000).decode("utf-8", errors="ignore")
+    except Exception:
+        return None, []
+
+    title_m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', raw, re.I)
+    if not title_m:
+        title_m = re.search(r"<title[^>]*>([^<]+)</title>", raw, re.I)
+    title = _html.unescape(title_m.group(1)).strip()[:60] if title_m else "Web Media"
+
+    found = []
+    seen = set()
+    def _add(lbl, u, ext):
+        u = _html.unescape(u).strip()
+        if not u or u.startswith("data:"): return
+        u = urllib.parse.urljoin(url, u)
+        if u in seen: return
+        seen.add(u)
+        found.append((lbl, u, ext))
+
+    for pat in (
+        r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image(?::secure_url)?["\']',
+        r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)["\']',
+    ):
+        for m in re.finditer(pat, raw, re.I):
+            _add("Photo HD (Save)", m.group(1), "jpg")
+
+    for m in re.finditer(r'href=["\']([^"\']+\.pdf(?:\?[^"\']*)?)["\']', raw, re.I):
+        _add("PDF Document (Save)", m.group(1), "pdf")
+
+    if not found:
+        for m in re.finditer(r'<img[^>]+src=["\']([^"\']+\.(?:jpg|jpeg|png|webp)(?:\?[^"\']*)?)["\']', raw, re.I):
+            u = m.group(1)
+            if any(k in u.lower() for k in ("logo", "icon", "avatar", "sprite", "1x1")): continue
+            _add("Photo (Save)", u, "jpg")
+            if len(found) >= 3: break
+
+    return title, found[:4]
+
+
 class MyTubeApp(App):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -740,9 +811,11 @@ class MyTubeApp(App):
         self.fetch_btn.bind(on_press=lambda *_: self.start_fetch_in_app())
         root.add_widget(self.fetch_btn)
 
+        self.wa_btn = Button(text="WhatsApp Status", size_hint_y=None, height=dp(44), background_color=(0.05, 0.45, 0.25, 1)); self.wa_btn.bind(on_release=lambda *a: self.open_whatsapp_status())
         self.browser_btn = Button(text="Google Browser", size_hint_y=None, height=dp(50), background_color=(0.45, 0.22, 0.72, 1), font_size="16sp", bold=True)
         self.browser_btn.bind(on_press=lambda *_: open_sniffer_browser())
         root.add_widget(self.browser_btn)
+        root.add_widget(self.wa_btn)
 
         self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="15sp", bold=True)
         self.reopen_btn.bind(on_press=lambda *_: self.reopen_last_popup())
@@ -1098,6 +1171,14 @@ class MyTubeApp(App):
         self.fetch_btn.disabled = True
         threading.Thread(target=self.fetch_formats, args=(url, "app", custom_headers, fallback_title, is_direct), daemon=True).start()
 
+    def open_whatsapp_status(self):
+        try:
+            Intent = autoclass('android.content.Intent')
+            WAAct = autoclass('com.clipflowapps.clipflowsaver.WhatsAppStatusActivity')
+            mActivity.startActivity(Intent(mActivity, WAAct))
+        except Exception as e:
+            show_toast(f'WA Status error: {e}')
+
     def fetch_formats(self, url, target_ui="app", custom_headers=None, fallback_title="", is_direct=False):
         if target_ui == "overlay": time.sleep(0.45)
         is_yt = ("youtube.com" in url.lower() or "youtu.be" in url.lower())
@@ -1134,6 +1215,11 @@ class MyTubeApp(App):
             mp3_items = [("mp3", f"MP3 {kbps}k", "__direct__", False, None, "mp3", kbps) for kbps in (320, 256, 192, 128)]
             best_result = ((len(v_items), len(mp3_items)), fallback_title or "Web Video", "", v_items, mp3_items, None)
 
+        if not best_result:
+            _pt, _pitems = probe_photo_or_pdf(url, custom_headers)
+            if _pitems:
+                _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext) for (lbl, u, ext) in _pitems]
+                best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
         if not best_result:
             err = (last_err or "Failed to load")[:140]
             if target_ui == "browser":
@@ -1224,6 +1310,33 @@ class MyTubeApp(App):
             while not sem_acquired:
                 check_cancelled(); sem_acquired = self.dl_semaphore.acquire(timeout=0.5)
             wdir = self.work_dir(); base_name = safe_filename(title); target_ext = out_ext or "mp4"; is_mp3 = (kind == "mp3")
+            if kind == "file" or (isinstance(fmt_id, str) and fmt_id.startswith("__file__|")):
+                import urllib.request
+                _parts = str(fmt_id).split("|", 2)
+                _fext = _parts[1] if len(_parts) >= 3 else "jpg"
+                _furl = _parts[2] if len(_parts) >= 3 else url
+                set_job_stage("Downloading...", "Downloading...", 10)
+                _req = urllib.request.Request(_furl, headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14)"})
+                _out_dir = "/sdcard/Download/MyTube"
+                os.makedirs(_out_dir, exist_ok=True)
+                _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
+                _out_path = os.path.join(_out_dir, _fname)
+                with urllib.request.urlopen(_req, timeout=25) as _resp, open(_out_path, "wb") as _fp:
+                    _tot = int(_resp.headers.get("Content-Length") or 0)
+                    _got = 0
+                    while True:
+                        check_cancelled()
+                        _ch = _resp.read(65536)
+                        if not _ch: break
+                        _fp.write(_ch); _got += len(_ch)
+                        emit_progress("Downloading", _got, _tot)
+                try:
+                    _MSC = autoclass("android.media.MediaScannerConnection")
+                    _MSC.scanFile(mActivity, [_out_path], None, None)
+                except Exception: pass
+                notify_job_done(job_id, _fname, _out_path)
+                show_toast("Download complete!")
+                return
             ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]
 
             def emit_progress(stage_label, dl, total):
