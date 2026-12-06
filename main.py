@@ -1333,17 +1333,20 @@ class MyTubeApp(App):
             while not sem_acquired:
                 check_cancelled(); sem_acquired = self.dl_semaphore.acquire(timeout=0.5)
             wdir = self.work_dir(); base_name = safe_filename(title); target_ext = out_ext or "mp4"; is_mp3 = (kind == "mp3")
-            if kind == "file" or (isinstance(fmt_id, str) and fmt_id.startswith("__file__|")):
+            if kind == "file" or (isinstance(fid, str) and fid.startswith("__file__|")):
                 import urllib.request
-                _parts = str(fmt_id).split("|", 2)
+                _parts = str(fid).split("|", 2)
                 _fext = _parts[1] if len(_parts) >= 3 else "jpg"
                 _furl = _parts[2] if len(_parts) >= 3 else url
                 set_job_stage("Downloading...", "Downloading...", 10)
-                _req = urllib.request.Request(_furl, headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14)"})
+                _hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"}
+                if custom_headers: _hdrs.update(custom_headers)
+                _req = urllib.request.Request(_furl, headers=_hdrs)
                 _out_dir = "/sdcard/Download/MyTube"
                 os.makedirs(_out_dir, exist_ok=True)
                 _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
                 _out_path = os.path.join(_out_dir, _fname)
+                _last_t = 0.0
                 with urllib.request.urlopen(_req, timeout=25) as _resp, open(_out_path, "wb") as _fp:
                     _tot = int(_resp.headers.get("Content-Length") or 0)
                     _got = 0
@@ -1352,10 +1355,15 @@ class MyTubeApp(App):
                         _ch = _resp.read(65536)
                         if not _ch: break
                         _fp.write(_ch); _got += len(_ch)
-                        emit_progress("Downloading", _got, _tot)
+                        _now = time.monotonic()
+                        if (_now - _last_t) >= 0.4:
+                            _last_t = _now
+                            _pct = int((_got * 100) / _tot) if _tot > 0 else -1
+                            _lbl = f"Downloading {_pct}%" if _pct >= 0 else "Downloading..."
+                            set_job_stage(_lbl, _lbl, _pct)
                 try:
                     _MSC = autoclass("android.media.MediaScannerConnection")
-                    _PA = autoclass('org.kivy.android.PythonActivity')
+                    _PA = autoclass("org.kivy.android.PythonActivity")
                     _MSC.scanFile(_PA.mActivity, [_out_path], None, None)
                 except Exception: pass
                 try:
