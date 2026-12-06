@@ -73,8 +73,11 @@ jobs:
           SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
           ZIPALIGN=$(find "$SDK_ROOT/build-tools" -name zipalign | sort | tail -n 1)
           APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner | sort | tail -n 1)
-          RAW_APK=$(ls -t bin/*release*.apk | head -n 1)
-          "$ZIPALIGN" -f 4 "$RAW_APK" bin/aligned.apk
+          RAW_APK=$(find bin -maxdepth 1 -name "*.apk" ! -name "aligned.apk" ! -name "unsigned.apk" ! -name "*Signed*.apk" | head -n 1)
+          echo "Signing APK: $RAW_APK"
+          cp "$RAW_APK" bin/unsigned.apk
+          zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
+          "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
           "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias clipflowkey --ks-pass pass:ClipFlow@2026 --key-pass pass:ClipFlow@2026 --out bin/MyTube_v5_3_Signed.apk bin/aligned.apk
           "$APKSIGNER" verify bin/MyTube_v5_3_Signed.apk
           python3 -c 'import zipfile; z=zipfile.ZipFile("bin/MyTube_v5_3_Signed.apk"); print("Packed libs:", [n for n in z.namelist() if n.startswith("lib/arm64-v8a/") and ("ffmpeg" in n or "c++" in n)])'
