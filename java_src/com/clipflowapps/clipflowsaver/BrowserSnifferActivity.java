@@ -1,0 +1,717 @@
+package com.clipflowapps.clipflowsaver;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.net.http.SslError;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayInputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class BrowserSnifferActivity extends Activity {
+    private static final String PREF_NAME = "mytube_browser_prefs";
+    private static final String KEY_LAST_URL = "last_url";
+    private static final String KEY_ADBLOCK = "adblock_enabled";
+    private static final Pattern RES_PATTERN = Pattern.compile("(?i)(?:^|[^0-9])(2160|1440|1080|720|540|480|360)p(?![a-z0-9])");
+    private static final Pattern CR_PATTERN = Pattern.compile("/(\\d+)$");
+
+    private static final Set<String> AD_DOMAINS = new HashSet<>(Arrays.asList(
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
+        "googletagmanager.com", "adservice.google.com", "exoclick.com", "exosrv.com",
+        "realsrv.com", "magsrv.com", "tsyndicate.com", "trafficjunky.net", "trafficjunky.com",
+        "juicyads.com", "popads.net", "popcash.net", "propellerads.com", "adsterra.com",
+        "highperformanceformat.com", "profitablegatecpm.com", "hilltopads.net", "clickadu.com",
+        "adcash.com", "taboola.com", "outbrain.com", "mgid.com", "adskeeper.com", "revcontent.com",
+        "adnxs.com", "criteo.com", "criteo.net", "pubmatic.com", "rubiconproject.com", "openx.net",
+        "amazon-adsystem.com", "scorecardresearch.com", "histats.com", "mc.yandex.ru",
+        "adspyglass.com", "trafficstars.com", "ero-advertising.com", "plugrush.com"
+    ));
+
+    private static volatile BrowserSnifferActivity sActiveInstance = null;
+
+    private WebView webView;
+    private EditText urlBar;
+    private ProgressBar progressBar;
+    private Button sniffBtn;
+    private Button pageBtn;
+    private Button cleanBtn;
+
+    private volatile String currentPageUrl = "https://www.google.com";
+    private volatile String currentPageTitle = "Web Video";
+    private volatile String browserUserAgent = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+    private volatile boolean adBlockEnabled = true;
+    private final AtomicInteger blockedAdsCount = new AtomicInteger(0);
+    private ExecutorService probePool;
+
+    private static class SniffedMedia {
+        String url, kind, ext, resHint, referer, userAgent, cookie;
+        boolean isStream;
+        int basePriority;
+        volatile long sizeBytes = -1;
+        volatile boolean probed = false;
+
+        SniffedMedia(String url, String kind, String ext, String resHint, String referer, String userAgent, String cookie, boolean isStream, int basePriority) {
+            this.url = url; this.kind = kind; this.ext = ext; this.resHint = resHint;
+            this.referer = referer; this.userAgent = userAgent; this.cookie = cookie;
+            this.isStream = isStream; this.basePriority = basePriority;
+        }
+    }
+
+    private final Object sniffLock = new Object();
+    private final LinkedHashMap<String, SniffedMedia> sniffedMap = new LinkedHashMap<>();
+
+    private class DomSniffBridge {
+        @JavascriptInterface
+        public void onDomMedia(String mediaUrl) {
+            if (mediaUrl == null || !mediaUrl.startsWith("https://")) return;
+            considerMediaUrl(mediaUrl, null, true);
+        }
+    }
+
+    public static void showBrowserToast(final String msg) {
+        final BrowserSnifferActivity act = sActiveInstance;
+        if (act == null || act.isFinishing()) return;
+        act.runOnUiThread(new Runnable() {
+            @Override public void run() { Toast.makeText(act, msg, Toast.LENGTH_SHORT).show(); }
+        });
+    }
+
+    public static void showFetchedQualities(final String title, final String meta, final String labelsJson) {
+        final BrowserSnifferActivity act = sActiveInstance;
+        if (act == null || act.isFinishing()) return;
+        act.runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try {
+                    JSONArray arr = new JSONArray(labelsJson);
+                    if (arr.length() == 0) { Toast.makeText(act, "Koi quality nahi mili.", Toast.LENGTH_SHORT).show(); return; }
+                    String[] labels = new String[arr.length()];
+                    for (int i = 0; i < arr.length(); i++) labels[i] = arr.getString(i);
+                    String dlgTitle = (title != null && !title.isEmpty()) ? (title.length() > 42 ? title.substring(0, 42) + "..." : title) : "Quality Chuno";
+                    AlertDialog.Builder b = new AlertDialog.Builder(act);
+                    b.setTitle(dlgTitle + (meta != null && !meta.isEmpty() ? (" (" + meta + ")") : ""));
+                    b.setItems(labels, new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface dialog, int which) {
+                            try {
+                                JSONObject cmd = new JSONObject();
+                                cmd.put("mode", "download_cached");
+                                cmd.put("index", which);
+                                ShareBridge.dispatchBrowserCommand(cmd.toString());
+                                Toast.makeText(act, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
+                            } catch (Exception ignored) {}
+                        }
+                    });
+                    b.setNegativeButton("Band Karo", null);
+                    b.show();
+                } catch (Exception e) { Toast.makeText(act, "Qualities error: " + e.getMessage(), Toast.LENGTH_SHORT).show(); }
+            }
+        });
+    }
+
+    private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
+
+    private GradientDrawable roundBg(String hex, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(Color.parseColor(hex));
+        d.setCornerRadius(dp(radiusDp));
+        return d;
+    }
+
+    private boolean isAdUrl(String reqUrl) {
+        if (reqUrl == null || reqUrl.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(reqUrl);
+            String host = uri.getHost();
+            if (host != null) {
+                host = host.toLowerCase(Locale.US);
+                for (String dom : AD_DOMAINS) {
+                    if (host.equals(dom) || host.endsWith("." + dom)) return true;
+                }
+                if (host.startsWith("ads.") || host.startsWith("adserver.") || host.startsWith("track.")) return true;
+            }
+            String lower = reqUrl.toLowerCase(Locale.US);
+            if (lower.contains("/pagead/") || lower.contains("popunder") || lower.contains("facebook.com/tr")) return true;
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void saveLastUrl(String u) {
+        if (u == null) return;
+        String clean = u.trim();
+        if (!clean.startsWith("https://")) return;
+        try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putString(KEY_LAST_URL, clean).apply(); } catch (Exception ignored) {}
+    }
+
+    private String loadSavedLastUrl() {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
+            adBlockEnabled = sp.getBoolean(KEY_ADBLOCK, true);
+            String saved = sp.getString(KEY_LAST_URL, "");
+            if (saved != null && saved.startsWith("https://")) return saved;
+        } catch (Exception ignored) {}
+        return "https://www.google.com";
+    }
+
+    private void clearBrowserData() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if (Build.VERSION.SDK_INT >= 21) { cm.removeAllCookies(null); cm.flush(); }
+            else { cm.removeAllCookie(); }
+        } catch (Exception ignored) {}
+        try { WebStorage.getInstance().deleteAllData(); } catch (Exception ignored) {}
+        try { if (webView != null) { webView.clearCache(true); webView.clearHistory(); webView.clearFormData(); } } catch (Exception ignored) {}
+        try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_LAST_URL).apply(); } catch (Exception ignored) {}
+        clearSniffed();
+        blockedAdsCount.set(0);
+        currentPageUrl = "https://www.google.com";
+        currentPageTitle = "Google";
+        if (urlBar != null) urlBar.setText(currentPageUrl);
+        if (webView != null) webView.loadUrl(currentPageUrl);
+        Toast.makeText(this, "Cookies, Cache & History saaf ho gaya!", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showPrivacyDialog() {
+        int blocked = blockedAdsCount.get();
+        String[] opts = new String[] {
+            "Clear Cookies, Cache & History",
+            "Ad-Blocker: " + (adBlockEnabled ? "ON" : "OFF") + " (" + blocked + " ads blocked)"
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("Browser Privacy & Ad-Blocker");
+        b.setItems(opts, new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface dialog, int which) {
+                if (which == 0) clearBrowserData();
+                else if (which == 1) {
+                    adBlockEnabled = !adBlockEnabled;
+                    try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_ADBLOCK, adBlockEnabled).apply(); } catch (Exception ignored) {}
+                    Toast.makeText(BrowserSnifferActivity.this, adBlockEnabled ? "Ad-Blocker ON kar diya gaya" : "Ad-Blocker OFF kar diya gaya", Toast.LENGTH_SHORT).show();
+                    if (webView != null) webView.reload();
+                }
+            }
+        });
+        b.setNegativeButton("Band Karo", null);
+        b.show();
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        sActiveInstance = this;
+        probePool = Executors.newFixedThreadPool(4);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#111318"));
+        root.setFitsSystemWindows(true);
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.parseColor("#1A1E26"));
+        topBar.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+        Button backBtn = new Button(this);
+        backBtn.setText("<"); backBtn.setTextColor(Color.WHITE);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16); backBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        backBtn.setBackground(roundBg("#2A303C", 8)); backBtn.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(38), dp(40));
+        backLp.setMargins(0, 0, dp(6), 0); backBtn.setLayoutParams(backLp);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (webView != null && webView.canGoBack()) webView.goBack(); else finish(); }
+        });
+        topBar.addView(backBtn);
+
+        urlBar = new EditText(this);
+        urlBar.setHint("Website link ya Google search..."); urlBar.setHintTextColor(Color.parseColor("#8A93A5"));
+        urlBar.setTextColor(Color.WHITE); urlBar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        urlBar.setSingleLine(true); urlBar.setSelectAllOnFocus(true);
+        urlBar.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlBar.setImeOptions(EditorInfo.IME_ACTION_GO);
+        urlBar.setBackground(roundBg("#262B36", 8)); urlBar.setPadding(dp(10), dp(6), dp(10), dp(6));
+        urlBar.setLayoutParams(new LinearLayout.LayoutParams(0, dp(40), 1.0f));
+        urlBar.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                    loadInputUrl(urlBar.getText().toString()); return true;
+                }
+                return false;
+            }
+        });
+        topBar.addView(urlBar);
+
+        Button goBtn = new Button(this);
+        goBtn.setText("Go"); goBtn.setAllCaps(false); goBtn.setTextColor(Color.WHITE);
+        goBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); goBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        goBtn.setBackground(roundBg("#1976D2", 8)); goBtn.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams goLp = new LinearLayout.LayoutParams(dp(44), dp(40));
+        goLp.setMargins(dp(6), 0, dp(6), 0); goBtn.setLayoutParams(goLp);
+        goBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { loadInputUrl(urlBar.getText().toString()); } });
+        topBar.addView(goBtn);
+
+        Button closeBtn = new Button(this);
+        closeBtn.setText("X"); closeBtn.setTextColor(Color.WHITE);
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        closeBtn.setBackground(roundBg("#9E2A2B", 8)); closeBtn.setPadding(0, 0, 0, 0);
+        closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(40)));
+        closeBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { saveLastUrl(currentPageUrl); finish(); } });
+        topBar.addView(closeBtn);
+        root.addView(topBar);
+
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100); progressBar.setVisibility(View.GONE);
+        progressBar.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)));
+        root.addView(progressBar);
+
+        webView = new WebView(this);
+        webView.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        setupWebView();
+        root.addView(webView);
+
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
+        bottomBar.setGravity(Gravity.CENTER_VERTICAL);
+        bottomBar.setBackgroundColor(Color.parseColor("#1A1E26"));
+        bottomBar.setPadding(dp(8), dp(8), dp(8), dp(10));
+
+        sniffBtn = new Button(this);
+        sniffBtn.setText("Video play karo (Sniffer ON)"); sniffBtn.setAllCaps(false); sniffBtn.setTextColor(Color.WHITE);
+        sniffBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); sniffBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        sniffBtn.setBackground(roundBg("#3B4252", 10));
+        LinearLayout.LayoutParams sniffLp = new LinearLayout.LayoutParams(0, dp(46), 1.0f);
+        sniffLp.setMargins(0, 0, dp(6), 0); sniffBtn.setLayoutParams(sniffLp);
+        sniffBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showDetectedDialog(); } });
+        bottomBar.addView(sniffBtn);
+
+        pageBtn = new Button(this);
+        pageBtn.setText("Page"); pageBtn.setAllCaps(false); pageBtn.setTextColor(Color.WHITE);
+        pageBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); pageBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        pageBtn.setBackground(roundBg("#1976D2", 10));
+        LinearLayout.LayoutParams pageLp = new LinearLayout.LayoutParams(dp(64), dp(46));
+        pageLp.setMargins(0, 0, dp(6), 0); pageBtn.setLayoutParams(pageLp);
+        pageBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { fetchPageInBrowser(); } });
+        bottomBar.addView(pageBtn);
+
+        cleanBtn = new Button(this);
+        cleanBtn.setText("Clean"); cleanBtn.setAllCaps(false); cleanBtn.setTextColor(Color.WHITE);
+        cleanBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13); cleanBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        cleanBtn.setBackground(roundBg("#8C4A1C", 10));
+        cleanBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(66), dp(46)));
+        cleanBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showPrivacyDialog(); } });
+        bottomBar.addView(cleanBtn);
+
+        root.addView(bottomBar);
+        setContentView(root);
+        loadInputUrl(loadSavedLastUrl());
+    }
+
+    @Override protected void onResume() { super.onResume(); sActiveInstance = this; }
+    @Override protected void onPause() { saveLastUrl(currentPageUrl); super.onPause(); }
+
+    private void setupWebView() {
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true); ws.setDomStorageEnabled(true); ws.setDatabaseEnabled(true);
+        ws.setUseWideViewPort(true); ws.setLoadWithOverviewMode(true);
+        ws.setSupportZoom(true); ws.setBuiltInZoomControls(true); ws.setDisplayZoomControls(false);
+        ws.setMediaPlaybackRequiresUserGesture(false); ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setSupportMultipleWindows(false); ws.setAllowFileAccess(false); ws.setAllowContentAccess(false);
+        if (Build.VERSION.SDK_INT >= 21) ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        try {
+            String ua = ws.getUserAgentString();
+            if (ua != null && !ua.isEmpty()) {
+                ua = ua.replace("; wv", "").replace("Version/4.0 ", "");
+                ws.setUserAgentString(ua); browserUserAgent = ua;
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(webView, false);
+        } catch (Exception ignored) {}
+
+        webView.addJavascriptInterface(new DomSniffBridge(), "MyTubeSniffer");
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress < 100) { progressBar.setVisibility(View.VISIBLE); progressBar.setProgress(newProgress); }
+                else { progressBar.setVisibility(View.GONE); }
+            }
+            @Override public void onReceivedTitle(WebView view, String title) {
+                if (title != null && !title.trim().isEmpty()) currentPageTitle = title.trim();
+            }
+        });
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                try {
+                    String u = request.getUrl().toString();
+                    if (adBlockEnabled && isAdUrl(u)) { blockedAdsCount.incrementAndGet(); return true; }
+                    if (u.startsWith("https://")) return false;
+                    if (u.startsWith("http://")) { view.loadUrl("https://" + u.substring(7)); return true; }
+                    return true;
+                } catch (Exception ignored) { return true; }
+            }
+
+            @Override public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.cancel();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() { Toast.makeText(BrowserSnifferActivity.this, "Unsafe SSL site block kar di gayi!", Toast.LENGTH_SHORT).show(); }
+                });
+            }
+
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (url != null && url.startsWith("https://")) {
+                    String prevBase = stripFragment(currentPageUrl);
+                    String nextBase = stripFragment(url);
+                    currentPageUrl = url; urlBar.setText(url); saveLastUrl(url);
+                    if (!nextBase.equals(prevBase)) clearSniffed();
+                }
+            }
+
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && url.startsWith("https://")) { currentPageUrl = url; urlBar.setText(url); saveLastUrl(url); }
+                if (view.getTitle() != null && !view.getTitle().trim().isEmpty()) currentPageTitle = view.getTitle().trim();
+                injectDomScan(view);
+            }
+
+            @Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                if (url != null && url.startsWith("https://")) { currentPageUrl = url; urlBar.setText(url); saveLastUrl(url); }
+            }
+
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                try {
+                    if (request != null && request.getUrl() != null) {
+                        String reqUrl = request.getUrl().toString();
+                        if (adBlockEnabled && isAdUrl(reqUrl)) {
+                            blockedAdsCount.incrementAndGet();
+                            return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                        }
+                        considerMediaUrl(reqUrl, request.getRequestHeaders(), false);
+                    }
+                } catch (Exception ignored) {}
+                return super.shouldInterceptRequest(view, request);
+            }
+        });
+    }
+
+    private String stripFragment(String u) {
+        if (u == null) return "";
+        int idx = u.indexOf('#');
+        return idx >= 0 ? u.substring(0, idx) : u;
+    }
+
+    private void injectDomScan(WebView view) {
+        String js = "(function(){try{var els=document.querySelectorAll('video,source');for(var i=0;i<els.length;i++){var s=els[i].currentSrc||els[i].src||els[i].getAttribute('src');if(s&&s.indexOf('https://')===0){MyTubeSniffer.onDomMedia(s);}}}catch(e){}})();";
+        try { view.evaluateJavascript(js, null); } catch (Exception ignored) {}
+    }
+
+    private void loadInputUrl(String raw) {
+        if (raw == null) return;
+        String q = raw.trim();
+        if (q.isEmpty()) return;
+        String target;
+        if (q.startsWith("https://")) target = q;
+        else if (q.startsWith("http://")) target = "https://" + q.substring(7);
+        else if (q.contains(".") && !q.contains(" ")) target = "https://" + q;
+        else target = "https://www.google.com/search?q=" + Uri.encode(q);
+        hideKeyboard();
+        webView.loadUrl(target);
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && urlBar != null) imm.hideSoftInputFromWindow(urlBar.getWindowToken(), 0);
+        } catch (Exception ignored) {}
+    }
+
+    private void clearSniffed() { synchronized (sniffLock) { sniffedMap.clear(); } updateSniffButton(); }
+
+    private String formatBytes(long bytes) {
+        if (bytes <= 0) return "";
+        double mb = bytes / (1024.0 * 1024.0);
+        if (mb >= 1.0) return String.format(Locale.US, "%.1f MB", mb);
+        return Math.max(1, bytes / 1024) + " KB";
+    }
+
+    private void probeSizeAsync(final SniffedMedia m) {
+        if (m.isStream || probePool == null || probePool.isShutdown()) { m.probed = true; return; }
+        probePool.submit(new Runnable() {
+            @Override public void run() {
+                long found = -1;
+                try {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(m.url).openConnection();
+                    conn.setRequestMethod("HEAD"); conn.setConnectTimeout(3000); conn.setReadTimeout(3000); conn.setInstanceFollowRedirects(true);
+                    if (m.userAgent != null && !m.userAgent.isEmpty()) conn.setRequestProperty("User-Agent", m.userAgent);
+                    if (m.referer != null && !m.referer.isEmpty()) conn.setRequestProperty("Referer", m.referer);
+                    if (m.cookie != null && !m.cookie.isEmpty()) conn.setRequestProperty("Cookie", m.cookie);
+                    String cl = conn.getHeaderField("Content-Length");
+                    if (cl != null && cl.matches("\\d+")) { long v = Long.parseLong(cl); if (v > 0) found = v; }
+                    conn.disconnect();
+                } catch (Exception ignored) {}
+                if (found <= 0) {
+                    try {
+                        HttpURLConnection conn = (HttpURLConnection) new URL(m.url).openConnection();
+                        conn.setRequestMethod("GET"); conn.setConnectTimeout(3000); conn.setReadTimeout(3000); conn.setInstanceFollowRedirects(true);
+                        conn.setRequestProperty("Range", "bytes=0-0");
+                        if (m.userAgent != null && !m.userAgent.isEmpty()) conn.setRequestProperty("User-Agent", m.userAgent);
+                        if (m.referer != null && !m.referer.isEmpty()) conn.setRequestProperty("Referer", m.referer);
+                        if (m.cookie != null && !m.cookie.isEmpty()) conn.setRequestProperty("Cookie", m.cookie);
+                        String cr = conn.getHeaderField("Content-Range");
+                        if (cr != null) { Matcher cm = CR_PATTERN.matcher(cr.trim()); if (cm.find()) { long v = Long.parseLong(cm.group(1)); if (v > 0) found = v; } }
+                        if (found <= 0) { String cl = conn.getHeaderField("Content-Length"); if (cl != null && cl.matches("\\d+")) { long v = Long.parseLong(cl); if (v > 1) found = v; } }
+                        conn.disconnect();
+                    } catch (Exception ignored) {}
+                }
+                m.sizeBytes = found; m.probed = true; updateSniffButton();
+            }
+        });
+    }
+
+    private void updateSniffButton() {
+        final int realCount, totalCount;
+        synchronized (sniffLock) {
+            totalCount = sniffedMap.size();
+            int rc = 0;
+            for (SniffedMedia m : sniffedMap.values()) { if (m.isStream || m.sizeBytes <= 0 || m.sizeBytes >= 350 * 1024) rc++; }
+            realCount = rc > 0 ? rc : totalCount;
+        }
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (sniffBtn == null) return;
+                if (totalCount > 0) { sniffBtn.setText("Video Mila! (" + realCount + ")"); sniffBtn.setBackground(roundBg("#1E8E4B", 10)); }
+                else { sniffBtn.setText("Video play karo (Sniffer ON)"); sniffBtn.setBackground(roundBg("#3B4252", 10)); }
+            }
+        });
+    }
+
+    private void considerMediaUrl(String reqUrl, Map<String, String> headers, boolean fromDom) {
+        if (reqUrl == null || !reqUrl.startsWith("https://")) return;
+        String lower = reqUrl.toLowerCase(Locale.US);
+        if (lower.contains("googlevideo.com/videoplayback") || isAdUrl(reqUrl)) return;
+
+        String pathOnly = lower;
+        int qIdx = pathOnly.indexOf('?'); if (qIdx >= 0) pathOnly = pathOnly.substring(0, qIdx);
+        int hIdx = pathOnly.indexOf('#'); if (hIdx >= 0) pathOnly = pathOnly.substring(0, hIdx);
+
+        if (pathOnly.endsWith(".js") || pathOnly.endsWith(".css") || pathOnly.endsWith(".png")
+                || pathOnly.endsWith(".jpg") || pathOnly.endsWith(".jpeg") || pathOnly.endsWith(".gif")
+                || pathOnly.endsWith(".webp") || pathOnly.endsWith(".svg") || pathOnly.endsWith(".ico")
+                || pathOnly.endsWith(".woff") || pathOnly.endsWith(".woff2") || pathOnly.endsWith(".ttf")
+                || pathOnly.endsWith(".vtt") || pathOnly.endsWith(".srt") || pathOnly.endsWith(".ts")
+                || pathOnly.endsWith(".m4s") || pathOnly.endsWith(".key") || pathOnly.endsWith(".json")) return;
+
+        String kind = null, ext = "mp4"; boolean isStream = false; int prio = 0;
+        if (pathOnly.endsWith(".m3u8") || lower.contains(".m3u8?") || lower.contains("format=m3u8")) { kind = "HLS Video (.m3u8)"; isStream = true; prio = lower.contains("master") ? 100 : 90; }
+        else if (pathOnly.endsWith(".mpd") || lower.contains(".mpd?")) { kind = "DASH Video (.mpd)"; isStream = true; prio = 85; }
+        else if (pathOnly.endsWith(".mp4") || lower.contains(".mp4?") || lower.contains("mime=video%2fmp4") || lower.contains("mime=video/mp4")) { kind = "MP4 Video"; prio = 80; }
+        else if (pathOnly.endsWith(".webm") || lower.contains(".webm?")) { kind = "WEBM Video"; ext = "webm"; prio = 75; }
+        else if (pathOnly.endsWith(".m4v") || pathOnly.endsWith(".mov") || pathOnly.endsWith(".mkv")) { kind = "Direct Video"; prio = 70; }
+        else if (pathOnly.endsWith(".mp3") || pathOnly.endsWith(".m4a")) { kind = "Audio File"; ext = pathOnly.endsWith(".mp3") ? "mp3" : "m4a"; prio = 60; }
+        else if (fromDom) { kind = "Web Video"; prio = 78; }
+        if (kind == null) return;
+
+        String resHint = "";
+        Matcher rm = RES_PATTERN.matcher(reqUrl);
+        if (rm.find()) resHint = rm.group(1) + "p";
+
+        String ref = currentPageUrl, ua = browserUserAgent;
+        if (headers != null) {
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if (e.getKey() == null || e.getValue() == null) continue;
+                String k = e.getKey().toLowerCase(Locale.US);
+                if (k.equals("referer")) ref = e.getValue();
+                else if (k.equals("user-agent")) ua = e.getValue();
+            }
+        }
+        String cookie = "";
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            String c1 = cm.getCookie(reqUrl), c2 = cm.getCookie(currentPageUrl);
+            cookie = (c1 != null && !c1.isEmpty()) ? c1 : (c2 != null ? c2 : "");
+        } catch (Exception ignored) {}
+
+        SniffedMedia added = null;
+        synchronized (sniffLock) {
+            if (!sniffedMap.containsKey(reqUrl)) {
+                if (sniffedMap.size() >= 25) sniffedMap.remove(sniffedMap.keySet().iterator().next());
+                added = new SniffedMedia(reqUrl, kind, ext, resHint, ref, ua, cookie, isStream, prio);
+                sniffedMap.put(reqUrl, added);
+            }
+        }
+        if (added != null) { updateSniffButton(); probeSizeAsync(added); }
+    }
+
+    private String formatMediaChoice(int idx, SniffedMedia m) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(idx).append(". ").append(m.kind);
+        if (m.resHint != null && !m.resHint.isEmpty()) sb.append(" (").append(m.resHint).append(")");
+        if (m.isStream) sb.append("  •  Multi-Quality");
+        else if (m.sizeBytes > 0) {
+            sb.append("  •  ").append(formatBytes(m.sizeBytes));
+            if (m.sizeBytes < 350 * 1024) sb.append(" (Chhota clip/Ad)");
+        } else if (!m.probed) sb.append("  •  Size check...");
+        else sb.append("  •  Direct File");
+        return sb.toString();
+    }
+
+    private void showDetectedDialog() {
+        injectDomScan(webView);
+        final List<SniffedMedia> list = new ArrayList<>();
+        synchronized (sniffLock) { list.addAll(sniffedMap.values()); }
+        if (list.isEmpty()) { Toast.makeText(this, "Abhi koi video nahi mila — video play karo ya 'Page' dabao.", Toast.LENGTH_SHORT).show(); return; }
+
+        Collections.sort(list, new Comparator<SniffedMedia>() {
+            @Override public int compare(SniffedMedia a, SniffedMedia b) {
+                boolean aSmall = (!a.isStream && a.sizeBytes > 0 && a.sizeBytes < 350 * 1024);
+                boolean bSmall = (!b.isStream && b.sizeBytes > 0 && b.sizeBytes < 350 * 1024);
+                if (aSmall != bSmall) return aSmall ? 1 : -1;
+                if (a.sizeBytes != b.sizeBytes) return Long.compare(b.sizeBytes, a.sizeBytes);
+                return Integer.compare(b.basePriority, a.basePriority);
+            }
+        });
+
+        String[] labels = new String[list.size() + 1];
+        for (int i = 0; i < list.size(); i++) labels[i] = formatMediaChoice(i + 1, list.get(i));
+        labels[list.size()] = "Page Link se Qualities Dekho";
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("Download ke liye Video Chuno");
+        b.setItems(labels, new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface dialog, int which) {
+                if (which == list.size()) fetchPageInBrowser();
+                else {
+                    SniffedMedia m = list.get(which);
+                    if (m.isStream) fetchStreamInBrowser(m);
+                    else showDirectFormatDialog(m);
+                }
+            }
+        });
+        b.setNegativeButton("Band Karo", null);
+        b.show();
+    }
+
+    private void showDirectFormatDialog(final SniffedMedia m) {
+        String sizePart = m.sizeBytes > 0 ? (" (" + formatBytes(m.sizeBytes) + ")") : "";
+        String resPart = (m.resHint != null && !m.resHint.isEmpty()) ? (" " + m.resHint) : "";
+        final String[] opts = new String[] {
+            "Download Video" + resPart + " " + m.ext.toUpperCase(Locale.US) + sizePart,
+            "Download MP3 320k", "Download MP3 256k", "Download MP3 192k", "Download MP3 128k"
+        };
+        final int[] bitrates = new int[] { 0, 320, 256, 192, 128 };
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        String t = currentPageTitle != null && !currentPageTitle.isEmpty() ? (currentPageTitle.length() > 42 ? currentPageTitle.substring(0, 42) + "..." : currentPageTitle) : "Format Chuno";
+        b.setTitle(t);
+        b.setItems(opts, new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface dialog, int which) {
+                boolean isMp3 = (which > 0);
+                try {
+                    JSONObject obj = new JSONObject();
+                    obj.put("mode", "direct_download"); obj.put("url", m.url);
+                    obj.put("title", currentPageTitle != null ? currentPageTitle : "Web Video");
+                    obj.put("kind", isMp3 ? "mp3" : "v"); obj.put("ext", isMp3 ? "mp3" : m.ext);
+                    obj.put("bitrate", bitrates[which]);
+                    obj.put("referer", m.referer != null ? m.referer : currentPageUrl);
+                    obj.put("user_agent", m.userAgent != null ? m.userAgent : browserUserAgent);
+                    obj.put("cookie", m.cookie != null ? m.cookie : "");
+                    if (ShareBridge.dispatchBrowserCommand(obj.toString())) Toast.makeText(BrowserSnifferActivity.this, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
+                    else finish();
+                } catch (Exception ignored) {}
+            }
+        });
+        b.setNegativeButton("Wapas", null);
+        b.show();
+    }
+
+    private void fetchStreamInBrowser(SniffedMedia m) {
+        Toast.makeText(this, "Qualities load ho rahi hain...", Toast.LENGTH_SHORT).show();
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("mode", "fetch"); obj.put("url", m.url);
+            obj.put("title", currentPageTitle != null ? currentPageTitle : "Web Video");
+            obj.put("referer", m.referer != null ? m.referer : currentPageUrl);
+            obj.put("user_agent", m.userAgent != null ? m.userAgent : browserUserAgent);
+            obj.put("cookie", m.cookie != null ? m.cookie : ""); obj.put("is_direct", true);
+            if (!ShareBridge.dispatchBrowserCommand(obj.toString())) finish();
+        } catch (Exception ignored) {}
+    }
+
+    private void fetchPageInBrowser() {
+        String u = currentPageUrl;
+        if (u == null || !u.startsWith("https://")) { Toast.makeText(this, "Pehle koi HTTPS website kholo!", Toast.LENGTH_SHORT).show(); return; }
+        Toast.makeText(this, "Page qualities load ho rahi hain...", Toast.LENGTH_SHORT).show();
+        String cookie = "";
+        try { String c = CookieManager.getInstance().getCookie(u); if (c != null) cookie = c; } catch (Exception ignored) {}
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("mode", "fetch"); obj.put("url", u);
+            obj.put("title", currentPageTitle != null ? currentPageTitle : "Web Video");
+            obj.put("referer", u); obj.put("user_agent", browserUserAgent);
+            obj.put("cookie", cookie); obj.put("is_direct", false);
+            if (!ShareBridge.dispatchBrowserCommand(obj.toString())) finish();
+        } catch (Exception ignored) {}
+    }
+
+    @Override public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) webView.goBack();
+        else { saveLastUrl(currentPageUrl); super.onBackPressed(); }
+    }
+
+    @Override protected void onDestroy() {
+        saveLastUrl(currentPageUrl);
+        if (sActiveInstance == this) sActiveInstance = null;
+        try { if (probePool != null) probePool.shutdownNow(); } catch (Exception ignored) {}
+        try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); } } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,1314 @@
+import os, re, ssl, glob, json, time, shutil, threading, subprocess, urllib.request, certifi
+from concurrent.futures import ThreadPoolExecutor
+os.environ["SSL_CERT_FILE"] = certifi.where()
+os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
+
+import yt_dlp
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.metrics import dp
+from kivy.core.clipboard import Clipboard
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.label import Label
+from kivy.uix.textinput import TextInput
+from kivy.uix.button import Button
+from kivy.uix.popup import Popup
+from kivy.uix.image import AsyncImage
+from kivy.utils import platform
+
+ANDROID_READY = False
+OVERLAY_READY = False
+BRIDGE_READY = False
+FileUtils = None
+MediaScannerConnection = None
+MediaStoreDownloads = None
+ContentValues = None
+FileInputStream = None
+Uri = None
+Settings = None
+Toast = None
+JString = None
+JInteger = None
+ShareBridge = None
+DownloadServiceCls = None
+BrowserSnifferCls = None
+
+if platform == "android":
+    try:
+        from jnius import autoclass, cast, PythonJavaClass, java_method
+        from android import activity
+        from android.runnable import run_on_ui_thread
+        from android.permissions import request_permissions, Permission
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Intent = autoclass("android.content.Intent")
+        PendingIntent = autoclass("android.app.PendingIntent")
+        Context = autoclass("android.content.Context")
+        Uri = autoclass("android.net.Uri")
+        Settings = autoclass("android.provider.Settings")
+        BuildVersion = autoclass("android.os.Build$VERSION")
+        NotificationManager = autoclass("android.app.NotificationManager")
+        NotificationBuilder = autoclass("android.app.Notification$Builder")
+        NotificationChannel = autoclass("android.app.NotificationChannel")
+        MediaExtractor = autoclass("android.media.MediaExtractor")
+        MediaMuxer = autoclass("android.media.MediaMuxer")
+        OutputFormat = autoclass("android.media.MediaMuxer$OutputFormat")
+        BufferInfo = autoclass("android.media.MediaCodec$BufferInfo")
+        ByteBuffer = autoclass("java.nio.ByteBuffer")
+        MediaFormat = autoclass("android.media.MediaFormat")
+        ContentValues = autoclass("android.content.ContentValues")
+        FileInputStream = autoclass("java.io.FileInputStream")
+        Toast = autoclass("android.widget.Toast")
+        JString = autoclass("java.lang.String")
+        JInteger = autoclass("java.lang.Integer")
+        ANDROID_READY = True
+    except Exception:
+        ANDROID_READY = False
+
+    if ANDROID_READY:
+        try: MediaStoreDownloads = autoclass("android.provider.MediaStore$Downloads")
+        except Exception: MediaStoreDownloads = None
+        try: FileUtils = autoclass("android.os.FileUtils")
+        except Exception: FileUtils = None
+        try: MediaScannerConnection = autoclass("android.media.MediaScannerConnection")
+        except Exception: MediaScannerConnection = None
+        try:
+            ShareBridge = autoclass("com.clipflowapps.clipflowsaver.ShareBridge")
+            BRIDGE_READY = True
+        except Exception:
+            ShareBridge = None; BRIDGE_READY = False
+        try: DownloadServiceCls = autoclass("com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
+        except Exception: DownloadServiceCls = None
+        try: BrowserSnifferCls = autoclass("com.clipflowapps.clipflowsaver.BrowserSnifferActivity")
+        except Exception: BrowserSnifferCls = None
+        try:
+            WindowManager = autoclass("android.view.WindowManager")
+            WMLayoutParams = autoclass("android.view.WindowManager$LayoutParams")
+            LinearLayout = autoclass("android.widget.LinearLayout")
+            LinearLayoutParams = autoclass("android.widget.LinearLayout$LayoutParams")
+            AndroidScrollView = autoclass("android.widget.ScrollView")
+            AndroidTextView = autoclass("android.widget.TextView")
+            AndroidButton = autoclass("android.widget.Button")
+            Color = autoclass("android.graphics.Color")
+            Typeface = autoclass("android.graphics.Typeface")
+            GradientDrawable = autoclass("android.graphics.drawable.GradientDrawable")
+            OVERLAY_READY = True
+        except Exception:
+            OVERLAY_READY = False
+
+
+if OVERLAY_READY:
+    class OverlayClickListener(PythonJavaClass):
+        __javainterfaces__ = ["android/view/View$OnClickListener"]
+        __javacontext__ = "app"
+        def __init__(self, cb): super().__init__(); self.cb = cb
+        @java_method("(Landroid/view/View;)V")
+        def onClick(self, view):
+            try: self.cb()
+            except Exception: pass
+
+
+if BRIDGE_READY:
+    class PyShareListener(PythonJavaClass):
+        __javainterfaces__ = ["com/clipflowapps/clipflowsaver/ShareUrlListener"]
+        __javacontext__ = "app"
+        def __init__(self, cb): super().__init__(); self.cb = cb
+        @java_method("(Ljava/lang/String;)V")
+        def onShareUrl(self, url):
+            try: self.cb(str(url))
+            except Exception: pass
+
+    class PyBrowserListener(PythonJavaClass):
+        __javainterfaces__ = ["com/clipflowapps/clipflowsaver/BrowserCommandListener"]
+        __javacontext__ = "app"
+        def __init__(self, cb): super().__init__(); self.cb = cb
+        @java_method("(Ljava/lang/String;)V")
+        def onBrowserCommand(self, payload):
+            try: self.cb(str(payload))
+            except Exception: pass
+
+
+class DownloadCancelled(Exception): pass
+class SilentLogger:
+    def debug(self, msg): pass
+    def warning(self, msg): pass
+    def error(self, msg): pass
+
+
+class ScrollSafeButton(Button):
+    def on_touch_up(self, touch):
+        try:
+            if touch.grab_current == self:
+                if abs(touch.y - getattr(touch, "oy", touch.y)) > dp(12) or abs(touch.x - getattr(touch, "ox", touch.x)) > dp(12):
+                    self.state = "normal"; touch.ungrab(self); return True
+        except Exception: pass
+        return super().on_touch_up(touch)
+
+
+def build_strict_ssl_context():
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def get_app_context():
+    if not ANDROID_READY: return None
+    try:
+        mActivity = PythonActivity.mActivity
+        if mActivity: return mActivity.getApplicationContext()
+    except Exception: pass
+    return None
+
+
+def show_toast(msg):
+    if not (ANDROID_READY and Toast is not None and JString is not None): return
+    @run_on_ui_thread
+    def _t():
+        try:
+            ctx = get_app_context()
+            if ctx: Toast.makeText(ctx, JString(str(msg)), Toast.LENGTH_SHORT).show()
+        except Exception: pass
+    _t()
+
+
+def can_draw_overlays():
+    if not (ANDROID_READY and OVERLAY_READY and Settings is not None): return False
+    try:
+        ctx = get_app_context()
+        return bool(Settings.canDrawOverlays(ctx)) if ctx else False
+    except Exception: return False
+
+
+def open_overlay_permission_settings():
+    if not (ANDROID_READY and Settings is not None): return
+    try:
+        mActivity = PythonActivity.mActivity
+        if not mActivity: return
+        intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + str(mActivity.getPackageName())))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        mActivity.startActivity(intent)
+    except Exception: pass
+
+
+def open_sniffer_browser():
+    if not ANDROID_READY: return False
+    try:
+        mActivity = PythonActivity.mActivity
+        if not mActivity: return False
+        intent = Intent()
+        intent.setClassName(mActivity.getPackageName(), "com.clipflowapps.clipflowsaver.BrowserSnifferActivity")
+        mActivity.startActivity(intent)
+        return True
+    except Exception as e:
+        show_toast(f"Browser error: {str(e)[:50]}")
+        return False
+
+
+def get_ffmpeg_bin():
+    if ANDROID_READY:
+        try:
+            ctx = get_app_context()
+            if ctx:
+                lib_dir = str(ctx.getApplicationInfo().nativeLibraryDir)
+                cand = os.path.join(lib_dir, "libffmpegbin.so")
+                if os.path.exists(cand): return cand, lib_dir
+        except Exception: pass
+    return None, None
+
+
+def run_ffmpeg_cmd(cmd_args, check_cancel_fn, log_path):
+    ffmpeg_bin, lib_dir = get_ffmpeg_bin()
+    if not ffmpeg_bin: return False, "FFmpeg binary not found"
+    env = os.environ.copy()
+    if lib_dir:
+        old_ld = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = f"{lib_dir}:{old_ld}" if old_ld else lib_dir
+    try:
+        with open(log_path, "wb") as lf:
+            proc = subprocess.Popen([ffmpeg_bin, "-nostdin", "-loglevel", "error"] + cmd_args, stdout=subprocess.DEVNULL, stderr=lf, env=env)
+            while proc.poll() is None:
+                if check_cancel_fn():
+                    try: proc.kill()
+                    except Exception: pass
+                    raise DownloadCancelled()
+                time.sleep(0.2)
+        err_txt = ""
+        try:
+            if os.path.exists(log_path):
+                raw = open(log_path, "r", encoding="utf-8", errors="ignore").read().strip()
+                err_txt = re.sub(r"/data/app/[^\s\"]+/lib/arm64/", "", raw)[-160:]
+                os.remove(log_path)
+        except Exception: pass
+        return (proc.returncode == 0), err_txt
+    except DownloadCancelled: raise
+    except Exception as e: return False, str(e)[:120]
+
+
+def guess_mime(filename, is_audio=False):
+    ext = os.path.splitext(filename)[1].lower()
+    if ext == ".mp3": return "audio/mpeg"
+    if ext == ".m4a": return "audio/mp4"
+    if ext == ".mp4": return "video/mp4"
+    if ext == ".webm": return "audio/webm" if is_audio else "video/webm"
+    return "audio/mpeg" if is_audio else "video/mp4"
+
+
+def save_to_public_downloads(src_path, filename, is_audio=False):
+    if not os.path.exists(src_path): return None, None, None
+    mime_type = guess_mime(filename, is_audio=is_audio)
+    if ANDROID_READY and BuildVersion.SDK_INT >= 29 and MediaStoreDownloads is not None:
+        try:
+            ctx = get_app_context()
+            resolver = ctx.getContentResolver()
+            values = ContentValues()
+            values.put("_display_name", str(filename))
+            values.put("mime_type", str(mime_type))
+            values.put("relative_path", "Download/MyTube")
+            used_pending = False
+            try:
+                if JInteger is not None: values.put("is_pending", JInteger(1)); used_pending = True
+            except Exception: used_pending = False
+            uri = resolver.insert(MediaStoreDownloads.EXTERNAL_CONTENT_URI, values)
+            if uri is not None:
+                out_stream = resolver.openOutputStream(uri)
+                if out_stream is not None:
+                    try:
+                        copied = False
+                        if FileUtils is not None:
+                            try:
+                                fis = FileInputStream(src_path)
+                                try: FileUtils.copy(fis, out_stream); copied = True
+                                finally: fis.close()
+                            except Exception: copied = False
+                        if not copied:
+                            with open(src_path, "rb") as f:
+                                while True:
+                                    chunk = f.read(65536)
+                                    if not chunk: break
+                                    out_stream.write(chunk)
+                        out_stream.flush()
+                    finally: out_stream.close()
+                    if used_pending:
+                        try:
+                            done_vals = ContentValues(); done_vals.put("is_pending", JInteger(0))
+                            resolver.update(uri, done_vals, None, None)
+                        except Exception: pass
+                    try: os.remove(src_path)
+                    except Exception: pass
+                    return f"Downloads/MyTube/{filename}", str(uri.toString()), mime_type
+        except Exception: pass
+
+    try:
+        target_dir = "/storage/emulated/0/Download/MyTube"
+        os.makedirs(target_dir, exist_ok=True)
+        dst = os.path.join(target_dir, filename)
+        shutil.copy2(src_path, dst)
+        try: os.remove(src_path)
+        except Exception: pass
+        if ANDROID_READY and MediaScannerConnection is not None:
+            try:
+                ctx = get_app_context()
+                if ctx: MediaScannerConnection.scanFile(ctx, [dst], [mime_type], None)
+            except Exception: pass
+        return f"Downloads/MyTube/{filename}", None, mime_type
+    except Exception:
+        return src_path, None, mime_type
+
+
+def open_downloaded_media(content_uri_str, mime_type):
+    if not ANDROID_READY or not content_uri_str: return False
+    try:
+        ctx = get_app_context()
+        if ctx and DownloadServiceCls is not None:
+            return bool(DownloadServiceCls.openMedia(ctx, str(content_uri_str), str(mime_type or "video/mp4")))
+    except Exception: pass
+    return False
+
+
+def show_done_notification(title, text, media_uri, media_mime, notif_id):
+    if not ANDROID_READY: return
+    try:
+        ctx = get_app_context()
+        if ctx and DownloadServiceCls is not None:
+            DownloadServiceCls.notifyComplete(ctx, str(title), str(text), str(media_uri or ""), str(media_mime or ""), int(notif_id))
+    except Exception: pass
+
+
+def notify_job_progress(job_id, title, text, progress=-1):
+    if not ANDROID_READY: return
+    try:
+        ctx = get_app_context()
+        if ctx and DownloadServiceCls is not None:
+            DownloadServiceCls.notifyJobProgress(ctx, int(job_id), str(title), str(text), int(progress))
+    except Exception: pass
+
+
+def cancel_job_notif(job_id):
+    if not ANDROID_READY: return
+    try:
+        ctx = get_app_context()
+        if ctx and DownloadServiceCls is not None: DownloadServiceCls.cancelJobNotif(ctx, int(job_id))
+    except Exception: pass
+
+
+def update_fg_download_notification(title, text, progress=0, show_stop=True):
+    if not ANDROID_READY: return
+    try:
+        ctx = get_app_context()
+        if ctx:
+            svc_intent = Intent()
+            svc_intent.setClassName(ctx.getPackageName(), "com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
+            svc_intent.setAction("com.clipflowapps.clipflowsaver.DL_UPDATE")
+            svc_intent.putExtra("title", JString(str(title)))
+            svc_intent.putExtra("text", JString(str(text)))
+            svc_intent.putExtra("progress", int(progress))
+            svc_intent.putExtra("show_stop", bool(show_stop))
+            if BuildVersion.SDK_INT >= 26: ctx.startForegroundService(svc_intent)
+            else: ctx.startService(svc_intent)
+    except Exception: pass
+
+
+def stop_fg_download_service():
+    if not ANDROID_READY: return
+    try:
+        ctx = get_app_context()
+        if ctx:
+            svc_intent = Intent()
+            svc_intent.setClassName(ctx.getPackageName(), "com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
+            ctx.stopService(svc_intent)
+    except Exception: pass
+    cancel_notification(101)
+
+
+def cancel_notification(notif_id=101):
+    if not ANDROID_READY: return
+    try:
+        ctx = get_app_context()
+        if ctx: cast(NotificationManager, ctx.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(notif_id)
+    except Exception: pass
+
+
+def extract_url_from_intent(intent, mActivity=None):
+    if not intent: return None
+    texts = []
+    try:
+        s = intent.getStringExtra(Intent.EXTRA_TEXT)
+        if s: texts.append(str(s))
+    except Exception: pass
+    try:
+        cs = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+        if cs is not None: texts.append(str(cs.toString()))
+    except Exception: pass
+    try:
+        clip = intent.getClipData()
+        if clip is not None:
+            for i in range(clip.getItemCount()):
+                item = clip.getItemAt(i)
+                if item is not None:
+                    t = item.getText()
+                    if t is not None: texts.append(str(t.toString()))
+                    elif mActivity is not None:
+                        ct = item.coerceToText(mActivity)
+                        if ct is not None: texts.append(str(ct.toString()))
+    except Exception: pass
+    try:
+        ds = intent.getDataString()
+        if ds: texts.append(str(ds))
+    except Exception: pass
+    for raw in texts:
+        m = re.search(r"https?://[^\s<>\"']+", raw.strip())
+        if m:
+            u = m.group(0)
+            return ("https://" + u[7:]) if u.startswith("http://") else u
+    return None
+
+
+def merge_video_audio_fallback(video_path, audio_path, output_path, check_cancel_fn, is_webm=False):
+    v_ext = MediaExtractor(); a_ext = MediaExtractor(); muxer = None
+    try:
+        v_ext.setDataSource(video_path); a_ext.setDataSource(audio_path)
+        muxer = MediaMuxer(output_path, OutputFormat.MUXER_OUTPUT_WEBM if is_webm else OutputFormat.MUXER_OUTPUT_MPEG_4)
+        v_track = -1
+        for i in range(v_ext.getTrackCount()):
+            fmt = v_ext.getTrackFormat(i); mime = str(fmt.getString(MediaFormat.KEY_MIME) or "")
+            if mime.startswith("video/"):
+                if (not is_webm) and (not any(k in mime for k in ("avc", "hevc", "mp4v", "av01"))): return False
+                v_ext.selectTrack(i); v_track = muxer.addTrack(fmt); break
+        a_track = -1
+        for i in range(a_ext.getTrackCount()):
+            fmt = a_ext.getTrackFormat(i); mime = str(fmt.getString(MediaFormat.KEY_MIME) or "")
+            if mime.startswith("audio/"):
+                if (not is_webm) and ("mp4a" not in mime): return False
+                a_ext.selectTrack(i); a_track = muxer.addTrack(fmt); break
+        if v_track < 0 or a_track < 0: return False
+        muxer.start()
+        buf = ByteBuffer.allocate(2 * 1024 * 1024); info = BufferInfo()
+        for ext_obj, trk in ((v_ext, v_track), (a_ext, a_track)):
+            step, last_pts = 0, -1
+            while True:
+                if step % 200 == 0 and check_cancel_fn(): raise DownloadCancelled()
+                step += 1; buf.clear()
+                size = ext_obj.readSampleData(buf, 0)
+                if size < 0: break
+                pts = max(0, int(ext_obj.getSampleTime()))
+                if pts < last_pts: pts = last_pts
+                last_pts = pts
+                info.set(0, int(size), pts, 1 if (int(ext_obj.getSampleFlags()) & 1) else 0)
+                muxer.writeSampleData(trk, buf, info)
+                if not ext_obj.advance(): break
+        muxer.stop()
+        return os.path.exists(output_path) and os.path.getsize(output_path) > 1000
+    except DownloadCancelled: raise
+    except Exception: return False
+    finally:
+        for obj in (muxer, v_ext, a_ext):
+            try:
+                if obj: obj.release()
+            except Exception: pass
+
+
+def download_direct_http(url, dst_path, headers, check_cancel_fn, on_progress):
+    if not str(url).startswith("https://"): raise RuntimeError("Sirf secure HTTPS links allowed hain")
+    hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"}
+    if isinstance(headers, dict):
+        for k, v in headers.items():
+            if k and v: hdrs[str(k)] = str(v)
+    req = urllib.request.Request(url, headers=hdrs, method="GET")
+    with urllib.request.urlopen(req, timeout=25, context=build_strict_ssl_context()) as resp:
+        cl = resp.headers.get("Content-Length")
+        total = int(cl) if (cl and cl.isdigit()) else 0
+        dl = 0
+        with open(dst_path, "wb") as out:
+            while True:
+                check_cancel_fn()
+                chunk = resp.read(65536)
+                if not chunk: break
+                out.write(chunk); dl += len(chunk); on_progress(dl, total)
+
+
+def res_label(h):
+    if h >= 2160: return "4K (2160p)"
+    if h >= 1440: return "2K (1440p)"
+    if h >= 1080: return "1080p Full HD"
+    if h >= 720: return "720p HD"
+    return f"{h}p"
+
+
+def safe_filename(name):
+    return re.sub(r'[\\/*?:"<>|\r\n]+', "", str(name or "")).strip()[:60] or "MyTube_Media"
+
+
+def fmt_size(num_bytes):
+    if not num_bytes or num_bytes <= 0: return ""
+    mb = num_bytes / (1024.0 * 1024.0)
+    if mb >= 1.0: return f" (~{mb:.1f} MB)"
+    kb = num_bytes / 1024.0
+    return f" (~{kb:.0f} KB)" if kb >= 1.0 else ""
+
+
+def probe_url_size(url, headers=None):
+    if not url or not str(url).startswith("https://"): return 0
+    u = str(url)
+    if ".m3u8" in u or ".mpd" in u: return 0
+    m = re.search(r"[?&]clen=(\d+)", u)
+    if m and int(m.group(1)) > 0: return int(m.group(1))
+    hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"}
+    if isinstance(headers, dict):
+        for k, v in headers.items():
+            if k and v: hdrs[str(k)] = str(v)
+    ctx = build_strict_ssl_context()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(u, headers=hdrs, method="HEAD"), timeout=2.5, context=ctx) as resp:
+            cl = resp.headers.get("Content-Length")
+            if cl and cl.isdigit() and int(cl) > 0: return int(cl)
+    except Exception: pass
+    try:
+        r_hdrs = dict(hdrs); r_hdrs["Range"] = "bytes=0-0"
+        with urllib.request.urlopen(urllib.request.Request(u, headers=r_hdrs, method="GET"), timeout=2.5, context=ctx) as resp:
+            m_cr = re.search(r"/(\d+)$", (resp.headers.get("Content-Range") or "").strip())
+            if m_cr and int(m_cr.group(1)) > 0: return int(m_cr.group(1))
+            cl = resp.headers.get("Content-Length")
+            if cl and cl.isdigit() and int(cl) > 1: return int(cl)
+    except Exception: pass
+    return 0
+
+
+def parse_formats(formats, duration=0, info_headers=None, info_obj=None):
+    if (not formats) and isinstance(info_obj, dict) and info_obj.get("url"):
+        formats = [{
+            "format_id": str(info_obj.get("format_id") or "best"),
+            "ext": str(info_obj.get("ext") or "mp4"),
+            "url": info_obj.get("url"),
+            "height": info_obj.get("height"), "width": info_obj.get("width"),
+            "vcodec": info_obj.get("vcodec") or "h264", "acodec": info_obj.get("acodec") or "aac",
+            "filesize": info_obj.get("filesize") or info_obj.get("filesize_approx") or 0,
+            "http_headers": info_obj.get("http_headers") or info_headers,
+        }]
+
+    best_m4a_id, best_m4a_abr = None, -1
+    best_webm_id, best_webm_abr = None, -1
+    best_any_audio_id, best_any_audio_abr = None, -1
+    fallback_combined_id = None
+    fmt_by_id = {}
+
+    for f in formats:
+        ext = str(f.get("ext") or "").lower(); fid = f.get("format_id")
+        if not fid or ext == "mhtml": continue
+        fmt_by_id[fid] = f
+        raw_v, raw_a, height = f.get("vcodec"), f.get("acodec"), f.get("height")
+        is_video = (raw_v is not None and raw_v != "none") or (raw_v is None and bool(height))
+        is_audio = (raw_a is not None and raw_a != "none")
+        abr = f.get("abr") or f.get("tbr") or 0
+        if is_video and is_audio and not fallback_combined_id: fallback_combined_id = fid
+        if (not is_video) and is_audio:
+            if abr > best_any_audio_abr: best_any_audio_abr, best_any_audio_id = abr, fid
+            if ext == "m4a" and abr > best_m4a_abr: best_m4a_abr, best_m4a_id = abr, fid
+            elif ext == "webm" and abr > best_webm_abr: best_webm_abr, best_webm_id = abr, fid
+
+    video_by_h = {}
+    for f in formats:
+        fid = f.get("format_id"); ext = str(f.get("ext") or "").lower()
+        if not fid or ext == "mhtml": continue
+        raw_v, raw_a, height, width = f.get("vcodec"), f.get("acodec"), f.get("height"), f.get("width")
+        size = f.get("filesize") or f.get("filesize_approx") or 0
+        is_video = (raw_v is not None and raw_v != "none") or (raw_v is None and bool(height))
+        is_audio = (raw_a is not None and raw_a != "none")
+        if is_video and height:
+            q = min(width, height) if (width and height) else height
+            if q < 360: continue
+            is_mp4 = (ext == "mp4"); is_avc = "avc" in str(raw_v or "").lower()
+            score = (2 if is_audio else 1, 2 if is_mp4 else 0, 1 if is_avc else 0, size)
+            prev = video_by_h.get(q)
+            if not prev or score > prev[0]:
+                if is_audio: needs_merge, a_id, v_ext = False, None, ext
+                elif is_mp4 and (best_m4a_id or best_any_audio_id): needs_merge, a_id, v_ext = True, (best_m4a_id or best_any_audio_id), "mp4"
+                elif ext == "webm" and (best_webm_id or best_any_audio_id): needs_merge, a_id, v_ext = True, (best_webm_id or best_any_audio_id), "webm"
+                elif best_any_audio_id: needs_merge, a_id, v_ext = True, best_any_audio_id, "mp4"
+                else: needs_merge, a_id, v_ext = False, None, ext
+                video_by_h[q] = (score, q, fid, needs_merge, a_id, v_ext)
+
+    fallback_generic_videos = []
+    if not video_by_h:
+        for f in formats:
+            fid = f.get("format_id"); ext = str(f.get("ext") or "mp4").lower()
+            if not fid or ext == "mhtml" or f.get("vcodec") == "none": continue
+            out_ext = "mp4" if ext in ("m3u8", "ts", "unknown_video", "") else ext
+            fallback_generic_videos.append((f.get("height") or 0, fid, out_ext))
+            if not fallback_combined_id: fallback_combined_id = fid
+
+    mp3_src_id = best_m4a_id or best_any_audio_id or fallback_combined_id
+    dur = float(duration or 0)
+    if dur <= 0:
+        for f in formats:
+            if f.get("duration") and float(f.get("duration")) > 0: dur = float(f.get("duration")); break
+
+    size_cache = {}; need_probe_ids = set()
+    for _, _, fid, needs_merge, a_id, _ in video_by_h.values():
+        need_probe_ids.add(fid)
+        if needs_merge and a_id: need_probe_ids.add(a_id)
+    for _, fid, _ in fallback_generic_videos[:4]: need_probe_ids.add(fid)
+    if mp3_src_id: need_probe_ids.add(mp3_src_id)
+
+    to_fetch = []
+    for fid in need_probe_ids:
+        f = fmt_by_id.get(fid)
+        if not f: continue
+        sz = f.get("filesize") or f.get("filesize_approx") or 0
+        if sz and sz > 0: size_cache[fid] = int(sz)
+        else: to_fetch.append((fid, f))
+
+    if to_fetch:
+        def _probe_item(pair):
+            fid_k, f_obj = pair
+            hdrs = {}
+            if isinstance(info_headers, dict): hdrs.update(info_headers)
+            if isinstance(f_obj.get("http_headers"), dict): hdrs.update(f_obj.get("http_headers"))
+            sz_k = probe_url_size(f_obj.get("url"), hdrs)
+            if sz_k <= 0 and dur > 0:
+                br = f_obj.get("tbr") or f_obj.get("vbr") or f_obj.get("abr") or 0
+                if br and br > 0: sz_k = int((float(br) * 1000.0 / 8.0) * dur)
+            return fid_k, sz_k
+        try:
+            with ThreadPoolExecutor(max_workers=min(6, len(to_fetch))) as ex:
+                for fid_k, sz_k in ex.map(_probe_item, to_fetch):
+                    if sz_k and sz_k > 0: size_cache[fid_k] = int(sz_k)
+        except Exception: pass
+
+    video_items = []
+    for q, (_, _, fid, needs_merge, a_id, v_ext) in sorted(video_by_h.items(), key=lambda x: x[0], reverse=True):
+        v_sz = size_cache.get(fid, 0); a_sz = size_cache.get(a_id, 0) if (needs_merge and a_id) else 0
+        total_sz = (v_sz + a_sz) if v_sz > 0 else 0
+        out_ext = "mp4" if v_ext in ("m3u8", "ts", "") else v_ext
+        video_items.append(("v", f"Video {res_label(q)} {out_ext.upper()}{fmt_size(total_sz)}", fid, needs_merge, a_id, out_ext, 0))
+
+    if not video_items and fallback_generic_videos:
+        seen = set()
+        for h, fid, out_ext in sorted(fallback_generic_videos, key=lambda x: x[0], reverse=True)[:5]:
+            if fid in seen: continue
+            seen.add(fid)
+            video_items.append(("v", f"Video {f'{h}p ' if h > 0 else 'Direct '}{out_ext.upper()}{fmt_size(size_cache.get(fid, 0))}", fid, False, None, out_ext, 0))
+
+    if dur <= 0:
+        for fid in need_probe_ids:
+            sz_k = size_cache.get(fid, 0); f_obj = fmt_by_id.get(fid) or {}
+            br = f_obj.get("tbr") or f_obj.get("abr") or f_obj.get("vbr") or 0
+            if sz_k > 0 and br and float(br) > 0:
+                dur = (sz_k * 8.0) / (float(br) * 1000.0)
+                if dur > 0: break
+
+    mp3_items = []
+    if mp3_src_id:
+        for kbps in (320, 256, 192, 128):
+            est = int(dur * (kbps * 1000.0 / 8.0)) if dur > 0 else 0
+            mp3_items.append(("mp3", f"MP3 {kbps}k{fmt_size(est)}", mp3_src_id, False, None, "mp3", kbps))
+    return video_items, mp3_items
+
+
+class MyTubeApp(App):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._jobs_lock = threading.Lock(); self._job_seq = 0; self.active_jobs = {}
+        self.dl_semaphore = threading.Semaphore(4)
+        self.last_url = ""; self.last_title = ""; self.last_thumb = ""; self.last_items = []
+        self.last_client = None; self.last_meta = ""; self.last_headers = None
+        self.last_saved_uri = None; self.last_saved_mime = None
+        self._overlay_view = None; self._overlay_lp = None; self._overlay_listeners = []
+        self._share_listener = None; self._browser_listener = None
+        self._browser_fetch_cache = None; self._cached_data_dir = None
+
+    def active_download_count(self):
+        with self._jobs_lock: return len(self.active_jobs)
+
+    def get_safe_data_dir(self):
+        if self._cached_data_dir: return self._cached_data_dir
+        try:
+            d = self.user_data_dir; os.makedirs(d, exist_ok=True); self._cached_data_dir = d; return d
+        except Exception:
+            ctx = get_app_context()
+            if ctx:
+                d = str(ctx.getFilesDir().getAbsolutePath()); os.makedirs(d, exist_ok=True); self._cached_data_dir = d; return d
+            return "/tmp"
+
+    def state_file_path(self): return os.path.join(self.get_safe_data_dir(), "mytube_state.json")
+    def work_dir(self):
+        d = os.path.join(self.get_safe_data_dir(), "work"); os.makedirs(d, exist_ok=True); return d
+
+    def save_app_state(self):
+        try:
+            with open(self.state_file_path(), "w", encoding="utf-8") as f:
+                json.dump({"url": self.last_url, "status": "Ready! Dubara tap karke download kar sakte ho.", "title": self.last_title, "thumb": self.last_thumb, "items": self.last_items, "client": self.last_client, "meta": self.last_meta, "headers": self.last_headers}, f)
+        except Exception: pass
+
+    def load_app_state(self):
+        try:
+            p = self.state_file_path()
+            if not os.path.exists(p): return
+            data = json.load(open(p, "r", encoding="utf-8"))
+            if data.get("url"): self.last_url = data["url"]; self.url_input.text = data["url"]
+            if data.get("status"): self.status_lbl.text = data["status"]
+            self.last_title = data.get("title", ""); self.last_thumb = data.get("thumb", "")
+            self.last_items = [x for x in data.get("items", []) if isinstance(x, list) and len(x) == 7]
+            self.last_client = data.get("client", None); self.last_meta = data.get("meta", ""); self.last_headers = data.get("headers", None)
+            if self.last_items and self.last_url:
+                self.reopen_btn.height = dp(48); self.reopen_btn.opacity = 1; self.reopen_btn.disabled = False
+        except Exception: pass
+
+    def build(self):
+        self.title = "MyTube Downloader v5.3"
+        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
+        root.add_widget(Label(text="MyTube Downloader v5.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+
+        self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
+        self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
+        root.add_widget(self.overlay_btn)
+
+        self.url_input = TextInput(hint_text="Link paste karo, Share karo, ya Browser kholo...", multiline=True, size_hint_y=None, height=dp(80), font_size="16sp", padding=[dp(12), dp(10)])
+        self.url_input.bind(text=lambda _, v: self.on_url_text_change(v))
+        root.add_widget(self.url_input)
+
+        btn_row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
+        paste_btn = Button(text="Paste Link", background_color=(0.25, 0.25, 0.3, 1), font_size="15sp")
+        paste_btn.bind(on_press=lambda *_: self.paste_link())
+        clear_btn = Button(text="Clear", background_color=(0.55, 0.2, 0.2, 1), font_size="15sp")
+        clear_btn.bind(on_press=lambda *_: self.clear_link())
+        btn_row.add_widget(paste_btn); btn_row.add_widget(clear_btn)
+        root.add_widget(btn_row)
+
+        self.fetch_btn = Button(text="Qualities Dekho", size_hint_y=None, height=dp(52), background_color=(0.1, 0.55, 0.9, 1), font_size="17sp", bold=True)
+        self.fetch_btn.bind(on_press=lambda *_: self.start_fetch_in_app())
+        root.add_widget(self.fetch_btn)
+
+        self.browser_btn = Button(text="Browser (AdBlock + Sniffer)", size_hint_y=None, height=dp(50), background_color=(0.45, 0.22, 0.72, 1), font_size="16sp", bold=True)
+        self.browser_btn.bind(on_press=lambda *_: open_sniffer_browser())
+        root.add_widget(self.browser_btn)
+
+        self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="15sp", bold=True)
+        self.reopen_btn.bind(on_press=lambda *_: self.reopen_last_popup())
+        root.add_widget(self.reopen_btn)
+
+        self.play_btn = Button(text="Play / Media Player Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.1, 0.68, 0.32, 1), font_size="16sp", bold=True)
+        self.play_btn.bind(on_press=lambda *_: open_downloaded_media(self.last_saved_uri, self.last_saved_mime))
+        root.add_widget(self.play_btn)
+
+        self.stop_btn = Button(text="Stop All Downloads", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.85, 0.15, 0.15, 1), font_size="16sp", bold=True)
+        self.stop_btn.bind(on_press=lambda *_: self.stop_all_downloads())
+        root.add_widget(self.stop_btn)
+
+        self.status_lbl = Label(text="Ready! Strict HTTPS + AdBlock + Multi-Download ON.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
+        self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
+        root.add_widget(self.status_lbl)
+        root.add_widget(BoxLayout())
+        return root
+
+    def on_url_text_change(self, val): self.last_url = val.strip(); self.save_app_state()
+
+    def update_overlay_button(self):
+        if not ANDROID_READY: return
+        if can_draw_overlays():
+            self.overlay_btn.height = 0; self.overlay_btn.opacity = 0; self.overlay_btn.disabled = True
+        else:
+            self.overlay_btn.height = dp(44); self.overlay_btn.opacity = 1; self.overlay_btn.disabled = False
+
+    def refresh_multi_dl_ui(self, fallback_msg=None):
+        with self._jobs_lock: snap = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
+        cnt = len(snap)
+        if cnt > 0:
+            fg_title = f"MyTube: {cnt} Download chal raha hai" if cnt == 1 else f"MyTube: {cnt} Downloads chal rahe hain"
+            update_fg_download_notification(fg_title, snap[0][1][:45] if cnt == 1 else "Alag-alag notification mein progress dekho", progress=0, show_stop=True)
+        def _ui(*_):
+            if cnt > 0:
+                self.stop_btn.text = f"Stop All Downloads ({cnt})" if cnt > 1 else "Stop Download"
+                self.stop_btn.height = dp(50); self.stop_btn.opacity = 1; self.stop_btn.disabled = False
+                lines = [f"Active Downloads ({cnt}):"] + [f"• {t[:24]}: {st}" for _, t, st in snap[:3]]
+                if cnt > 3: lines.append(f"+ {cnt - 3} aur chal rahe hain...")
+                self.status_lbl.text = "\n".join(lines)
+            else:
+                self.stop_btn.height = 0; self.stop_btn.opacity = 0; self.stop_btn.disabled = True
+                if fallback_msg: self.status_lbl.text = fallback_msg
+        Clock.schedule_once(_ui, 0)
+
+    def stop_all_downloads(self):
+        with self._jobs_lock:
+            for j in self.active_jobs.values(): j["cancel_event"].set()
+            cnt = len(self.active_jobs)
+        if BRIDGE_READY and ShareBridge is not None:
+            try: ShareBridge.requestCancelAll()
+            except Exception: pass
+        if cnt > 0: self.stop_btn.disabled = True; self.status_lbl.text = "Sab downloads rok raha hai..."
+
+    def is_job_cancelled(self, job_id, cancel_event, start_gen):
+        if cancel_event.is_set(): return True
+        if BRIDGE_READY and ShareBridge is not None:
+            try:
+                if ShareBridge.isJobCancelled(int(job_id), int(start_gen)): cancel_event.set(); return True
+            except Exception: pass
+        return False
+
+    def start_overlay_fetch(self, url, move_back=False):
+        if self.active_download_count() == 0:
+            update_fg_download_notification("MyTube Downloader", "Qualities load ho rahi hain...", progress=-1, show_stop=False)
+        self.show_native_overlay("Qualities load ho rahi hain...", "2–3 second ruko...", is_loading=True, move_back=move_back)
+        threading.Thread(target=self.fetch_formats, args=(url, "overlay", None, "", False), daemon=True).start()
+
+    def on_bridge_share_url(self, url):
+        if url.startswith("http://"): url = "https://" + url[7:]
+        self.last_url = url
+        Clock.schedule_once(lambda *_, u=url: setattr(self.url_input, "text", u), 0)
+        if can_draw_overlays(): self.start_overlay_fetch(url, move_back=False)
+        else:
+            try:
+                ctx = get_app_context()
+                if ctx:
+                    launch = Intent(); launch.setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity")
+                    launch.setAction(Intent.ACTION_SEND); launch.setType("text/plain"); launch.putExtra(Intent.EXTRA_TEXT, JString(str(url)))
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    ctx.startActivity(launch)
+            except Exception: pass
+
+    def on_browser_command(self, payload_json):
+        try: data = json.loads(str(payload_json))
+        except Exception: return
+        mode = str(data.get("mode") or "")
+        if mode == "download_cached":
+            cache = self._browser_fetch_cache; idx = int(data.get("index", -1))
+            if not cache or idx < 0 or idx >= len(cache["items"]): return
+            kind, _, fid, needs_merge, audio_fid, out_ext, bitrate = cache["items"][idx]
+            self.start_download_bg(cache["url"], kind, fid, needs_merge, audio_fid, out_ext, bitrate, cache["title"], cache["used_client"], from_overlay=True, custom_headers=cache["headers"])
+            return
+        url = str(data.get("url") or "").strip()
+        if not url: return
+        if url.startswith("http://"): url = "https://" + url[7:]
+        title = str(data.get("title") or "Web Video").strip()
+        hdrs = {k: str(data[dk]) for k, dk in (("User-Agent", "user_agent"), ("Referer", "referer"), ("Cookie", "cookie")) if data.get(dk)}
+        if mode == "direct_download":
+            kind = str(data.get("kind") or "v")
+            self.start_download_bg(url, kind, "__direct__", False, None, str(data.get("ext") or ("mp3" if kind == "mp3" else "mp4")), int(data.get("bitrate") or 0), title, None, from_overlay=True, custom_headers=hdrs or None)
+        elif mode == "fetch":
+            threading.Thread(target=self.fetch_formats, args=(url, "browser", hdrs or None, title, bool(data.get("is_direct", False))), daemon=True).start()
+
+    def check_pending_sniffed(self):
+        if not (BRIDGE_READY and ShareBridge is not None): return False
+        try:
+            raw = ShareBridge.consumePendingSniffed()
+            if not raw: return False
+            data = json.loads(str(raw)); url = str(data.get("url") or "").strip()
+            if not url: return False
+            if url.startswith("http://"): url = "https://" + url[7:]
+            hdrs = {k: str(data[dk]) for k, dk in (("User-Agent", "user_agent"), ("Referer", "referer"), ("Cookie", "cookie")) if data.get(dk)}
+            self.url_input.text = url; self.last_url = url; self.last_headers = hdrs or None
+            self.start_fetch_in_app(override_url=url, custom_headers=hdrs or None, fallback_title=str(data.get("title") or "Web Video").strip(), is_direct=bool(data.get("is_direct", False)))
+            return True
+        except Exception: return False
+
+    def dismiss_native_overlay(self):
+        if self.active_download_count() == 0: stop_fg_download_service()
+        if not OVERLAY_READY: return
+        @run_on_ui_thread
+        def _close():
+            try:
+                if self._overlay_view is not None:
+                    ctx = get_app_context()
+                    if ctx: cast(WindowManager, ctx.getSystemService(Context.WINDOW_SERVICE)).removeView(self._overlay_view)
+            except Exception: pass
+            self._overlay_view = None; self._overlay_lp = None; self._overlay_listeners = []
+        _close()
+
+    def show_native_overlay(self, title_text, meta_text, items=None, url=None, used_client=None, is_loading=False, move_back=False, retry_url=None, custom_headers=None):
+        if not can_draw_overlays(): return False
+        @run_on_ui_thread
+        def _show():
+            try:
+                ctx = get_app_context()
+                if not ctx: return
+                wm = cast(WindowManager, ctx.getSystemService(Context.WINDOW_SERVICE))
+                dm = ctx.getResources().getDisplayMetrics()
+                density, screen_h = float(dm.density), int(dm.heightPixels)
+                dpx = lambda v: int(v * density)
+                already_attached = (self._overlay_view is not None)
+                if already_attached:
+                    root_ll = self._overlay_view; root_ll.removeAllViews()
+                else:
+                    root_ll = LinearLayout(ctx); root_ll.setOrientation(1); root_ll.setPadding(dpx(16), dpx(16), dpx(16), dpx(26))
+                    card_bg = GradientDrawable(); card_bg.setColor(Color.parseColor("#181B22")); card_bg.setCornerRadius(float(dpx(18)))
+                    root_ll.setBackground(card_bg)
+
+                hdr = AndroidTextView(ctx); hdr.setText(JString("MyTube Downloader")); hdr.setTextColor(Color.parseColor("#60B5FF"))
+                hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
+
+                t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
+                t_tv.setTextSize(2, 15.5); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
+
+                if meta_text:
+                    m_tv = AndroidTextView(ctx); m_tv.setText(JString(str(meta_text))); m_tv.setTextColor(Color.parseColor("#B0B6C2"))
+                    m_tv.setTextSize(2, 13.0); m_tv.setGravity(1)
+                    m_lp = LinearLayoutParams(-1, -2); m_lp.setMargins(0, 0, 0, dpx(10)); m_tv.setLayoutParams(m_lp); root_ll.addView(m_tv)
+
+                listeners = []
+                if (not is_loading) and items:
+                    sv = AndroidScrollView(ctx); sv.setVerticalScrollBarEnabled(True)
+                    sv_lp = LinearLayoutParams(-1, min(int(screen_h * 0.46), dpx(390))); sv_lp.setMargins(0, 0, 0, dpx(10)); sv.setLayoutParams(sv_lp)
+                    list_ll = LinearLayout(ctx); list_ll.setOrientation(1)
+                    for kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate in items:
+                        btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
+                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 15.0); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                        bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
+                        b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
+                        def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
+                            def _on_pick():
+                                self.start_download_bg(u, k, f_id, nm, a_id, oe, br, t, uc, from_overlay=True, custom_headers=ch)
+                                show_toast("Download shuru ho gaya..."); self.dismiss_native_overlay()
+                            return _on_pick
+                        lst = OverlayClickListener(make_cb()); listeners.append(lst); btn.setOnClickListener(lst); list_ll.addView(btn)
+                    sv.addView(list_ll); root_ll.addView(sv)
+
+                if retry_url:
+                    retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
+                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 15.0); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
+                    r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
+                    retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
+                    listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
+
+                close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
+                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 15.0); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
+                c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
+                close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
+                listeners.append(close_lst); close_btn.setOnClickListener(close_lst); root_ll.addView(close_btn)
+                self._overlay_listeners = listeners
+
+                if already_attached: wm.updateViewLayout(root_ll, self._overlay_lp)
+                else:
+                    lp = WMLayoutParams(-1, -2, 2038, 8 | 32 | 2, -3); lp.gravity = 80; lp.dimAmount = 0.50
+                    self._overlay_view = root_ll; self._overlay_lp = lp; wm.addView(root_ll, lp)
+                if move_back:
+                    try:
+                        mActivity = PythonActivity.mActivity
+                        if mActivity: mActivity.moveTaskToBack(True); mActivity.overridePendingTransition(0, 0)
+                    except Exception: pass
+            except Exception as e:
+                show_toast(f"Popup Error: {str(e)[:60]}")
+                self._overlay_view = None; self._overlay_lp = None; self._overlay_listeners = []
+        _show()
+        return True
+
+    def clear_link(self): self.url_input.text = ""; self.last_url = ""; self.last_headers = None; self.save_app_state()
+
+    def reopen_last_popup(self):
+        if self.last_items and self.last_url:
+            self.show_quality_popup(self.last_url, self.last_title, self.last_thumb, [tuple(x) for x in self.last_items], self.last_client, self.last_meta, custom_headers=self.last_headers)
+
+    def show_complete_popup(self, saved_path, media_uri, media_mime):
+        self.last_saved_uri = media_uri; self.last_saved_mime = media_mime
+        btn_txt = "MP3 / Audio Player Kholo" if str(media_mime or "").startswith("audio/") else "Video Player Kholo"
+        if media_uri: self.play_btn.text = btn_txt; self.play_btn.height = dp(52); self.play_btn.opacity = 1; self.play_btn.disabled = False
+        box = BoxLayout(orientation="vertical", spacing=dp(12), padding=dp(16))
+        msg = Label(text=f"Download Complete!\n\nSaved: {saved_path}", font_size="15sp", halign="center", valign="middle")
+        msg.bind(size=msg.setter("text_size")); box.add_widget(msg)
+        popup = Popup(title="Download Complete", content=box, size_hint=(0.90, 0.42))
+        if media_uri:
+            p_btn = Button(text=btn_txt, size_hint_y=None, height=dp(52), background_color=(0.1, 0.68, 0.32, 1), font_size="16sp", bold=True)
+            p_btn.bind(on_press=lambda *_: (popup.dismiss(), open_downloaded_media(media_uri, media_mime))); box.add_widget(p_btn)
+        ok_btn = Button(text="Band Karo", size_hint_y=None, height=dp(48), font_size="15sp")
+        ok_btn.bind(on_press=popup.dismiss); box.add_widget(ok_btn); popup.open()
+
+    def paste_link(self):
+        try:
+            txt = Clipboard.paste()
+            if txt: self.url_input.text = txt.strip()
+        except Exception: pass
+
+    def handle_cold_intent(self, intent):
+        url = None
+        if BRIDGE_READY and ShareBridge is not None:
+            try:
+                p = ShareBridge.consumePendingUrl()
+                if p: url = str(p)
+            except Exception: pass
+        if (not url) and intent and ANDROID_READY:
+            try: action = str(intent.getAction() or "")
+            except Exception: action = ""
+            if action in ("android.intent.action.SEND", "android.intent.action.VIEW"):
+                url = extract_url_from_intent(intent, PythonActivity.mActivity)
+                try: intent.removeExtra(Intent.EXTRA_TEXT); intent.setAction(Intent.ACTION_MAIN)
+                except Exception: pass
+        if not url: return False
+        if url.startswith("http://"): url = "https://" + url[7:]
+        self.last_url = url; self.save_app_state()
+        Clock.schedule_once(lambda *_, u=url: setattr(self.url_input, "text", u), 0)
+        if can_draw_overlays(): self.start_overlay_fetch(url, move_back=True)
+        else: Clock.schedule_once(lambda *_, u=url: self.start_fetch_in_app(u), 0.1)
+        return True
+
+    def request_needed_permissions(self):
+        if not ANDROID_READY: return
+        try:
+            mActivity = PythonActivity.mActivity
+            if not mActivity: return
+            needed = []
+            if BuildVersion.SDK_INT >= 33:
+                p = "android.permission.POST_NOTIFICATIONS"
+                if mActivity.checkSelfPermission(JString(p)) != 0: needed.append(p)
+            elif BuildVersion.SDK_INT < 29:
+                for p in (Permission.WRITE_EXTERNAL_STORAGE, Permission.READ_EXTERNAL_STORAGE):
+                    if mActivity.checkSelfPermission(JString(p)) != 0: needed.append(p)
+            if needed: request_permissions(needed)
+        except Exception: pass
+
+    def on_start(self):
+        self.get_safe_data_dir(); self.update_overlay_button()
+        if BRIDGE_READY and ShareBridge is not None:
+            try:
+                self._share_listener = PyShareListener(self.on_bridge_share_url); ShareBridge.setListener(self._share_listener)
+                self._browser_listener = PyBrowserListener(self.on_browser_command); ShareBridge.setBrowserListener(self._browser_listener)
+            except Exception: pass
+        handled_share = False
+        if ANDROID_READY:
+            try:
+                activity.bind(on_new_intent=self.on_new_intent)
+                if PythonActivity.mActivity: handled_share = self.handle_cold_intent(PythonActivity.mActivity.getIntent())
+            except Exception: pass
+            Clock.schedule_once(lambda *_: self.request_needed_permissions(), 0.8)
+        if not handled_share and not self.check_pending_sniffed(): self.load_app_state()
+
+    def on_pause(self): self.save_app_state(); return True
+
+    def on_resume(self):
+        self.update_overlay_button(); self.refresh_multi_dl_ui()
+        if self.check_pending_sniffed(): return
+        if ANDROID_READY:
+            try:
+                if PythonActivity.mActivity: self.handle_cold_intent(PythonActivity.mActivity.getIntent())
+            except Exception: pass
+
+    def on_stop(self):
+        if BRIDGE_READY and ShareBridge is not None:
+            try: ShareBridge.setListener(None); ShareBridge.setBrowserListener(None)
+            except Exception: pass
+        self.dismiss_native_overlay(); self.save_app_state()
+
+    def on_new_intent(self, intent):
+        try:
+            if ANDROID_READY and PythonActivity.mActivity: PythonActivity.mActivity.setIntent(intent)
+        except Exception: pass
+        self.handle_cold_intent(intent)
+
+    def start_fetch_in_app(self, override_url=None, custom_headers=None, fallback_title="", is_direct=False):
+        url = (override_url or self.url_input.text).strip()
+        if not url: self.status_lbl.text = "Pehle koi link daalo ya Browser kholo!"; return
+        if url.startswith("http://"): url = "https://" + url[7:]
+        self.last_url = url; self.last_headers = custom_headers; self.save_app_state()
+        if self.active_download_count() == 0: self.status_lbl.text = "Qualities load ho rahi hain..."
+        self.fetch_btn.disabled = True
+        threading.Thread(target=self.fetch_formats, args=(url, "app", custom_headers, fallback_title, is_direct), daemon=True).start()
+
+    def fetch_formats(self, url, target_ui="app", custom_headers=None, fallback_title="", is_direct=False):
+        if target_ui == "overlay": time.sleep(0.45)
+        is_yt = ("youtube.com" in url.lower() or "youtu.be" in url.lower())
+        candidates = [None, None, ["android_sdkless"], ["web_safari"], ["tv_embedded"]] if is_yt else [None]
+        best_result = None; last_err = None
+
+        for idx, client in enumerate(candidates):
+            try:
+                opts = {"quiet": True, "no_warnings": True, "socket_timeout": 15, "retries": 2, "logger": SilentLogger()}
+                if custom_headers: opts["http_headers"] = dict(custom_headers)
+                if client is not None: opts["extractor_args"] = {"youtube": {"player_client": client}}
+                with yt_dlp.YoutubeDL(opts) as ydl: info = ydl.extract_info(url, download=False)
+                if isinstance(info, dict) and info.get("entries"):
+                    entries = [e for e in info["entries"] if isinstance(e, dict)]
+                    if entries: info = entries[0]
+                merged_hdrs = {}
+                if isinstance(info.get("http_headers"), dict): merged_hdrs.update(info.get("http_headers"))
+                if custom_headers: merged_hdrs.update(custom_headers)
+                v_items, mp3_items = parse_formats(info.get("formats", []), info.get("duration", 0), merged_hdrs or None, info_obj=info)
+                score = (len(v_items), len(mp3_items))
+                if (len(v_items) + len(mp3_items)) > 0 and (not best_result or score > best_result[0]):
+                    t_title = info.get("title") or fallback_title or "Web Video"
+                    if t_title.lower() in ("index", "master", "playlist", "video") and fallback_title: t_title = fallback_title
+                    best_result = (score, t_title, info.get("thumbnail", ""), v_items, mp3_items, client)
+                if len(v_items) >= 2 and len(mp3_items) >= 1: break
+            except Exception as e:
+                last_err = str(e)
+                if idx == 0 and is_yt: time.sleep(0.8)
+
+        if (not best_result) and is_direct:
+            lu = url.lower(); ext = "webm" if ".webm" in lu else ("mp3" if ".mp3" in lu else ("m4a" if ".m4a" in lu else "mp4"))
+            sz = probe_url_size(url, custom_headers)
+            v_items = [] if ext in ("mp3", "m4a") else [("v", f"Video Direct {ext.upper()}{fmt_size(sz)}", "__direct__", False, None, ext, 0)]
+            mp3_items = [("mp3", f"MP3 {kbps}k", "__direct__", False, None, "mp3", kbps) for kbps in (320, 256, 192, 128)]
+            best_result = ((len(v_items), len(mp3_items)), fallback_title or "Web Video", "", v_items, mp3_items, None)
+
+        if not best_result:
+            err = (last_err or "Failed to load")[:140]
+            if target_ui == "browser":
+                if BrowserSnifferCls is not None: BrowserSnifferCls.showBrowserToast(f"Load nahi ho paya: {err[:60]}")
+            elif target_ui == "overlay":
+                if self.active_download_count() == 0: stop_fg_download_service()
+                self.show_native_overlay("Load nahi ho paya", err, is_loading=True, move_back=False, retry_url=url)
+            else:
+                Clock.schedule_once(lambda *_: self.set_status(f"Error: {err}", True))
+            return
+
+        _, title, thumb, v_items, mp3_items, used_client = best_result
+        all_items = v_items + mp3_items; meta = f"{len(v_items)} Video • {len(mp3_items)} MP3"
+        self.last_url, self.last_title, self.last_thumb = url, title, thumb
+        self.last_items = [list(x) for x in all_items]; self.last_client, self.last_meta, self.last_headers = used_client, meta, custom_headers
+        self.save_app_state()
+
+        if target_ui == "browser" and BrowserSnifferCls is not None:
+            self._browser_fetch_cache = {"url": url, "title": title, "items": all_items, "used_client": used_client, "headers": custom_headers}
+            BrowserSnifferCls.showFetchedQualities(title, meta, json.dumps([x[1] for x in all_items]))
+        elif target_ui == "overlay" and can_draw_overlays():
+            Clock.schedule_once(lambda *_: self.set_status("Quality chuno!", True))
+            self.show_native_overlay(title, meta, items=all_items, url=url, used_client=used_client, is_loading=False, move_back=False, custom_headers=custom_headers)
+        else:
+            if self.active_download_count() == 0: stop_fg_download_service()
+            Clock.schedule_once(lambda *_: self.show_quality_popup(url, title, thumb, all_items, used_client, meta, custom_headers=custom_headers))
+
+    def set_status(self, msg, enable_btn=False):
+        if self.active_download_count() == 0: self.status_lbl.text = msg
+        if enable_btn: self.fetch_btn.disabled = False
+
+    def show_quality_popup(self, url, title, thumb, items, used_client, meta, custom_headers=None):
+        self.fetch_btn.disabled = False
+        self.reopen_btn.height = dp(48); self.reopen_btn.opacity = 1; self.reopen_btn.disabled = False
+        if self.active_download_count() == 0: self.status_lbl.text = "Quality chuno!"
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(12))
+        if thumb: box.add_widget(AsyncImage(source=thumb, size_hint_y=None, height=dp(145)))
+        t_lbl = Label(text=title[:70], size_hint_y=None, height=dp(44), font_size="14sp", halign="center")
+        t_lbl.bind(size=t_lbl.setter("text_size")); box.add_widget(t_lbl)
+        box.add_widget(Label(text=meta, size_hint_y=None, height=dp(24), font_size="12sp", color=(0.7, 0.7, 0.7, 1)))
+        scroll = ScrollView(do_scroll_x=False, do_scroll_y=True, scroll_timeout=1000, scroll_distance=dp(8), bar_width=dp(6), scroll_type=["content", "bars"])
+        list_box = BoxLayout(orientation="vertical", spacing=dp(10), size_hint_y=None)
+        list_box.bind(minimum_height=list_box.setter("height"))
+        popup = Popup(title="Quality Chuno (Video & MP3)", content=box, size_hint=(0.95, 0.90))
+        for kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate in items:
+            btn = ScrollSafeButton(text=label_text, size_hint_y=None, height=dp(54), background_color=(0.1, 0.55, 0.9, 1) if kind == "v" else (0.1, 0.65, 0.3, 1), font_size="15sp", bold=True)
+            btn.bind(on_release=lambda _, k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, t=title, ch=custom_headers: (popup.dismiss(), self.start_download_bg(url, k, f_id, nm, a_id, oe, br, t, used_client, from_overlay=False, custom_headers=ch)))
+            list_box.add_widget(btn)
+        scroll.add_widget(list_box); box.add_widget(scroll)
+        close_btn = Button(text="Band Karo", size_hint_y=None, height=dp(50), font_size="15sp")
+        close_btn.bind(on_press=popup.dismiss); box.add_widget(close_btn); popup.open()
+
+    def start_download_bg(self, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay=False, custom_headers=None):
+        cancel_ev = threading.Event(); start_gen = 0
+        if BRIDGE_READY and ShareBridge is not None:
+            try: start_gen = int(ShareBridge.getCancelAllGen())
+            except Exception: start_gen = 0
+        with self._jobs_lock:
+            self._job_seq = (self._job_seq % 800) + 1; job_id = self._job_seq
+            self.active_jobs[job_id] = {"title": str(title or "Media"), "status": "Starting...", "cancel_event": cancel_ev, "start_gen": start_gen}
+        if BRIDGE_READY and ShareBridge is not None:
+            try: ShareBridge.clearJob(int(job_id))
+            except Exception: pass
+        self.refresh_multi_dl_ui()
+        notify_job_progress(job_id, "Connecting...", str(title)[:45], progress=-1)
+        threading.Thread(target=self.download_worker, args=(job_id, cancel_ev, start_gen, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay, custom_headers), daemon=True).start()
+
+    def cleanup_job_files(self, wdir, uid):
+        for p in glob.glob(os.path.join(wdir, f"*{uid}*")):
+            try: os.remove(p)
+            except Exception: pass
+
+    def download_worker(self, job_id, cancel_ev, start_gen, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay=False, custom_headers=None):
+        wdir = None; uid = f"j{job_id}_{int(time.time() * 1000)}"; sem_acquired = False; final_ui_msg = None
+        def check_cancelled():
+            if self.is_job_cancelled(job_id, cancel_ev, start_gen): raise DownloadCancelled()
+        def is_cancelled_bool(): return self.is_job_cancelled(job_id, cancel_ev, start_gen)
+        def set_job_stage(stage_txt, notif_title, pct=-1):
+            with self._jobs_lock:
+                if job_id in self.active_jobs: self.active_jobs[job_id]["status"] = stage_txt
+            notify_job_progress(job_id, notif_title, str(title)[:45], progress=pct); self.refresh_multi_dl_ui()
+
+        try:
+            set_job_stage("Queue...", "Queue mein hai...", -1)
+            while not sem_acquired:
+                check_cancelled(); sem_acquired = self.dl_semaphore.acquire(timeout=0.5)
+            wdir = self.work_dir(); base_name = safe_filename(title); target_ext = out_ext or "mp4"; is_mp3 = (kind == "mp3")
+            ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]
+
+            def emit_progress(stage_label, dl, total):
+                now = time.monotonic()
+                if now - last_notify_t[0] < 0.8: return
+                last_notify_t[0] = now
+                if total > 0: pct = min(99, int(dl * 100 / total)); set_job_stage(f"{pct}%", f"{stage_label} {pct}%", pct)
+                else: mb = dl / (1024.0 * 1024.0); set_job_stage(f"{mb:.1f} MB", f"{stage_label} ({mb:.1f} MB)", -1)
+
+            def make_hook(stage_label):
+                def hook(d):
+                    check_cancelled()
+                    if d["status"] == "downloading":
+                        emit_progress(stage_label, d.get("downloaded_bytes") or 0, d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+                return hook
+
+            common_opts = {"quiet": True, "no_warnings": True, "socket_timeout": 20, "retries": 5, "fragment_retries": 5, "concurrent_fragment_downloads": 3, "logger": SilentLogger()}
+            if custom_headers: common_opts["http_headers"] = dict(custom_headers)
+            if used_client is not None: common_opts["extractor_args"] = {"youtube": {"player_client": used_client}}
+            check_cancelled(); local_out = os.path.join(wdir, f"out_{uid}.{target_ext}")
+
+            if is_mp3:
+                src_prefix = os.path.join(wdir, f"a_{uid}"); set_job_stage("Audio...", "Audio Download...", -1)
+                if fid == "__direct__":
+                    src_audio = os.path.join(wdir, f"a_{uid}.bin")
+                    try: download_direct_http(url, src_audio, custom_headers, check_cancelled, lambda dl, tot: emit_progress("Audio Download", dl, tot))
+                    except DownloadCancelled: raise
+                    except Exception:
+                        with yt_dlp.YoutubeDL({**common_opts, "format": "bestaudio/best", "outtmpl": src_prefix + ".%(ext)s", "progress_hooks": [make_hook("Audio Download")]}) as ydl: ydl.download([url])
+                        dl_f = [p for p in glob.glob(src_prefix + ".*") if not p.endswith(".part")]
+                        if not dl_f: raise RuntimeError("Audio download nahi hua")
+                        src_audio = dl_f[0]
+                else:
+                    with yt_dlp.YoutubeDL({**common_opts, "format": fid, "outtmpl": src_prefix + ".%(ext)s", "progress_hooks": [make_hook("Audio Download")]}) as ydl: ydl.download([url])
+                    dl_f = [p for p in glob.glob(src_prefix + ".*") if not p.endswith(".part")]
+                    if not dl_f: raise RuntimeError("Audio file download nahi hui")
+                    src_audio = dl_f[0]
+                check_cancelled(); final_filename = f"{base_name}_{bitrate}k.mp3"; local_out = os.path.join(wdir, f"out_{uid}.mp3")
+                set_job_stage(f"MP3 {bitrate}k...", f"Converting MP3 {bitrate}k...", -1)
+                ok, err = run_ffmpeg_cmd(["-y", "-i", src_audio, "-vn", "-c:a", "libmp3lame", "-b:a", f"{bitrate}k", "-id3v2_version", "3", local_out], is_cancelled_bool, ff_log)
+                if not ok or not os.path.exists(local_out) or os.path.getsize(local_out) < 1000:
+                    ok, err = run_ffmpeg_cmd(["-y", "-i", src_audio, "-vn", "-b:a", f"{bitrate}k", local_out], is_cancelled_bool, ff_log)
+                if ok and os.path.exists(local_out) and os.path.getsize(local_out) >= 1000:
+                    try: os.remove(src_audio)
+                    except Exception: pass
+                else: raise RuntimeError(f"MP3 convert failed: {err}")
+
+            elif needs_merge and audio_fid:
+                final_filename = f"{base_name}.{target_ext}"
+                v_prefix = os.path.join(wdir, f"v_{uid}"); a_prefix = os.path.join(wdir, f"a_{uid}")
+                set_job_stage("Video...", "Video Download...", -1)
+                with yt_dlp.YoutubeDL({**common_opts, "format": fid, "outtmpl": v_prefix + ".%(ext)s", "progress_hooks": [make_hook("Video Download")]}) as ydl: ydl.download([url])
+                check_cancelled(); last_notify_t[0] = 0.0; set_job_stage("Audio...", "Audio Download...", -1)
+                with yt_dlp.YoutubeDL({**common_opts, "format": audio_fid, "outtmpl": a_prefix + ".%(ext)s", "progress_hooks": [make_hook("Audio Download")]}) as ydl: ydl.download([url])
+                check_cancelled()
+                v_files = [p for p in glob.glob(v_prefix + ".*") if not p.endswith(".part")]
+                a_files = [p for p in glob.glob(a_prefix + ".*") if not p.endswith(".part")]
+                if not v_files or not a_files: raise RuntimeError("Video/Audio temp files missing")
+                v_tmp, a_tmp = v_files[0], a_files[0]; set_job_stage("Merging...", "Merging Video + Audio...", -1)
+                cmd1 = ["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-shortest"] + (["-movflags", "+faststart"] if target_ext == "mp4" else []) + [local_out]
+                ok, err = run_ffmpeg_cmd(cmd1, is_cancelled_bool, ff_log)
+                if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                    if target_ext == "mp4":
+                        ok, err = run_ffmpeg_cmd(["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
+                if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                    if not merge_video_audio_fallback(v_tmp, a_tmp, local_out, is_cancelled_bool, is_webm=(target_ext == "webm")):
+                        raise RuntimeError(f"Audio merge failed: {err}")
+                for p in (v_tmp, a_tmp):
+                    try: os.remove(p)
+                    except Exception: pass
+            else:
+                final_filename = f"{base_name}.{target_ext}"; set_job_stage("Downloading...", "Downloading...", -1)
+                if fid == "__direct__":
+                    try: download_direct_http(url, local_out, custom_headers, check_cancelled, lambda dl, tot: emit_progress("Downloading", dl, tot))
+                    except DownloadCancelled: raise
+                    except Exception:
+                        raw_prefix = os.path.join(wdir, f"raw_{uid}")
+                        with yt_dlp.YoutubeDL({**common_opts, "format": "best", "outtmpl": raw_prefix + ".%(ext)s", "progress_hooks": [make_hook("Downloading")]}) as ydl: ydl.download([url])
+                        raw_files = [p for p in glob.glob(raw_prefix + ".*") if not p.endswith(".part")]
+                        if not raw_files: raise RuntimeError("Video file download nahi hui")
+                        os.replace(raw_files[0], local_out)
+                else:
+                    raw_prefix = os.path.join(wdir, f"raw_{uid}")
+                    with yt_dlp.YoutubeDL({**common_opts, "format": fid, "outtmpl": raw_prefix + ".%(ext)s", "progress_hooks": [make_hook("Downloading")]}) as ydl: ydl.download([url])
+                    check_cancelled()
+                    raw_files = [p for p in glob.glob(raw_prefix + ".*") if not p.endswith(".part")]
+                    if not raw_files: raise RuntimeError("Video file download nahi hui")
+                    raw_file = raw_files[0]
+                    if (target_ext == "mp4") and (".m3u8" in url.lower() or raw_file.lower().endswith(".ts")):
+                        set_job_stage("Finalizing...", "Finalizing MP4...", 96)
+                        ok, _ = run_ffmpeg_cmd(["-y", "-i", raw_file, "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
+                        if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                            ok, _ = run_ffmpeg_cmd(["-y", "-i", raw_file, "-c", "copy", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
+                        if ok and os.path.exists(local_out) and os.path.getsize(local_out) >= 1000:
+                            try: os.remove(raw_file)
+                            except Exception: pass
+                        else: os.replace(raw_file, local_out)
+                    else: os.replace(raw_file, local_out)
+
+            check_cancelled(); set_job_stage("Saving...", "Saving to Downloads...", 99)
+            saved_path, media_uri, media_mime = save_to_public_downloads(local_out, final_filename, is_audio=is_mp3)
+            show_done_notification("MP3 Ready! Tap to Play" if is_mp3 else "Video Ready! Tap to Play", final_filename[:55], media_uri, media_mime, 2000 + job_id)
+            cancel_job_notif(job_id)
+            if from_overlay: show_toast(f"Complete! {final_filename[:32]}")
+            else: Clock.schedule_once(lambda *_, sp=saved_path, mu=media_uri, mm=media_mime: self.show_complete_popup(sp, mu, mm), 0)
+            final_ui_msg = f"Complete! Saved: {saved_path}"
+        except DownloadCancelled:
+            if wdir: self.cleanup_job_files(wdir, uid)
+            cancel_job_notif(job_id); show_toast(f"Stopped: {str(title)[:28]}"); final_ui_msg = "Download stop kar diya gaya."
+        except Exception as e:
+            err = str(e)[:150]
+            if wdir: self.cleanup_job_files(wdir, uid)
+            cancel_job_notif(job_id); show_done_notification("Download Failed", f"{str(title)[:24]}: {err}", "", "", 3000 + job_id)
+            show_toast(f"Failed: {err[:50]}"); final_ui_msg = f"Download Failed: {err}"
+        finally:
+            if sem_acquired:
+                try: self.dl_semaphore.release()
+                except Exception: pass
+            with self._jobs_lock: self.active_jobs.pop(job_id, None); remaining = len(self.active_jobs)
+            if BRIDGE_READY and ShareBridge is not None:
+                try: ShareBridge.clearJob(int(job_id))
+                except Exception: pass
+            if remaining == 0: stop_fg_download_service()
+            self.refresh_multi_dl_ui(fallback_msg=final_ui_msg); self.save_app_state()
+
+
+if __name__ == "__main__":
+    MyTubeApp().run()

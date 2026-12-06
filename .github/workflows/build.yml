@@ -1,0 +1,81 @@
+name: Build MyTube APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache Buildozer
+        uses: actions/cache@v4
+        with:
+          path: |
+            .buildozer
+            ~/.buildozer
+          key: buildozer-arm64-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-arm64-
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git zip unzip openjdk-17-jdk autoconf automake libtool pkg-config cmake zlib1g-dev libncurses-dev libffi-dev libssl-dev patch lld
+          if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ] && [ -e /usr/lib/x86_64-linux-gnu/libtinfo.so.6 ]; then
+            sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
+          fi
+          pip install -q buildozer cython==0.29.33 setuptools packaging
+          echo "Cython==0.29.33" > constraints.txt
+
+      - name: Download FFmpeg arm64
+        run: |
+          mkdir -p libs/arm64-v8a
+          if [ ! -f libs/arm64-v8a/libffmpegbin.so ]; then
+            curl -sL "https://github.com/Tyrrrz/FFmpegBin/releases/download/9.0.2/ffmpeg-android-arm64.zip" -o ffmpeg.zip
+            unzip -qo ffmpeg.zip -d ffmpeg_tmp
+            FF=$(find ffmpeg_tmp -name ffmpeg -type f | head -n 1)
+            cp "$FF" libs/arm64-v8a/libffmpegbin.so
+            find ffmpeg_tmp -name "*.so" -type f -exec cp {} libs/arm64-v8a/ \;
+            chmod +x libs/arm64-v8a/libffmpegbin.so
+            rm -rf ffmpeg_tmp ffmpeg.zip
+          fi
+
+      - name: Build and Patch APK
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/constraints.txt
+        run: python3 ci_patch.py
+
+      - name: Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > clipflow.keystore
+          else
+            keytool -genkeypair -v -keystore clipflow.keystore -alias clipflowkey -keyalg RSA -keysize 2048 -validity 10000 -storepass ClipFlow@2026 -keypass ClipFlow@2026 -dname "CN=MyTube, OU=App, O=ClipFlow, C=IN"
+          fi
+          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
+          ZIPALIGN=$(find "$SDK_ROOT/build-tools" -name zipalign | sort | tail -n 1)
+          APKSIGNER=$(find "$SDK_ROOT/build-tools" -name apksigner | sort | tail -n 1)
+          RAW_APK=$(ls -t bin/*release*.apk | head -n 1)
+          "$ZIPALIGN" -f 4 "$RAW_APK" bin/aligned.apk
+          "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias clipflowkey --ks-pass pass:ClipFlow@2026 --key-pass pass:ClipFlow@2026 --out bin/MyTube_v5_3_Signed.apk bin/aligned.apk
+          "$APKSIGNER" verify bin/MyTube_v5_3_Signed.apk
+          python3 -c 'import zipfile; z=zipfile.ZipFile("bin/MyTube_v5_3_Signed.apk"); print("Packed libs:", [n for n in z.namelist() if n.startswith("lib/arm64-v8a/") and ("ffmpeg" in n or "c++" in n)])'
+
+      - name: Upload Signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyTube-v5.3-Signed-APK
+          path: bin/MyTube_v5_3_Signed.apk
+          retention-days: 30

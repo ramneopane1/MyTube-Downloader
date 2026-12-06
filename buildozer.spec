@@ -1,0 +1,24 @@
+[app]
+title = MyTube Downloader
+package.name = clipflowsaver
+package.domain = com.clipflowapps
+source.dir = .
+source.include_exts = py,png,jpg,kv,atlas
+version = 5.3
+requirements = python3,kivy,yt-dlp,certifi,urllib3,charset-normalizer==2.1.1,pyjnius
+orientation = portrait
+fullscreen = 0
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_DATA_SYNC,SYSTEM_ALERT_WINDOW
+android.api = 34
+android.minapi = 24
+android.target_api = 34
+android.archs = arm64-v8a
+android.accept_sdk_license = True
+android.add_src = java_src
+android.add_libs_arm64_v8a = libs/arm64-v8a/libffmpegbin.so
+android.release_artifact = apk
+p4a.branch = master
+
+[buildozer]
+log_level = 2
+warn_on_root = 1

@@ -1,0 +1,165 @@
+package com.clipflowapps.clipflowsaver;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ClipData;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.os.IBinder;
+
+public class DownloadKeepAliveService extends Service {
+    public static final String ACTION_UPDATE = "com.clipflowapps.clipflowsaver.DL_UPDATE";
+    public static final String ACTION_CANCEL_ALL = "com.clipflowapps.clipflowsaver.DL_CANCEL_ALL";
+    public static final String ACTION_CANCEL_JOB = "com.clipflowapps.clipflowsaver.DL_CANCEL_JOB";
+    private static final String CHANNEL_ID = "mytube_dl_channel";
+    private static final String DONE_CHANNEL_ID = "mytube_done_channel";
+    private static final int FG_NOTIF_ID = 101;
+    private static final int JOB_NOTIF_BASE = 1000;
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    private static void ensureChannels(Context ctx, NotificationManager nm) {
+        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID, "MyTube Downloads", NotificationManager.IMPORTANCE_LOW));
+            NotificationChannel ch2 = new NotificationChannel(DONE_CHANNEL_ID, "Download Complete Alerts", NotificationManager.IMPORTANCE_HIGH);
+            ch2.enableVibration(true);
+            nm.createNotificationChannel(ch2);
+        }
+    }
+
+    private static PendingIntent buildOpenAppPi(Context ctx, int reqCode) {
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        Intent openIntent = new Intent();
+        openIntent.setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity");
+        openIntent.setAction(Intent.ACTION_MAIN);
+        openIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(ctx, reqCode, openIntent, piFlags);
+    }
+
+    private static Intent buildMediaChooserIntent(String mediaUri, String mediaMime) {
+        String mime = (mediaMime != null && !mediaMime.isEmpty()) ? mediaMime : "video/mp4";
+        Uri uri = Uri.parse(mediaUri);
+        Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+        viewIntent.setDataAndTypeAndNormalize(uri, mime);
+        viewIntent.addCategory(Intent.CATEGORY_DEFAULT);
+        viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent chooser = Intent.createChooser(viewIntent, mime.startsWith("audio/") ? "MP3 / Audio Player Chuno" : "Video Player Chuno");
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { chooser.setClipData(ClipData.newRawUri("", uri)); } catch (Exception ignored) {}
+        return chooser;
+    }
+
+    public static boolean openMedia(Context ctx, String mediaUri, String mediaMime) {
+        if (ctx == null || mediaUri == null || mediaUri.isEmpty()) return false;
+        try { ctx.startActivity(buildMediaChooserIntent(mediaUri, mediaMime)); return true; } catch (Exception ignored) { return false; }
+    }
+
+    public static void notifyJobProgress(Context ctx, int jobId, String title, String text, int progress) {
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            ensureChannels(ctx, nm);
+            Notification.Builder builder = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, CHANNEL_ID) : new Notification.Builder(ctx);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            Intent cancelIntent = new Intent(ctx, DownloadKeepAliveService.class);
+            cancelIntent.setAction(ACTION_CANCEL_JOB);
+            cancelIntent.putExtra("job_id", jobId);
+            PendingIntent cancelPi = PendingIntent.getService(ctx, JOB_NOTIF_BASE + jobId, cancelIntent, piFlags);
+            builder.setContentTitle(title != null ? title : "Downloading...").setContentText(text != null ? text : "")
+                .setSmallIcon(ctx.getApplicationInfo().icon).setContentIntent(buildOpenAppPi(ctx, JOB_NOTIF_BASE + jobId))
+                .setOnlyAlertOnce(true).setOngoing(true);
+            if (progress < 0) builder.setProgress(100, 0, true); else builder.setProgress(100, Math.min(100, progress), false);
+            builder.addAction(0, "Stop", cancelPi);
+            nm.notify(JOB_NOTIF_BASE + jobId, builder.build());
+        } catch (Exception ignored) {}
+    }
+
+    public static void cancelJobNotif(Context ctx, int jobId) {
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(JOB_NOTIF_BASE + jobId);
+        } catch (Exception ignored) {}
+    }
+
+    public static void notifyComplete(Context ctx, String title, String text, String mediaUri, String mediaMime, int notifId) {
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            ensureChannels(ctx, nm);
+            Notification.Builder builder = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, DONE_CHANNEL_ID) : new Notification.Builder(ctx);
+            if (Build.VERSION.SDK_INT < 26) builder.setPriority(Notification.PRIORITY_HIGH);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent contentPi = (mediaUri != null && !mediaUri.isEmpty())
+                ? PendingIntent.getActivity(ctx, notifId, buildMediaChooserIntent(mediaUri, mediaMime), piFlags)
+                : buildOpenAppPi(ctx, notifId);
+            String safeTitle = (title != null && !title.isEmpty()) ? title : "Download Complete!";
+            String safeText = (text != null && !text.isEmpty()) ? text : "Tap to Play";
+            builder.setContentTitle(safeTitle).setContentText(safeText).setStyle(new Notification.BigTextStyle().bigText(safeText))
+                .setSmallIcon(ctx.getApplicationInfo().icon).setContentIntent(contentPi)
+                .setAutoCancel(true).setOngoing(false).setShowWhen(true);
+            nm.notify(notifId, builder.build());
+        } catch (Exception ignored) {}
+    }
+
+    private Notification buildFgNotif(String title, String text, int progress, boolean showStop) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        ensureChannels(this, nm);
+        Notification.Builder builder = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        builder.setContentTitle(title != null ? title : "MyTube Downloader").setContentText(text != null ? text : "")
+            .setSmallIcon(getApplicationInfo().icon).setContentIntent(buildOpenAppPi(this, FG_NOTIF_ID))
+            .setOnlyAlertOnce(true).setOngoing(true);
+        if (progress < 0) builder.setProgress(100, 0, true);
+        else if (progress > 0) builder.setProgress(100, Math.min(100, progress), false);
+        if (showStop) {
+            Intent cancelIntent = new Intent(this, DownloadKeepAliveService.class);
+            cancelIntent.setAction(ACTION_CANCEL_ALL);
+            builder.addAction(0, "Stop All", PendingIntent.getService(this, 109, cancelIntent, piFlags));
+        }
+        return builder.build();
+    }
+
+    private void showForeground(Notification notif) {
+        if (Build.VERSION.SDK_INT >= 29) startForeground(FG_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        else startForeground(FG_NOTIF_ID, notif);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) {
+            try { showForeground(buildFgNotif("MyTube Downloader", "Ready", 0, false)); } catch (Exception ignored) {}
+            stopSelf(); return START_NOT_STICKY;
+        }
+        String action = intent.getAction();
+        if (ACTION_CANCEL_ALL.equals(action)) {
+            ShareBridge.requestCancelAll();
+            try { showForeground(buildFgNotif("MyTube Downloader", "Sab downloads rok raha hai...", -1, false)); } catch (Exception ignored) {}
+            return START_NOT_STICKY;
+        }
+        if (ACTION_CANCEL_JOB.equals(action)) {
+            int jid = intent.getIntExtra("job_id", -1);
+            if (jid > 0) { ShareBridge.requestCancelJob(jid); cancelJobNotif(this, jid); }
+            return START_NOT_STICKY;
+        }
+        try {
+            showForeground(buildFgNotif(intent.getStringExtra("title"), intent.getStringExtra("text"),
+                intent.getIntExtra("progress", -1), intent.getBooleanExtra("show_stop", true)));
+        } catch (Exception ignored) {}
+        return START_NOT_STICKY;
+    }
+
+    @Override public void onDestroy() {
+        try { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true); } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+}
