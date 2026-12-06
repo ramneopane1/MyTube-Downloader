@@ -199,6 +199,30 @@ public class BrowserSnifferActivity extends Activity {
         return "https://www.google.com";
     }
 
+    
+    private void wipeBrowserDataSilently() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if (Build.VERSION.SDK_INT >= 21) { cm.removeAllCookies(null); cm.flush(); }
+            else { cm.removeAllCookie(); }
+        } catch (Exception ignored) {}
+        try { WebStorage.getInstance().deleteAllData(); } catch (Exception ignored) {}
+        try {
+            if (webView != null) {
+                webView.stopLoading();
+                webView.loadUrl("about:blank");
+                webView.clearCache(true);
+                webView.clearHistory();
+                webView.clearFormData();
+            }
+        } catch (Exception ignored) {}
+        try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().clear().apply(); } catch (Exception ignored) {}
+        try { clearSniffed(); } catch (Exception ignored) {}
+        try { blockedAdsCount.set(0); } catch (Exception ignored) {}
+        currentPageUrl = "https://www.google.com";
+        currentPageTitle = "Google";
+    }
+
     private void clearBrowserData() {
         try {
             CookieManager cm = CookieManager.getInstance();
@@ -300,7 +324,7 @@ public class BrowserSnifferActivity extends Activity {
         closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14); closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
         closeBtn.setBackground(roundBg("#9E2A2B", 8)); closeBtn.setPadding(0, 0, 0, 0);
         closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(40)));
-        closeBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { saveLastUrl(currentPageUrl); finish(); } });
+        closeBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { wipeBrowserDataSilently(); finish(); } });
         topBar.addView(closeBtn);
         root.addView(topBar);
 
@@ -352,7 +376,8 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     @Override protected void onResume() { super.onResume(); sActiveInstance = this; }
-    @Override protected void onPause() { saveLastUrl(currentPageUrl); super.onPause(); }
+    @Override protected void onPause() { super.onPause(); }
+    @Override protected void onStop() { super.onStop(); wipeBrowserDataSilently(); if (!isFinishing()) { finish(); } }
 
     private void setupWebView() {
         WebSettings ws = webView.getSettings();
@@ -704,11 +729,11 @@ public class BrowserSnifferActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (webView != null && webView.canGoBack()) webView.goBack();
-        else { saveLastUrl(currentPageUrl); super.onBackPressed(); }
+        else { wipeBrowserDataSilently(); super.onBackPressed(); }
     }
 
     @Override protected void onDestroy() {
-        saveLastUrl(currentPageUrl);
+        wipeBrowserDataSilently();
         if (sActiveInstance == this) sActiveInstance = null;
         try { if (probePool != null) probePool.shutdownNow(); } catch (Exception ignored) {}
         try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); } } catch (Exception ignored) {}

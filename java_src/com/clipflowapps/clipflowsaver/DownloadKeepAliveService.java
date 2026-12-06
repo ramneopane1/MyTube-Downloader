@@ -22,6 +22,8 @@ public class DownloadKeepAliveService extends Service {
     private static final String CHANNEL_ID = "mytube_dl_channel";
     private static final String DONE_CHANNEL_ID = "mytube_done_channel";
     private static final int FG_NOTIF_ID = 101;
+    private static volatile DownloadKeepAliveService sInstance = null;
+    private static volatile int sFgJobId = -1;
     private static final int JOB_NOTIF_BASE = 1000;
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -90,7 +92,15 @@ public class DownloadKeepAliveService extends Service {
         PendingIntent pausePi = PendingIntent.getService(ctx, JOB_NOTIF_BASE + 5000 + jobId, pauseIntent, piFlags);
         builder.addAction(0, isPaused ? "Resume" : "Pause", pausePi);
         builder.addAction(0, "Cancel", cancelPi);
-            nm.notify(JOB_NOTIF_BASE + jobId, builder.build());
+            Notification jNotif = builder.build();
+        DownloadKeepAliveService inst = sInstance;
+        if (inst != null && (sFgJobId == -1 || sFgJobId == jobId)) {
+            sFgJobId = jobId;
+            inst.showForegroundWithId(JOB_NOTIF_BASE + jobId, jNotif);
+            try { nm.cancel(FG_NOTIF_ID); } catch (Exception ignored) {}
+        } else {
+            nm.notify(JOB_NOTIF_BASE + jobId, jNotif);
+        }
         } catch (Exception ignored) {}
     }
 
@@ -98,7 +108,8 @@ public class DownloadKeepAliveService extends Service {
         if (ctx == null) return;
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(JOB_NOTIF_BASE + jobId);
+            if (sFgJobId == jobId) sFgJobId = -1;
+        if (nm != null) nm.cancel(JOB_NOTIF_BASE + jobId);
         } catch (Exception ignored) {}
     }
 
@@ -133,15 +144,20 @@ public class DownloadKeepAliveService extends Service {
             .setOnlyAlertOnce(true).setOngoing(true);
         if (progress < 0) builder.setProgress(100, 0, true);
         else if (progress > 0) builder.setProgress(100, Math.min(100, progress), false);
-        if (showStop) {
-            Intent cancelIntent = new Intent(this, DownloadKeepAliveService.class);
-            cancelIntent.setAction(ACTION_CANCEL_ALL);
-            builder.addAction(0, "Stop All", PendingIntent.getService(this, 109, cancelIntent, piFlags));
-        }
+        // Extra Stop All button removed
         return builder.build();
     }
 
+    private void showForegroundWithId(int id, Notification notif) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(id, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            else startForeground(id, notif);
+        } catch (Throwable t) {
+            try { startForeground(id, notif); } catch (Throwable ignored) {}
+        }
+    }
     private void showForeground(Notification notif) {
+        sInstance = this;
         if (Build.VERSION.SDK_INT >= 29) startForeground(FG_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         else startForeground(FG_NOTIF_ID, notif);
     }
@@ -185,6 +201,7 @@ public class DownloadKeepAliveService extends Service {
 
     @Override public void onDestroy() {
         try { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true); } catch (Exception ignored) {}
+        sInstance = null; sFgJobId = -1;
         super.onDestroy();
     }
 }

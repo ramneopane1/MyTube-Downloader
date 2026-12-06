@@ -1328,9 +1328,9 @@ class MyTubeApp(App):
             saved_path, media_uri, media_mime = save_to_public_downloads(local_out, final_filename, is_audio=is_mp3)
             show_done_notification("MP3 Ready! Tap to Play" if is_mp3 else "Video Ready! Tap to Play", final_filename[:55], media_uri, media_mime, 2000 + job_id)
             cancel_job_notif(job_id)
-            if from_overlay: show_toast(f"Complete! {final_filename[:32]}")
+            if from_overlay: show_toast("Download complete!")
             else: Clock.schedule_once(lambda *_, sp=saved_path, mu=media_uri, mm=media_mime: self.show_complete_popup(sp, mu, mm), 0)
-            final_ui_msg = f"Complete! Saved: {saved_path}"
+            final_ui_msg = "Ready! Link paste karo, Share karo, ya Google Browser kholo."
         except DownloadCancelled:
             if wdir: self.cleanup_job_files(wdir, uid)
             cancel_job_notif(job_id); show_toast(f"Stopped: {str(title)[:28]}"); final_ui_msg = "Download stop kar diya gaya."
