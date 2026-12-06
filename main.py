@@ -787,9 +787,9 @@ class MyTubeApp(App):
         except Exception: pass
 
     def build(self):
-        self.title = "MyTube Downloader v6.3"
+        self.title = "MyTube Downloader v6.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v6.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
