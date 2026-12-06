@@ -1,9 +1,13 @@
 package com.clipflowapps.clipflowsaver;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.UriPermission;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -18,9 +22,12 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -32,29 +39,47 @@ import android.widget.VideoView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class WhatsAppStatusActivity extends Activity {
     private static final int REQ_WA_TREE = 4101;
-    private static final String PREF = "mytube_wa_status";
-    private static final String KEY_TREE = "wa_tree_uri";
+    private static final int REQ_WAB_TREE = 4102;
+    private static final String PREF = "mytube_wa_status_v2";
+    private static final String KEY_TREE_WA = "wa_tree_uri";
+    private static final String KEY_TREE_WAB = "wab_tree_uri";
+    private static final String KEY_SAVED_SET = "saved_raw_names";
 
     private static class StatusItem {
-        final String name;
+        final String rawName;
+        final String ext;
         final Uri uri;
         final boolean isVideo;
         final long lastModified;
-        StatusItem(String n, Uri u, boolean v, long m) {
-            name = n; uri = u; isVideo = v; lastModified = m;
+        StatusItem(String n, String e, Uri u, boolean v, long m) {
+            rawName = n; ext = e; uri = u; isVideo = v; lastModified = m;
         }
     }
 
-    private LinearLayout gridLayout;
+    private boolean hasWA = false;
+    private boolean hasWAB = false;
+    private boolean currentIsBiz = false;
+
+    private LinearLayout tabRow;
+    private Button waTabBtn;
+    private Button wabTabBtn;
+    private Button permBtn;
     private TextView infoTxt;
+    private LinearLayout gridLayout;
+
     private final List<StatusItem> items = new ArrayList<>();
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(3);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -63,58 +88,106 @@ public class WhatsAppStatusActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    private boolean isPkgInstalled(String pkg, String mediaRel) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable ignored) {}
+        try {
+            if (getPackageManager().getLaunchIntentForPackage(pkg) != null) return true;
+        } catch (Throwable ignored) {}
+        try {
+            File f = new File(Environment.getExternalStorageDirectory(), mediaRel);
+            if (f.exists() && f.isDirectory()) return true;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private void detectInstalledApps() {
+        hasWA = isPkgInstalled("com.whatsapp", "Android/media/com.whatsapp");
+        hasWAB = isPkgInstalled("com.whatsapp.w4b", "Android/media/com.whatsapp.w4b");
+        if (getSavedTreeUri(false) != null) hasWA = true;
+        if (getSavedTreeUri(true) != null) hasWAB = true;
+        if (!hasWA && !hasWAB) {
+            hasWA = true;
+            hasWAB = true;
+        }
+        currentIsBiz = (!hasWA && hasWAB);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        detectInstalledApps();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#10141C"));
-        root.setPadding(dp(12), dp(18), dp(12), dp(12));
+        root.setPadding(dp(12), dp(16), dp(12), dp(12));
+
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
-        title.setText("WhatsApp Status Saver");
+        title.setText(hasWA && hasWAB ? "WhatsApp Status Saver" : (hasWAB ? "WA Business Status" : "WhatsApp Status"));
         title.setTextColor(Color.WHITE);
-        title.setTextSize(20);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title);
+        title.setTextSize(19);
+        headRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button refreshBtn = makeBtn("Refresh", "#263238");
+        refreshBtn.setTextSize(12);
+        refreshBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
+        refreshBtn.setOnClickListener(v -> loadCurrentTab());
+        headRow.addView(refreshBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+
+        root.addView(headRow);
 
         infoTxt = new TextView(this);
-        infoTxt.setText("Pehle WhatsApp mein status dekh lein, phir yahan preview dekh kar save karein.");
         infoTxt.setTextColor(Color.parseColor("#B0BEC5"));
         infoTxt.setTextSize(12);
-        infoTxt.setPadding(0, dp(6), 0, dp(10));
-        infoTxt.setGravity(Gravity.CENTER);
+        infoTxt.setPadding(0, dp(6), 0, dp(8));
         root.addView(infoTxt);
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        // Separate Tabs ONLY when both WhatsApp and WA Business are installed
+        tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        if (hasWA && hasWAB) {
+            waTabBtn = makeBtn("WhatsApp", "#1976D2");
+            waTabBtn.setOnClickListener(v -> switchTab(false));
+            tabRow.addView(waTabBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
 
-        Button pickBtn = makeBtn("WhatsApp Folder", "#1976D2");
-        pickBtn.setOnClickListener(v -> requestWaFolder(false));
-        btnRow.addView(pickBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            wabTabBtn = makeBtn("WA Business", "#1C2331");
+            wabTabBtn.setOnClickListener(v -> switchTab(true));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            bp.setMargins(dp(8), 0, 0, 0);
+            tabRow.addView(wabTabBtn, bp);
+            root.addView(tabRow);
+        }
 
-        Button bizBtn = makeBtn("WA Business", "#00796B");
-        bizBtn.setOnClickListener(v -> requestWaFolder(true));
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bp.setMargins(dp(8), 0, 0, 0);
-        btnRow.addView(bizBtn, bp);
-
-        root.addView(btnRow);
+        // One-time folder permission button (auto-hidden once granted!)
+        permBtn = makeBtn("Folder Allow Karo (1 Baar)", "#1976D2");
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        plp.setMargins(0, dp(10), 0, 0);
+        permBtn.setOnClickListener(v -> requestWaFolder(currentIsBiz));
+        permBtn.setVisibility(View.GONE);
+        root.addView(permBtn, plp);
 
         ScrollView sv = new ScrollView(this);
         gridLayout = new LinearLayout(this);
         gridLayout.setOrientation(LinearLayout.VERTICAL);
-        gridLayout.setPadding(0, dp(12), 0, dp(12));
+        gridLayout.setPadding(0, dp(10), 0, dp(10));
         sv.addView(gridLayout);
         root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         Button closeBtn = makeBtn("Band Karo", "#37474F");
         closeBtn.setOnClickListener(v -> finish());
-        root.addView(closeBtn);
+        root.addView(closeBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
         setContentView(root);
-        loadSavedTree();
+        updateTabStyles();
+        loadCurrentTab();
     }
 
     @Override
@@ -136,6 +209,54 @@ public class WhatsAppStatusActivity extends Activity {
         return b;
     }
 
+    private void setBtnColor(Button b, String hex) {
+        if (b == null) return;
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor(hex));
+        gd.setCornerRadius(dp(8));
+        b.setBackground(gd);
+    }
+
+    private void switchTab(boolean isBiz) {
+        currentIsBiz = isBiz;
+        updateTabStyles();
+        loadCurrentTab();
+    }
+
+    private void updateTabStyles() {
+        if (waTabBtn != null && wabTabBtn != null) {
+            setBtnColor(waTabBtn, currentIsBiz ? "#1C2331" : "#1976D2");
+            setBtnColor(wabTabBtn, currentIsBiz ? "#00796B" : "#1C2331");
+        }
+    }
+
+    private Uri getSavedTreeUri(boolean isBiz) {
+        SharedPreferences sp = getSharedPreferences(PREF, MODE_PRIVATE);
+        String s = sp.getString(isBiz ? KEY_TREE_WAB : KEY_TREE_WA, null);
+        // Migrate old single-key permission if present for WhatsApp
+        if (s == null && !isBiz) {
+            String old = getSharedPreferences("mytube_wa_status", MODE_PRIVATE).getString("wa_tree_uri", null);
+            if (old != null && !old.toLowerCase().contains("w4b")) {
+                sp.edit().putString(KEY_TREE_WA, old).apply();
+                s = old;
+            }
+        }
+        return s != null ? Uri.parse(s) : null;
+    }
+
+    private boolean hasPersistedReadAccess(Uri treeUri) {
+        if (treeUri == null) return false;
+        try {
+            List<UriPermission> perms = getContentResolver().getPersistedUriPermissions();
+            for (UriPermission p : perms) {
+                if (p.isReadPermission() && treeUri.equals(p.getUri())) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
     private void requestWaFolder(boolean business) {
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -147,7 +268,7 @@ public class WhatsAppStatusActivity extends Activity {
                 Uri initial = Uri.parse("content://com.android.externalstorage.documents/document/primary:" + Uri.encode(rel));
                 intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
             }
-            startActivityForResult(intent, REQ_WA_TREE);
+            startActivityForResult(intent, business ? REQ_WAB_TREE : REQ_WA_TREE);
         } catch (Exception e) {
             Toast.makeText(this, "Folder picker nahi khul paya", Toast.LENGTH_SHORT).show();
         }
@@ -156,28 +277,39 @@ public class WhatsAppStatusActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_WA_TREE && res == RESULT_OK && data != null && data.getData() != null) {
+        if ((req == REQ_WA_TREE || req == REQ_WAB_TREE) && res == RESULT_OK && data != null && data.getData() != null) {
             Uri treeUri = data.getData();
+            boolean isBiz = (req == REQ_WAB_TREE);
             try {
                 getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             } catch (Exception ignored) {}
-            getSharedPreferences(PREF, MODE_PRIVATE).edit().putString(KEY_TREE, treeUri.toString()).apply();
-            loadStatusesFromTree(treeUri);
+            getSharedPreferences(PREF, MODE_PRIVATE)
+                .edit()
+                .putString(isBiz ? KEY_TREE_WAB : KEY_TREE_WA, treeUri.toString())
+                .apply();
+            currentIsBiz = isBiz;
+            updateTabStyles();
+            loadCurrentTab();
         }
     }
 
-    private void loadSavedTree() {
-        String saved = getSharedPreferences(PREF, MODE_PRIVATE).getString(KEY_TREE, null);
-        if (saved != null) {
-            loadStatusesFromTree(Uri.parse(saved));
-        } else {
-            infoTxt.setText("Upar 'WhatsApp Folder' dabakar .Statuses folder allow karein.");
-        }
-    }
-
-    private void loadStatusesFromTree(Uri treeUri) {
+    private void loadCurrentTab() {
         gridLayout.removeAllViews();
         items.clear();
+
+        String appLabel = currentIsBiz ? "WA Business" : "WhatsApp";
+        Uri treeUri = getSavedTreeUri(currentIsBiz);
+        if (treeUri == null || !hasPersistedReadAccess(treeUri)) {
+            permBtn.setText(appLabel + " Folder Allow Karo (Sirf 1 Baar)");
+            setBtnColor(permBtn, currentIsBiz ? "#00796B" : "#1976D2");
+            permBtn.setVisibility(View.VISIBLE);
+            infoTxt.setText(appLabel + " ke status dekhne ke liye bas 1 baar 'Use this folder' allow karein:");
+            return;
+        }
+
+        // Permission already saved permanently -> hide folder button!
+        permBtn.setVisibility(View.GONE);
+
         try {
             String docId = DocumentsContract.getTreeDocumentId(treeUri);
             Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
@@ -195,28 +327,34 @@ public class WhatsAppStatusActivity extends Activity {
                         long mod = 0L;
                         try { mod = c.getLong(2); } catch (Throwable ignored) {}
                         if (name == null || name.startsWith(".")) continue;
-                        String low = name.toLowerCase();
-                        boolean isVid = low.endsWith(".mp4");
-                        boolean isImg = low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp");
-                        if (isVid || isImg) {
+                        String low = name.toLowerCase(Locale.US);
+                        String ext = null;
+                        boolean isVid = false;
+                        if (low.endsWith(".mp4")) { ext = "mp4"; isVid = true; }
+                        else if (low.endsWith(".jpg") || low.endsWith(".jpeg")) { ext = "jpg"; }
+                        else if (low.endsWith(".png")) { ext = "png"; }
+                        else if (low.endsWith(".webp")) { ext = "webp"; }
+                        if (ext != null) {
                             Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id);
-                            items.add(new StatusItem(name, fileUri, isVid, mod));
+                            items.add(new StatusItem(name, ext, fileUri, isVid, mod));
                         }
                     }
                 }
             }
         } catch (Exception e) {
-            infoTxt.setText("Folder access dubara allow karein ('WhatsApp Folder' dabayein).");
+            permBtn.setText(appLabel + " Folder Dubara Allow Karo");
+            permBtn.setVisibility(View.VISIBLE);
+            infoTxt.setText(appLabel + " folder access dubara allow karein.");
             return;
         }
 
         if (items.isEmpty()) {
-            infoTxt.setText("Koi status nahi mila. Pehle WhatsApp mein status dekhein, phir yahan aayein.");
+            infoTxt.setText(appLabel + " mein abhi koi status nahi mila. Pehle " + appLabel + " mein status dekhein, phir Refresh dabayein.");
             return;
         }
 
         Collections.sort(items, (a, b) -> Long.compare(b.lastModified, a.lastModified));
-        infoTxt.setText("Total " + items.size() + " Status mile — dekhne ke liye photo/video par tap karein:");
+        infoTxt.setText(appLabel + ": " + items.size() + " Status mile (dekhne ke liye tap karein, naam ke liye ✎ dabayein)");
 
         for (int i = 0; i < items.size(); i += 2) {
             LinearLayout row = new LinearLayout(this);
@@ -245,6 +383,30 @@ public class WhatsAppStatusActivity extends Activity {
         }
     }
 
+    private String makeDefaultSaveName(StatusItem it) {
+        String prefix = currentIsBiz ? "WA_Business_" : "WhatsApp_";
+        long ts = it.lastModified > 0 ? it.lastModified : System.currentTimeMillis();
+        String dt = new SimpleDateFormat("ddMMM_hh-mm-ssa", Locale.US).format(new Date(ts));
+        return prefix + dt + "." + it.ext;
+    }
+
+    private boolean isAlreadySaved(String rawName) {
+        try {
+            Set<String> s = getSharedPreferences(PREF, MODE_PRIVATE).getStringSet(KEY_SAVED_SET, Collections.emptySet());
+            return s != null && s.contains(rawName);
+        } catch (Throwable t) { return false; }
+    }
+
+    private void markSaved(String rawName) {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREF, MODE_PRIVATE);
+            Set<String> prev = sp.getStringSet(KEY_SAVED_SET, Collections.emptySet());
+            Set<String> next = new HashSet<>(prev != null ? prev : Collections.emptySet());
+            next.add(rawName);
+            sp.edit().putStringSet(KEY_SAVED_SET, next).apply();
+        } catch (Throwable ignored) {}
+    }
+
     private LinearLayout buildCard(StatusItem it) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -260,17 +422,17 @@ public class WhatsAppStatusActivity extends Activity {
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         mediaBox.addView(thumb, new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(175)));
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
 
         TextView badge = new TextView(this);
         badge.setText(it.isVideo ? "▶ VIDEO" : "PHOTO");
         badge.setTextColor(Color.WHITE);
-        badge.setTextSize(11);
+        badge.setTextSize(10);
         GradientDrawable bbg = new GradientDrawable();
-        bbg.setColor(Color.parseColor(it.isVideo ? "#CC000000" : "#991976D2"));
+        bbg.setColor(Color.parseColor(it.isVideo ? "#CC000000" : "#AA1976D2"));
         bbg.setCornerRadius(dp(6));
         badge.setBackground(bbg);
-        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        badge.setPadding(dp(7), dp(3), dp(7), dp(3));
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.gravity = Gravity.TOP | Gravity.START;
@@ -278,15 +440,28 @@ public class WhatsAppStatusActivity extends Activity {
         mediaBox.addView(badge, blp);
 
         card.addView(mediaBox, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(175)));
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(170)));
 
-        boolean alreadySaved = isAlreadySaved(it.name);
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        arp.setMargins(0, dp(6), 0, 0);
+
+        boolean alreadySaved = isAlreadySaved(it.rawName);
         Button saveBtn = makeBtn(alreadySaved ? "Saved ✓" : "Save", alreadySaved ? "#455A64" : "#2E7D32");
-        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
-        sbp.setMargins(0, dp(6), 0, 0);
-        saveBtn.setOnClickListener(v -> saveStatusFile(it.uri, it.name, saveBtn));
-        card.addView(saveBtn, sbp);
+        saveBtn.setTextSize(12);
+        saveBtn.setOnClickListener(v -> saveStatusFile(it, makeDefaultSaveName(it), saveBtn));
+        actRow.addView(saveBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        Button renameBtn = makeBtn("✎", "#37474F");
+        renameBtn.setTextSize(14);
+        LinearLayout.LayoutParams rbp = new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT);
+        rbp.setMargins(dp(5), 0, 0, 0);
+        renameBtn.setOnClickListener(v -> showRenameSaveDialog(it, saveBtn));
+        actRow.addView(renameBtn, rbp);
+
+        card.addView(actRow, arp);
 
         mediaBox.setOnClickListener(v -> showPreviewDialog(it, saveBtn));
 
@@ -302,11 +477,26 @@ public class WhatsAppStatusActivity extends Activity {
         return card;
     }
 
-    private boolean isAlreadySaved(String name) {
-        try {
-            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/WhatsAppStatus");
-            return new File(outDir, name).exists();
-        } catch (Throwable t) { return false; }
+    private void showRenameSaveDialog(StatusItem it, Button cardSaveBtn) {
+        EditText et = new EditText(this);
+        et.setHint("Naam likho (jaise: Rahul)");
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        et.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+        new AlertDialog.Builder(this)
+            .setTitle("Naam se Status Save Karo")
+            .setView(et)
+            .setPositiveButton("Save", (d, w) -> {
+                String raw = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_\\- ]", "").replaceAll("\\s+", "_");
+                if (raw.isEmpty()) {
+                    saveStatusFile(it, makeDefaultSaveName(it), cardSaveBtn);
+                } else {
+                    String dt = new SimpleDateFormat("ddMMM_hh-mm", Locale.US).format(new Date(it.lastModified > 0 ? it.lastModified : System.currentTimeMillis()));
+                    saveStatusFile(it, raw + "_" + dt + "." + it.ext, cardSaveBtn);
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private Bitmap decodeThumbnail(Uri uri, boolean isVideo, int maxSide) {
@@ -405,23 +595,26 @@ public class WhatsAppStatusActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(0, dp(10), 0, 0);
 
-        Button saveBtn = makeBtn(isAlreadySaved(it.name) ? "Saved ✓" : "Save Status", "#2E7D32");
+        Button saveBtn = makeBtn(isAlreadySaved(it.rawName) ? "Saved ✓" : "Save", "#2E7D32");
         saveBtn.setOnClickListener(v -> {
-            saveStatusFile(it.uri, it.name, saveBtn);
+            saveStatusFile(it, makeDefaultSaveName(it), saveBtn);
             if (cardSaveBtn != null) {
                 cardSaveBtn.setText("Saved ✓");
-                GradientDrawable gd = new GradientDrawable();
-                gd.setColor(Color.parseColor("#455A64"));
-                gd.setCornerRadius(dp(8));
-                cardSaveBtn.setBackground(gd);
+                setBtnColor(cardSaveBtn, "#455A64");
             }
         });
         bar.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
 
-        Button closeBtn = makeBtn("Band Karo", "#37474F");
+        Button nameBtn = makeBtn("Naam se Save", "#1976D2");
+        nameBtn.setOnClickListener(v -> showRenameSaveDialog(it, cardSaveBtn));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        nlp.setMargins(dp(8), 0, 0, 0);
+        bar.addView(nameBtn, nlp);
+
+        Button closeBtn = makeBtn("Band", "#37474F");
         closeBtn.setOnClickListener(v -> dlg.dismiss());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        clp.setMargins(dp(10), 0, 0, 0);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(72), dp(44));
+        clp.setMargins(dp(8), 0, 0, 0);
         bar.addView(closeBtn, clp);
 
         root.addView(bar);
@@ -435,26 +628,25 @@ public class WhatsAppStatusActivity extends Activity {
         dlg.show();
     }
 
-    private void saveStatusFile(Uri srcUri, String name, Button btn) {
+    private void saveStatusFile(StatusItem it, String outFileName, Button btn) {
         try {
-            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/WhatsAppStatus");
+            String sub = currentIsBiz ? "MyTube/WA_Business_Status" : "MyTube/WhatsAppStatus";
+            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), sub);
             if (!outDir.exists()) outDir.mkdirs();
-            File outFile = new File(outDir, name);
-            try (InputStream in = getContentResolver().openInputStream(srcUri);
+            File outFile = new File(outDir, outFileName);
+            try (InputStream in = getContentResolver().openInputStream(it.uri);
                  FileOutputStream out = new FileOutputStream(outFile)) {
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
             MediaScannerConnection.scanFile(this, new String[]{outFile.getAbsolutePath()}, null, null);
+            markSaved(it.rawName);
             if (btn != null) {
                 btn.setText("Saved ✓");
-                GradientDrawable gd = new GradientDrawable();
-                gd.setColor(Color.parseColor("#455A64"));
-                gd.setCornerRadius(dp(8));
-                btn.setBackground(gd);
+                setBtnColor(btn, "#455A64");
             }
-            Toast.makeText(this, "Status saved! Gallery mein check karein.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Saved: " + outFileName, Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(this, "Save nahi ho paya: " + e.getMessage(), Toast.LENGTH_SHORT).show();
         }

@@ -353,3 +353,26 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# Auto-inject <queries> for WhatsApp & WA Business visibility on Android 11-15
+try:
+    import glob as _qglob, os as _qos
+    _q_cands = set()
+    for _pat in (
+        "AndroidManifest*.xml",
+        "templates/AndroidManifest*.xml",
+        ".buildozer/android/platform/python-for-android/**/AndroidManifest*.xml",
+        ".buildozer/android/platform/build-*/dists/*/templates/AndroidManifest*.xml",
+        ".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest*.xml",
+    ):
+        for _p in _qglob.glob(_pat, recursive=True):
+            _q_cands.add(_p)
+    _q_xml = '\n    <queries>\n        <package android:name="com.whatsapp" />\n        <package android:name="com.whatsapp.w4b" />\n    </queries>\n</manifest>'
+    for _mf in _q_cands:
+        if _qos.path.isfile(_mf):
+            _mt = open(_mf, encoding="utf-8").read()
+            if "<manifest" in _mt and "</manifest>" in _mt and "com.whatsapp.w4b" not in _mt:
+                open(_mf, "w", encoding="utf-8").write(_mt.replace("</manifest>", _q_xml, 1))
+                print("[ci_patch] Injected WhatsApp <queries> into", _mf)
+except Exception as _qe:
+    print("[ci_patch] <queries> hook skipped:", _qe)
