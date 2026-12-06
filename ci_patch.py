@@ -20,7 +20,7 @@ for line in raw_lines:
         out.append(line)
         continue
     if ".whl" in line.lower():
-        fname = line.rsplit("/", 1)[-1]
+        fname = line.split("#", 1)[0].split("?", 1)[0].rsplit("/", 1)[-1]
         pkg_raw = fname.split("-", 1)[0]
         key = norm_name(pkg_raw)
         if key == "charset-normalizer":
@@ -58,13 +58,11 @@ with open(req_file, "w", encoding="utf-8") as f:
 
 SITECUSTOMIZE_CODE = """import os, sys, subprocess
 try:
-    head = " ".join(sys.argv[:3])
     if (
-        "pip" in head
-        and "clean_p4a_reqs.py" not in head
-        and "-r" in sys.argv
-        and "requirements.txt" in sys.argv
+        os.path.exists("requirements.txt")
         and os.path.exists("/tmp/clean_p4a_reqs.py")
+        and "clean_p4a_reqs.py" not in " ".join(sys.argv[:2])
+        and ("pip" in " ".join(sys.argv[:2]) or "-r" in sys.argv)
     ):
         subprocess.run([sys.executable, "/tmp/clean_p4a_reqs.py"], check=False)
 except Exception:
@@ -75,41 +73,54 @@ def install_req_sanitizer():
     with open("/tmp/clean_p4a_reqs.py", "w", encoding="utf-8") as f:
         f.write(CLEAN_REQS_SCRIPT)
 
-    # Layer 1: Hook inside python-for-android right before venv/bin/pip install
+    # Layer 1: Hook right before shprint(sh.bash, '-c', ...) in p4a build.py
+    pat = re.compile(r"""(?m)^([ \t]*)(shprint\(sh\.bash,\s*['"]-c['"],)""")
     for py_path in sorted(set(glob.glob(".buildozer/android/platform/python-for-android/pythonforandroid/**/*.py", recursive=True))):
         try:
             src = open(py_path, encoding="utf-8", errors="ignore").read()
-            if "venv/bin/pip install" in src and "/tmp/clean_p4a_reqs.py" not in src:
-                new_src = src.replace(
-                    "venv/bin/pip install",
-                    "python3 /tmp/clean_p4a_reqs.py && venv/bin/pip install",
+            if pat.search(src) and "/tmp/clean_p4a_reqs.py" not in src:
+                new_src = pat.sub(
+                    r"\1__import__('subprocess').run(['python3', '/tmp/clean_p4a_reqs.py'], check=False)\n\1\2",
+                    src,
                 )
                 compile(new_src, py_path, "exec")
                 open(py_path, "w", encoding="utf-8").write(new_src)
-                print(f"[PATCH] Hooked p4a pip command in {py_path}")
+                print(f"[PATCH] Hooked shprint(sh.bash) in {py_path}", flush=True)
         except Exception as e:
-            print(f"[PATCH] Skipped {py_path}: {e}")
+            print(f"[PATCH] Skipped {py_path}: {e}", flush=True)
 
-    # Layer 2: Hook inside hostpython3 stdlib sitecustomize.py so even freshly recreated venv runs it
-    for lib_dir in sorted(set(glob.glob(".buildozer/android/platform/build-*/build/other_builds/hostpython3/**/lib/python3.*", recursive=True))):
-        if os.path.isdir(lib_dir) and "site-packages" not in lib_dir:
-            sc_path = os.path.join(lib_dir, "sitecustomize.py")
+    # Layer 2: Hook venv/bin/pip scripts directly
+    pip_hook = "import os as _os, subprocess as _sp, sys as _sys\nif _os.path.exists('requirements.txt') and _os.path.exists('/tmp/clean_p4a_reqs.py'): _sp.run([_sys.executable, '/tmp/clean_p4a_reqs.py'], check=False)\n"
+    for pip_bin in sorted(set(glob.glob(".buildozer/android/platform/build-*/build/venv/bin/pip*"))):
+        if not os.path.isfile(pip_bin) or os.path.islink(pip_bin):
+            continue
+        try:
+            txt = open(pip_bin, encoding="utf-8", errors="ignore").read()
+            if txt.startswith("#!") and "python" in txt.splitlines()[0] and "/tmp/clean_p4a_reqs.py" not in txt:
+                lines = txt.splitlines(True)
+                lines.insert(1, pip_hook)
+                open(pip_bin, "w", encoding="utf-8").write("".join(lines))
+                print(f"[PATCH] Hooked pip script: {pip_bin}", flush=True)
+        except Exception as e:
+            print(f"[PATCH] Skipped pip script {pip_bin}: {e}", flush=True)
+
+    # Layer 3: Install sitecustomize.py in hostpython3 & venv site-packages
+    targets = list(glob.glob(".buildozer/android/platform/build-*/build/other_builds/hostpython3/**/lib/python3.*", recursive=True))
+    targets += list(glob.glob(".buildozer/android/platform/build-*/build/venv/lib/python3.*/site-packages"))
+    for d in sorted(set(targets)):
+        if os.path.isdir(d) and not (d.endswith("site-packages") and "hostpython3" in d):
+            sc_path = os.path.join(d, "sitecustomize.py")
             try:
                 open(sc_path, "w", encoding="utf-8").write(SITECUSTOMIZE_CODE)
-                print(f"[PATCH] Installed sitecustomize hook in {sc_path}")
+                print(f"[PATCH] Installed sitecustomize in {sc_path}", flush=True)
             except Exception as e:
-                print(f"[PATCH] Skipped sitecustomize in {lib_dir}: {e}")
-
-def wipe_cached_venvs():
-    for v in sorted(set(glob.glob(".buildozer/android/platform/build-*/build/venv"))):
-        print(f"[PATCH] Removing stale/corrupt venv: {v}")
-        subprocess.run(["rm", "-rf", v], check=False)
+                print(f"[PATCH] Skipped sitecustomize in {d}: {e}", flush=True)
 
 def ensure_android_sdk_tools():
     sdk_root = os.path.expanduser("~/.buildozer/android/platform/android-sdk")
     bt_dir = os.path.join(sdk_root, "build-tools")
     if not glob.glob(os.path.join(bt_dir, "*", "aidl")):
-        print("[PATCH] Installing Android SDK build-tools;34.0.0 ...")
+        print("[PATCH] Installing Android SDK build-tools;34.0.0 ...", flush=True)
         sdkmanager = os.path.join(sdk_root, "cmdline-tools", "latest", "bin", "sdkmanager")
         if not os.path.exists(sdkmanager):
             hits = glob.glob(os.path.join(sdk_root, "**", "sdkmanager"), recursive=True)
@@ -126,12 +137,14 @@ def repair_venvs():
     for venv_dir in sorted(set(glob.glob(".buildozer/android/platform/build-*/build/venv"))):
         py = os.path.join(venv_dir, "bin", "python")
         if not os.path.exists(py):
+            print(f"[PATCH] Removing incomplete venv: {venv_dir}", flush=True)
+            subprocess.run(["rm", "-rf", venv_dir], check=False)
             continue
         chk = subprocess.run([py, "-m", "pip", "--version"], capture_output=True, text=True)
         if chk.returncode == 0:
-            print(f"[PATCH] pip healthy in {venv_dir}: {chk.stdout.strip()}")
+            print(f"[PATCH] pip healthy in {venv_dir}: {chk.stdout.strip()}", flush=True)
             continue
-        print(f"[PATCH] Broken pip detected in {venv_dir}, clean-reinstalling pip...")
+        print(f"[PATCH] Broken pip detected in {venv_dir}, wiping & repairing...", flush=True)
         for sp in glob.glob(os.path.join(venv_dir, "lib", "python*", "site-packages")):
             for item in (
                 glob.glob(os.path.join(sp, "pip"))
@@ -146,14 +159,15 @@ def repair_venvs():
 def main():
     os.environ.pop("PIP_NO_BINARY", None)
     ensure_android_sdk_tools()
-    wipe_cached_venvs()
+    repair_venvs()
     install_req_sanitizer()
     cmd = ["buildozer", "-v", "android", "debug"]
-    for attempt in range(1, 3):
-        print(f"[PATCH] Starting Buildozer attempt {attempt}...")
+    for attempt in range(1, 4):
+        print(f"[PATCH] Starting Buildozer attempt {attempt}...", flush=True)
         install_req_sanitizer()
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
+            print("[PATCH] Buildozer SUCCEEDED!", flush=True)
             return
         ensure_android_sdk_tools()
         repair_venvs()
