@@ -37,6 +37,7 @@ public class ShareProxyActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        overridePendingTransition(0, 0);
         String url = extractUrl(getIntent());
         if (url != null) {
             try {

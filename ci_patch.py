@@ -80,10 +80,10 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             android:name="com.clipflowapps.clipflowsaver.ShareProxyActivity"
             android:label="MyTube Downloader"
             android:exported="true"
+            android:launchMode="standard"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:taskAffinity=""
-            android:launchMode="singleInstance"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
