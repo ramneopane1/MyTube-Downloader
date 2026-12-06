@@ -667,6 +667,57 @@ def parse_formats(formats, duration=0, info_headers=None, info_obj=None):
     return video_items, mp3_items
 
 
+try:
+    from jnius import PythonJavaClass as _PJC, java_method as _jm
+    class _OverlayKeyListener(_PJC):
+        __javainterfaces__ = ['android/view/View$OnKeyListener']
+        __javacontext__ = 'app'
+        def __init__(self, cb):
+            super().__init__()
+            self.cb = cb
+        @_jm('(Landroid/view/View;ILandroid/view/KeyEvent;)Z')
+        def onKey(self, v, key_code, event):
+            if key_code == 4:
+                if event is None or event.getAction() == 1:
+                    try: self.cb()
+                    except Exception: pass
+                return True
+            return False
+
+    class _OverlayFocusListener(_PJC):
+        __javainterfaces__ = ['android/view/ViewTreeObserver$OnWindowFocusChangeListener']
+        __javacontext__ = 'app'
+        def __init__(self, cb):
+            super().__init__()
+            self.cb = cb
+            self.had_focus = False
+            self.t0 = time.monotonic()
+        @_jm('(Z)V')
+        def onWindowFocusChanged(self, has_focus):
+            if has_focus:
+                self.had_focus = True
+            elif self.had_focus and (time.monotonic() - self.t0) > 0.45:
+                try: self.cb()
+                except Exception: pass
+except Exception:
+    _OverlayKeyListener = None
+    _OverlayFocusListener = None
+
+try:
+    from jnius import PythonJavaClass as _PJC2, java_method as _jm2
+    class _OverlayBackCallback(_PJC2):
+        __javainterfaces__ = ['android/window/OnBackInvokedCallback']
+        __javacontext__ = 'app'
+        def __init__(self, cb):
+            super().__init__()
+            self.cb = cb
+        @_jm2('()V')
+        def onBackInvoked(self):
+            try: self.cb()
+            except Exception: pass
+except Exception:
+    _OverlayBackCallback = None
+
 class MyTubeApp(App):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -878,58 +929,6 @@ class MyTubeApp(App):
             self._overlay_view = None; self._overlay_lp = None; self._overlay_listeners = []
         _close()
 
-
-try:
-    from jnius import PythonJavaClass as _PJC, java_method as _jm
-    class _OverlayKeyListener(_PJC):
-        __javainterfaces__ = ['android/view/View$OnKeyListener']
-        __javacontext__ = 'app'
-        def __init__(self, cb):
-            super().__init__()
-            self.cb = cb
-        @_jm('(Landroid/view/View;ILandroid/view/KeyEvent;)Z')
-        def onKey(self, v, key_code, event):
-            if key_code == 4:
-                if event is None or event.getAction() == 1:
-                    try: self.cb()
-                    except Exception: pass
-                return True
-            return False
-
-    class _OverlayFocusListener(_PJC):
-        __javainterfaces__ = ['android/view/ViewTreeObserver$OnWindowFocusChangeListener']
-        __javacontext__ = 'app'
-        def __init__(self, cb):
-            super().__init__()
-            self.cb = cb
-            self.had_focus = False
-            self.t0 = time.monotonic()
-        @_jm('(Z)V')
-        def onWindowFocusChanged(self, has_focus):
-            if has_focus:
-                self.had_focus = True
-            elif self.had_focus and (time.monotonic() - self.t0) > 0.45:
-                try: self.cb()
-                except Exception: pass
-except Exception:
-    _OverlayKeyListener = None
-    _OverlayFocusListener = None
-
-try:
-    from jnius import PythonJavaClass as _PJC2, java_method as _jm2
-    class _OverlayBackCallback(_PJC2):
-        __javainterfaces__ = ['android/window/OnBackInvokedCallback']
-        __javacontext__ = 'app'
-        def __init__(self, cb):
-            super().__init__()
-            self.cb = cb
-        @_jm2('()V')
-        def onBackInvoked(self):
-            try: self.cb()
-            except Exception: pass
-except Exception:
-    _OverlayBackCallback = None
-
     def show_native_overlay(self, title_text, meta_text, items=None, url=None, used_client=None, is_loading=False, move_back=False, retry_url=None, custom_headers=None):
         if title_text != "Qualities load ho rahi hain..." and getattr(self, "_overlay_aborted", False):
             self._overlay_aborted = False
@@ -945,9 +944,10 @@ except Exception:
                 if not ctx: return
                 wm = cast(WindowManager, ctx.getSystemService(Context.WINDOW_SERVICE))
                 if self._overlay_view is not None:
-                    try: wm.removeView(self._overlay_view)
-                    except Exception: pass
+                    _old_ov = self._overlay_view
                     self._overlay_view = None
+                    try: wm.removeView(_old_ov)
+                    except Exception: pass
                 dm = ctx.getResources().getDisplayMetrics()
                 density, screen_h = float(dm.density), int(dm.heightPixels)
                 dpx = lambda v: int(v * density)
