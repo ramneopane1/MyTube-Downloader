@@ -787,9 +787,9 @@ class MyTubeApp(App):
         except Exception: pass
 
     def build(self):
-        self.title = "MyTube Downloader v6.1"
+        self.title = "MyTube Downloader v6.2"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v6.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
@@ -1125,6 +1125,7 @@ class MyTubeApp(App):
         except Exception: pass
 
     def on_start(self):
+        self.check_easy_setup()
         self.get_safe_data_dir(); self.update_overlay_button()
         if BRIDGE_READY and ShareBridge is not None:
             try:
@@ -1143,6 +1144,7 @@ class MyTubeApp(App):
     def on_pause(self): self.save_app_state(); return True
 
     def on_resume(self):
+        self.refresh_easy_setup()
         self.update_overlay_button(); self.refresh_multi_dl_ui()
         if self.check_pending_sniffed(): return
         if ANDROID_READY:
@@ -1170,6 +1172,25 @@ class MyTubeApp(App):
         if self.active_download_count() == 0: self.status_lbl.text = "Qualities load ho rahi hain..."
         self.fetch_btn.disabled = True
         threading.Thread(target=self.fetch_formats, args=(url, "app", custom_headers, fallback_title, is_direct), daemon=True).start()
+
+    def check_easy_setup(self):
+        try:
+            from kivy.clock import Clock as _SC
+            def _run_setup(_dt):
+                try:
+                    act = autoclass('org.kivy.android.PythonActivity').mActivity
+                    EasySetup = autoclass('com.clipflowapps.clipflowsaver.EasySetupHelper')
+                    EasySetup.showIfNeeded(act)
+                except Exception: pass
+            _SC.schedule_once(_run_setup, 1.0)
+        except Exception: pass
+
+    def refresh_easy_setup(self):
+        try:
+            act = autoclass('org.kivy.android.PythonActivity').mActivity
+            EasySetup = autoclass('com.clipflowapps.clipflowsaver.EasySetupHelper')
+            EasySetup.onResume(act)
+        except Exception: pass
 
     def open_whatsapp_status(self):
         try:
