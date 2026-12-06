@@ -65,9 +65,18 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
+          NEED_NEW_KS=1
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > clipflow.keystore
-          else
+            echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > clipflow.keystore 2>/dev/null || true
+            if keytool -list -keystore clipflow.keystore -alias clipflowkey -storepass ClipFlow@2026 >/dev/null 2>&1; then
+              NEED_NEW_KS=0
+              echo "Using keystore from KEYSTORE_B64 secret."
+            else
+              echo "KEYSTORE_B64 password mismatch - generating fresh keystore."
+              rm -f clipflow.keystore
+            fi
+          fi
+          if [ "$NEED_NEW_KS" -eq 1 ]; then
             keytool -genkeypair -v -keystore clipflow.keystore -alias clipflowkey -keyalg RSA -keysize 2048 -validity 10000 -storepass ClipFlow@2026 -keypass ClipFlow@2026 -dname "CN=MyTube, OU=App, O=ClipFlow, C=IN"
           fi
           SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
