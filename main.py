@@ -787,9 +787,9 @@ class MyTubeApp(App):
         except Exception: pass
 
     def build(self):
-        self.title = "MyTube Downloader v6.0"
+        self.title = "MyTube Downloader v6.1"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v6.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
@@ -1175,7 +1175,9 @@ class MyTubeApp(App):
         try:
             Intent = autoclass('android.content.Intent')
             WAAct = autoclass('com.clipflowapps.clipflowsaver.WhatsAppStatusActivity')
-            mActivity.startActivity(Intent(mActivity, WAAct))
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            act = PythonActivity.mActivity
+            act.startActivity(Intent(act, WAAct))
         except Exception as e:
             show_toast(f'WA Status error: {e}')
 
@@ -1332,9 +1334,14 @@ class MyTubeApp(App):
                         emit_progress("Downloading", _got, _tot)
                 try:
                     _MSC = autoclass("android.media.MediaScannerConnection")
-                    _MSC.scanFile(mActivity, [_out_path], None, None)
+                    _PA = autoclass('org.kivy.android.PythonActivity')
+                    _MSC.scanFile(_PA.mActivity, [_out_path], None, None)
                 except Exception: pass
-                notify_job_done(job_id, _fname, _out_path)
+                try:
+                    _PA2 = autoclass('org.kivy.android.PythonActivity').mActivity
+                    _Svc = autoclass('com.clipflowapps.clipflowsaver.DownloadKeepAliveService')
+                    _Svc.cancelJobNotif(_PA2, job_id)
+                except Exception: pass
                 show_toast("Download complete!")
                 return
             ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]
