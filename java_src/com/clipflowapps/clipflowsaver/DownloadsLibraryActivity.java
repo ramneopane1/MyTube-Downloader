@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ContentUris;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -35,7 +36,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
 
+import org.json.JSONObject;
+
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +56,7 @@ public class DownloadsLibraryActivity extends Activity {
     private static final String TAB_AUDIO = "audio";
     private static final String TAB_PHOTO = "photo";
     private static final String TAB_PDF = "pdf";
+    private static final String PREF_BIN = "mytube_recycle_bin_v1";
 
     private static class MediaItem {
         final File file;
@@ -59,14 +65,18 @@ public class DownloadsLibraryActivity extends Activity {
         final String mime;
         final long size;
         final long modified;
+        final String origPath;
+        final String folderTag;
 
-        MediaItem(File f, String t, String m) {
+        MediaItem(File f, String t, String m, String dispName, String oPath, String fTag, long modTs) {
             file = f;
-            name = f.getName();
+            name = dispName;
             type = t;
             mime = m;
             size = f.length();
-            modified = f.lastModified();
+            modified = modTs;
+            origPath = oPath;
+            folderTag = fTag;
         }
     }
 
@@ -75,15 +85,35 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private String currentTab = TAB_ALL;
+    private boolean inBinMode = false;
+    private TextView titleTv;
     private TextView infoTxt;
+    private LinearLayout tabsRow;
+    private LinearLayout binBar;
     private LinearLayout listLayout;
+    private Button binToggleBtn;
     private Button btnAll, btnVid, btnAud, btnPho, btnPdf;
     private final List<MediaItem> allItems = new ArrayList<>();
+    private final List<MediaItem> binItems = new ArrayList<>();
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(3);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private File getBaseDir() {
+        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
+    }
+
+    private File getBinDir() {
+        File bin = new File(getBaseDir(), ".RecycleBin");
+        if (!bin.exists()) bin.mkdirs();
+        File nomedia = new File(bin, ".nomedia");
+        if (!nomedia.exists()) {
+            try { nomedia.createNewFile(); } catch (Throwable ignored) {}
+        }
+        return bin;
     }
 
     @Override
@@ -99,17 +129,29 @@ public class DownloadsLibraryActivity extends Activity {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView title = new TextView(this);
-        title.setText("My Downloads");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(20);
-        head.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        titleTv = new TextView(this);
+        titleTv.setText("My Downloads");
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextSize(19);
+        head.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        binToggleBtn = makeBtn("Bin (0)", "#4E342E");
+        binToggleBtn.setTextSize(12);
+        binToggleBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        binToggleBtn.setOnClickListener(v -> {
+            inBinMode = !inBinMode;
+            updateModeUi();
+            scanAndRender();
+        });
+        head.addView(binToggleBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
 
         Button refreshBtn = makeBtn("Refresh", "#263238");
         refreshBtn.setTextSize(12);
-        refreshBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
+        refreshBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         refreshBtn.setOnClickListener(v -> scanAndRender());
-        head.addView(refreshBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        rlp.setMargins(dp(6), 0, 0, 0);
+        head.addView(refreshBtn, rlp);
         root.addView(head);
 
         infoTxt = new TextView(this);
@@ -118,8 +160,8 @@ public class DownloadsLibraryActivity extends Activity {
         infoTxt.setPadding(0, dp(4), 0, dp(8));
         root.addView(infoTxt);
 
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabsRow = new LinearLayout(this);
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
 
         btnAll = makeTabBtn("All", TAB_ALL);
         btnVid = makeTabBtn("Video", TAB_VIDEO);
@@ -127,12 +169,31 @@ public class DownloadsLibraryActivity extends Activity {
         btnPho = makeTabBtn("Photo", TAB_PHOTO);
         btnPdf = makeTabBtn("PDF", TAB_PDF);
 
-        addTab(tabs, btnAll, false);
-        addTab(tabs, btnVid, true);
-        addTab(tabs, btnAud, true);
-        addTab(tabs, btnPho, true);
-        addTab(tabs, btnPdf, true);
-        root.addView(tabs);
+        addTab(tabsRow, btnAll, false);
+        addTab(tabsRow, btnVid, true);
+        addTab(tabsRow, btnAud, true);
+        addTab(tabsRow, btnPho, true);
+        addTab(tabsRow, btnPdf, true);
+        root.addView(tabsRow);
+
+        binBar = new LinearLayout(this);
+        binBar.setOrientation(LinearLayout.HORIZONTAL);
+        binBar.setVisibility(View.GONE);
+
+        Button backBtn = makeBtn("← Downloads", "#1976D2");
+        backBtn.setOnClickListener(v -> {
+            inBinMode = false;
+            updateModeUi();
+            scanAndRender();
+        });
+        binBar.addView(backBtn, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        Button emptyBtn = makeBtn("Empty Bin", "#C62828");
+        emptyBtn.setOnClickListener(v -> confirmEmptyBin());
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        elp.setMargins(dp(8), 0, 0, 0);
+        binBar.addView(emptyBtn, elp);
+        root.addView(binBar);
 
         ScrollView sv = new ScrollView(this);
         listLayout = new LinearLayout(this);
@@ -147,6 +208,7 @@ public class DownloadsLibraryActivity extends Activity {
 
         setContentView(root);
         updateTabColors();
+        updateModeUi();
         scanAndRender();
     }
 
@@ -154,6 +216,12 @@ public class DownloadsLibraryActivity extends Activity {
     protected void onDestroy() {
         try { thumbPool.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
+    }
+
+    private void updateModeUi() {
+        titleTv.setText(inBinMode ? "Recycle Bin" : "My Downloads");
+        tabsRow.setVisibility(inBinMode ? View.GONE : View.VISIBLE);
+        binBar.setVisibility(inBinMode ? View.VISIBLE : View.GONE);
     }
 
     private void addTab(LinearLayout row, Button b, boolean leftMargin) {
@@ -203,13 +271,33 @@ public class DownloadsLibraryActivity extends Activity {
         setBtnColor(btnPdf, TAB_PDF.equals(currentTab) ? "#C62828" : "#1C2331");
     }
 
+    private String[] classifyName(String name) {
+        String low = name.toLowerCase(Locale.US);
+        if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov")) {
+            return new String[]{TAB_VIDEO, "video/mp4"};
+        } else if (low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".wav") || low.endsWith(".aac")) {
+            return new String[]{TAB_AUDIO, low.endsWith(".mp3") ? "audio/mpeg" : "audio/*"};
+        } else if (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) {
+            return new String[]{TAB_PHOTO, "image/*"};
+        } else if (low.endsWith(".pdf")) {
+            return new String[]{TAB_PDF, "application/pdf"};
+        }
+        return null;
+    }
+
     private void scanAndRender() {
         allItems.clear();
-        File base = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
+        binItems.clear();
+        File base = getBaseDir();
         if (base.exists() && base.isDirectory()) {
             collectFiles(base);
         }
+        scanBinFiles();
         Collections.sort(allItems, (a, b) -> Long.compare(b.modified, a.modified));
+        Collections.sort(binItems, (a, b) -> Long.compare(b.modified, a.modified));
+
+        binToggleBtn.setText(inBinMode ? "Downloads" : ("Bin (" + binItems.size() + ")"));
+        setBtnColor(binToggleBtn, inBinMode ? "#1976D2" : (binItems.isEmpty() ? "#37474F" : "#8D2B24"));
         renderList();
     }
 
@@ -219,26 +307,75 @@ public class DownloadsLibraryActivity extends Activity {
         for (File f : list) {
             if (f == null || f.getName().startsWith(".")) continue;
             if (f.isDirectory()) {
-                if (".locker".equalsIgnoreCase(f.getName())) continue;
+                String dn = f.getName();
+                if (".RecycleBin".equalsIgnoreCase(dn) || ".locker".equalsIgnoreCase(dn)) continue;
                 collectFiles(f);
             } else if (f.isFile() && f.length() > 0) {
                 String low = f.getName().toLowerCase(Locale.US);
                 if (low.endsWith(".part") || low.endsWith(".tmp") || low.endsWith(".ytdl")) continue;
-                if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov")) {
-                    allItems.add(new MediaItem(f, TAB_VIDEO, "video/mp4"));
-                } else if (low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".wav") || low.endsWith(".aac")) {
-                    allItems.add(new MediaItem(f, TAB_AUDIO, low.endsWith(".mp3") ? "audio/mpeg" : "audio/*"));
-                } else if (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) {
-                    allItems.add(new MediaItem(f, TAB_PHOTO, "image/*"));
-                } else if (low.endsWith(".pdf")) {
-                    allItems.add(new MediaItem(f, TAB_PDF, "application/pdf"));
+                String[] cls = classifyName(f.getName());
+                if (cls != null) {
+                    String fTag = f.getParentFile() != null ? f.getParentFile().getName() : "MyTube";
+                    allItems.add(new MediaItem(f, cls[0], cls[1], f.getName(), f.getAbsolutePath(), fTag, f.lastModified()));
                 }
             }
         }
     }
 
+    private void scanBinFiles() {
+        File bin = getBinDir();
+        File[] list = bin.listFiles();
+        if (list == null) return;
+        SharedPreferences sp = getSharedPreferences(PREF_BIN, MODE_PRIVATE);
+        for (File f : list) {
+            if (f == null || !f.isFile() || f.getName().startsWith(".")) continue;
+            String rawJson = sp.getString(f.getName(), null);
+            String dispName = f.getName();
+            int sep = dispName.indexOf("__");
+            if (sep > 0 && sep + 2 < dispName.length()) dispName = dispName.substring(sep + 2);
+            String origPath = new File(getBaseDir(), dispName).getAbsolutePath();
+            String fTag = "MyTube";
+            long delTs = f.lastModified();
+            String[] cls = classifyName(dispName);
+            String type = cls != null ? cls[0] : TAB_VIDEO;
+            String mime = cls != null ? cls[1] : "*/*";
+
+            if (rawJson != null) {
+                try {
+                    JSONObject o = new JSONObject(rawJson);
+                    dispName = o.optString("origName", dispName);
+                    origPath = o.optString("origPath", origPath);
+                    fTag = o.optString("origFolder", fTag);
+                    type = o.optString("type", type);
+                    mime = o.optString("mime", mime);
+                    delTs = o.optLong("deletedAt", delTs);
+                } catch (Throwable ignored) {}
+            }
+            binItems.add(new MediaItem(f, type, mime, dispName, origPath, "From " + fTag, delTs));
+        }
+    }
+
     private void renderList() {
         listLayout.removeAllViews();
+        if (inBinMode) {
+            if (binItems.isEmpty()) {
+                infoTxt.setText("Recycle Bin khali hai.");
+                TextView empty = new TextView(this);
+                empty.setText("Delete ki gayi files yahan safe rehti hain — jab chahein Restore kar sakte hain.");
+                empty.setTextColor(Color.parseColor("#78909C"));
+                empty.setTextSize(13);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(dp(16), dp(48), dp(16), dp(16));
+                listLayout.addView(empty);
+                return;
+            }
+            infoTxt.setText("Recycle Bin mein " + binItems.size() + " files hain — tap karke Restore ya Delete karein");
+            for (final MediaItem it : binItems) {
+                listLayout.addView(buildItemRow(it, true));
+            }
+            return;
+        }
+
         List<MediaItem> filtered = new ArrayList<>();
         for (MediaItem it : allItems) {
             if (TAB_ALL.equals(currentTab) || currentTab.equals(it.type)) {
@@ -259,9 +396,8 @@ public class DownloadsLibraryActivity extends Activity {
         }
 
         infoTxt.setText("Total " + filtered.size() + " files mili — play/view karne ke liye tap karein");
-
         for (final MediaItem it : filtered) {
-            listLayout.addView(buildItemRow(it));
+            listLayout.addView(buildItemRow(it, false));
         }
     }
 
@@ -276,12 +412,12 @@ public class DownloadsLibraryActivity extends Activity {
         return String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60);
     }
 
-    private LinearLayout buildItemRow(final MediaItem it) {
+    private LinearLayout buildItemRow(final MediaItem it, final boolean isBinItem) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#1C2331"));
+        bg.setColor(Color.parseColor(isBinItem ? "#261B1D" : "#1C2331"));
         bg.setCornerRadius(dp(10));
         card.setBackground(bg);
         card.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -337,9 +473,8 @@ public class DownloadsLibraryActivity extends Activity {
         infoCol.addView(nameTv);
 
         String dt = new SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(new Date(it.modified));
-        String folderTag = it.file.getParentFile() != null ? it.file.getParentFile().getName() : "MyTube";
         TextView metaTv = new TextView(this);
-        metaTv.setText(folderTag + " • " + formatSize(it.size) + " • " + dt);
+        metaTv.setText(it.folderTag + " • " + formatSize(it.size) + " • " + dt);
         metaTv.setTextColor(Color.parseColor("#90A4AE"));
         metaTv.setTextSize(11);
         metaTv.setPadding(0, dp(3), 0, 0);
@@ -347,12 +482,20 @@ public class DownloadsLibraryActivity extends Activity {
 
         card.addView(infoCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button moreBtn = makeBtn("⋮", "#263238");
-        moreBtn.setTextSize(16);
-        moreBtn.setOnClickListener(v -> showItemActions(it));
-        card.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
-
-        card.setOnClickListener(v -> openItem(it));
+        if (isBinItem) {
+            Button restoreBtn = makeBtn("Restore", "#2E7D32");
+            restoreBtn.setTextSize(11);
+            restoreBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+            restoreBtn.setOnClickListener(v -> restoreFromBin(it));
+            card.addView(restoreBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+            card.setOnClickListener(v -> showBinItemActions(it));
+        } else {
+            Button moreBtn = makeBtn("⋮", "#263238");
+            moreBtn.setTextSize(16);
+            moreBtn.setOnClickListener(v -> showItemActions(it));
+            card.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
+            card.setOnClickListener(v -> openItem(it));
+        }
         return card;
     }
 
@@ -420,7 +563,7 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private void showItemActions(final MediaItem it) {
-        String[] opts = new String[]{"Play / Open", "Open External App", "Share", "Rename", "Delete"};
+        String[] opts = new String[]{"Play / Open", "Open External App", "Share", "Rename", "Move to Recycle Bin"};
         new AlertDialog.Builder(this)
             .setTitle(it.name)
             .setItems(opts, (d, which) -> {
@@ -430,6 +573,133 @@ public class DownloadsLibraryActivity extends Activity {
                 else if (which == 3) renameItem(it);
                 else if (which == 4) confirmDelete(it);
             })
+            .show();
+    }
+
+    private void showBinItemActions(final MediaItem it) {
+        String[] opts = new String[]{"Restore (Wapis Lao)", "Preview / Play", "Permanent Delete"};
+        new AlertDialog.Builder(this)
+            .setTitle(it.name)
+            .setItems(opts, (d, which) -> {
+                if (which == 0) restoreFromBin(it);
+                else if (which == 1) openItem(it);
+                else if (which == 2) confirmPermanentDeleteBinItem(it);
+            })
+            .show();
+    }
+
+    private boolean moveFileSafe(File src, File dst) {
+        if (src.renameTo(dst)) return true;
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        } catch (Throwable t) {
+            try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+            return false;
+        }
+        if (!src.delete()) {
+            Uri u = queryMediaStoreUri(src);
+            if (u != null) {
+                try { getContentResolver().delete(u, null, null); } catch (Throwable ignored) {}
+            }
+        }
+        return true;
+    }
+
+    private void moveToRecycleBin(final MediaItem it) {
+        File bin = getBinDir();
+        String binName = System.currentTimeMillis() + "__" + it.name;
+        File dst = new File(bin, binName);
+        if (moveFileSafe(it.file, dst)) {
+            try {
+                JSONObject meta = new JSONObject();
+                meta.put("origName", it.name);
+                meta.put("origPath", it.origPath);
+                meta.put("origFolder", it.folderTag);
+                meta.put("type", it.type);
+                meta.put("mime", it.mime);
+                meta.put("deletedAt", System.currentTimeMillis());
+                getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit().putString(binName, meta.toString()).apply();
+            } catch (Throwable ignored) {}
+            Uri oldUri = queryMediaStoreUri(it.file);
+            if (oldUri != null) {
+                try { getContentResolver().delete(oldUri, null, null); } catch (Throwable ignored) {}
+            }
+            MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null);
+            Toast.makeText(this, "Recycle Bin mein move ho gaya!", Toast.LENGTH_SHORT).show();
+            scanAndRender();
+        } else {
+            Toast.makeText(this, "Recycle Bin mein move nahi ho paya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void restoreFromBin(final MediaItem it) {
+        File target = new File(it.origPath);
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        if (target.exists()) {
+            String nm = target.getName();
+            int dot = nm.lastIndexOf('.');
+            String stem = dot > 0 ? nm.substring(0, dot) : nm;
+            String ext = dot > 0 ? nm.substring(dot) : "";
+            int n = 1;
+            while (target.exists()) {
+                target = new File(parent, stem + "_restored" + n + ext);
+                n++;
+            }
+        }
+        if (moveFileSafe(it.file, target)) {
+            getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit().remove(it.file.getName()).apply();
+            MediaScannerConnection.scanFile(this, new String[]{target.getAbsolutePath()}, null, null);
+            Toast.makeText(this, "Restored: " + target.getName(), Toast.LENGTH_SHORT).show();
+            scanAndRender();
+        } else {
+            Toast.makeText(this, "Restore nahi ho paya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmPermanentDeleteBinItem(final MediaItem it) {
+        new AlertDialog.Builder(this)
+            .setTitle("Permanent Delete?")
+            .setMessage(it.name + "\n\nYeh file hamesha ke liye delete ho jayegi.")
+            .setPositiveButton("Delete Forever", (d, w) -> {
+                if (it.file.delete()) {
+                    getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit().remove(it.file.getName()).apply();
+                    Toast.makeText(this, "Permanently deleted!", Toast.LENGTH_SHORT).show();
+                    scanAndRender();
+                } else {
+                    Toast.makeText(this, "Delete nahi ho paya", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void confirmEmptyBin() {
+        if (binItems.isEmpty()) {
+            Toast.makeText(this, "Recycle Bin pehle se khali hai", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Empty Recycle Bin?")
+            .setMessage("Sabhi " + binItems.size() + " files hamesha ke liye delete ho jayengi.")
+            .setPositiveButton("Empty All", (d, w) -> {
+                File bin = getBinDir();
+                File[] list = bin.listFiles();
+                if (list != null) {
+                    for (File f : list) {
+                        if (f != null && f.isFile() && !f.getName().startsWith(".")) {
+                            try { f.delete(); } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+                getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit().clear().apply();
+                Toast.makeText(this, "Recycle Bin khali ho gaya!", Toast.LENGTH_SHORT).show();
+                scanAndRender();
+            })
+            .setNegativeButton("Cancel", null)
             .show();
     }
 
@@ -800,9 +1070,10 @@ public class DownloadsLibraryActivity extends Activity {
 
     private void confirmDelete(final MediaItem it) {
         new AlertDialog.Builder(this)
-            .setTitle("Delete File?")
-            .setMessage(it.name)
-            .setPositiveButton("Delete", (d, w) -> {
+            .setTitle("Recycle Bin mein bhejein?")
+            .setMessage(it.name + "\n\nRecycle Bin se aap ise kabhi bhi wapis Restore kar sakte hain.")
+            .setPositiveButton("Recycle Bin", (d, w) -> moveToRecycleBin(it))
+            .setNeutralButton("Permanent Delete", (d, w) -> {
                 boolean ok = it.file.delete();
                 if (!ok) {
                     Uri u = queryMediaStoreUri(it.file);
@@ -812,7 +1083,7 @@ public class DownloadsLibraryActivity extends Activity {
                 }
                 if (ok) {
                     MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null);
-                    Toast.makeText(this, "Deleted!", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Permanently deleted!", Toast.LENGTH_SHORT).show();
                     scanAndRender();
                 } else {
                     Toast.makeText(this, "Delete nahi ho paya", Toast.LENGTH_SHORT).show();

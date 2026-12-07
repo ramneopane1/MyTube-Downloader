@@ -940,9 +940,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v6.8"
+        self.title = "MyTube Downloader v6.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v6.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
@@ -1321,6 +1321,7 @@ class MyTubeApp(App):
         except Exception: pass
 
     def on_start(self):
+        Clock.schedule_once(lambda *_: self.init_auto_updater(), 2.0)
         Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
         self.check_easy_setup()
         self.get_safe_data_dir(); self.update_overlay_button()
@@ -1747,42 +1748,20 @@ class MyTubeApp(App):
         threading.Thread(target=_worker, daemon=True).start()
 
     def check_app_update(self):
-        try: show_toast("Update check ho raha hai...")
+        try:
+            act = autoclass('org.kivy.android.PythonActivity').mActivity
+            Upd = autoclass('com.clipflowapps.clipflowsaver.AutoUpdateManager')
+            Upd.checkManual(act)
+        except Exception as e:
+            try: show_toast(f'Update check error: {e}')
+            except Exception: pass
+
+    def init_auto_updater(self):
+        try:
+            act = autoclass('org.kivy.android.PythonActivity').mActivity
+            Upd = autoclass('com.clipflowapps.clipflowsaver.AutoUpdateManager')
+            Upd.initAndCheck(act)
         except Exception: pass
-
-        def _parse_ver(s):
-            nums = re.findall(r"\d+", str(s or ""))
-            return tuple(int(x) for x in nums[:3]) if nums else (0,)
-
-        def _run():
-            import urllib.request, urllib.error
-            cur_ver = "6.8"
-            try:
-                req = urllib.request.Request(
-                    "https://api.github.com/repos/ramneopane1/MyTube-Downloader/releases/latest",
-                    headers={"Accept": "application/vnd.github+json", "User-Agent": "MyTube-App"},
-                )
-                data = json.loads(urllib.request.urlopen(req, timeout=12).read().decode("utf-8", errors="ignore"))
-                tag = str(data.get("tag_name") or "").strip()
-                apk_url = ""
-                for a in (data.get("assets") or []):
-                    if str(a.get("name") or "").lower().endswith(".apk"):
-                        apk_url = a.get("browser_download_url") or ""
-                        break
-                if tag and _parse_ver(tag) > _parse_ver(cur_ver) and apk_url:
-                    notes = (data.get("body") or "Naya update available hai!").strip()[:180]
-                    Clock.schedule_once(lambda _dt: self._show_update_popup(tag, notes, apk_url), 0)
-                else:
-                    Clock.schedule_once(lambda _dt: show_toast(f"Aap latest version v{cur_ver} par hain!"), 0)
-            except urllib.error.HTTPError as he:
-                if he.code == 404:
-                    Clock.schedule_once(lambda _dt: show_toast(f"Aap latest version v{cur_ver} par hain!"), 0)
-                else:
-                    Clock.schedule_once(lambda _dt: show_toast(f"Update check fail (HTTP {he.code})"), 0)
-            except Exception:
-                Clock.schedule_once(lambda _dt: show_toast("Internet check karein, update server nahi mila."), 0)
-
-        threading.Thread(target=_run, daemon=True).start()
 
     def _show_update_popup(self, tag, notes, apk_url):
         from kivy.uix.popup import Popup
