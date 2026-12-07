@@ -4,7 +4,7 @@ package.name = clipflowsaver
 package.domain = com.clipflowapps
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
-version = 7.6
+version = 7.7
 requirements = python3,kivy,yt-dlp,certifi,urllib3,charset-normalizer==2.1.1,pyjnius
 orientation = portrait
 fullscreen = 0
