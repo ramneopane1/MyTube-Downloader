@@ -263,11 +263,11 @@ public class DownloadKeepAliveService extends Service {
             android.app.Notification n = nb.build();
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 try {
-                    startForeground(id, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    startForeground(101, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
                     return;
                 } catch (Throwable ignored) {}
             }
-            startForeground(id, n);
+            startForeground(101, n);
         } catch (Throwable ignored) {}
     }
 
