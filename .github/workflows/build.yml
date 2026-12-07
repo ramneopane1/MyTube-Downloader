@@ -97,7 +97,7 @@ jobs:
       - name: Upload Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyTube-v7.1-Signed-APK
+          name: MyTube-v7.2-Signed-APK
           path: bin/MyTube_v5_3_Signed.apk
           retention-days: 30
 
@@ -110,7 +110,7 @@ jobs:
           APK_FILE="bin/MyTube_v5_3_Signed.apk"
           [ -f "$APK_FILE" ] || APK_FILE=$(find bin -maxdepth 2 -name "*Signed*.apk" -type f | head -n 1)
           if [ -n "$APK_FILE" ]; then
-            TAG="v7.1"
+            TAG="v7.2"
             gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true
             gh release create "$TAG" "$APK_FILE#MyTube_${TAG}.apk" -R ramneopane1/MyTube-Releases --title "MyTube ${TAG}" --notes "MyTube Downloader ${TAG} official release" || true
           fi

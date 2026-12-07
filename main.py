@@ -202,6 +202,19 @@ def open_sniffer_browser():
         return False
 
 
+
+def get_webview_cookie_header(url):
+    try:
+        CM = autoclass("android.webkit.CookieManager")
+        cm = CM.getInstance()
+        if cm:
+            ck = cm.getCookie(str(url or ""))
+            if ck and str(ck).strip():
+                return str(ck).strip()
+    except Exception:
+        pass
+    return ""
+
 def get_ffmpeg_bin():
     if ANDROID_READY:
         try:
@@ -228,6 +241,9 @@ def extract_instagram_photos(url):
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
         }
+        _ig_ck = get_webview_cookie_header("https://www.instagram.com/")
+        if _ig_ck:
+            headers["Cookie"] = _ig_ck
 
         # Resolve /share/ links if needed
         m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", u)
@@ -1177,9 +1193,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v7.1"
+        self.title = "MyTube Downloader v7.2"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v7.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v7.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2189,6 +2205,10 @@ class MyTubeApp(App):
                 opts = {"quiet": True, "no_warnings": True, "socket_timeout": 15, "retries": 2, "logger": SilentLogger()}
                 if custom_headers: opts["http_headers"] = dict(custom_headers)
                 if client is not None: opts["extractor_args"] = {"youtube": {"player_client": client}}
+                if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
+                    _ig_wv_ck = get_webview_cookie_header('https://www.instagram.com/')
+                    if _ig_wv_ck:
+                        opts.setdefault('http_headers', {})['Cookie'] = _ig_wv_ck
                 with yt_dlp.YoutubeDL(opts) as ydl: info = ydl.extract_info(url, download=False)
                 if isinstance(info, dict) and info.get("entries"):
                     entries = [e for e in info["entries"] if isinstance(e, dict)]
@@ -2232,6 +2252,8 @@ class MyTubeApp(App):
                 if BrowserSnifferCls is not None: BrowserSnifferCls.showBrowserToast(f"Load nahi ho paya: {err[:60]}")
             elif target_ui == "overlay":
                 if self.active_download_count() == 0: stop_fg_download_service()
+                if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower()) and any(k in str(err).lower() for k in ("isn't available to everyone", 'certain audiences', 'login required', 'rate-limit')):
+                    err = 'Yeh Instagram post age-restricted/private hai. Ek baar app ke Google Browser mein Instagram login kar lein, phir yeh bhi download ho jayegi!'
                 self.show_native_overlay("Load nahi ho paya", err, is_loading=True, move_back=False, retry_url=url)
             else:
                 Clock.schedule_once(lambda *_: self.set_status(f"Error: {err}", True))
