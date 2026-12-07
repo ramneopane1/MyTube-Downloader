@@ -1193,9 +1193,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v7.2"
+        self.title = "MyTube Downloader v7.3"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v7.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v7.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -1606,6 +1606,7 @@ class MyTubeApp(App):
         self.save_app_state(); return True
 
     def on_resume(self):
+        Clock.schedule_once(lambda *_: self.init_auto_updater(), 1.0)
         Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
         if getattr(self, '_app_in_bg', False): self._app_in_bg = False; self.clear_session_ui()
         self.refresh_easy_setup()

@@ -2,43 +2,65 @@ package com.clipflowapps.clipflowsaver;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class AutoUpdateManager {
     public static final String RELEASE_API = "https://api.github.com/repos/ramneopane1/MyTube-Releases/releases/latest";
-    public static final String CH_UPDATES = "mytube_updates";
+    public static final String ALLOWED_PREFIX = "https://github.com/ramneopane1/MyTube-Releases/";
     public static final int JOB_ID_CHECK = 7701;
-    public static final int NOTIF_UPDATE_AVAIL = 7702;
 
-    public static final String ACTION_DO_UPDATE = "com.clipflowapps.clipflowsaver.ACTION_DO_UPDATE";
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile long sLastAutoCheckMs = 0L;
+    private static volatile boolean sChecking = false;
+    private static volatile boolean sDownloading = false;
+    private static volatile String sPendingTag = "";
+    private static volatile String sPendingUrl = "";
+    private static volatile String sPendingNotes = "";
+    private static volatile String sDownloadedTag = "";
 
-    private static final String PREF = "mytube_updater_prefs";
-    private static final String KEY_LAST_TAG = "last_notified_tag";
+    private static WeakReference<AlertDialog> sDialogRef = new WeakReference<>(null);
+    private static WeakReference<TextView> sStatusTvRef = new WeakReference<>(null);
+    private static WeakReference<ProgressBar> sSpinRef = new WeakReference<>(null);
+    private static WeakReference<ProgressBar> sBarRef = new WeakReference<>(null);
+    private static WeakReference<Button> sActionBtnRef = new WeakReference<>(null);
 
     public static String getInstalledVersion(Context ctx) {
         try {
@@ -47,7 +69,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "7.2";
+        return "7.3";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -81,51 +103,46 @@ public class AutoUpdateManager {
         return false;
     }
 
-    public static void ensureChannel(Context ctx) {
-        if (Build.VERSION.SDK_INT < 26) return;
-        try {
-            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null) return;
-            NotificationChannel ch = new NotificationChannel(
-                CH_UPDATES, "App Updates", NotificationManager.IMPORTANCE_HIGH);
-            ch.setDescription("MyTube naye version aur update alerts");
-            nm.createNotificationChannel(ch);
-        } catch (Throwable ignored) {}
-    }
-
-    public static void schedulePeriodicCheck(Context ctx) {
+    private static void cancelOldBackgroundJob(Context ctx) {
         if (ctx == null || Build.VERSION.SDK_INT < 21) return;
         try {
             JobScheduler js = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-            if (js == null) return;
-            if (Build.VERSION.SDK_INT >= 24 && js.getPendingJob(JOB_ID_CHECK) != null) {
-                return;
-            }
-            ComponentName cn = new ComponentName(ctx, UpdateCheckJobService.class);
-            JobInfo info = new JobInfo.Builder(JOB_ID_CHECK, cn)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(15 * 60 * 1000L)
-                .build();
-            js.schedule(info);
+            if (js != null) js.cancel(JOB_ID_CHECK);
         } catch (Throwable ignored) {}
     }
 
     public static void initAndCheck(final Activity act) {
-        if (act == null) return;
-        final Context appCtx = act.getApplicationContext();
-        schedulePeriodicCheck(appCtx);
-        new Thread(() -> checkForUpdateSync(appCtx, false, act)).start();
+        if (act == null || act.isFinishing()) return;
+        cancelOldBackgroundJob(act.getApplicationContext());
+
+        if (!sPendingTag.isEmpty() && !sPendingUrl.isEmpty() && isNewer(sPendingTag, getInstalledVersion(act))) {
+            MAIN.post(() -> showForceUpdatePopup(act, sPendingTag, sPendingUrl, sPendingNotes));
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        if (sChecking || (now - sLastAutoCheckMs) < 25000L) return;
+        sLastAutoCheckMs = now;
+        new Thread(() -> checkReleaseSync(act, false)).start();
     }
 
     public static void checkManual(final Activity act) {
-        if (act == null) return;
-        final Context appCtx = act.getApplicationContext();
-        schedulePeriodicCheck(appCtx);
+        if (act == null || act.isFinishing()) return;
+        cancelOldBackgroundJob(act.getApplicationContext());
         act.runOnUiThread(() -> Toast.makeText(act, "Update check ho raha hai...", Toast.LENGTH_SHORT).show());
-        new Thread(() -> checkForUpdateSync(appCtx, true, act)).start();
+        new Thread(() -> checkReleaseSync(act, true)).start();
     }
 
-    public static void checkForUpdateSync(Context ctx, boolean manual, Activity uiAct) {
+    private static void postToast(final Context ctx, final String msg) {
+        MAIN.post(() -> {
+            try { Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+        });
+    }
+
+    private static void checkReleaseSync(final Activity act, final boolean manual) {
+        if (sChecking) return;
+        sChecking = true;
+        Context appCtx = act.getApplicationContext();
         HttpURLConnection conn = null;
         try {
             URL url = new URL(RELEASE_API);
@@ -138,11 +155,11 @@ public class AutoUpdateManager {
 
             int code = conn.getResponseCode();
             if (code == 404) {
-                if (manual) postToast(ctx, "Aap latest version v" + getInstalledVersion(ctx) + " par hain!");
+                if (manual) postToast(appCtx, "Aap latest version v" + getInstalledVersion(appCtx) + " par hain!");
                 return;
             }
             if (code != 200) {
-                if (manual) postToast(ctx, "Update check fail (HTTP " + code + ")");
+                if (manual) postToast(appCtx, "Update check fail (HTTP " + code + ")");
                 return;
             }
 
@@ -154,110 +171,307 @@ public class AutoUpdateManager {
 
             JSONObject obj = new JSONObject(sb.toString());
             String tag = obj.optString("tag_name", "").trim();
-            String body = obj.optString("body", "Naya update available hai!").trim();
+            String body = obj.optString("body", "").trim();
             String apkUrl = "";
             JSONArray assets = obj.optJSONArray("assets");
             if (assets != null) {
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject a = assets.optJSONObject(i);
                     if (a == null) continue;
-                    String name = a.optString("name", "").toLowerCase();
+                    String name = a.optString("name", "").toLowerCase(Locale.US);
                     if (name.endsWith(".apk")) {
                         apkUrl = a.optString("browser_download_url", "");
                         break;
                     }
                 }
             }
-            if (apkUrl.isEmpty()) {
-                apkUrl = obj.optString("html_url", "");
-            }
 
-            String curVer = getInstalledVersion(ctx);
-            if (!tag.isEmpty() && !apkUrl.isEmpty() && isNewer(tag, curVer)) {
-                SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-                String lastNotified = sp.getString(KEY_LAST_TAG, "");
-                if (manual || !tag.equals(lastNotified)) {
-                    sp.edit().putString(KEY_LAST_TAG, tag).apply();
-                    showUpdateAvailableNotif(ctx, tag, apkUrl, body);
-                }
-                if (manual && uiAct != null && !uiAct.isFinishing()) {
-                    final String fTag = tag;
-                    final String fUrl = apkUrl;
-                    final String fBody = body.length() > 220 ? body.substring(0, 220) + "..." : body;
-                    uiAct.runOnUiThread(() -> showUpdateDialog(uiAct, fTag, fUrl, fBody));
-                }
-            } else if (manual) {
-                postToast(ctx, "Aap latest version v" + curVer + " par hain!");
+            String curVer = getInstalledVersion(appCtx);
+            if (!tag.isEmpty() && apkUrl.startsWith(ALLOWED_PREFIX) && isNewer(tag, curVer)) {
+                sPendingTag = tag;
+                sPendingUrl = apkUrl;
+                sPendingNotes = body;
+                MAIN.post(() -> {
+                    if (!act.isFinishing()) {
+                        showForceUpdatePopup(act, tag, apkUrl, body);
+                    }
+                });
+            } else {
+                sPendingTag = "";
+                sPendingUrl = "";
+                if (manual) postToast(appCtx, "Aap latest version v" + curVer + " par hain!");
             }
         } catch (Throwable t) {
-            if (manual) postToast(ctx, "Internet check karein, update server nahi mila.");
+            if (manual) postToast(appCtx, "Internet check karein, update server nahi mila.");
         } finally {
             if (conn != null) {
                 try { conn.disconnect(); } catch (Throwable ignored) {}
             }
+            sChecking = false;
         }
     }
 
-    private static void postToast(final Context ctx, final String msg) {
-        new Handler(Looper.getMainLooper()).post(() -> {
-            try { Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+    private static int dp(Context ctx, int v) {
+        return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
+
+    private static void showForceUpdatePopup(final Activity act, final String tag, final String apkUrl, final String notes) {
+        if (act == null || act.isFinishing()) return;
+        AlertDialog existing = sDialogRef.get();
+        if (existing != null && existing.isShowing()) {
+            return;
+        }
+
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.parseColor("#121722"));
+        box.setPadding(dp(act, 20), dp(act, 20), dp(act, 20), dp(act, 18));
+
+        TextView titleTv = new TextView(act);
+        titleTv.setText("Naya Update Zaroori Hai (" + tag + ")");
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextSize(18);
+        titleTv.setGravity(Gravity.CENTER);
+        box.addView(titleTv);
+
+        TextView msgTv = new TextView(act);
+        msgTv.setText("MyTube ka naya version " + tag + " aa gaya hai.\n\nApp aage chalane ke liye update karna zaroori hai. Aapki download files aur settings 100% safe rahengi.");
+        msgTv.setTextColor(Color.parseColor("#B0BEC5"));
+        msgTv.setTextSize(13);
+        msgTv.setGravity(Gravity.CENTER);
+        msgTv.setPadding(0, dp(act, 10), 0, dp(act, 14));
+        box.addView(msgTv);
+
+        final ProgressBar spinner = new ProgressBar(act);
+        spinner.setIndeterminate(true);
+        spinner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(act, 42), dp(act, 42));
+        slp.gravity = Gravity.CENTER_HORIZONTAL;
+        slp.setMargins(0, 0, 0, dp(act, 8));
+        box.addView(spinner, slp);
+
+        final ProgressBar hBar = new ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);
+        hBar.setMax(100);
+        hBar.setProgress(0);
+        hBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 12));
+        blp.setMargins(0, 0, 0, dp(act, 6));
+        box.addView(hBar, blp);
+
+        final TextView statusTv = new TextView(act);
+        statusTv.setText("Current: v" + getInstalledVersion(act) + "  →  New: " + tag);
+        statusTv.setTextColor(Color.parseColor("#64B5F6"));
+        statusTv.setTextSize(12);
+        statusTv.setGravity(Gravity.CENTER);
+        statusTv.setPadding(0, 0, 0, dp(act, 14));
+        box.addView(statusTv);
+
+        final Button updBtn = new Button(act);
+        updBtn.setText("Update Now");
+        updBtn.setTextColor(Color.WHITE);
+        updBtn.setAllCaps(false);
+        updBtn.setTextSize(15);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor("#1E88E5"));
+        gd.setCornerRadius(dp(act, 10));
+        updBtn.setBackground(gd);
+        box.addView(updBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 46)));
+
+        final AlertDialog dlg = new AlertDialog.Builder(act)
+            .setView(box)
+            .setCancelable(false)
+            .create();
+        dlg.setCanceledOnTouchOutside(false);
+        dlg.setOnKeyListener((d, keyCode, event) -> keyCode == KeyEvent.KEYCODE_BACK);
+
+        sDialogRef = new WeakReference<>(dlg);
+        sStatusTvRef = new WeakReference<>(statusTv);
+        sSpinRef = new WeakReference<>(spinner);
+        sBarRef = new WeakReference<>(hBar);
+        sActionBtnRef = new WeakReference<>(updBtn);
+
+        updBtn.setOnClickListener(v -> {
+            if (sDownloading) return;
+            File existingApk = UpdateApkProvider.getUpdateApkFile(act.getApplicationContext());
+            if (tag.equals(sDownloadedTag) && existingApk.exists() && existingApk.length() > 1000000L) {
+                triggerInstallFromPopup(act, existingApk);
+            } else {
+                startInPopupDownload(act, tag, apkUrl);
+            }
+        });
+
+        try {
+            dlg.show();
+        } catch (Throwable ignored) {}
+    }
+
+    private static void setUiState(final boolean spinVisible, final boolean barVisible, final int pct, final String status, final String btnText, final boolean btnEnabled) {
+        MAIN.post(() -> {
+            ProgressBar sp = sSpinRef.get();
+            ProgressBar hb = sBarRef.get();
+            TextView st = sStatusTvRef.get();
+            Button bt = sActionBtnRef.get();
+            if (sp != null) sp.setVisibility(spinVisible ? View.VISIBLE : View.GONE);
+            if (hb != null) {
+                hb.setVisibility(barVisible ? View.VISIBLE : View.GONE);
+                if (pct >= 0) hb.setProgress(pct);
+            }
+            if (st != null && status != null) st.setText(status);
+            if (bt != null) {
+                if (btnText != null) bt.setText(btnText);
+                bt.setEnabled(btnEnabled);
+                bt.setAlpha(btnEnabled ? 1.0f : 0.6f);
+            }
         });
     }
 
-    private static void showUpdateDialog(final Activity act, final String tag, final String apkUrl, final String notes) {
-        try {
-            new AlertDialog.Builder(act)
-                .setTitle("Naya Update " + tag + " Available!")
-                .setMessage(notes + "\n\nBrowser se direct download hokar purane app par hi update ho jayega — aapka data safe rahega.")
-                .setPositiveButton("Update Now", (d, w) -> openUpdateInBrowser(act.getApplicationContext(), apkUrl))
-                .setNegativeButton("Baad Mein", null)
-                .show();
-        } catch (Throwable ignored) {}
+    public static void onInstallRetryReady(final String statusMsg) {
+        setUiState(false, false, 100, statusMsg, "Install Update", true);
     }
 
-    public static void showUpdateAvailableNotif(Context ctx, String tag, String apkUrl, String notes) {
-        ensureChannel(ctx);
-        try {
-            Intent actIntent = new Intent(ctx, UpdateActionReceiver.class);
-            actIntent.setAction(ACTION_DO_UPDATE);
-            actIntent.putExtra("tag", tag);
-            actIntent.putExtra("apk_url", apkUrl);
-
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
-            PendingIntent pi = PendingIntent.getBroadcast(ctx, 7710, actIntent, flags);
-
-            Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(ctx, CH_UPDATES)
-                : new Notification.Builder(ctx);
-
-            b.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("MyTube Update Available (" + tag + ")")
-                .setContentText("Naya update aa gaya! Purana data safe rahega. Update Now dabayein.")
-                .setStyle(new Notification.BigTextStyle().bigText(
-                    "MyTube " + tag + " ready hai. 'Update Now' dabate hi browser mein APK download khul jayega — purane app par hi update hoga."))
-                .setContentIntent(pi)
-                .setAutoCancel(true)
-                .setPriority(Notification.PRIORITY_HIGH)
-                .addAction(android.R.drawable.stat_sys_download, "Update Now", pi);
-
-            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.notify(NOTIF_UPDATE_AVAIL, b.build());
-        } catch (Throwable ignored) {}
-    }
-
-    public static void openUpdateInBrowser(Context ctx, String apkUrl) {
-        if (ctx == null || apkUrl == null || apkUrl.isEmpty()) return;
-        try {
-            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(NOTIF_UPDATE_AVAIL);
-        } catch (Throwable ignored) {}
-
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(i);
-        } catch (Throwable t) {
-            postToast(ctx, "Browser open nahi ho paya.");
+    private static HttpURLConnection openWithRedirects(String urlStr) throws Exception {
+        String cur = urlStr;
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "MyTube-Updater");
+            int code = c.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = c.getHeaderField("Location");
+                c.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                cur = loc;
+                continue;
+            }
+            if (code != 200) {
+                c.disconnect();
+                throw new Exception("HTTP " + code);
+            }
+            return c;
         }
+        throw new Exception("Too many redirects");
+    }
+
+    private static void startInPopupDownload(final Activity act, final String tag, final String apkUrl) {
+        sDownloading = true;
+        setUiState(true, true, 0, "Update " + tag + " download shuru ho raha hai...", "Downloading...", false);
+        final Context appCtx = act.getApplicationContext();
+
+        new Thread(() -> {
+            File finalApk = UpdateApkProvider.getUpdateApkFile(appCtx);
+            File tmpApk = new File(finalApk.getParentFile(), "mytube_update.apk.part");
+            HttpURLConnection conn = null;
+            try {
+                conn = openWithRedirects(apkUrl);
+                long total = Build.VERSION.SDK_INT >= 24 ? conn.getContentLengthLong() : (long) conn.getContentLength();
+                long got = 0L;
+                long lastTick = 0L;
+
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream out = new FileOutputStream(tmpApk)) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        got += n;
+                        long now = System.currentTimeMillis();
+                        if ((now - lastTick) >= 250L) {
+                            lastTick = now;
+                            if (total > 0) {
+                                int pct = (int) Math.min(99L, (got * 100L) / total);
+                                String mb = String.format(Locale.US, "Downloading %d%% (%.1f / %.1f MB)", pct, got / 1048576.0, total / 1048576.0);
+                                setUiState(true, true, pct, mb, "Downloading " + pct + "%", false);
+                            } else {
+                                String mb = String.format(Locale.US, "Downloading %.1f MB...", got / 1048576.0);
+                                setUiState(true, false, 0, mb, "Downloading...", false);
+                            }
+                        }
+                    }
+                }
+
+                if (finalApk.exists()) finalApk.delete();
+                if (!tmpApk.renameTo(finalApk) || finalApk.length() < 1000000L) {
+                    throw new Exception("APK file incomplete");
+                }
+                sDownloadedTag = tag;
+                sDownloading = false;
+                MAIN.post(() -> triggerInstallFromPopup(act, finalApk));
+            } catch (Throwable t) {
+                try { if (tmpApk.exists()) tmpApk.delete(); } catch (Throwable ignored) {}
+                sDownloading = false;
+                setUiState(false, false, 0, "Download fail: " + t.getMessage() + "\nInternet check karke dubara try karein.", "Retry Update", true);
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                }
+            }
+        }).start();
+    }
+
+    private static void triggerInstallFromPopup(final Activity act, final File apkFile) {
+        final Context appCtx = act.getApplicationContext();
+        if (Build.VERSION.SDK_INT >= 26 && !appCtx.getPackageManager().canRequestPackageInstalls()) {
+            setUiState(false, false, 100, "Settings mein 'Allow from this source' ON karke wapis aayein, phir Install Update dabayein.", "Install Update", true);
+            try {
+                Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + appCtx.getPackageName()));
+                s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                act.startActivity(s);
+            } catch (Throwable ignored) {}
+            return;
+        }
+
+        setUiState(true, true, 100, "Installing update... Prompt par 'Update' dabayein.", "Installing...", false);
+        new Thread(() -> {
+            try {
+                installWithPackageInstaller(appCtx, apkFile);
+            } catch (Throwable t) {
+                launchApkInstallerView(appCtx);
+                onInstallRetryReady("Installer khul gaya hai. Agar nahi khula to Install Update dabayein.");
+            }
+        }).start();
+    }
+
+    private static void installWithPackageInstaller(Context ctx, File apkFile) throws Exception {
+        PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+            PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(ctx.getPackageName());
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        }
+
+        int sessionId = pi.createSession(params);
+        try (PackageInstaller.Session session = pi.openSession(sessionId)) {
+            try (OutputStream out = session.openWrite("mytube_base.apk", 0, apkFile.length());
+                 FileInputStream in = new FileInputStream(apkFile)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                session.fsync(out);
+            }
+
+            Intent cb = new Intent(ctx, UpdateInstallReceiver.class);
+            cb.setAction(UpdateInstallReceiver.ACTION_INSTALL_STATUS);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            PendingIntent pending = PendingIntent.getBroadcast(ctx, 7721, cb, flags);
+            session.commit(pending.getIntentSender());
+        }
+    }
+
+    public static void launchApkInstallerView(Context ctx) {
+        if (ctx == null) return;
+        File f = UpdateApkProvider.getUpdateApkFile(ctx);
+        if (!f.exists() || f.length() == 0) return;
+        try {
+            Uri uri = UpdateApkProvider.getUpdateApkUri();
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, UpdateApkProvider.APK_MIME);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ctx.startActivity(intent);
+        } catch (Throwable ignored) {}
     }
 }
