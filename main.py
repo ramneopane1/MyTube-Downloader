@@ -316,6 +316,35 @@ def resolve_instagram_share_url(url):
     return u
 
 
+def urlopen_media_safe(url_or_req, *args, **kwargs):
+    import ssl as _ssl_m, urllib.request as _ur_m
+    if "context" not in kwargs:
+        kwargs["context"] = _ssl_m._create_unverified_context()
+    if isinstance(url_or_req, str):
+        u_str = url_or_req
+        req = _ur_m.Request(u_str)
+    else:
+        req = url_or_req
+        u_str = getattr(req, "full_url", "") or ""
+    low = u_str.lower()
+    hdrs = {k.lower(): v for k, v in req.header_items()} if hasattr(req, "header_items") else {}
+    if "user-agent" not in hdrs:
+        req.add_header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+    if "accept" not in hdrs:
+        req.add_header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+    if any(d in low for d in ("instagram.com", "cdninstagram.com", "fbcdn.net")):
+        if "referer" not in hdrs:
+            req.add_header("Referer", "https://www.instagram.com/")
+        if "cookie" not in hdrs:
+            try:
+                _ck = get_webview_cookie_header("https://www.instagram.com/")
+                if _ck:
+                    req.add_header("Cookie", _ck)
+            except Exception:
+                pass
+    return _ur_m.urlopen(req, *args, **kwargs)
+
+
 def extract_instagram_photos(url):
     results = []
     seen = set()
@@ -456,8 +485,10 @@ def extract_instagram_photos(url):
             iv2 = node.get("image_versions2")
             if isinstance(iv2, dict):
                 cands = iv2.get("candidates")
-                if isinstance(cands, list) and cands and isinstance(cands[0], dict) and cands[0].get("url"):
-                    _add_img(cands[0].get("url"))
+                if isinstance(cands, list) and cands:
+                    best_c = max((c for c in cands if isinstance(c, dict) and c.get("url")), key=lambda c: int(c.get("width") or 0) * int(c.get("height") or 0), default=None)
+                    if best_c:
+                        _add_img(best_c.get("url"))
 
         def _parse_embed_html(html):
             if not html:
@@ -1466,9 +1497,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v8.2"
+        self.title = "MyTube Downloader v8.3"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v8.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2660,7 +2691,7 @@ class MyTubeApp(App):
                 _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
                 _out_path = os.path.join(_out_dir, _fname)
                 _last_t = 0.0
-                with urllib.request.urlopen(_req, timeout=25) as _resp, open(_out_path, "wb") as _fp:
+                with urlopen_media_safe(_req, timeout=25) as _resp, open(_out_path, "wb") as _fp:
                     _tot = int(_resp.headers.get("Content-Length") or 0)
                     _got = 0
                     while True:

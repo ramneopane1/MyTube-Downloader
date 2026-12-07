@@ -182,6 +182,7 @@ public class DownloadKeepAliveService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        ensureForegroundSafe();
         /* FGS_GUARD_V76 */
         try {
             String _fgT = (intent != null && intent.getStringExtra("title") != null) ? intent.getStringExtra("title") : "MyTube Downloader";
@@ -232,4 +233,42 @@ public class DownloadKeepAliveService extends Service {
         sInstance = null; sFgJobId = -1;
         super.onDestroy();
     }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        ensureForegroundSafe();
+    }
+
+    private void ensureForegroundSafe() {
+        try {
+            String chId = "mytube_dl_safe_ch";
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+            if (android.os.Build.VERSION.SDK_INT >= 26 && nm != null) {
+                if (nm.getNotificationChannel(chId) == null) {
+                    android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        chId, "MyTube Downloads", android.app.NotificationManager.IMPORTANCE_LOW
+                    );
+                    ch.setSound(null, null);
+                    nm.createNotificationChannel(ch);
+                }
+            }
+            android.app.Notification.Builder nb = (android.os.Build.VERSION.SDK_INT >= 26)
+                ? new android.app.Notification.Builder(this, chId)
+                : new android.app.Notification.Builder(this);
+            nb.setContentTitle("MyTube Downloader")
+              .setContentText("Download active...")
+              .setSmallIcon(android.R.drawable.stat_sys_download)
+              .setOngoing(true);
+            android.app.Notification n = nb.build();
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                try {
+                    startForeground(id, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            startForeground(id, n);
+        } catch (Throwable ignored) {}
+    }
+
 }
