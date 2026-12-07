@@ -191,9 +191,12 @@ public class AutoUpdateManager {
                 sPendingTag = tag;
                 sPendingUrl = apkUrl;
                 sPendingNotes = body;
+                final String fTag = tag;
+                final String fUrl = apkUrl;
+                final String fBody = body;
                 MAIN.post(() -> {
                     if (!act.isFinishing()) {
-                        showForceUpdatePopup(act, tag, apkUrl, body);
+                        showForceUpdatePopup(act, fTag, fUrl, fBody);
                     }
                 });
             } else {
@@ -360,7 +363,7 @@ public class AutoUpdateManager {
         final Context appCtx = act.getApplicationContext();
 
         new Thread(() -> {
-            File finalApk = UpdateApkProvider.getUpdateApkFile(appCtx);
+            final File finalApk = UpdateApkProvider.getUpdateApkFile(appCtx);
             File tmpApk = new File(finalApk.getParentFile(), "mytube_update.apk.part");
             HttpURLConnection conn = null;
             try {
