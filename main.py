@@ -768,28 +768,58 @@ class MyTubeApp(App):
 
     def save_app_state(self):
         try:
-            with open(self.state_file_path(), "w", encoding="utf-8") as f:
-                json.dump({"url": self.last_url, "status": "Ready! Dubara tap karke download kar sakte ho.", "title": self.last_title, "thumb": self.last_thumb, "items": self.last_items, "client": self.last_client, "meta": self.last_meta, "headers": self.last_headers}, f)
+            p = self.state_file_path()
+            if p and os.path.exists(p): os.remove(p)
         except Exception: pass
 
     def load_app_state(self):
         try:
             p = self.state_file_path()
-            if not os.path.exists(p): return
-            data = json.load(open(p, "r", encoding="utf-8"))
-            if data.get("url"): self.last_url = data["url"]; self.url_input.text = data["url"]
-            if data.get("status"): self.status_lbl.text = data["status"]
-            self.last_title = data.get("title", ""); self.last_thumb = data.get("thumb", "")
-            self.last_items = [x for x in data.get("items", []) if isinstance(x, list) and len(x) == 7]
-            self.last_client = data.get("client", None); self.last_meta = data.get("meta", ""); self.last_headers = data.get("headers", None)
-            if self.last_items and self.last_url:
-                self.reopen_btn.height = dp(48); self.reopen_btn.opacity = 1; self.reopen_btn.disabled = False
+            if p and os.path.exists(p): os.remove(p)
+        except Exception: pass
+        self.clear_session_ui()
+
+    def clear_session_ui(self):
+        try:
+            self.last_url = ''
+            self.last_title = ''
+            self.last_thumb = ''
+            self.last_items = []
+            self.last_client = None
+            self.last_meta = {}
+            self.last_headers = {}
+        except Exception: pass
+        try:
+            if getattr(self, 'url_input', None) is not None:
+                self.url_input.text = ''
+        except Exception: pass
+        try:
+            if getattr(self, 'reopen_btn', None) is not None:
+                self.reopen_btn.height = 0
+                self.reopen_btn.opacity = 0
+                self.reopen_btn.disabled = True
+        except Exception: pass
+        try:
+            if getattr(self, 'status_lbl', None) is not None and not getattr(self, 'active_jobs', None):
+                self.status_lbl.text = 'Ready! Link paste karo, Share karo, ya Google Browser kholo.'
+        except Exception: pass
+        try:
+            from kivy.core.window import Window as _Win
+            from kivy.uix.modalview import ModalView as _MV
+            for _w in list(_Win.children):
+                if isinstance(_w, _MV):
+                    try: _w.dismiss()
+                    except Exception: pass
+        except Exception: pass
+        try:
+            p = self.state_file_path()
+            if p and os.path.exists(p): os.remove(p)
         except Exception: pass
 
     def build(self):
-        self.title = "MyTube Downloader v6.6"
+        self.title = "MyTube Downloader v6.7"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v6.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
@@ -1163,9 +1193,13 @@ class MyTubeApp(App):
             Clock.schedule_once(lambda *_: self.request_needed_permissions(), 0.8)
         if not handled_share and not self.check_pending_sniffed(): self.load_app_state()
 
-    def on_pause(self): self.save_app_state(); return True
+    def on_pause(self):
+        self._app_in_bg = True
+        self.clear_session_ui()
+        self.save_app_state(); return True
 
     def on_resume(self):
+        if getattr(self, '_app_in_bg', False): self._app_in_bg = False; self.clear_session_ui()
         self.refresh_easy_setup()
         self.update_overlay_button(); self.refresh_multi_dl_ui()
         if self.check_pending_sniffed(): return
@@ -1179,6 +1213,7 @@ class MyTubeApp(App):
             try: ShareBridge.setListener(None); ShareBridge.setBrowserListener(None)
             except Exception: pass
         self.dismiss_native_overlay(); self.save_app_state()
+        self.clear_session_ui()
 
     def on_new_intent(self, intent):
         try:
