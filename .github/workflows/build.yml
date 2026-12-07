@@ -26,40 +26,6 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Prepare Permanent Keystore & Security Cert
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: |
-          set -e
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "ERROR: KEYSTORE_B64 secret missing! Refusing to generate random key."
-            exit 1
-          fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/permanent.keystore"
-          test -s "$RUNNER_TEMP/permanent.keystore" || { echo "ERROR: Decoded keystore is empty!"; exit 1; }
-          KS_PASS=""
-          KS_ALIAS=""
-          CERT_SHA=""
-          for P in "ClipFlow@2026" "ClipFlow@2026" "clipflow123" "mytube123" "android" "123456" "clipflow"; do
-            [ -z "$P" ] && continue
-            if OUT=$(keytool -list -v -keystore "$RUNNER_TEMP/permanent.keystore" -storepass "$P" 2>/dev/null); then
-              KS_PASS="$P"
-              KS_ALIAS=$(echo "$OUT" | grep -i "^Alias name:" | head -n 1 | sed 's/.*:[[:space:]]*//')
-              CERT_SHA=$(echo "$OUT" | grep -i "SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//; s/://g' | tr '[:lower:]' '[:upper:]')
-              break
-            fi
-          done
-          if [ -z "$KS_PASS" ] || [ -z "$KS_ALIAS" ] || [ -z "$CERT_SHA" ]; then
-            echo "ERROR: Could not unlock permanent.keystore with known passwords!"
-            exit 1
-          fi
-          echo "::add-mask::$KS_PASS"
-          echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
-          echo "KS_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
-          echo "CERT_SHA=$CERT_SHA" >> "$GITHUB_ENV"
-          sed -i "s/__CERT_SHA256_PLACEHOLDER__/$CERT_SHA/g" java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java
-          echo "Locked Permanent Keystore | Alias: $KS_ALIAS | Cert SHA256: ${CERT_SHA:0:16}..."
-
       - name: Cache Buildozer
         uses: actions/cache@v4
         with:
@@ -69,35 +35,6 @@ jobs:
           key: buildozer-arm64-v2-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
             buildozer-arm64-
-
-      - name: Sign APK with Permanent Keystore
-        run: |
-          set -e
-          cp "$RUNNER_TEMP/permanent.keystore" clipflow.keystore
-          SDK_DIR="${SDK_ROOT:-${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}}"
-          if [ -z "$SDK_DIR" ] || [ ! -d "$SDK_DIR/build-tools" ]; then
-            SDK_DIR=$(find "$HOME/.buildozer" /usr/local/lib/android/sdk /opt -maxdepth 5 -type d -name "build-tools" 2>/dev/null | head -n 1 | xargs -r dirname)
-          fi
-          ZIPALIGN=$(find "$SDK_DIR/build-tools" -name zipalign -type f | sort | tail -n 1)
-          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner -type f | sort | tail -n 1)
-          RAW_APK=$(find bin -maxdepth 2 -name "*.apk" ! -name "unsigned.apk" ! -name "aligned.apk" ! -name "*Signed*.apk" ! -name "MyTube_v*.apk" -type f | head -n 1)
-          test -n "$RAW_APK" || { echo "ERROR: Raw APK not found in bin/"; ls -la bin/; exit 1; }
-          cp "$RAW_APK" bin/unsigned.apk
-          zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
-          "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v7.5.apk"
-          "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
-            "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
-          VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
-          echo "$VERIFY_OUT"
-          ACTUAL_SHA=$(echo "$VERIFY_OUT" | grep -i "certificate SHA-256 digest:" | head -n 1 | awk '{print toupper($NF)}')
-          echo "Expected Cert: $CERT_SHA"
-          echo "Actual Cert:   $ACTUAL_SHA"
-          if [ -n "$ACTUAL_SHA" ] && [ "$ACTUAL_SHA" != "$CERT_SHA" ]; then
-            echo "ERROR: Signed APK cert mismatch!"
-            exit 1
-          fi
-          rm -f clipflow.keystore bin/unsigned.apk bin/aligned.apk
 
       - name: Install build tools
         run: |
@@ -122,10 +59,74 @@ jobs:
             rm -rf ffmpeg_tmp ffmpeg.zip
           fi
 
+      - name: Prepare Permanent Keystore & Security Cert
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "ERROR: KEYSTORE_B64 secret missing!"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/permanent.keystore"
+          test -s "$RUNNER_TEMP/permanent.keystore" || { echo "ERROR: Decoded keystore is empty!"; exit 1; }
+          KS_PASS=""
+          KS_ALIAS=""
+          CERT_SHA=""
+          for P in "ClipFlow@2026" "ClipFlow@2026" "clipflow123" "mytube123" "android" "123456" "clipflow"; do
+            [ -z "$P" ] && continue
+            if OUT=$(keytool -list -v -keystore "$RUNNER_TEMP/permanent.keystore" -storepass "$P" 2>/dev/null); then
+              KS_PASS="$P"
+              KS_ALIAS=$(echo "$OUT" | grep -i "^Alias name:" | head -n 1 | sed 's/.*:[[:space:]]*//')
+              CERT_SHA=$(echo "$OUT" | grep -i "SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//; s/://g' | tr '[:lower:]' '[:upper:]')
+              break
+            fi
+          done
+          if [ -z "$KS_PASS" ] || [ -z "$KS_ALIAS" ] || [ -z "$CERT_SHA" ]; then
+            echo "ERROR: Could not unlock permanent.keystore!"
+            exit 1
+          fi
+          echo "::add-mask::$KS_PASS"
+          echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+          echo "KS_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
+          echo "CERT_SHA=$CERT_SHA" >> "$GITHUB_ENV"
+          sed -i "s/__CERT_SHA256_PLACEHOLDER__/$CERT_SHA/g" java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java
+          echo "Locked Permanent Keystore | Alias: $KS_ALIAS | Cert: ${CERT_SHA:0:16}..."
+
       - name: Build and Patch APK
         env:
           PIP_CONSTRAINT: ${{ github.workspace }}/constraints.txt
         run: python3 ci_patch.py
+
+      - name: Sign APK with Permanent Keystore
+        run: |
+          set -e
+          cp "$RUNNER_TEMP/permanent.keystore" clipflow.keystore
+          SDK_DIR="${SDK_ROOT:-${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}}"
+          if [ -z "$SDK_DIR" ] || [ ! -d "$SDK_DIR/build-tools" ]; then
+            SDK_DIR=$(find "$HOME/.buildozer" /usr/local/lib/android/sdk /opt -maxdepth 5 -type d -name "build-tools" 2>/dev/null | head -n 1 | xargs -r dirname)
+          fi
+          ZIPALIGN=$(find "$SDK_DIR/build-tools" -name zipalign -type f | sort | tail -n 1)
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner -type f | sort | tail -n 1)
+          ls -la bin/ || true
+          RAW_APK=$(find bin -maxdepth 2 -name "*.apk" ! -name "unsigned.apk" ! -name "aligned.apk" ! -name "*Signed*.apk" ! -name "MyTube_v*.apk" -type f | head -n 1)
+          [ -n "$RAW_APK" ] || RAW_APK=$(find bin -maxdepth 2 -name "*.apk" -type f | head -n 1)
+          test -n "$RAW_APK" || { echo "ERROR: Raw APK not found in bin/"; exit 1; }
+          echo "Signing RAW_APK: $RAW_APK"
+          cp "$RAW_APK" bin/unsigned.apk
+          zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
+          "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
+          OUT_APK="bin/MyTube_v7.5.apk"
+          "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
+            "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
+          VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
+          echo "$VERIFY_OUT"
+          ACTUAL_SHA=$(echo "$VERIFY_OUT" | grep -i "certificate SHA-256 digest:" | head -n 1 | awk '{print toupper($NF)}')
+          if [ -n "$ACTUAL_SHA" ] && [ "$ACTUAL_SHA" != "$CERT_SHA" ]; then
+            echo "ERROR: Signed APK cert mismatch! Expected=$CERT_SHA Actual=$ACTUAL_SHA"
+            exit 1
+          fi
+          rm -f clipflow.keystore bin/unsigned.apk bin/aligned.apk
 
       - name: Upload Signed APK
         uses: actions/upload-artifact@v4
