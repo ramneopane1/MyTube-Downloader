@@ -213,6 +213,125 @@ def get_ffmpeg_bin():
         except Exception: pass
     return None, None
 
+def extract_instagram_photos(url):
+    results = []
+    seen = set()
+    try:
+        import urllib.request
+        u = str(url or "").strip()
+        low = u.lower()
+        if "instagram.com" not in low and "instagr.am" not in low:
+            return []
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+
+        # Resolve /share/ links if needed
+        m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", u)
+        if not m_sc:
+            try:
+                req0 = urllib.request.Request(u, headers=headers)
+                with urllib.request.urlopen(req0, timeout=10) as resp0:
+                    final_u = resp0.geturl() or u
+                    m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", final_u)
+            except Exception:
+                pass
+        shortcode = m_sc.group(1) if m_sc else ""
+
+        def _is_good_img(img_u):
+            if not img_u or not img_u.startswith("http"):
+                return False
+            il = img_u.lower()
+            bad = (
+                "static.cdninstagram.com", "/rsrc.php/", "profile_pic",
+                "t51.2885-19", "s150x150", "s320x320", "s240x240",
+                "emoji", "favicon", "sprite", "blank.gif",
+            )
+            if any(b in il for b in bad):
+                return False
+            return ("cdninstagram.com" in il) or ("fbcdn.net" in il) or any(e in il for e in (".jpg", ".jpeg", ".png", ".webp"))
+
+        def _add_img(img_u):
+            cu = (
+                str(img_u or "")
+                .replace("\\\\/", "/")
+                .replace("\\/", "/")
+                .replace("\\u0026", "&")
+                .replace("&amp;", "&")
+                .strip()
+            )
+            if not _is_good_img(cu):
+                return
+            key = cu.split("?")[0]
+            if key in seen:
+                return
+            seen.add(key)
+            pl = key.lower()
+            ext = "png" if pl.endswith(".png") else ("webp" if pl.endswith(".webp") and "dst-jpg" not in cu.lower() else "jpg")
+            idx = len(results) + 1
+            results.append((f"Photo {idx} (HD)", ext, cu))
+
+        def _parse_html(html):
+            if not html:
+                return
+            # 1. Carousel & main display_url entries
+            for pat in (
+                r'"display_url"\s*:\s*"(https?:[^"]+)"',
+                r'class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="(https?:[^"]+)"',
+                r'src="(https?:[^"]+)"[^>]+class="[^"]*EmbeddedMediaImage[^"]*"',
+                r'property=["\']og:image["\'][^>]+content=["\'](https?:[^"\']+)["\']',
+                r'content=["\'](https?:[^"\']+)["\'][^>]+property=["\']og:image["\']',
+            ):
+                for m in re.finditer(pat, html, re.I):
+                    _add_img(m.group(1))
+
+        # Try public embed pages first (works without login & gets carousel 1/4 photos)
+        if shortcode:
+            for ep in (
+                f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
+                f"https://www.instagram.com/p/{shortcode}/embed/",
+            ):
+                try:
+                    req = urllib.request.Request(ep, headers=headers)
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore")
+                    _parse_html(raw)
+                    if results:
+                        break
+                except Exception:
+                    pass
+
+        # Fallback: direct /media/?size=l redirect
+        if (not results) and shortcode:
+            try:
+                req = urllib.request.Request(
+                    f"https://www.instagram.com/p/{shortcode}/media/?size=l",
+                    headers=headers,
+                )
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    ct = (resp.headers.get("Content-Type") or "").lower()
+                    fu = resp.geturl() or ""
+                    if "image/" in ct and "accounts/login" not in fu.lower():
+                        _add_img(fu)
+            except Exception:
+                pass
+
+        # Last fallback: original page og:image
+        if not results:
+            try:
+                req = urllib.request.Request(u, headers=headers)
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    raw = resp.read(1500000).decode("utf-8", errors="ignore")
+                _parse_html(raw)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return results
+
 SUPPORTED_MEDIA_DOMAINS = (
     ("youtube.com", "YouTube"),
     ("youtu.be", "YouTube"),
@@ -1109,7 +1228,7 @@ class MyTubeApp(App):
         tools_row.add_widget(self.update_btn)
         root.add_widget(tools_row)
         studio_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
-        self.studio_btn = Button(text='Studio Tools', background_color=(0.38, 0.22, 0.58, 1), font_size='14sp')
+        self.studio_btn = Button(text='Media Tools', background_color=(0.38, 0.22, 0.58, 1), font_size='14sp')
         self.studio_btn.bind(on_release=lambda *_: self.open_studio_tools())
         self.locker_btn = Button(text='Private Locker', background_color=(0.50, 0.24, 0.18, 1), font_size='14sp')
         self.locker_btn.bind(on_release=lambda *_: self.open_private_locker())
@@ -2103,6 +2222,13 @@ class MyTubeApp(App):
         if not best_result:
             err = (last_err or "Failed to load")[:140]
             if target_ui == "browser":
+                if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
+                    _ig_photos = extract_instagram_photos(url)
+                    if _ig_photos:
+                        _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext) for (lbl, ext, u) in _ig_photos]
+                        _pt = f'Instagram Photos ({len(_ig_photos)})' if len(_ig_photos) > 1 else 'Instagram Photo'
+                        best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
+                        return
                 if BrowserSnifferCls is not None: BrowserSnifferCls.showBrowserToast(f"Load nahi ho paya: {err[:60]}")
             elif target_ui == "overlay":
                 if self.active_download_count() == 0: stop_fg_download_service()

@@ -20,7 +20,10 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -449,15 +452,74 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private void pickFromGalleryToLock() {
-        try {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("*/*");
-            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
-            startActivityForResult(i, REQ_PICK_FILE);
-        } catch (Throwable t) {
-            Toast.makeText(this, "File picker open nahi ho paya", Toast.LENGTH_SHORT).show();
-        }
+        String[] opts = new String[]{
+            "Gallery (Photos & Videos)",
+            "Audio / Music Apps",
+            "File Manager (Home Page)"
+        };
+        new AlertDialog.Builder(this)
+            .setTitle("Lock Karne Ke Liye Kahan Se Chunein?")
+            .setItems(opts, (d, which) -> {
+                if (which == 0) {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_PICK);
+                        i.setType("*/*");
+                        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+                        startActivityForResult(Intent.createChooser(i, "Gallery Chunein"), REQ_PICK_FILE);
+                    } catch (Throwable t) {
+                        Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
+                        fb.addCategory(Intent.CATEGORY_OPENABLE);
+                        fb.setType("image/*");
+                        startActivityForResult(Intent.createChooser(fb, "Gallery Chunein"), REQ_PICK_FILE);
+                    }
+                } else if (which == 1) {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_PICK, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
+                        if (i.resolveActivity(getPackageManager()) != null) {
+                            startActivityForResult(Intent.createChooser(i, "Audio App Chunein"), REQ_PICK_FILE);
+                            return;
+                        }
+                    } catch (Throwable ignored) {}
+                    Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
+                    fb.addCategory(Intent.CATEGORY_OPENABLE);
+                    fb.setType("audio/*");
+                    startActivityForResult(Intent.createChooser(fb, "Audio App Chunein"), REQ_PICK_FILE);
+                } else {
+                    PackageManager pm = getPackageManager();
+                    String[] fmPkgs = new String[]{
+                        "com.mi.android.globalFileexplorer",
+                        "com.android.fileexplorer",
+                        "com.google.android.apps.nbu.files"
+                    };
+                    for (String pkg : fmPkgs) {
+                        try {
+                            Intent fm = new Intent(Intent.ACTION_GET_CONTENT);
+                            fm.addCategory(Intent.CATEGORY_OPENABLE);
+                            fm.setType("*/*");
+                            fm.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
+                            fm.setPackage(pkg);
+                            if (fm.resolveActivity(pm) != null) {
+                                startActivityForResult(fm, REQ_PICK_FILE);
+                                return;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    try {
+                        Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        doc.addCategory(Intent.CATEGORY_OPENABLE);
+                        doc.setType("*/*");
+                        doc.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            doc.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
+                        }
+                        startActivityForResult(doc, REQ_PICK_FILE);
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "File Manager open nahi ho paya", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     @Override

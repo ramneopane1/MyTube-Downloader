@@ -2,17 +2,22 @@ package com.clipflowapps.clipflowsaver;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentUris;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -30,8 +35,10 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -41,6 +48,26 @@ public class StudioToolsActivity extends Activity {
     private static final String MODE_TRIM = "trim";
     private static final int REQ_PICK_MEDIA = 8851;
 
+    private static class MediaEntry {
+        final String name;
+        final String folder;
+        final long size;
+        final long modified;
+        final File file;
+        final Uri uri;
+        final boolean isAudio;
+
+        MediaEntry(String nm, String fld, long sz, long mod, File f, Uri u, boolean aud) {
+            name = nm;
+            folder = fld;
+            size = sz;
+            modified = mod;
+            file = f;
+            uri = u;
+            isAudio = aud;
+        }
+    }
+
     private String mode = MODE_STATUS;
     private String ffmpegBin = "";
     private String libDir = "";
@@ -48,7 +75,7 @@ public class StudioToolsActivity extends Activity {
     private Button tabStatus, tabMp3, tabTrim;
     private TextView descTv;
     private LinearLayout listLayout;
-    private final List<File> mediaFiles = new ArrayList<>();
+    private final List<MediaEntry> mediaList = new ArrayList<>();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -71,7 +98,7 @@ public class StudioToolsActivity extends Activity {
         root.setPadding(dp(12), dp(16), dp(12), dp(12));
 
         TextView title = new TextView(this);
-        title.setText("FFmpeg Studio Tools");
+        title.setText("Media Tools");
         title.setTextColor(Color.WHITE);
         title.setTextSize(19);
         root.addView(title);
@@ -101,8 +128,8 @@ public class StudioToolsActivity extends Activity {
         tabs.addView(tabTrim, lp3);
         root.addView(tabs);
 
-        Button pickGalleryBtn = makeBtn("+ Phone Gallery / File Manager Se Chuno", "#00695C");
-        pickGalleryBtn.setOnClickListener(v -> openSystemPicker());
+        Button pickGalleryBtn = makeBtn("+ Gallery / File Manager Se Chuno", "#00695C");
+        pickGalleryBtn.setOnClickListener(v -> showSourcePickerPopup());
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
         plp.setMargins(0, dp(10), 0, dp(6));
         root.addView(pickGalleryBtn, plp);
@@ -175,27 +202,134 @@ public class StudioToolsActivity extends Activity {
         scanFilesAndRender();
     }
 
-    private void scanFilesAndRender() {
-        mediaFiles.clear();
-        File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        File[] roots = new File[]{
-            new File(dl, "MyTube"),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-            new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Camera"),
-            dl
-        };
-        boolean includeAudio = MODE_TRIM.equals(mode);
-        for (File r : roots) {
-            if (r != null && r.exists() && r.isDirectory()) {
-                collectMedia(r, includeAudio, 0);
+    private void showSourcePickerPopup() {
+        if (MODE_TRIM.equals(mode)) {
+            String[] opts = new String[]{
+                "Audio / Music Apps Se Chuno",
+                "Gallery / Video Apps Se Chuno",
+                "File Manager (Home Page) Se Chuno"
+            };
+            new AlertDialog.Builder(this)
+                .setTitle("Audio ya Video Kahan Se Chunein?")
+                .setItems(opts, (d, which) -> {
+                    if (which == 0) openAudioAppsPicker();
+                    else if (which == 1) openVideoGalleryPicker();
+                    else openFileManagerHome("*/*", new String[]{"video/*", "audio/*"});
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        } else {
+            String[] opts = new String[]{
+                "Gallery / Video Apps Se Chuno",
+                "File Manager (Home Page) Se Chuno"
+            };
+            new AlertDialog.Builder(this)
+                .setTitle("Video Kahan Se Chunein?")
+                .setItems(opts, (d, which) -> {
+                    if (which == 0) openVideoGalleryPicker();
+                    else openFileManagerHome("video/*", null);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        }
+    }
+
+    private void openVideoGalleryPicker() {
+        try {
+            Intent i = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
+            i.setType("video/*");
+            startActivityForResult(Intent.createChooser(i, "Gallery / Video App Chunein"), REQ_PICK_MEDIA);
+        } catch (Throwable t) {
+            try {
+                Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
+                fb.addCategory(Intent.CATEGORY_OPENABLE);
+                fb.setType("video/*");
+                startActivityForResult(Intent.createChooser(fb, "Video App Chunein"), REQ_PICK_MEDIA);
+            } catch (Throwable ignored) {
+                Toast.makeText(this, "Gallery open nahi ho payi", Toast.LENGTH_SHORT).show();
             }
         }
-        Collections.sort(mediaFiles, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+    }
+
+    private void openAudioAppsPicker() {
+        try {
+            Intent pick = new Intent(Intent.ACTION_PICK, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
+            if (pick.resolveActivity(getPackageManager()) != null) {
+                startActivityForResult(Intent.createChooser(pick, "Audio / Music App Chunein"), REQ_PICK_MEDIA);
+                return;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Intent get = new Intent(Intent.ACTION_GET_CONTENT);
+            get.addCategory(Intent.CATEGORY_OPENABLE);
+            get.setType("audio/*");
+            startActivityForResult(Intent.createChooser(get, "Audio / Music App Chunein"), REQ_PICK_MEDIA);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Audio app nahi mila", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openFileManagerHome(String mime, String[] extraMimes) {
+        PackageManager pm = getPackageManager();
+        String[] fmPkgs = new String[]{
+            "com.mi.android.globalFileexplorer",
+            "com.android.fileexplorer",
+            "com.google.android.apps.nbu.files"
+        };
+        for (String pkg : fmPkgs) {
+            try {
+                Intent fm = new Intent(Intent.ACTION_GET_CONTENT);
+                fm.addCategory(Intent.CATEGORY_OPENABLE);
+                fm.setType(mime);
+                if (extraMimes != null && extraMimes.length > 0) {
+                    fm.putExtra(Intent.EXTRA_MIME_TYPES, extraMimes);
+                }
+                fm.setPackage(pkg);
+                if (fm.resolveActivity(pm) != null) {
+                    startActivityForResult(fm, REQ_PICK_MEDIA);
+                    return;
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        try {
+            Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            doc.addCategory(Intent.CATEGORY_OPENABLE);
+            doc.setType(mime);
+            if (extraMimes != null && extraMimes.length > 0) {
+                doc.putExtra(Intent.EXTRA_MIME_TYPES, extraMimes);
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                Uri homeUri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3A");
+                doc.putExtra(DocumentsContract.EXTRA_INITIAL_URI, homeUri);
+            }
+            startActivityForResult(doc, REQ_PICK_MEDIA);
+        } catch (Throwable t) {
+            Toast.makeText(this, "File Manager open nahi ho paya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void scanFilesAndRender() {
+        mediaList.clear();
+        Set<String> seen = new HashSet<>();
+        boolean includeAudio = MODE_TRIM.equals(mode);
+
+        // 1. Scan MyTube folder directly (instant for newly downloaded files)
+        File myTubeDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
+        collectDirectFiles(myTubeDir, includeAudio, 0, seen);
+
+        // 2. Scan MediaStore Video (and Audio for Trim/Ring) across the whole phone
+        queryMediaStore(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, false, seen);
+        if (includeAudio) {
+            queryMediaStore(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, seen);
+        }
+
+        Collections.sort(mediaList, (a, b) -> Long.compare(b.modified, a.modified));
 
         listLayout.removeAllViews();
-        if (mediaFiles.isEmpty()) {
+        if (mediaList.isEmpty()) {
             TextView tv = new TextView(this);
-            tv.setText("Koi media file nahi mili. Upar 'Phone Gallery Se Chuno' par tap karein.");
+            tv.setText("Koi media file nahi mili. Upar '+ Gallery / File Manager Se Chuno' par tap karein.");
             tv.setTextColor(Color.parseColor("#90A4AE"));
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(dp(14), dp(36), dp(14), dp(14));
@@ -203,15 +337,14 @@ public class StudioToolsActivity extends Activity {
             return;
         }
 
-        int lim = Math.min(mediaFiles.size(), 50);
+        int lim = Math.min(mediaList.size(), 60);
         for (int i = 0; i < lim; i++) {
-            final File f = mediaFiles.get(i);
-            listLayout.addView(buildFileCard(f));
+            listLayout.addView(buildMediaCard(mediaList.get(i)));
         }
     }
 
-    private void collectMedia(File dir, boolean includeAudio, int depth) {
-        if (depth > 2 || mediaFiles.size() > 120) return;
+    private void collectDirectFiles(File dir, boolean includeAudio, int depth, Set<String> seen) {
+        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 2 || mediaList.size() > 100) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
@@ -219,23 +352,54 @@ public class StudioToolsActivity extends Activity {
             if (f.isDirectory()) {
                 String dn = f.getName();
                 if (".locker".equalsIgnoreCase(dn) || ".RecycleBin".equalsIgnoreCase(dn)) continue;
-                collectMedia(f, includeAudio, depth + 1);
+                collectDirectFiles(f, includeAudio, depth + 1, seen);
             } else if (f.isFile() && f.length() > 1024) {
                 String low = f.getName().toLowerCase(Locale.US);
                 boolean isVid = low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov");
                 boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac");
                 if (isVid || (includeAudio && isAud)) {
-                    boolean dup = false;
-                    for (File ex : mediaFiles) {
-                        if (ex.getAbsolutePath().equals(f.getAbsolutePath())) { dup = true; break; }
+                    String key = f.getName().toLowerCase(Locale.US) + "_" + f.length();
+                    if (seen.add(key)) {
+                        String fld = f.getParentFile() != null ? f.getParentFile().getName() : "MyTube";
+                        mediaList.add(new MediaEntry(f.getName(), fld, f.length(), f.lastModified(), f, null, isAud));
                     }
-                    if (!dup) mediaFiles.add(f);
                 }
             }
         }
     }
 
-    private LinearLayout buildFileCard(final File f) {
+    private void queryMediaStore(Uri contentUri, boolean isAudio, Set<String> seen) {
+        String[] proj = new String[]{
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.DATA
+        };
+        try (Cursor c = getContentResolver().query(contentUri, proj, null, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            if (c == null) return;
+            int count = 0;
+            while (c.moveToNext() && count < 60) {
+                long id = c.getLong(0);
+                String name = c.getString(1);
+                long sz = c.getLong(2);
+                long modSec = c.getLong(3);
+                String dataPath = c.getString(4);
+                if (name == null || name.startsWith(".") || sz <= 1024) continue;
+                if (dataPath != null && (dataPath.contains("/.locker/") || dataPath.contains("/.RecycleBin/"))) continue;
+                String key = name.toLowerCase(Locale.US) + "_" + sz;
+                if (!seen.add(key)) continue;
+
+                File f = (dataPath != null && !dataPath.isEmpty()) ? new File(dataPath) : null;
+                String fld = (f != null && f.getParentFile() != null) ? f.getParentFile().getName() : (isAudio ? "Audio" : "Gallery");
+                Uri itemUri = ContentUris.withAppendedId(contentUri, id);
+                mediaList.add(new MediaEntry(name, fld, sz, modSec * 1000L, f, itemUri, isAudio));
+                count++;
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private LinearLayout buildMediaCard(final MediaEntry item) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
@@ -253,16 +417,15 @@ public class StudioToolsActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
 
         TextView nm = new TextView(this);
-        nm.setText(f.getName());
+        nm.setText((item.isAudio ? "♪ " : "▶ ") + item.name);
         nm.setTextColor(Color.WHITE);
         nm.setTextSize(13);
         nm.setMaxLines(2);
         nm.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(nm);
 
-        String folder = f.getParentFile() != null ? f.getParentFile().getName() : "";
         TextView meta = new TextView(this);
-        meta.setText(folder + " • " + String.format(Locale.US, "%.1f MB", f.length() / 1048576.0));
+        meta.setText(item.folder + " • " + String.format(Locale.US, "%.1f MB", item.size / 1048576.0));
         meta.setTextColor(Color.parseColor("#90A4AE"));
         meta.setTextSize(11);
         col.addView(meta);
@@ -273,27 +436,44 @@ public class StudioToolsActivity extends Activity {
         Button btn = makeBtn(actTxt, actHex);
         btn.setTextSize(11);
         btn.setPadding(dp(10), dp(4), dp(10), dp(4));
-        btn.setOnClickListener(v -> handleSelectedFile(f, f.getName(), false));
+        btn.setOnClickListener(v -> openEntryForAction(item));
         card.addView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
 
-        card.setOnClickListener(v -> handleSelectedFile(f, f.getName(), false));
+        card.setOnClickListener(v -> openEntryForAction(item));
         return card;
     }
 
-    private void openSystemPicker() {
-        try {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            if (MODE_TRIM.equals(mode)) {
-                i.setType("*/*");
-                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
-            } else {
-                i.setType("video/*");
-            }
-            startActivityForResult(i, REQ_PICK_MEDIA);
-        } catch (Throwable t) {
-            Toast.makeText(this, "Gallery picker open nahi ho paya", Toast.LENGTH_SHORT).show();
+    private void openEntryForAction(final MediaEntry item) {
+        if (item.file != null && item.file.exists() && item.file.canRead()) {
+            handleSelectedFile(item.file, item.name, false);
+        } else if (item.uri != null) {
+            copyUriAndHandle(item.uri, item.name);
+        } else {
+            Toast.makeText(this, "File read nahi ho payi", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void copyUriAndHandle(final Uri uri, final String dispName) {
+        final AlertDialog dlg = showWorkingDialog("File load ho rahi hai...");
+        worker.execute(() -> {
+            File tmp = new File(getCacheDir(), "studio_in_" + System.currentTimeMillis() + "_" + dispName.replaceAll("[^a-zA-Z0-9._-]", "_"));
+            boolean ok = false;
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 FileOutputStream out = new FileOutputStream(tmp)) {
+                if (in != null) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    ok = tmp.length() > 0;
+                }
+            } catch (Throwable ignored) {}
+            final boolean fOk = ok;
+            mainHandler.post(() -> {
+                try { dlg.dismiss(); } catch (Throwable ignored) {}
+                if (fOk) handleSelectedFile(tmp, dispName, true);
+                else Toast.makeText(this, "File read nahi ho payi", Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     @Override
@@ -301,31 +481,11 @@ public class StudioToolsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_PICK_MEDIA && resultCode == RESULT_OK && data != null && data.getData() != null) {
             final Uri uri = data.getData();
-            String dispName = "media_" + System.currentTimeMillis() + ".mp4";
+            String dispName = "media_" + System.currentTimeMillis() + (MODE_TRIM.equals(mode) ? ".mp3" : ".mp4");
             try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
                 if (c != null && c.moveToFirst() && c.getString(0) != null) dispName = c.getString(0);
             } catch (Throwable ignored) {}
-            final String fName = dispName;
-            final AlertDialog dlg = showWorkingDialog("File load ho rahi hai...");
-            worker.execute(() -> {
-                File tmp = new File(getCacheDir(), "studio_in_" + System.currentTimeMillis() + "_" + fName.replaceAll("[^a-zA-Z0-9._-]", "_"));
-                boolean ok = false;
-                try (InputStream in = getContentResolver().openInputStream(uri);
-                     FileOutputStream out = new FileOutputStream(tmp)) {
-                    if (in != null) {
-                        byte[] buf = new byte[32768];
-                        int n;
-                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                        ok = tmp.length() > 0;
-                    }
-                } catch (Throwable ignored) {}
-                final boolean fOk = ok;
-                mainHandler.post(() -> {
-                    try { dlg.dismiss(); } catch (Throwable ignored) {}
-                    if (fOk) handleSelectedFile(tmp, fName, true);
-                    else Toast.makeText(this, "File read nahi ho payi", Toast.LENGTH_SHORT).show();
-                });
-            });
+            copyUriAndHandle(uri, dispName);
         }
     }
 
