@@ -27,6 +27,7 @@ import android.os.Build;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.WindowManager;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -200,6 +201,7 @@ public class PrivateLockerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try { getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE); } catch (Throwable ignored) {}
         rootContainer = new LinearLayout(this);
         rootContainer.setOrientation(LinearLayout.VERTICAL);
         rootContainer.setBackgroundColor(Color.parseColor("#0D1118"));
@@ -345,12 +347,30 @@ public class PrivateLockerActivity extends Activity {
                     }
                 }
             } else {
-                if (savedHash.equals(hashPin(enteredPin))) {
-                    showVaultScreen();
-                } else {
+                long nowMs = System.currentTimeMillis();
+                long lockUntil = sp.getLong("pin_lock_until", 0L);
+                if (nowMs < lockUntil) {
+                    long secLeft = Math.max(1L, (lockUntil - nowMs + 999L) / 1000L);
                     enteredPin = "";
                     updatePinDots();
-                    pinHintTv.setText("Galat PIN! Dubara try karein.");
+                    pinHintTv.setText("Locker locked! " + secLeft + " sec baad try karein.");
+                    pinHintTv.setTextColor(Color.parseColor("#EF5350"));
+                    return;
+                }
+                if (savedHash.equals(hashPin(enteredPin))) {
+                    sp.edit().putInt("pin_fail_count", 0).putLong("pin_lock_until", 0L).apply();
+                    showVaultScreen();
+                } else {
+                    int fails = sp.getInt("pin_fail_count", 0) + 1;
+                    enteredPin = "";
+                    updatePinDots();
+                    if (fails >= 5) {
+                        sp.edit().putInt("pin_fail_count", 0).putLong("pin_lock_until", nowMs + 30000L).apply();
+                        pinHintTv.setText("5 baar galat PIN! 30 second ke liye lock ho gaya.");
+                    } else {
+                        sp.edit().putInt("pin_fail_count", fails).apply();
+                        pinHintTv.setText("Galat PIN! (" + (5 - fails) + " attempts bache hain)");
+                    }
                     pinHintTv.setTextColor(Color.parseColor("#EF5350"));
                 }
             }

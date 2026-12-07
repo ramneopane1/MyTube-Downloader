@@ -387,3 +387,17 @@ try:
                 print("[ci_patch] Injected WhatsApp <queries> into", _mf)
 except Exception as _qe:
     print("[ci_patch] <queries> hook skipped:", _qe)
+
+# Security Shield Manifest Hardening (allowBackup=false, debuggable=false)
+try:
+    for _mpath in [os.path.join(root, f) for root, _, fs in os.walk(".") for f in fs if f == "AndroidManifest.xml"]:
+        _mt = open(_mpath, encoding="utf-8").read()
+        if "<application" in _mt:
+            _mt2 = re.sub(r'android:allowBackup="true"', 'android:allowBackup="false"', _mt)
+            if 'android:allowBackup=' not in _mt2:
+                _mt2 = _mt2.replace("<application ", '<application android:allowBackup="false" ', 1)
+            _mt2 = re.sub(r'android:debuggable="true"', 'android:debuggable="false"', _mt2)
+            if _mt2 != _mt:
+                open(_mpath, "w", encoding="utf-8").write(_mt2)
+except Exception:
+    pass

@@ -59,6 +59,24 @@ jobs:
             rm -rf ffmpeg_tmp ffmpeg.zip
           fi
 
+      - name: Inject Signing Cert SHA-256 into AppSecurityGuard
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/check_ks.jks 2>/dev/null || true
+            CERT_SHA=""
+            for P in "ClipFlow@2026" "android" "mytube123" "123456"; do
+              CERT_SHA=$(keytool -list -v -keystore /tmp/check_ks.jks -storepass "$P" 2>/dev/null | grep -i "SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//; s/://g' | tr '[:lower:]' '[:upper:]')
+              [ -n "$CERT_SHA" ] && break
+            done
+            rm -f /tmp/check_ks.jks
+            if [ -n "$CERT_SHA" ]; then
+              sed -i "s/__CERT_SHA256_PLACEHOLDER__/$CERT_SHA/g" java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java
+              echo "Injected Security Shield Cert SHA256: ${CERT_SHA:0:12}..."
+            fi
+          fi
+
       - name: Build and Patch APK
         env:
           PIP_CONSTRAINT: ${{ github.workspace }}/constraints.txt
@@ -97,7 +115,7 @@ jobs:
       - name: Upload Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyTube-v7.3-Signed-APK
+          name: MyTube-v7.4-Signed-APK
           path: bin/MyTube_v5_3_Signed.apk
           retention-days: 30
 
@@ -110,7 +128,7 @@ jobs:
           APK_FILE="bin/MyTube_v5_3_Signed.apk"
           [ -f "$APK_FILE" ] || APK_FILE=$(find bin -maxdepth 2 -name "*Signed*.apk" -type f | head -n 1)
           if [ -n "$APK_FILE" ]; then
-            TAG="v7.3"
+            TAG="v7.4"
             REL_APK="bin/MyTube_${TAG}.apk"
             cp "$APK_FILE" "$REL_APK"
             gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true

@@ -2,14 +2,27 @@ package com.clipflowapps.clipflowsaver;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
+import android.media.MediaMuxer;
+import android.media.MediaPlayer;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -21,22 +34,32 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.LruCache;
+import android.util.Size;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.VideoView;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -67,8 +90,8 @@ public class StudioToolsActivity extends Activity {
     private static final String K_EDIT_PATH = "edit_path";
     private static final String K_EDIT_NAME = "edit_name";
     private static final String K_EDIT_DEL = "edit_del_after";
-    private static final String K_TRIM_START = "trim_start";
-    private static final String K_TRIM_END = "trim_end";
+    private static final String K_TRIM_START_MS = "trim_start_ms";
+    private static final String K_TRIM_END_MS = "trim_end_ms";
 
     private static class MediaEntry {
         final String name;
@@ -78,6 +101,7 @@ public class StudioToolsActivity extends Activity {
         final File file;
         final Uri uri;
         final boolean isAudio;
+        final String cacheKey;
 
         MediaEntry(String nm, String fld, long sz, long mod, File f, Uri u, boolean aud) {
             name = nm;
@@ -87,6 +111,141 @@ public class StudioToolsActivity extends Activity {
             file = f;
             uri = u;
             isAudio = aud;
+            cacheKey = (u != null ? u.toString() : (f != null ? f.getAbsolutePath() : nm)) + "_" + sz;
+        }
+    }
+
+    // Finger-draggable Dual-Thumb Range Cutter View
+    private static class RangeCutterView extends View {
+        interface Listener {
+            void onRangeChanged(long startMs, long endMs, boolean isStartThumb, boolean fromUser);
+        }
+
+        private long durationMs = 30000L;
+        private long startMs = 0L;
+        private long endMs = 30000L;
+        private long playheadMs = 0L;
+        private int activeThumb = 0; // 0=none, 1=start, 2=end
+        private Listener listener;
+
+        private final Paint trackBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint activePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint startThumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint endThumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint playPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float d;
+
+        RangeCutterView(Context ctx) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            trackBg.setColor(Color.parseColor("#2B3548"));
+            activePaint.setColor(Color.parseColor("#8E24AA"));
+            startThumbPaint.setColor(Color.parseColor("#00E676"));
+            endThumbPaint.setColor(Color.parseColor("#FF7043"));
+            playPaint.setColor(Color.WHITE);
+            playPaint.setStrokeWidth(2.5f * d);
+            borderPaint.setColor(Color.WHITE);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(2f * d);
+        }
+
+        void setData(long durMs, long sMs, long eMs, Listener l) {
+            durationMs = Math.max(2000L, durMs);
+            startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
+            endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
+            playheadMs = startMs;
+            listener = l;
+            invalidate();
+        }
+
+        void setRange(long sMs, long eMs) {
+            startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
+            endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
+            invalidate();
+        }
+
+        void setPlayhead(long ms) {
+            playheadMs = Math.max(0L, Math.min(ms, durationMs));
+            invalidate();
+        }
+
+        private float pad() { return 18f * d; }
+
+        private float msToX(long ms) {
+            float p = pad();
+            float usable = Math.max(1f, getWidth() - 2f * p);
+            return p + (usable * ms / (float) durationMs);
+        }
+
+        private long xToMs(float x) {
+            float p = pad();
+            float usable = Math.max(1f, getWidth() - 2f * p);
+            float ratio = Math.max(0f, Math.min(1f, (x - p) / usable));
+            return (long) (ratio * durationMs);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float cy = getHeight() / 2f;
+            float p = pad();
+            float barH = 10f * d;
+            RectF bg = new RectF(p, cy - barH / 2f, getWidth() - p, cy + barH / 2f);
+            c.drawRoundRect(bg, 5f * d, 5f * d, trackBg);
+
+            float sx = msToX(startMs);
+            float ex = msToX(endMs);
+            RectF sel = new RectF(sx, cy - barH / 2f, ex, cy + barH / 2f);
+            c.drawRoundRect(sel, 5f * d, 5f * d, activePaint);
+
+            float px = msToX(playheadMs);
+            c.drawLine(px, cy - 16f * d, px, cy + 16f * d, playPaint);
+
+            float r = 13f * d;
+            c.drawCircle(sx, cy, r, startThumbPaint);
+            c.drawCircle(sx, cy, r, borderPaint);
+            c.drawCircle(ex, cy, r, endThumbPaint);
+            c.drawCircle(ex, cy, r, borderPaint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            float x = ev.getX();
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                float sx = msToX(startMs);
+                float ex = msToX(endMs);
+                float ds = Math.abs(x - sx);
+                float de = Math.abs(x - ex);
+                activeThumb = (ds <= de) ? 1 : 2;
+                updateFromX(x);
+                return true;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                updateFromX(x);
+                return true;
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                activeThumb = 0;
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void updateFromX(float x) {
+            long ms = xToMs(x);
+            if (activeThumb == 1) {
+                startMs = Math.max(0L, Math.min(ms, endMs - 1000L));
+                playheadMs = startMs;
+                invalidate();
+                if (listener != null) listener.onRangeChanged(startMs, endMs, true, true);
+            } else if (activeThumb == 2) {
+                endMs = Math.min(durationMs, Math.max(ms, startMs + 1000L));
+                playheadMs = endMs;
+                invalidate();
+                if (listener != null) listener.onRangeChanged(startMs, endMs, false, true);
+            }
         }
     }
 
@@ -95,6 +254,7 @@ public class StudioToolsActivity extends Activity {
     private String searchQuery = "";
     private String ffmpegBin = "";
     private String libDir = "";
+    private volatile String lastFfmpegErr = "";
 
     private Button tabStatus, tabMp3, tabTrim;
     private LinearLayout filterRow;
@@ -103,11 +263,13 @@ public class StudioToolsActivity extends Activity {
     private EditText searchEt;
     private TextView descTv, countTv;
     private LinearLayout listLayout;
-    private AlertDialog activeEditDialog = null;
+    private Dialog activeEditDialog = null;
 
     private final List<MediaEntry> mediaList = new ArrayList<>();
+    private final LruCache<String, Bitmap> thumbCache = new LruCache<>(80);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService scanPool = Executors.newSingleThreadExecutor();
+    private final ExecutorService thumbPool = Executors.newFixedThreadPool(2);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private int dp(int v) {
@@ -168,8 +330,8 @@ public class StudioToolsActivity extends Activity {
         tabs.addView(tabTrim, lp3);
         root.addView(tabs);
 
-        Button pickGalleryBtn = makeBtn("+ Gallery / File Manager Se Chuno", "#00695C");
-        pickGalleryBtn.setOnClickListener(v -> openDirectNativeChooser());
+        Button pickGalleryBtn = makeBtn("+ Gallery / Apps / File Manager Se Chuno", "#00695C");
+        pickGalleryBtn.setOnClickListener(v -> openRelatedAppsChooser());
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42));
         plp.setMargins(0, dp(10), 0, dp(6));
         root.addView(pickGalleryBtn, plp);
@@ -246,9 +408,7 @@ public class StudioToolsActivity extends Activity {
         setContentView(root);
         requestMediaPermissions(false);
         switchMode(mode);
-
-        // Restore last active editing dialog if user left accidentally without clicking Exit
-        mainHandler.postDelayed(this::restoreActiveEditIfAny, 250L);
+        mainHandler.postDelayed(this::restoreActiveEditIfAny, 280L);
     }
 
     @Override
@@ -265,19 +425,18 @@ public class StudioToolsActivity extends Activity {
     @Override
     protected void onDestroy() {
         try {
-            if (activeEditDialog != null && activeEditDialog.isShowing()) {
-                activeEditDialog.dismiss();
-            }
+            if (activeEditDialog != null && activeEditDialog.isShowing()) activeEditDialog.dismiss();
         } catch (Throwable ignored) {}
         try { worker.shutdownNow(); } catch (Throwable ignored) {}
         try { scanPool.shutdownNow(); } catch (Throwable ignored) {}
+        try { thumbPool.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
     }
 
     private void confirmExitMediaTools() {
         boolean hasEdit = sp().getBoolean(K_EDIT_ACTIVE, false);
         String msg = hasEdit
-            ? "Aapki editing abhi chalu hai.\n\n'Exit' dabane par hi Media Tools poori tarah band hoga aur last editing hat jayegi."
+            ? "Aapki editing abhi chalu hai.\n\n'Exit' dabane par hi Media Tools band hoga aur last editing hat jayegi."
             : "Kya aap Media Tools ko poori tarah band karna chahte hain?";
         new AlertDialog.Builder(this)
             .setTitle("Media Tools Exit Warning")
@@ -291,15 +450,15 @@ public class StudioToolsActivity extends Activity {
             .show();
     }
 
-    private void saveActiveEditSession(String editMode, File srcFile, String dispName, boolean delAfter, String startTxt, String endTxt) {
+    private void saveActiveEditSession(String editMode, File srcFile, String dispName, boolean delAfter, long startMs, long endMs) {
         sp().edit()
             .putBoolean(K_EDIT_ACTIVE, true)
             .putString(K_EDIT_MODE, editMode)
             .putString(K_EDIT_PATH, srcFile.getAbsolutePath())
             .putString(K_EDIT_NAME, dispName)
             .putBoolean(K_EDIT_DEL, delAfter)
-            .putString(K_TRIM_START, startTxt != null ? startTxt : "00:00")
-            .putString(K_TRIM_END, endTxt != null ? endTxt : "00:30")
+            .putLong(K_TRIM_START_MS, startMs)
+            .putLong(K_TRIM_END_MS, endMs)
             .apply();
     }
 
@@ -310,9 +469,7 @@ public class StudioToolsActivity extends Activity {
             if (path != null && !path.isEmpty()) {
                 try {
                     File f = new File(path);
-                    if (f.exists() && f.getAbsolutePath().startsWith(getCacheDir().getAbsolutePath())) {
-                        f.delete();
-                    }
+                    if (f.exists() && f.getAbsolutePath().startsWith(getCacheDir().getAbsolutePath())) f.delete();
                 } catch (Throwable ignored) {}
             }
         }
@@ -322,8 +479,8 @@ public class StudioToolsActivity extends Activity {
             .remove(K_EDIT_PATH)
             .remove(K_EDIT_NAME)
             .remove(K_EDIT_DEL)
-            .remove(K_TRIM_START)
-            .remove(K_TRIM_END)
+            .remove(K_TRIM_START_MS)
+            .remove(K_TRIM_END_MS)
             .apply();
     }
 
@@ -335,22 +492,14 @@ public class StudioToolsActivity extends Activity {
         String name = p.getString(K_EDIT_NAME, "");
         String emode = p.getString(K_EDIT_MODE, mode);
         boolean delAfter = p.getBoolean(K_EDIT_DEL, false);
-        String savedStart = p.getString(K_TRIM_START, "00:00");
-        String savedEnd = p.getString(K_TRIM_END, "");
-        if (path == null || path.isEmpty()) {
-            clearActiveEditSession(false);
-            return;
-        }
+        long savedStartMs = p.getLong(K_TRIM_START_MS, 0L);
+        long savedEndMs = p.getLong(K_TRIM_END_MS, -1L);
+        if (path == null || path.isEmpty()) { clearActiveEditSession(false); return; }
         File f = new File(path);
-        if (!f.exists() || f.length() == 0) {
-            clearActiveEditSession(false);
-            return;
-        }
-        if (!emode.equals(mode)) {
-            switchMode(emode);
-        }
+        if (!f.exists() || f.length() == 0) { clearActiveEditSession(false); return; }
+        if (!emode.equals(mode)) switchMode(emode);
         Toast.makeText(this, "Last editing wapis chalu ho gayi!", Toast.LENGTH_SHORT).show();
-        handleSelectedFile(f, name.isEmpty() ? f.getName() : name, delAfter, savedStart, savedEnd);
+        handleSelectedFile(f, name.isEmpty() ? f.getName() : name, delAfter, savedStartMs, savedEndMs);
     }
 
     private boolean hasAllMediaPerms() {
@@ -363,20 +512,11 @@ public class StudioToolsActivity extends Activity {
     }
 
     private void updatePermBanner() {
-        if (permBtn != null) {
-            permBtn.setVisibility(hasAllMediaPerms() ? View.GONE : View.VISIBLE);
-        }
+        if (permBtn != null) permBtn.setVisibility(hasAllMediaPerms() ? View.GONE : View.VISIBLE);
     }
 
     private void requestMediaPermissions(boolean openSettingsIfBlocked) {
-        if (Build.VERSION.SDK_INT < 23) {
-            updatePermBanner();
-            return;
-        }
-        if (hasAllMediaPerms()) {
-            updatePermBanner();
-            return;
-        }
+        if (Build.VERSION.SDK_INT < 23 || hasAllMediaPerms()) { updatePermBanner(); return; }
         String[] perms = Build.VERSION.SDK_INT >= 33
             ? new String[]{"android.permission.READ_MEDIA_AUDIO", "android.permission.READ_MEDIA_VIDEO"}
             : new String[]{"android.permission.READ_EXTERNAL_STORAGE"};
@@ -384,10 +524,7 @@ public class StudioToolsActivity extends Activity {
             requestPermissions(perms, REQ_MEDIA_PERMS);
         } catch (Throwable t) {
             if (openSettingsIfBlocked) {
-                try {
-                    Intent s = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
-                    startActivity(s);
-                } catch (Throwable ignored) {}
+                try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Throwable ignored) {}
             }
         }
         updatePermBanner();
@@ -399,21 +536,50 @@ public class StudioToolsActivity extends Activity {
         if (requestCode == REQ_MEDIA_PERMS) {
             updatePermBanner();
             scanFilesAndRender();
-            if (!hasAllMediaPerms()) {
-                Toast.makeText(this, "Sabhi audio/video dekhne ke liye Music & Audio / Photos & Videos permission allow karein", Toast.LENGTH_LONG).show();
-            }
         }
     }
 
     private void resolveFfmpegFallback() {
-        if (!ffmpegBin.isEmpty() && new File(ffmpegBin).exists()) return;
+        if (ffmpegBin != null && !ffmpegBin.isEmpty() && new File(ffmpegBin).exists()) return;
         String nd = getApplicationInfo() != null ? getApplicationInfo().nativeLibraryDir : "";
         if (nd != null && !nd.isEmpty()) {
-            File f1 = new File(nd, "libffmpeg.so");
-            File f2 = new File(nd, "ffmpeg");
-            if (f1.exists()) { ffmpegBin = f1.getAbsolutePath(); libDir = nd; return; }
-            if (f2.exists()) { ffmpegBin = f2.getAbsolutePath(); libDir = nd; return; }
+            File dir = new File(nd);
+            String[] cands = new String[]{"libffmpeg.so", "libffmpeg_bin.so", "libffmpeg_exec.so", "ffmpeg"};
+            for (String c : cands) {
+                File f = new File(dir, c);
+                if (f.exists()) { ffmpegBin = f.getAbsolutePath(); libDir = nd; return; }
+            }
+            File[] all = dir.listFiles();
+            if (all != null) {
+                for (File f : all) {
+                    if (f != null && f.isFile() && f.getName().toLowerCase(Locale.US).contains("ffmpeg")) {
+                        ffmpegBin = f.getAbsolutePath();
+                        libDir = nd;
+                        return;
+                    }
+                }
+            }
         }
+        File fdir = getFilesDir();
+        if (fdir != null) {
+            File ff = findFfmpegInDir(fdir, 0);
+            if (ff != null) ffmpegBin = ff.getAbsolutePath();
+        }
+    }
+
+    private File findFfmpegInDir(File d, int depth) {
+        if (d == null || !d.exists() || depth > 3) return null;
+        File[] list = d.listFiles();
+        if (list == null) return null;
+        for (File f : list) {
+            if (f == null) continue;
+            if (f.isFile() && f.getName().toLowerCase(Locale.US).contains("ffmpeg") && f.canExecute()) return f;
+            if (f.isDirectory()) {
+                File sub = findFfmpegInDir(f, depth + 1);
+                if (sub != null) return sub;
+            }
+        }
+        return null;
     }
 
     private Button makeBtn(String txt, String hex) {
@@ -447,11 +613,11 @@ public class StudioToolsActivity extends Activity {
         updateFilterButtons();
 
         if (MODE_STATUS.equals(m)) {
-            descTv.setText("Lambe video ko 1 tap mein 30-30 second ke WhatsApp Status clips mein kaatein.");
+            descTv.setText("Video preview dekhein aur 1 tap mein 30-30 second ke WhatsApp Status clips banayein.");
         } else if (MODE_MP3.equals(m)) {
-            descTv.setText("Kisi bhi local ya downloaded video ko turant MP3 gaane mein badlein.");
+            descTv.setText("Video preview dekhein aur turant high-quality MP3/Audio gaane mein badlein.");
         } else {
-            descTv.setText("Poore mobile ke Audio ya Video ka pasandida hissa cut karke Ringtone/Clip banayein.");
+            descTv.setText("Ungli se cutter adjust karke Audio/Video sun aur dekh kar Ringtone ya Clip kaatein.");
         }
         scanFilesAndRender();
     }
@@ -469,15 +635,15 @@ public class StudioToolsActivity extends Activity {
         setBtnHex(fltAll, FILTER_ALL.equals(trimFilter) ? "#00695C" : "#1C2331");
     }
 
-    // Directly opens native Android bottom sheet (Gallery, Photos, File Manager / Audio Apps) without extra AlertDialog
-    private void openDirectNativeChooser() {
+    // Tool-specific Native Chooser showing ALL related apps (Video apps / Audio apps / File Manager)
+    private void openRelatedAppsChooser() {
         try {
             if (MODE_TRIM.equals(mode) && FILTER_AUDIO.equals(trimFilter)) {
                 Intent getAud = new Intent(Intent.ACTION_GET_CONTENT);
                 getAud.addCategory(Intent.CATEGORY_OPENABLE);
                 getAud.setType("audio/*");
                 Intent pickAud = new Intent(Intent.ACTION_PICK, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
-                Intent chooser = Intent.createChooser(getAud, "Audio App / File Manager Chunein");
+                Intent chooser = Intent.createChooser(getAud, "Audio Apps / Music / File Manager Chunein");
                 chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{pickAud});
                 startActivityForResult(chooser, REQ_PICK_MEDIA);
             } else if (MODE_TRIM.equals(mode) && FILTER_ALL.equals(trimFilter)) {
@@ -487,20 +653,26 @@ public class StudioToolsActivity extends Activity {
                 getAny.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "video/*"});
                 Intent pickVid = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
                 pickVid.setType("video/*");
-                Intent chooser = Intent.createChooser(getAny, "Gallery / Audio / File Manager Chunein");
-                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{pickVid});
+                Intent pickAud = new Intent(Intent.ACTION_PICK, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
+                Intent chooser = Intent.createChooser(getAny, "Gallery / Audio Apps / File Manager Chunein");
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{pickVid, pickAud});
                 startActivityForResult(chooser, REQ_PICK_MEDIA);
             } else {
                 Intent pickVid = new Intent(Intent.ACTION_PICK, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
                 pickVid.setType("video/*");
-                startActivityForResult(Intent.createChooser(pickVid, "Gallery / File Manager Chunein"), REQ_PICK_MEDIA);
+                Intent getVid = new Intent(Intent.ACTION_GET_CONTENT);
+                getVid.addCategory(Intent.CATEGORY_OPENABLE);
+                getVid.setType("video/*");
+                Intent chooser = Intent.createChooser(pickVid, "Gallery / Photos / Video Apps / File Manager Chunein");
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{getVid});
+                startActivityForResult(chooser, REQ_PICK_MEDIA);
             }
         } catch (Throwable t) {
             try {
                 Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
                 fb.addCategory(Intent.CATEGORY_OPENABLE);
                 fb.setType(MODE_TRIM.equals(mode) ? "*/*" : "video/*");
-                startActivityForResult(Intent.createChooser(fb, "File Chunein"), REQ_PICK_MEDIA);
+                startActivityForResult(Intent.createChooser(fb, "App Chunein"), REQ_PICK_MEDIA);
             } catch (Throwable ignored) {
                 Toast.makeText(this, "Picker open nahi ho paya", Toast.LENGTH_SHORT).show();
             }
@@ -514,18 +686,15 @@ public class StudioToolsActivity extends Activity {
             List<MediaEntry> found = new ArrayList<>();
             Set<String> seen = new HashSet<>();
 
-            // 1. MediaStore full phone scan (up to 500 Audio + 300 Video)
             if (includeAudio) {
                 queryMediaStore(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, seen, found, 500);
             }
             queryMediaStore(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, false, seen, found, 300);
 
-            // 2. Direct folder scan for files MediaStore hasn't indexed yet
             File extRoot = Environment.getExternalStorageDirectory();
             File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
             File[] dirs = new File[]{
-                new File(dl, "MyTube"),
-                dl,
+                new File(dl, "MyTube"), dl,
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_RINGTONES),
                 new File(extRoot, "Recordings"),
@@ -540,11 +709,8 @@ public class StudioToolsActivity extends Activity {
                 new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Camera")
             };
             for (File d : dirs) {
-                if (d != null && d.exists() && d.isDirectory()) {
-                    collectDirectFiles(d, includeAudio, 0, seen, found);
-                }
+                if (d != null && d.exists() && d.isDirectory()) collectDirectFiles(d, includeAudio, 0, seen, found);
             }
-
             Collections.sort(found, (a, b) -> Long.compare(b.modified, a.modified));
 
             mainHandler.post(() -> {
@@ -584,11 +750,8 @@ public class StudioToolsActivity extends Activity {
 
     private void queryMediaStore(Uri contentUri, boolean isAudio, Set<String> seen, List<MediaEntry> out, int maxItems) {
         String[] proj = new String[]{
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_MODIFIED,
-            MediaStore.MediaColumns.DATA
+            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATA
         };
         try (Cursor c = getContentResolver().query(contentUri, proj, null, null, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
             if (c == null) return;
@@ -629,9 +792,7 @@ public class StudioToolsActivity extends Activity {
                 if (it.isAudio) continue;
             }
             if (!q.isEmpty()) {
-                if (!it.name.toLowerCase(Locale.US).contains(q) && !it.folder.toLowerCase(Locale.US).contains(q)) {
-                    continue;
-                }
+                if (!it.name.toLowerCase(Locale.US).contains(q) && !it.folder.toLowerCase(Locale.US).contains(q)) continue;
             }
             shown.add(it);
         }
@@ -646,7 +807,7 @@ public class StudioToolsActivity extends Activity {
             countTv.setText("0 files mili");
             TextView tv = new TextView(this);
             tv.setText(hasAllMediaPerms()
-                ? "Koi media file nahi mili. Upar '+ Gallery / File Manager Se Chuno' par tap karein."
+                ? "Koi media file nahi mili. Upar '+ Gallery / Apps / File Manager Se Chuno' par tap karein."
                 : "Poore phone ki files dekhne ke liye upar laal 'Permission Allow Karo' button dabayein.");
             tv.setTextColor(Color.parseColor("#90A4AE"));
             tv.setGravity(Gravity.CENTER);
@@ -655,8 +816,8 @@ public class StudioToolsActivity extends Activity {
             return;
         }
 
-        int lim = Math.min(shown.size(), 150);
-        countTv.setText("Total " + shown.size() + " files mili" + (shown.size() > lim ? (" (top " + lim + " dikh rahi hain, search se aur dhundhein)") : ""));
+        int lim = Math.min(shown.size(), 120);
+        countTv.setText("Total " + shown.size() + " files mili (Thumbnail tap = Preview)");
         for (int i = 0; i < lim; i++) {
             listLayout.addView(buildMediaCard(shown.get(i)));
         }
@@ -670,17 +831,42 @@ public class StudioToolsActivity extends Activity {
         bg.setColor(Color.parseColor("#1C2331"));
         bg.setCornerRadius(dp(9));
         card.setBackground(bg);
-        card.setPadding(dp(10), dp(10), dp(10), dp(10));
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         cp.setMargins(0, 0, 0, dp(7));
         card.setLayoutParams(cp);
 
+        // Thumbnail Preview box
+        FrameLayout thumbBox = new FrameLayout(this);
+        GradientDrawable tbg = new GradientDrawable();
+        tbg.setColor(Color.parseColor(item.isAudio ? "#311B47" : "#263244"));
+        tbg.setCornerRadius(dp(8));
+        thumbBox.setBackground(tbg);
+
+        final ImageView thumbIv = new ImageView(this);
+        thumbIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbBox.addView(thumbIv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final TextView iconOv = new TextView(this);
+        iconOv.setText(item.isAudio ? "♪" : "▶");
+        iconOv.setTextColor(Color.WHITE);
+        iconOv.setTextSize(16);
+        iconOv.setGravity(Gravity.CENTER);
+        thumbBox.addView(iconOv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        tlp.setMargins(0, 0, dp(10), 0);
+        card.addView(thumbBox, tlp);
+
+        loadThumbnailAsync(item, thumbIv, iconOv);
+        thumbBox.setOnClickListener(v -> openQuickPreview(item));
+
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
 
         TextView nm = new TextView(this);
-        nm.setText((item.isAudio ? "♪ " : "▶ ") + item.name);
+        nm.setText(item.name);
         nm.setTextColor(Color.WHITE);
         nm.setTextSize(13);
         nm.setMaxLines(2);
@@ -703,26 +889,179 @@ public class StudioToolsActivity extends Activity {
         btn.setTextSize(11);
         btn.setPadding(dp(10), dp(4), dp(10), dp(4));
         btn.setOnClickListener(v -> openEntryForAction(item));
-        card.addView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        blp.setMargins(dp(6), 0, 0, 0);
+        card.addView(btn, blp);
 
         card.setOnClickListener(v -> openEntryForAction(item));
         return card;
     }
 
+    private void loadThumbnailAsync(final MediaEntry item, final ImageView iv, final TextView iconOv) {
+        Bitmap cached = thumbCache.get(item.cacheKey);
+        if (cached != null) {
+            iv.setImageBitmap(cached);
+            iconOv.setText(item.isAudio ? "" : "▶");
+            iconOv.setTextSize(13);
+            return;
+        }
+        iv.setTag(item.cacheKey);
+        thumbPool.execute(() -> {
+            Bitmap bmp = null;
+            try {
+                if (Build.VERSION.SDK_INT >= 29 && item.uri != null) {
+                    bmp = getContentResolver().loadThumbnail(item.uri, new Size(140, 140), null);
+                }
+            } catch (Throwable ignored) {}
+            if (bmp == null) {
+                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                try {
+                    if (item.uri != null) mmr.setDataSource(this, item.uri);
+                    else if (item.file != null && item.file.exists()) mmr.setDataSource(item.file.getAbsolutePath());
+                    if (item.isAudio) {
+                        byte[] art = mmr.getEmbeddedPicture();
+                        if (art != null && art.length > 0) bmp = BitmapFactory.decodeByteArray(art, 0, art.length);
+                    } else {
+                        bmp = mmr.getFrameAtTime(1000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                        if (bmp == null) bmp = mmr.getFrameAtTime(0L);
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    try { mmr.release(); } catch (Throwable ignored) {}
+                }
+            }
+            if (bmp != null) {
+                if (bmp.getWidth() > 160 || bmp.getHeight() > 160) {
+                    bmp = Bitmap.createScaledBitmap(bmp, 120, 120, true);
+                }
+                thumbCache.put(item.cacheKey, bmp);
+                final Bitmap fBmp = bmp;
+                mainHandler.post(() -> {
+                    if (item.cacheKey.equals(iv.getTag())) {
+                        iv.setImageBitmap(fBmp);
+                        iconOv.setText(item.isAudio ? "" : "▶");
+                        iconOv.setTextSize(13);
+                    }
+                });
+            }
+        });
+    }
+
+    private void openQuickPreview(final MediaEntry item) {
+        final Dialog dlg = new Dialog(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#121722"));
+        root.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        TextView tv = new TextView(this);
+        tv.setText(item.name);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(14);
+        tv.setMaxLines(2);
+        tv.setPadding(0, 0, 0, dp(10));
+        root.addView(tv);
+
+        final MediaPlayer[] mpH = new MediaPlayer[1];
+        final VideoView[] vvH = new VideoView[1];
+
+        if (item.isAudio) {
+            TextView st = new TextView(this);
+            st.setText("♪ Audio Preview chal raha hai...");
+            st.setTextColor(Color.parseColor("#CE93D8"));
+            st.setGravity(Gravity.CENTER);
+            st.setPadding(0, dp(18), 0, dp(18));
+            root.addView(st);
+            try {
+                MediaPlayer mp = new MediaPlayer();
+                mpH[0] = mp;
+                if (item.uri != null) mp.setDataSource(this, item.uri);
+                else if (item.file != null) mp.setDataSource(item.file.getAbsolutePath());
+                mp.setLooping(true);
+                mp.prepare();
+                mp.start();
+            } catch (Throwable t) {
+                st.setText("Audio preview play nahi ho paya");
+            }
+        } else {
+            VideoView vv = new VideoView(this);
+            vvH[0] = vv;
+            FrameLayout box = new FrameLayout(this);
+            box.setBackgroundColor(Color.BLACK);
+            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260));
+            flp.gravity = Gravity.CENTER;
+            box.addView(vv, flp);
+            root.addView(box, new LinearLayout.LayoutParams(dp(300), dp(260)));
+            if (item.uri != null) vv.setVideoURI(item.uri);
+            else if (item.file != null) vv.setVideoPath(item.file.getAbsolutePath());
+            vv.setOnPreparedListener(mp -> { mp.setLooping(true); mp.start(); });
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.setMargins(0, dp(12), 0, 0);
+
+        Button useBtn = makeBtn("Is File Ko Edit Karo", "#1976D2");
+        useBtn.setOnClickListener(v -> { dlg.dismiss(); openEntryForAction(item); });
+        row.addView(useBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+        Button clBtn = makeBtn("Band", "#37474F");
+        clBtn.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(86), dp(40));
+        clp.setMargins(dp(8), 0, 0, 0);
+        row.addView(clBtn, clp);
+        root.addView(row, rlp);
+
+        dlg.setOnDismissListener(d -> {
+            if (mpH[0] != null) { try { mpH[0].stop(); mpH[0].release(); } catch (Throwable ignored) {} }
+            if (vvH[0] != null) { try { vvH[0].stopPlayback(); } catch (Throwable ignored) {} }
+        });
+        dlg.setContentView(root);
+        dlg.show();
+    }
+
     private void openEntryForAction(final MediaEntry item) {
-        if (item.file != null && item.file.exists() && item.file.canRead()) {
-            handleSelectedFile(item.file, item.name, false, null, null);
-        } else if (item.uri != null) {
+        if (item.uri != null) {
             copyUriAndHandle(item.uri, item.name);
+        } else if (item.file != null && item.file.exists() && item.file.canRead()) {
+            copyFileToWorkCache(item.file, item.name);
         } else {
             Toast.makeText(this, "File read nahi ho payi", Toast.LENGTH_SHORT).show();
         }
     }
 
+    private void copyFileToWorkCache(final File src, final String dispName) {
+        // Direct read if clean ASCII path & readable, else copy to cache so FFmpeg never fails on emojis/scoped storage
+        if (src.canRead() && src.getAbsolutePath().matches("[a-zA-Z0-9_./\\- ]+")) {
+            handleSelectedFile(src, dispName, false, 0L, -1L);
+            return;
+        }
+        final AlertDialog dlg = showWorkingDialog("File taiyar ho rahi hai...");
+        worker.execute(() -> {
+            String ext = getExtWithDot(dispName, ".mp4");
+            File tmp = new File(getCacheDir(), "mt_in_" + System.currentTimeMillis() + ext);
+            boolean ok = false;
+            try (InputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                ok = tmp.length() > 0;
+            } catch (Throwable ignored) {}
+            final boolean fOk = ok;
+            mainHandler.post(() -> {
+                try { dlg.dismiss(); } catch (Throwable ignored) {}
+                if (fOk) handleSelectedFile(tmp, dispName, true, 0L, -1L);
+                else handleSelectedFile(src, dispName, false, 0L, -1L);
+            });
+        });
+    }
+
     private void copyUriAndHandle(final Uri uri, final String dispName) {
         final AlertDialog dlg = showWorkingDialog("File load ho rahi hai...");
         worker.execute(() -> {
-            File tmp = new File(getCacheDir(), "studio_in_" + System.currentTimeMillis() + "_" + dispName.replaceAll("[^a-zA-Z0-9._-]", "_"));
+            String ext = getExtWithDot(dispName, MODE_TRIM.equals(mode) && FILTER_AUDIO.equals(trimFilter) ? ".mp3" : ".mp4");
+            File tmp = new File(getCacheDir(), "mt_in_" + System.currentTimeMillis() + ext);
             boolean ok = false;
             try (InputStream in = getContentResolver().openInputStream(uri);
                  FileOutputStream out = new FileOutputStream(tmp)) {
@@ -736,10 +1075,20 @@ public class StudioToolsActivity extends Activity {
             final boolean fOk = ok;
             mainHandler.post(() -> {
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
-                if (fOk) handleSelectedFile(tmp, dispName, true, null, null);
+                if (fOk) handleSelectedFile(tmp, dispName, true, 0L, -1L);
                 else Toast.makeText(this, "File read nahi ho payi", Toast.LENGTH_SHORT).show();
             });
         });
+    }
+
+    private String getExtWithDot(String name, String defExt) {
+        if (name == null) return defExt;
+        int dot = name.lastIndexOf('.');
+        if (dot > 0 && dot < name.length() - 1) {
+            String ext = name.substring(dot).toLowerCase(Locale.US).replaceAll("[^a-z0-9.]", "");
+            if (ext.length() >= 2 && ext.length() <= 6) return ext;
+        }
+        return defExt;
     }
 
     @Override
@@ -755,39 +1104,22 @@ public class StudioToolsActivity extends Activity {
         }
     }
 
-    private int getDurationSec(File f) {
+    private long getDurationMs(File f) {
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         try {
             mmr.setDataSource(f.getAbsolutePath());
             String d = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            if (d != null) return (int) Math.max(1L, Long.parseLong(d) / 1000L);
+            if (d != null) return Math.max(1000L, Long.parseLong(d));
         } catch (Throwable ignored) {
         } finally {
             try { mmr.release(); } catch (Throwable ignored) {}
         }
-        return 0;
+        return 30000L;
     }
 
-    private String fmtSec(int sec) {
-        return String.format(Locale.US, "%02d:%02d", Math.max(0, sec) / 60, Math.max(0, sec) % 60);
-    }
-
-    private int parseTimeSec(String raw, int fallback) {
-        try {
-            String s = raw == null ? "" : raw.trim();
-            if (s.isEmpty()) return fallback;
-            if (s.contains(":")) {
-                String[] parts = s.split(":");
-                if (parts.length == 2) {
-                    return Integer.parseInt(parts[0].trim()) * 60 + Integer.parseInt(parts[1].trim());
-                } else if (parts.length == 3) {
-                    return Integer.parseInt(parts[0].trim()) * 3600 + Integer.parseInt(parts[1].trim()) * 60 + Integer.parseInt(parts[2].trim());
-                }
-            }
-            return Integer.parseInt(s);
-        } catch (Throwable t) {
-            return fallback;
-        }
+    private String fmtMs(long ms) {
+        long sec = Math.max(0L, ms / 1000L);
+        return String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L);
     }
 
     private AlertDialog showWorkingDialog(String msg) {
@@ -804,9 +1136,63 @@ public class StudioToolsActivity extends Activity {
         return d;
     }
 
+    // Save output from private cache to public Download/MyTube/<subFolder> using Android 10+ MediaStore.Downloads
+    private String saveToPublicMyTube(File tempFile, String subFolder, String outName, String mime) {
+        if (tempFile == null || !tempFile.exists() || tempFile.length() == 0) return null;
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, outName);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MyTube/" + subFolder);
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) {
+                    try (InputStream in = new FileInputStream(tempFile);
+                         OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out != null) {
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                    }
+                    ContentValues done = new ContentValues();
+                    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    getContentResolver().update(uri, done, null, null);
+                    return "Download/MyTube/" + subFolder + "/" + outName;
+                }
+            } catch (Throwable ignored) {}
+        }
+        try {
+            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/" + subFolder);
+            if (!outDir.exists()) outDir.mkdirs();
+            File dst = new File(outDir, outName);
+            int k = 1;
+            while (dst.exists()) {
+                int dot = outName.lastIndexOf('.');
+                String st = dot > 0 ? outName.substring(0, dot) : outName;
+                String ex = dot > 0 ? outName.substring(dot) : "";
+                dst = new File(outDir, st + "_" + k + ex);
+                k++;
+            }
+            try (InputStream in = new FileInputStream(tempFile); FileOutputStream out = new FileOutputStream(dst)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            MediaScannerConnection.scanFile(this, new String[]{dst.getAbsolutePath()}, new String[]{mime}, null);
+            return "Download/MyTube/" + subFolder + "/" + dst.getName();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private boolean runFfmpeg(List<String> args) {
         resolveFfmpegFallback();
-        if (ffmpegBin == null || ffmpegBin.isEmpty() || !new File(ffmpegBin).exists()) return false;
+        if (ffmpegBin == null || ffmpegBin.isEmpty() || !new File(ffmpegBin).exists()) {
+            lastFfmpegErr = "FFmpeg binary nahi mili";
+            return false;
+        }
         try {
             List<String> cmd = new ArrayList<>();
             cmd.add(ffmpegBin);
@@ -823,110 +1209,470 @@ public class StudioToolsActivity extends Activity {
             }
             pb.redirectErrorStream(true);
             Process p = pb.start();
-            try (InputStream is = p.getInputStream()) {
-                byte[] buf = new byte[4096];
-                while (is.read(buf) > 0) {}
+            StringBuilder errSb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (errSb.length() < 300) errSb.append(line).append(" ");
+                }
             }
-            return p.waitFor() == 0;
+            int rc = p.waitFor();
+            if (rc != 0) lastFfmpegErr = errSb.toString().trim();
+            return rc == 0;
         } catch (Throwable t) {
+            lastFfmpegErr = String.valueOf(t.getMessage());
             return false;
         }
     }
 
-    private void handleSelectedFile(final File srcFile, final String dispName, final boolean deleteSrcAfter, String savedStart, String savedEnd) {
+    // Pure-Android Hardware Fallback using MediaExtractor + MediaMuxer (works even if FFmpeg fails!)
+    private boolean muxNativeRange(File src, File dst, long startMs, long endMs, boolean audioOnly) {
+        MediaExtractor ex = new MediaExtractor();
+        MediaMuxer mux = null;
         try {
-            if (activeEditDialog != null && activeEditDialog.isShowing()) {
-                activeEditDialog.dismiss();
+            ex.setDataSource(src.getAbsolutePath());
+            int trackCount = ex.getTrackCount();
+            List<Integer> srcTracks = new ArrayList<>();
+            List<Integer> dstTracks = new ArrayList<>();
+            mux = new MediaMuxer(dst.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            for (int i = 0; i < trackCount; i++) {
+                MediaFormat fmt = ex.getTrackFormat(i);
+                String mime = fmt.getString(MediaFormat.KEY_MIME);
+                if (mime == null) continue;
+                boolean want = audioOnly ? mime.startsWith("audio/") : (mime.startsWith("video/") || mime.startsWith("audio/"));
+                if (want) {
+                    try {
+                        int dt = mux.addTrack(fmt);
+                        srcTracks.add(i);
+                        dstTracks.add(dt);
+                    } catch (Throwable ignored) {}
+                }
             }
+            if (srcTracks.isEmpty()) return false;
+            mux.start();
+
+            long startUs = Math.max(0L, startMs * 1000L);
+            long endUs = endMs > 0 ? endMs * 1000L : Long.MAX_VALUE;
+            ByteBuffer buf = ByteBuffer.allocate(1024 * 1024);
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+
+            for (int idx = 0; idx < srcTracks.size(); idx++) {
+                int st = srcTracks.get(idx);
+                int dt = dstTracks.get(idx);
+                ex.selectTrack(st);
+                ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                long firstTs = -1L;
+                while (true) {
+                    info.offset = 0;
+                    info.size = ex.readSampleData(buf, 0);
+                    if (info.size < 0) break;
+                    long ts = ex.getSampleTime();
+                    if (ts > endUs) break;
+                    if (ts >= startUs || firstTs >= 0L) {
+                        if (firstTs < 0L) firstTs = ts;
+                        info.presentationTimeUs = Math.max(0L, ts - firstTs);
+                        info.flags = (ex.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0 ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0;
+                        mux.writeSampleData(dt, buf, info);
+                    }
+                    if (!ex.advance()) break;
+                }
+                ex.unselectTrack(st);
+            }
+            mux.stop();
+            return dst.exists() && dst.length() > 1024;
+        } catch (Throwable t) {
+            try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+            return false;
+        } finally {
+            try { if (mux != null) mux.release(); } catch (Throwable ignored) {}
+            try { ex.release(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void handleSelectedFile(final File srcFile, final String dispName, final boolean deleteSrcAfter, long savedStartMs, long savedEndMs) {
+        try {
+            if (activeEditDialog != null && activeEditDialog.isShowing()) activeEditDialog.dismiss();
         } catch (Throwable ignored) {}
 
         if (MODE_STATUS.equals(mode)) {
-            saveActiveEditSession(MODE_STATUS, srcFile, dispName, deleteSrcAfter, "", "");
-            int dur = getDurationSec(srcFile);
-            int parts = dur > 0 ? Math.max(1, (int) Math.ceil(dur / 30.0)) : 0;
-            String msg = dispName + (dur > 0 ? ("\nDuration: " + fmtSec(dur) + " (~" + parts + " WhatsApp Status clips)") : "")
-                + "\n\nSabhi 30-second clips 'Download/MyTube/StatusClips' mein save honge.";
-            activeEditDialog = new AlertDialog.Builder(this)
-                .setTitle("30-Second Status Cutter")
-                .setMessage(msg)
-                .setCancelable(false)
-                .setPositiveButton("30s Clips Banao", (d, w) -> {
-                    clearActiveEditSession(false);
-                    runStatusCut(srcFile, dispName, deleteSrcAfter);
-                })
-                .setNegativeButton("Band Karo", (d, w) -> {
-                    clearActiveEditSession(true);
-                })
-                .create();
-            activeEditDialog.show();
+            showVideoActionWithPreview(srcFile, dispName, deleteSrcAfter, true);
         } else if (MODE_MP3.equals(mode)) {
-            saveActiveEditSession(MODE_MP3, srcFile, dispName, deleteSrcAfter, "", "");
-            String[] rates = new String[]{"320k High Quality MP3", "192k Standard MP3", "128k Light MP3"};
-            final String[] vals = new String[]{"320k", "192k", "128k"};
-            activeEditDialog = new AlertDialog.Builder(this)
-                .setTitle("MP3 Quality Chunein: " + dispName)
-                .setCancelable(false)
-                .setItems(rates, (d, which) -> {
-                    clearActiveEditSession(false);
-                    runVideoToMp3(srcFile, dispName, vals[which], deleteSrcAfter);
-                })
-                .setNegativeButton("Band Karo", (d, w) -> clearActiveEditSession(true))
-                .create();
-            activeEditDialog.show();
+            showVideoActionWithPreview(srcFile, dispName, deleteSrcAfter, false);
         } else {
-            showTrimDialog(srcFile, dispName, deleteSrcAfter, savedStart, savedEnd);
+            showVisualTrimDialog(srcFile, dispName, deleteSrcAfter, savedStartMs, savedEndMs);
         }
+    }
+
+    private void showVideoActionWithPreview(final File srcFile, final String dispName, final boolean delAfter, final boolean isStatusMode) {
+        saveActiveEditSession(isStatusMode ? MODE_STATUS : MODE_MP3, srcFile, dispName, delAfter, 0L, 0L);
+        long durMs = getDurationMs(srcFile);
+        int parts = Math.max(1, (int) Math.ceil(durMs / 30000.0));
+
+        final Dialog dlg = new Dialog(this);
+        dlg.setCancelable(false);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#121722"));
+        root.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        TextView title = new TextView(this);
+        title.setText(isStatusMode ? "30-Second Status Cutter" : "Video → MP3 Converter");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(17);
+        root.addView(title);
+
+        TextView info = new TextView(this);
+        info.setText(dispName + "\nLength: " + fmtMs(durMs) + (isStatusMode ? (" (~" + parts + " Status clips)") : ""));
+        info.setTextColor(Color.parseColor("#B0BEC5"));
+        info.setTextSize(12);
+        info.setPadding(0, dp(4), 0, dp(8));
+        root.addView(info);
+
+        final VideoView vv = new VideoView(this);
+        FrameLayout vBox = new FrameLayout(this);
+        vBox.setBackgroundColor(Color.BLACK);
+        FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190));
+        vlp.gravity = Gravity.CENTER;
+        vBox.addView(vv, vlp);
+        root.addView(vBox, new LinearLayout.LayoutParams(dp(300), dp(190)));
+        vv.setVideoPath(srcFile.getAbsolutePath());
+        vv.setOnPreparedListener(mp -> { mp.setLooping(true); mp.start(); });
+
+        if (isStatusMode) {
+            Button goBtn = makeBtn("30s Status Clips Banao (" + parts + " Parts)", "#1976D2");
+            goBtn.setOnClickListener(v -> {
+                dlg.dismiss();
+                clearActiveEditSession(false);
+                runStatusCut(srcFile, dispName, delAfter);
+            });
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+            glp.setMargins(0, dp(12), 0, dp(6));
+            root.addView(goBtn, glp);
+        } else {
+            String[] labels = new String[]{"320k High Quality MP3", "192k Standard MP3", "128k Light MP3"};
+            final String[] vals = new String[]{"320k", "192k", "128k"};
+            for (int i = 0; i < labels.length; i++) {
+                final String br = vals[i];
+                Button b = makeBtn(labels[i], i == 0 ? "#2E7D32" : "#1E3A2F");
+                b.setOnClickListener(v -> {
+                    dlg.dismiss();
+                    clearActiveEditSession(false);
+                    runVideoToMp3(srcFile, dispName, br, delAfter);
+                });
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+                blp.setMargins(0, dp(i == 0 ? 12 : 6), 0, 0);
+                root.addView(b, blp);
+            }
+        }
+
+        Button cancelBtn = makeBtn("Band Karo", "#37474F");
+        cancelBtn.setOnClickListener(v -> { dlg.dismiss(); clearActiveEditSession(true); });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        clp.setMargins(0, dp(8), 0, 0);
+        root.addView(cancelBtn, clp);
+
+        dlg.setOnDismissListener(d -> { try { vv.stopPlayback(); } catch (Throwable ignored) {} });
+        dlg.setContentView(root);
+        activeEditDialog = dlg;
+        dlg.show();
+    }
+
+    // Visual Interactive Trim Dialog (Live Video/Audio Preview + Finger-Draggable Cutter)
+    private void showVisualTrimDialog(final File src, final String dispName, final boolean delAfter, long savedStartMs, long savedEndMs) {
+        final long durMs = getDurationMs(src);
+        long initStart = (savedStartMs >= 0L && savedStartMs < durMs - 1000L) ? savedStartMs : 0L;
+        long initEnd = (savedEndMs > initStart + 900L && savedEndMs <= durMs) ? savedEndMs : Math.min(durMs, initStart + 30000L);
+        if (initEnd <= initStart) initEnd = durMs;
+
+        final long[] range = new long[]{initStart, initEnd};
+        saveActiveEditSession(MODE_TRIM, src, dispName, delAfter, range[0], range[1]);
+
+        String low = dispName.toLowerCase(Locale.US);
+        final boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
+            || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
+
+        final Dialog dlg = new Dialog(this);
+        dlg.setCancelable(false);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#121722"));
+        root.setPadding(dp(14), dp(14), dp(14), dp(14));
+        scroll.addView(root);
+
+        TextView title = new TextView(this);
+        title.setText("Visual Trim / Ringtone Cutter");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(17);
+        root.addView(title);
+
+        TextView nameTv = new TextView(this);
+        nameTv.setText(dispName + " (" + fmtMs(durMs) + ")");
+        nameTv.setTextColor(Color.parseColor("#9FB0C3"));
+        nameTv.setTextSize(12);
+        nameTv.setMaxLines(2);
+        nameTv.setPadding(0, dp(2), 0, dp(8));
+        root.addView(nameTv);
+
+        final VideoView[] vvH = new VideoView[1];
+        final MediaPlayer[] mpH = new MediaPlayer[1];
+        final boolean[] playing = new boolean[]{false};
+        final TextView audioWaveTv = new TextView(this);
+
+        if (isAud) {
+            audioWaveTv.setText("♪ Audio Ready — Ungli se neeche cutter khiskayein aur Play dabakar sunein");
+            audioWaveTv.setTextColor(Color.parseColor("#CE93D8"));
+            audioWaveTv.setGravity(Gravity.CENTER);
+            GradientDrawable abg = new GradientDrawable();
+            abg.setColor(Color.parseColor("#1E172E"));
+            abg.setCornerRadius(dp(10));
+            audioWaveTv.setBackground(abg);
+            audioWaveTv.setPadding(dp(12), dp(22), dp(12), dp(22));
+            root.addView(audioWaveTv, new LinearLayout.LayoutParams(dp(305), ViewGroup.LayoutParams.WRAP_CONTENT));
+            try {
+                MediaPlayer mp = new MediaPlayer();
+                mp.setDataSource(src.getAbsolutePath());
+                mp.prepare();
+                mp.seekTo((int) range[0]);
+                mpH[0] = mp;
+            } catch (Throwable ignored) {}
+        } else {
+            VideoView vv = new VideoView(this);
+            vvH[0] = vv;
+            FrameLayout vBox = new FrameLayout(this);
+            vBox.setBackgroundColor(Color.BLACK);
+            FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(185));
+            vlp.gravity = Gravity.CENTER;
+            vBox.addView(vv, vlp);
+            root.addView(vBox, new LinearLayout.LayoutParams(dp(305), dp(185)));
+            vv.setVideoPath(src.getAbsolutePath());
+            vv.setOnPreparedListener(mp -> {
+                mpH[0] = mp;
+                try { mp.seekTo((int) range[0]); } catch (Throwable ignored) {}
+            });
+        }
+
+        final TextView rangeTv = new TextView(this);
+        rangeTv.setTextColor(Color.WHITE);
+        rangeTv.setTextSize(13);
+        rangeTv.setGravity(Gravity.CENTER);
+        rangeTv.setPadding(0, dp(10), 0, dp(4));
+        root.addView(rangeTv);
+
+        TextView hintTv = new TextView(this);
+        hintTv.setText("Green = Start   |   Orange = End   (Ungli se drag karein)");
+        hintTv.setTextColor(Color.parseColor("#90A4AE"));
+        hintTv.setTextSize(11);
+        hintTv.setGravity(Gravity.CENTER);
+        root.addView(hintTv);
+
+        final RangeCutterView cutter = new RangeCutterView(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
+        clp.setMargins(0, dp(4), 0, dp(4));
+        root.addView(cutter, clp);
+
+        final Button playBtn = makeBtn("▶ Selected Cut Suno / Dekho", "#00897B");
+        root.addView(playBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+
+        final Runnable updateLabels = () -> {
+            long cutSec = Math.max(1L, (range[1] - range[0]) / 1000L);
+            rangeTv.setText("Start: " + fmtMs(range[0]) + "   |   End: " + fmtMs(range[1]) + "   |   Cut: " + cutSec + "s");
+            sp().edit().putLong(K_TRIM_START_MS, range[0]).putLong(K_TRIM_END_MS, range[1]).apply();
+        };
+
+        final Runnable seekPreviewToStart = () -> {
+            try {
+                if (isAud && mpH[0] != null) mpH[0].seekTo((int) range[0]);
+                else if (vvH[0] != null) vvH[0].seekTo((int) range[0]);
+            } catch (Throwable ignored) {}
+        };
+
+        cutter.setData(durMs, range[0], range[1], (sMs, eMs, isStartThumb, fromUser) -> {
+            range[0] = sMs;
+            range[1] = eMs;
+            updateLabels.run();
+            long target = isStartThumb ? sMs : Math.max(sMs, eMs - 1500L);
+            try {
+                if (isAud && mpH[0] != null) mpH[0].seekTo((int) target);
+                else if (vvH[0] != null) vvH[0].seekTo((int) target);
+            } catch (Throwable ignored) {}
+        });
+        updateLabels.run();
+
+        // Fine-tune -1s / +1s / 30s row
+        LinearLayout fineRow = new LinearLayout(this);
+        fineRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams frlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        frlp.setMargins(0, dp(8), 0, dp(10));
+
+        String[] fLbls = new String[]{"S -1s", "S +1s", "30s", "E -1s", "E +1s"};
+        for (int i = 0; i < fLbls.length; i++) {
+            final int idx = i;
+            Button fb = makeBtn(fLbls[i], i == 2 ? "#4A148C" : "#263238");
+            fb.setTextSize(11);
+            fb.setPadding(dp(2), 0, dp(2), 0);
+            fb.setOnClickListener(v -> {
+                if (idx == 0) range[0] = Math.max(0L, range[0] - 1000L);
+                else if (idx == 1) range[0] = Math.min(range[1] - 1000L, range[0] + 1000L);
+                else if (idx == 2) range[1] = Math.min(durMs, range[0] + 30000L);
+                else if (idx == 3) range[1] = Math.max(range[0] + 1000L, range[1] - 1000L);
+                else if (idx == 4) range[1] = Math.min(durMs, range[1] + 1000L);
+                cutter.setRange(range[0], range[1]);
+                updateLabels.run();
+                seekPreviewToStart.run();
+            });
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            if (i > 0) flp.setMargins(dp(4), 0, 0, 0);
+            fineRow.addView(fb, flp);
+        }
+        root.addView(fineRow, frlp);
+
+        final Runnable[] tickRef = new Runnable[1];
+        tickRef[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (!playing[0] || !dlg.isShowing()) return;
+                try {
+                    long cur = isAud
+                        ? (mpH[0] != null ? mpH[0].getCurrentPosition() : range[0])
+                        : (vvH[0] != null ? vvH[0].getCurrentPosition() : range[0]);
+                    if (cur >= range[1] || cur < range[0] - 500L) {
+                        seekPreviewToStart.run();
+                        cur = range[0];
+                    }
+                    cutter.setPlayhead(cur);
+                    if (isAud) audioWaveTv.setText("♪ Playing: " + fmtMs(cur) + " / " + fmtMs(range[1]));
+                } catch (Throwable ignored) {}
+                mainHandler.postDelayed(this, 120L);
+            }
+        };
+
+        playBtn.setOnClickListener(v -> {
+            if (playing[0]) {
+                playing[0] = false;
+                playBtn.setText("▶ Selected Cut Suno / Dekho");
+                try {
+                    if (isAud && mpH[0] != null && mpH[0].isPlaying()) mpH[0].pause();
+                    else if (vvH[0] != null && vvH[0].isPlaying()) vvH[0].pause();
+                } catch (Throwable ignored) {}
+            } else {
+                playing[0] = true;
+                playBtn.setText("❚❚ Pause Preview");
+                try {
+                    if (isAud && mpH[0] != null) {
+                        mpH[0].seekTo((int) range[0]);
+                        mpH[0].start();
+                    } else if (vvH[0] != null) {
+                        vvH[0].seekTo((int) range[0]);
+                        vvH[0].start();
+                    }
+                } catch (Throwable ignored) {}
+                mainHandler.post(tickRef[0]);
+            }
+        });
+
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button saveBtn = makeBtn("Cut & Save", "#7B1FA2");
+        saveBtn.setOnClickListener(v -> {
+            playing[0] = false;
+            dlg.dismiss();
+            clearActiveEditSession(false);
+            runTrim(src, dispName, (int) (range[0] / 1000L), Math.max((int) (range[0] / 1000L) + 1, (int) (range[1] / 1000L)), delAfter);
+        });
+        actRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        Button closeBtn = makeBtn("Band Karo", "#37474F");
+        closeBtn.setOnClickListener(v -> {
+            playing[0] = false;
+            dlg.dismiss();
+            clearActiveEditSession(true);
+        });
+        LinearLayout.LayoutParams bclp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        bclp.setMargins(dp(8), 0, 0, 0);
+        actRow.addView(closeBtn, bclp);
+        root.addView(actRow);
+
+        dlg.setOnDismissListener(d -> {
+            playing[0] = false;
+            mainHandler.removeCallbacks(tickRef[0]);
+            if (isAud && mpH[0] != null) {
+                try { mpH[0].stop(); mpH[0].release(); } catch (Throwable ignored) {}
+            }
+            if (vvH[0] != null) {
+                try { vvH[0].stopPlayback(); } catch (Throwable ignored) {}
+            }
+        });
+        dlg.setContentView(scroll);
+        activeEditDialog = dlg;
+        dlg.show();
     }
 
     private String cleanStem(String name) {
         int dot = name.lastIndexOf('.');
         String s = dot > 0 ? name.substring(0, dot) : name;
-        s = s.replaceAll("[^a-zA-Z0-9_\\- ]", "_").trim();
-        if (s.length() > 36) s = s.substring(0, 36);
+        s = s.replaceAll("[^a-zA-Z0-9_\\-]", "_").replaceAll("_+", "_").trim();
+        if (s.length() > 30) s = s.substring(0, 30);
         return s.isEmpty() ? "MyTube_Clip" : s;
     }
 
     private void runStatusCut(final File src, final String dispName, final boolean delAfter) {
         final AlertDialog dlg = showWorkingDialog("30-second WhatsApp Status clips ban rahe hain...");
         worker.execute(() -> {
-            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/StatusClips");
-            if (!outDir.exists()) outDir.mkdirs();
+            File workDir = new File(getCacheDir(), "mt_status_" + System.currentTimeMillis());
+            workDir.mkdirs();
             String stem = cleanStem(dispName) + "_" + (System.currentTimeMillis() % 10000);
-            String pattern = new File(outDir, stem + "_part%02d.mp4").getAbsolutePath();
+            String pattern = new File(workDir, stem + "_part%02d.mp4").getAbsolutePath();
 
             List<String> args = new ArrayList<>();
             Collections.addAll(args, "-i", src.getAbsolutePath(), "-c", "copy", "-map", "0", "-f", "segment", "-segment_time", "30", "-reset_timestamps", "1", pattern);
             boolean ok = runFfmpeg(args);
             if (!ok) {
                 List<String> fb = new ArrayList<>();
-                Collections.addAll(fb, "-i", src.getAbsolutePath(), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-f", "segment", "-segment_time", "30", "-reset_timestamps", "1", pattern);
+                Collections.addAll(fb, "-i", src.getAbsolutePath(), "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac", "-f", "segment", "-segment_time", "30", "-reset_timestamps", "1", pattern);
                 ok = runFfmpeg(fb);
             }
 
-            List<String> created = new ArrayList<>();
-            File[] arr = outDir.listFiles();
+            List<File> produced = new ArrayList<>();
+            File[] arr = workDir.listFiles();
             if (arr != null) {
                 for (File f : arr) {
-                    if (f != null && f.getName().startsWith(stem + "_part") && f.length() > 0) {
-                        created.add(f.getAbsolutePath());
-                    }
+                    if (f != null && f.getName().endsWith(".mp4") && f.length() > 1024) produced.add(f);
                 }
             }
-            if (!created.isEmpty()) {
-                MediaScannerConnection.scanFile(this, created.toArray(new String[0]), null, null);
+            // Pure-Android Hardware Fallback if FFmpeg produced nothing
+            if (produced.isEmpty()) {
+                long totalMs = getDurationMs(src);
+                int idx = 1;
+                for (long s = 0L; s < totalMs; s += 30000L) {
+                    long e = Math.min(totalMs, s + 30000L);
+                    if (e - s < 800L) break;
+                    File part = new File(workDir, String.format(Locale.US, "%s_part%02d.mp4", stem, idx++));
+                    if (muxNativeRange(src, part, s, e, false)) produced.add(part);
+                }
             }
+
+            Collections.sort(produced, (a, b) -> a.getName().compareTo(b.getName()));
+            int savedCount = 0;
+            for (File f : produced) {
+                if (saveToPublicMyTube(f, "StatusClips", f.getName(), "video/mp4") != null) savedCount++;
+                try { f.delete(); } catch (Throwable ignored) {}
+            }
+            try { workDir.delete(); } catch (Throwable ignored) {}
             if (delAfter) { try { src.delete(); } catch (Throwable ignored) {} }
-            final int count = created.size();
+
+            final int finalCount = savedCount;
+            final String fErr = lastFfmpegErr;
             mainHandler.post(() -> {
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
-                if (count > 0) {
+                if (finalCount > 0) {
                     new AlertDialog.Builder(this)
                         .setTitle("Status Clips Ready!")
-                        .setMessage(count + " clips 'Download/MyTube/StatusClips' aur Gallery mein save ho gaye hain!")
+                        .setMessage(finalCount + " clips 'Download/MyTube/StatusClips' aur Gallery mein save ho gaye hain!")
                         .setPositiveButton("OK", null)
                         .show();
                 } else {
-                    Toast.makeText(this, "Status cut fail ho gaya", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "Status cut fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
                 }
             });
         });
@@ -935,135 +1681,103 @@ public class StudioToolsActivity extends Activity {
     private void runVideoToMp3(final File src, final String dispName, final String bitrate, final boolean delAfter) {
         final AlertDialog dlg = showWorkingDialog("Video ko MP3 (" + bitrate + ") mein badal rahe hain...");
         worker.execute(() -> {
-            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/MP3");
-            if (!outDir.exists()) outDir.mkdirs();
-            String stem = cleanStem(dispName);
-            File out = new File(outDir, stem + ".mp3");
-            int n = 1;
-            while (out.exists()) { out = new File(outDir, stem + "_" + n + ".mp3"); n++; }
+            String stem = cleanStem(dispName) + "_" + (System.currentTimeMillis() % 10000);
+            File tmpMp3 = new File(getCacheDir(), stem + ".mp3");
+            File tmpM4a = new File(getCacheDir(), stem + ".m4a");
+            String savedPath = null;
 
             List<String> args = new ArrayList<>();
-            Collections.addAll(args, "-i", src.getAbsolutePath(), "-vn", "-c:a", "libmp3lame", "-b:a", bitrate, out.getAbsolutePath());
-            boolean ok = runFfmpeg(args) && out.exists() && out.length() > 1024;
+            Collections.addAll(args, "-i", src.getAbsolutePath(), "-vn", "-c:a", "libmp3lame", "-b:a", bitrate, tmpMp3.getAbsolutePath());
+            boolean ok = runFfmpeg(args) && tmpMp3.exists() && tmpMp3.length() > 1024;
             if (ok) {
-                MediaScannerConnection.scanFile(this, new String[]{out.getAbsolutePath()}, new String[]{"audio/mpeg"}, null);
+                savedPath = saveToPublicMyTube(tmpMp3, "MP3", stem + ".mp3", "audio/mpeg");
             } else {
-                try { if (out.exists()) out.delete(); } catch (Throwable ignored) {}
+                List<String> fb = new ArrayList<>();
+                Collections.addAll(fb, "-i", src.getAbsolutePath(), "-vn", "-c:a", "aac", "-b:a", bitrate, tmpM4a.getAbsolutePath());
+                boolean ok2 = runFfmpeg(fb) && tmpM4a.exists() && tmpM4a.length() > 1024;
+                if (!ok2) {
+                    ok2 = muxNativeRange(src, tmpM4a, 0L, getDurationMs(src), true);
+                }
+                if (ok2) {
+                    savedPath = saveToPublicMyTube(tmpM4a, "MP3", stem + ".m4a", "audio/mp4");
+                }
             }
+
+            try { if (tmpMp3.exists()) tmpMp3.delete(); } catch (Throwable ignored) {}
+            try { if (tmpM4a.exists()) tmpM4a.delete(); } catch (Throwable ignored) {}
             if (delAfter) { try { src.delete(); } catch (Throwable ignored) {} }
-            final File finalOut = out;
-            final boolean fOk = ok;
+
+            final String fSaved = savedPath;
+            final String fErr = lastFfmpegErr;
             mainHandler.post(() -> {
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
-                if (fOk) {
-                    Toast.makeText(this, "Saved: MyTube/MP3/" + finalOut.getName(), Toast.LENGTH_LONG).show();
+                if (fSaved != null) {
+                    Toast.makeText(this, "Saved: " + fSaved, Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, "MP3 conversion fail ho gaya", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "MP3 fail: " + (fErr.isEmpty() ? "Audio track nahi mila" : fErr), Toast.LENGTH_LONG).show();
                 }
             });
         });
     }
 
-    private void showTrimDialog(final File src, final String dispName, final boolean delAfter, String savedStart, String savedEnd) {
-        final int dur = getDurationSec(src);
-        int defEnd = dur > 0 ? Math.min(30, dur) : 30;
-        String initStart = (savedStart != null && !savedStart.isEmpty()) ? savedStart : "00:00";
-        String initEnd = (savedEnd != null && !savedEnd.isEmpty()) ? savedEnd : fmtSec(defEnd);
-        saveActiveEditSession(MODE_TRIM, src, dispName, delAfter, initStart, initEnd);
-
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(18), dp(10), dp(18), dp(6));
-
-        TextView info = new TextView(this);
-        info.setText(dispName + (dur > 0 ? ("\nTotal Length: " + fmtSec(dur) + " (" + dur + " sec)") : ""));
-        info.setPadding(0, 0, 0, dp(10));
-        box.addView(info);
-
-        final EditText startEt = new EditText(this);
-        startEt.setHint("Start Time (e.g. 00:00 ya 10)");
-        startEt.setText(initStart);
-        startEt.setInputType(InputType.TYPE_CLASS_TEXT);
-        box.addView(startEt);
-
-        final EditText endEt = new EditText(this);
-        endEt.setHint("End Time (e.g. 00:30 ya 45)");
-        endEt.setText(initEnd);
-        endEt.setInputType(InputType.TYPE_CLASS_TEXT);
-        box.addView(endEt);
-
-        TextWatcher tw = new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
-            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) {
-                sp().edit()
-                    .putString(K_TRIM_START, startEt.getText().toString())
-                    .putString(K_TRIM_END, endEt.getText().toString())
-                    .apply();
-            }
-        };
-        startEt.addTextChangedListener(tw);
-        endEt.addTextChangedListener(tw);
-
-        activeEditDialog = new AlertDialog.Builder(this)
-            .setTitle("Trim / Ringtone Maker")
-            .setView(box)
-            .setCancelable(false)
-            .setPositiveButton("Cut & Save", (d, w) -> {
-                int s = parseTimeSec(startEt.getText().toString(), 0);
-                int e = parseTimeSec(endEt.getText().toString(), defEnd);
-                if (e <= s) {
-                    Toast.makeText(this, "End time Start time se bada hona chahiye", Toast.LENGTH_SHORT).show();
-                    showTrimDialog(src, dispName, delAfter, startEt.getText().toString(), endEt.getText().toString());
-                    return;
-                }
-                clearActiveEditSession(false);
-                runTrim(src, dispName, s, e, delAfter);
-            })
-            .setNegativeButton("Band Karo", (d, w) -> clearActiveEditSession(true))
-            .create();
-        activeEditDialog.show();
-    }
-
     private void runTrim(final File src, final String dispName, final int startSec, final int endSec, final boolean delAfter) {
-        final AlertDialog dlg = showWorkingDialog("Clip cut ho raha hai (" + fmtSec(startSec) + " - " + fmtSec(endSec) + ")...");
+        final AlertDialog dlg = showWorkingDialog("Clip cut ho raha hai (" + fmtMs(startSec * 1000L) + " - " + fmtMs(endSec * 1000L) + ")...");
         worker.execute(() -> {
             String low = dispName.toLowerCase(Locale.US);
             boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
                 || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
-            String ext = isAud ? ".mp3" : ".mp4";
-            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), isAud ? "MyTube/MP3" : "MyTube/Video");
-            if (!outDir.exists()) outDir.mkdirs();
-            String stem = cleanStem(dispName) + "_cut";
-            File out = new File(outDir, stem + ext);
-            int n = 1;
-            while (out.exists()) { out = new File(outDir, stem + "_" + n + ext); n++; }
-
+            String stem = cleanStem(dispName) + "_cut_" + (System.currentTimeMillis() % 10000);
             int len = Math.max(1, endSec - startSec);
-            List<String> args = new ArrayList<>();
+            String savedPath = null;
+
             if (isAud) {
-                Collections.addAll(args, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:a", "libmp3lame", "-b:a", "320k", out.getAbsolutePath());
+                File tmpMp3 = new File(getCacheDir(), stem + ".mp3");
+                File tmpM4a = new File(getCacheDir(), stem + ".m4a");
+                List<String> args = new ArrayList<>();
+                Collections.addAll(args, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:a", "libmp3lame", "-b:a", "320k", tmpMp3.getAbsolutePath());
+                boolean ok = runFfmpeg(args) && tmpMp3.exists() && tmpMp3.length() > 512;
+                if (!ok) {
+                    List<String> cpy = new ArrayList<>();
+                    Collections.addAll(cpy, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:a", "copy", tmpMp3.getAbsolutePath());
+                    ok = runFfmpeg(cpy) && tmpMp3.exists() && tmpMp3.length() > 512;
+                }
+                if (ok) {
+                    savedPath = saveToPublicMyTube(tmpMp3, "MP3", stem + ".mp3", "audio/mpeg");
+                } else {
+                    List<String> fb = new ArrayList<>();
+                    Collections.addAll(fb, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:a", "aac", "-b:a", "256k", tmpM4a.getAbsolutePath());
+                    boolean ok2 = runFfmpeg(fb) && tmpM4a.exists() && tmpM4a.length() > 512;
+                    if (!ok2) ok2 = muxNativeRange(src, tmpM4a, startSec * 1000L, endSec * 1000L, true);
+                    if (ok2) savedPath = saveToPublicMyTube(tmpM4a, "MP3", stem + ".m4a", "audio/mp4");
+                }
+                try { if (tmpMp3.exists()) tmpMp3.delete(); } catch (Throwable ignored) {}
+                try { if (tmpM4a.exists()) tmpM4a.delete(); } catch (Throwable ignored) {}
             } else {
-                Collections.addAll(args, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c", "copy", out.getAbsolutePath());
+                File tmpMp4 = new File(getCacheDir(), stem + ".mp4");
+                List<String> args = new ArrayList<>();
+                Collections.addAll(args, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c", "copy", tmpMp4.getAbsolutePath());
+                boolean ok = runFfmpeg(args) && tmpMp4.exists() && tmpMp4.length() > 1024;
+                if (!ok) {
+                    List<String> fb = new ArrayList<>();
+                    Collections.addAll(fb, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac", tmpMp4.getAbsolutePath());
+                    ok = runFfmpeg(fb) && tmpMp4.exists() && tmpMp4.length() > 1024;
+                }
+                if (!ok) {
+                    ok = muxNativeRange(src, tmpMp4, startSec * 1000L, endSec * 1000L, false);
+                }
+                if (ok) {
+                    savedPath = saveToPublicMyTube(tmpMp4, "Video", stem + ".mp4", "video/mp4");
+                }
+                try { if (tmpMp4.exists()) tmpMp4.delete(); } catch (Throwable ignored) {}
             }
-            boolean ok = runFfmpeg(args) && out.exists() && out.length() > 1024;
-            if (!ok && !isAud) {
-                List<String> fb = new ArrayList<>();
-                Collections.addAll(fb, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", out.getAbsolutePath());
-                ok = runFfmpeg(fb) && out.exists() && out.length() > 1024;
-            }
-            if (ok) {
-                MediaScannerConnection.scanFile(this, new String[]{out.getAbsolutePath()}, null, null);
-            } else {
-                try { if (out.exists()) out.delete(); } catch (Throwable ignored) {}
-            }
+
             if (delAfter) { try { src.delete(); } catch (Throwable ignored) {} }
-            final File finalOut = out;
-            final boolean fOk = ok;
+            final String fSaved = savedPath;
+            final String fErr = lastFfmpegErr;
             mainHandler.post(() -> {
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
-                if (fOk) Toast.makeText(this, "Saved: " + finalOut.getName(), Toast.LENGTH_LONG).show();
-                else Toast.makeText(this, "Trim fail ho gaya", Toast.LENGTH_LONG).show();
+                if (fSaved != null) Toast.makeText(this, "Saved: " + fSaved, Toast.LENGTH_LONG).show();
+                else Toast.makeText(this, "Trim fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
             });
         });
     }

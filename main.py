@@ -226,11 +226,35 @@ def get_ffmpeg_bin():
         except Exception: pass
     return None, None
 
+def write_instagram_cookiefile():
+    try:
+        ck = get_webview_cookie_header("https://www.instagram.com/")
+        if not ck or "sessionid=" not in ck:
+            return None
+        import tempfile
+        cpath = os.path.join(tempfile.gettempdir(), "mytube_ig_cookies.txt")
+        lines = ["# Netscape HTTP Cookie File\n"]
+        exp = str(int(time.time()) + 86400 * 30)
+        for part in ck.split(";"):
+            part = part.strip()
+            if "=" not in part:
+                continue
+            k, v = part.split("=", 1)
+            k, v = k.strip(), v.strip()
+            if k:
+                lines.append(f".instagram.com\tTRUE\t/\tTRUE\t{exp}\t{k}\t{v}\n")
+        with open(cpath, "w", encoding="utf-8") as f:
+            f.writelines(lines)
+        return cpath
+    except Exception:
+        return None
+
+
 def extract_instagram_photos(url):
     results = []
     seen = set()
     try:
-        import urllib.request
+        import json, urllib.request, urllib.parse
         u = str(url or "").strip()
         low = u.lower()
         if "instagram.com" not in low and "instagr.am" not in low:
@@ -245,7 +269,6 @@ def extract_instagram_photos(url):
         if _ig_ck:
             headers["Cookie"] = _ig_ck
 
-        # Resolve /share/ links if needed
         m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", u)
         if not m_sc:
             try:
@@ -256,6 +279,27 @@ def extract_instagram_photos(url):
             except Exception:
                 pass
         shortcode = m_sc.group(1) if m_sc else ""
+
+        def _clean_u(raw_u):
+            return (
+                str(raw_u or "")
+                .replace("\\\\/", "/")
+                .replace("\\/", "/")
+                .replace("\\u0026", "&")
+                .replace("&amp;", "&")
+                .strip()
+            )
+
+        def _add_vid(vid_u):
+            cu = _clean_u(vid_u)
+            if not cu.startswith("http"):
+                return
+            key = "v:" + cu.split("?")[0]
+            if key in seen:
+                return
+            seen.add(key)
+            idx = sum(1 for r in results if r[1] == "mp4") + 1
+            results.append((f"Video {idx} (HD)", "mp4", cu))
 
         def _is_good_img(img_u):
             if not img_u or not img_u.startswith("http"):
@@ -271,41 +315,94 @@ def extract_instagram_photos(url):
             return ("cdninstagram.com" in il) or ("fbcdn.net" in il) or any(e in il for e in (".jpg", ".jpeg", ".png", ".webp"))
 
         def _add_img(img_u):
-            cu = (
-                str(img_u or "")
-                .replace("\\\\/", "/")
-                .replace("\\/", "/")
-                .replace("\\u0026", "&")
-                .replace("&amp;", "&")
-                .strip()
-            )
+            cu = _clean_u(img_u)
             if not _is_good_img(cu):
                 return
-            key = cu.split("?")[0]
+            key = "i:" + cu.split("?")[0]
             if key in seen:
                 return
             seen.add(key)
-            pl = key.lower()
+            pl = cu.split("?")[0].lower()
             ext = "png" if pl.endswith(".png") else ("webp" if pl.endswith(".webp") and "dst-jpg" not in cu.lower() else "jpg")
-            idx = len(results) + 1
+            idx = sum(1 for r in results if r[1] != "mp4") + 1
             results.append((f"Photo {idx} (HD)", ext, cu))
+
+        def _walk_media_node(node):
+            if not isinstance(node, dict):
+                return
+            if node.get("video_url"):
+                _add_vid(node.get("video_url"))
+            vvs = node.get("video_versions")
+            if isinstance(vvs, list) and vvs and isinstance(vvs[0], dict) and vvs[0].get("url"):
+                _add_vid(vvs[0].get("url"))
+            if node.get("display_url") and not node.get("video_url"):
+                _add_img(node.get("display_url"))
+            iv2 = node.get("image_versions2")
+            if isinstance(iv2, dict) and not node.get("video_versions"):
+                cands = iv2.get("candidates")
+                if isinstance(cands, list) and cands and isinstance(cands[0], dict) and cands[0].get("url"):
+                    _add_img(cands[0].get("url"))
+            # Carousel slides
+            sidecar = node.get("edge_sidecar_to_children")
+            if isinstance(sidecar, dict):
+                for ed in (sidecar.get("edges") or []):
+                    if isinstance(ed, dict) and isinstance(ed.get("node"), dict):
+                        _walk_media_node(ed["node"])
+            cm = node.get("carousel_media")
+            if isinstance(cm, list):
+                for item in cm:
+                    _walk_media_node(item)
 
         def _parse_html(html):
             if not html:
                 return
-            # 1. Carousel & main display_url entries
+            for m in re.finditer(r'"video_url"\s*:\s*"(https?:[^"]+)"', html, re.I):
+                _add_vid(m.group(1))
             for pat in (
                 r'"display_url"\s*:\s*"(https?:[^"]+)"',
                 r'class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="(https?:[^"]+)"',
                 r'src="(https?:[^"]+)"[^>]+class="[^"]*EmbeddedMediaImage[^"]*"',
+                r'property=["\']og:video(?::secure_url)?["\'][^>]+content=["\'](https?:[^"\']+)["\']',
                 r'property=["\']og:image["\'][^>]+content=["\'](https?:[^"\']+)["\']',
-                r'content=["\'](https?:[^"\']+)["\'][^>]+property=["\']og:image["\']',
             ):
                 for m in re.finditer(pat, html, re.I):
-                    _add_img(m.group(1))
+                    if "og:video" in pat:
+                        _add_vid(m.group(1))
+                    else:
+                        _add_img(m.group(1))
 
-        # Try public embed pages first (works without login & gets carousel 1/4 photos)
+        # Layer 1: Instagram Public GraphQL API (works for Reels, Videos & Carousels without login)
         if shortcode:
+            gql_hdrs = {
+                "User-Agent": headers["User-Agent"],
+                "X-IG-App-ID": "936619743392459",
+                "X-ASBD-ID": "129477",
+                "X-Requested-With": "XMLHttpRequest",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Origin": "https://www.instagram.com",
+                "Referer": f"https://www.instagram.com/p/{shortcode}/",
+            }
+            if _ig_ck:
+                gql_hdrs["Cookie"] = _ig_ck
+            for doc_id in ("10015901848480474", "8845758582119845"):
+                try:
+                    payload = urllib.parse.urlencode({
+                        "variables": json.dumps({"shortcode": shortcode}),
+                        "doc_id": doc_id,
+                    }).encode("utf-8")
+                    req = urllib.request.Request("https://www.instagram.com/graphql/query", data=payload, headers=gql_hdrs)
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
+                    media = (data.get("data") or {}).get("xdt_shortcode_media") or (data.get("data") or {}).get("shortcode_media")
+                    if isinstance(media, dict):
+                        _walk_media_node(media)
+                    if results:
+                        break
+                except Exception:
+                    pass
+
+        # Layer 2: Public Embed pages (Video + Carousel Photos)
+        if (not results) and shortcode:
             for ep in (
                 f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
                 f"https://www.instagram.com/p/{shortcode}/embed/",
@@ -320,13 +417,26 @@ def extract_instagram_photos(url):
                 except Exception:
                     pass
 
-        # Fallback: direct /media/?size=l redirect
+        # Layer 3: Web API JSON with WebView cookies (handles 18+/restricted posts after login)
         if (not results) and shortcode:
             try:
-                req = urllib.request.Request(
-                    f"https://www.instagram.com/p/{shortcode}/media/?size=l",
-                    headers=headers,
-                )
+                api_hdrs = dict(headers)
+                api_hdrs["X-IG-App-ID"] = "936619743392459"
+                api_hdrs["Accept"] = "application/json"
+                req = urllib.request.Request(f"https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis", headers=api_hdrs)
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
+                for it in (data.get("items") or []):
+                    _walk_media_node(it)
+                if isinstance(data.get("graphql"), dict):
+                    _walk_media_node(data["graphql"].get("shortcode_media"))
+            except Exception:
+                pass
+
+        # Layer 4: /media/?size=l & raw og:image fallback
+        if (not results) and shortcode:
+            try:
+                req = urllib.request.Request(f"https://www.instagram.com/p/{shortcode}/media/?size=l", headers=headers)
                 with urllib.request.urlopen(req, timeout=12) as resp:
                     ct = (resp.headers.get("Content-Type") or "").lower()
                     fu = resp.geturl() or ""
@@ -334,14 +444,11 @@ def extract_instagram_photos(url):
                         _add_img(fu)
             except Exception:
                 pass
-
-        # Last fallback: original page og:image
         if not results:
             try:
                 req = urllib.request.Request(u, headers=headers)
                 with urllib.request.urlopen(req, timeout=12) as resp:
-                    raw = resp.read(1500000).decode("utf-8", errors="ignore")
-                _parse_html(raw)
+                    _parse_html(resp.read(1500000).decode("utf-8", errors="ignore"))
             except Exception:
                 pass
     except Exception:
@@ -1193,9 +1300,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v7.3"
+        self.title = "MyTube Downloader v7.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v7.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v7.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -1582,6 +1689,12 @@ class MyTubeApp(App):
         except Exception: pass
 
     def on_start(self):
+        try:
+            _SG = autoclass('com.clipflowapps.clipflowsaver.AppSecurityGuard')
+            if not _SG.enforce(autoclass('org.kivy.android.PythonActivity').mActivity):
+                return
+        except Exception:
+            pass
         Clock.schedule_once(lambda *_: self.init_auto_updater(), 2.0)
         Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
         self.check_easy_setup()
@@ -1838,7 +1951,8 @@ class MyTubeApp(App):
             StudioAct = autoclass("com.clipflowapps.clipflowsaver.StudioToolsActivity")
             act = autoclass("org.kivy.android.PythonActivity").mActivity
             intent = Intent(act, StudioAct)
-            ff_bin, ff_lib = get_ffmpeg_bin()
+            _ff_res = get_ffmpeg_bin()
+            ff_bin, ff_lib = (_ff_res[0], _ff_res[1]) if isinstance(_ff_res, (tuple, list)) and len(_ff_res) >= 2 else (_ff_res, '')
             if ff_bin:
                 intent.putExtra("ffmpeg_bin", str(ff_bin))
             if ff_lib:
@@ -2253,7 +2367,7 @@ class MyTubeApp(App):
                 if BrowserSnifferCls is not None: BrowserSnifferCls.showBrowserToast(f"Load nahi ho paya: {err[:60]}")
             elif target_ui == "overlay":
                 if self.active_download_count() == 0: stop_fg_download_service()
-                if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower()) and any(k in str(err).lower() for k in ("isn't available to everyone", 'certain audiences', 'login required', 'rate-limit')):
+                if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower()) and any(k in str(err).lower() for k in ("isn't available to everyone", 'certain audiences', 'login required', 'rate-limit', 'empty media response', 'without being logged')):
                     err = 'Yeh Instagram post age-restricted/private hai. Ek baar app ke Google Browser mein Instagram login kar lein, phir yeh bhi download ho jayegi!'
                 self.show_native_overlay("Load nahi ho paya", err, is_loading=True, move_back=False, retry_url=url)
             else:
