@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -94,6 +97,19 @@ jobs:
       - name: Upload Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyTube-v6.7-Signed-APK
+          name: MyTube-v6.8-Signed-APK
           path: bin/MyTube_v5_3_Signed.apk
           retention-days: 30
+
+      - name: Publish GitHub Release (Auto-Update)
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK_FILE=$(find . -maxdepth 4 -name "*.apk" -type f | head -n 1)
+          if [ -n "$APK_FILE" ]; then
+            TAG="v6.8"
+            gh release delete "$TAG" -y 2>/dev/null || true
+            gh release create "$TAG" "$APK_FILE#MyTube_${TAG}.apk" --title "MyTube ${TAG}" --notes "MyTube Downloader ${TAG} release" || true
+          fi

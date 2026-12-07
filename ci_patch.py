@@ -77,6 +77,7 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             android:hardwareAccelerated="true"
             android:theme="@android:style/Theme.NoTitleBar" />
         <activity android:name="com.clipflowapps.clipflowsaver.WhatsAppStatusActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <activity android:name="com.clipflowapps.clipflowsaver.DownloadsLibraryActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
         <activity
             android:name="com.clipflowapps.clipflowsaver.ShareProxyActivity"
             android:label="MyTube Downloader"

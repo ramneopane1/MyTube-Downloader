@@ -213,6 +213,120 @@ def get_ffmpeg_bin():
         except Exception: pass
     return None, None
 
+def extract_yt_thumb_fallback(url):
+    try:
+        u = str(url or "")
+        m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([A-Za-z0-9_-]{11})", u)
+        if m:
+            return f"https://i.ytimg.com/vi/{m.group(1)}/hqdefault.jpg"
+    except Exception:
+        pass
+    return ""
+
+def embed_mp3_cover(mp3_path, thumb_url):
+    try:
+        if not mp3_path or not os.path.isfile(mp3_path):
+            return False
+        if not mp3_path.lower().endswith(".mp3"):
+            return False
+        if not thumb_url or not str(thumb_url).startswith(("http://", "https://")):
+            return False
+        ffmpeg_bin, lib_dir = get_ffmpeg_bin()
+        if not ffmpeg_bin:
+            return False
+        import urllib.request
+        tmp_img = mp3_path + ".cover.jpg"
+        tmp_out = mp3_path + ".art.mp3"
+        try:
+            req = urllib.request.Request(
+                str(thumb_url),
+                headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) Chrome/126.0.0.0 Mobile Safari/537.36"},
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                img_bytes = resp.read(3 * 1024 * 1024)
+            if not img_bytes or len(img_bytes) < 512:
+                return False
+            with open(tmp_img, "wb") as fp:
+                fp.write(img_bytes)
+            env = os.environ.copy()
+            if lib_dir:
+                env["LD_LIBRARY_PATH"] = f"{lib_dir}:{env.get('LD_LIBRARY_PATH', '')}".strip(":")
+            cmd = [
+                ffmpeg_bin, "-y", "-nostdin", "-loglevel", "error",
+                "-i", mp3_path, "-i", tmp_img,
+                "-map", "0:a", "-map", "1:v",
+                "-c:a", "copy", "-c:v", "mjpeg",
+                "-id3v2_version", "3",
+                "-metadata:s:v", "title=Album cover",
+                "-metadata:s:v", "comment=Cover (front)",
+                tmp_out,
+            ]
+            res = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+            if res.returncode == 0 and os.path.isfile(tmp_out) and os.path.getsize(tmp_out) > 1024:
+                os.replace(tmp_out, mp3_path)
+                return True
+        finally:
+            for tp in (tmp_img, tmp_out):
+                try:
+                    if os.path.exists(tp):
+                        os.remove(tp)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return False
+
+def auto_sort_mytube_file(file_path, kind="", thumb_url="", src_url="", embed_art=True):
+    try:
+        if not file_path or not os.path.isfile(file_path):
+            return file_path
+        ext = os.path.splitext(file_path)[1].lower()
+        if kind == "audio" or ext in (".mp3", ".m4a", ".opus", ".aac", ".wav", ".flac"):
+            sub = "MP3"
+        elif ext == ".pdf":
+            sub = "PDF"
+        elif ext in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+            sub = "Photos"
+        else:
+            sub = "Video"
+
+        if embed_art and sub == "MP3" and ext == ".mp3":
+            th = thumb_url or extract_yt_thumb_fallback(src_url)
+            if th:
+                embed_mp3_cover(file_path, th)
+
+        base_root = "/sdcard/Download/MyTube"
+        target_dir = os.path.join(base_root, sub)
+        if os.path.abspath(os.path.dirname(file_path)) == os.path.abspath(target_dir):
+            return file_path
+
+        os.makedirs(target_dir, exist_ok=True)
+        fname = os.path.basename(file_path)
+        stem, fext = os.path.splitext(fname)
+        dest = os.path.join(target_dir, fname)
+        n = 1
+        while os.path.exists(dest):
+            dest = os.path.join(target_dir, f"{stem}_{n}{fext}")
+            n += 1
+
+        old_path = file_path
+        try:
+            os.replace(old_path, dest)
+        except Exception:
+            import shutil
+            shutil.move(old_path, dest)
+
+        try:
+            _MSC = autoclass("android.media.MediaScannerConnection")
+            _PA = autoclass("org.kivy.android.PythonActivity")
+            if _PA.mActivity:
+                _MSC.scanFile(_PA.mActivity, [old_path, dest], None, None)
+        except Exception:
+            pass
+        return dest
+    except Exception:
+        return file_path
+
 
 def run_ffmpeg_cmd(cmd_args, check_cancel_fn, log_path):
     ffmpeg_bin, lib_dir = get_ffmpeg_bin()
@@ -252,6 +366,8 @@ def guess_mime(filename, is_audio=False):
 
 
 def save_to_public_downloads(src_path, filename, is_audio=False):
+    _ext_s = os.path.splitext(str(filename or ''))[1].lower()
+    _mt_sub = 'MP3' if _ext_s in ('.mp3', '.m4a', '.opus', '.aac', '.wav', '.flac') else ('PDF' if _ext_s == '.pdf' else ('Photos' if _ext_s in ('.jpg', '.jpeg', '.png', '.webp', '.gif') else 'Video'))
     if not os.path.exists(src_path): return None, None, None
     mime_type = guess_mime(filename, is_audio=is_audio)
     if ANDROID_READY and BuildVersion.SDK_INT >= 29 and MediaStoreDownloads is not None:
@@ -261,7 +377,7 @@ def save_to_public_downloads(src_path, filename, is_audio=False):
             values = ContentValues()
             values.put("_display_name", str(filename))
             values.put("mime_type", str(mime_type))
-            values.put("relative_path", "Download/MyTube")
+            values.put("relative_path", f"Download/MyTube/{_mt_sub}")
             used_pending = False
             try:
                 if JInteger is not None: values.put("is_pending", JInteger(1)); used_pending = True
@@ -297,7 +413,7 @@ def save_to_public_downloads(src_path, filename, is_audio=False):
         except Exception: pass
 
     try:
-        target_dir = "/storage/emulated/0/Download/MyTube"
+        target_dir = f"/storage/emulated/0/Download/MyTube/{_mt_sub}"
         os.makedirs(target_dir, exist_ok=True)
         dst = os.path.join(target_dir, filename)
         shutil.copy2(src_path, dst)
@@ -784,6 +900,9 @@ class MyTubeApp(App):
             self.last_url = ''
             self.last_title = ''
             self.last_thumb = ''
+            try:
+                if getattr(self, "last_url", "") and self.last_thumb: getattr(self, "_url_thumbs", {}).__setitem__(self.last_url, self.last_thumb)
+            except Exception: pass
             self.last_items = []
             self.last_client = None
             self.last_meta = {}
@@ -817,9 +936,13 @@ class MyTubeApp(App):
         except Exception: pass
 
     def build(self):
-        self.title = "MyTube Downloader v6.7"
+        self._url_thumbs = {}
+        self._dismissed_clip_url = ''
+        self._clip_detected_url = ''
+        self._playlist_cancel = threading.Event()
+        self.title = "MyTube Downloader v6.8"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v6.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
@@ -837,6 +960,18 @@ class MyTubeApp(App):
         btn_row.add_widget(paste_btn); btn_row.add_widget(clear_btn)
         root.add_widget(btn_row)
 
+        self.clip_banner = BoxLayout(orientation='horizontal', spacing=dp(6), size_hint_y=None, height=0, opacity=0)
+        self.clip_banner.disabled = True
+        self.clip_lbl = Label(text='', halign='left', valign='middle', font_size='12sp', color=(0.75, 0.96, 0.88, 1))
+        self.clip_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
+        self.clip_go_btn = Button(text='Dekho', size_hint_x=None, width=dp(74), background_color=(0.08, 0.55, 0.42, 1), font_size='12sp')
+        self.clip_go_btn.bind(on_press=lambda *_: self.use_clipboard_banner())
+        self.clip_x_btn = Button(text='X', size_hint_x=None, width=dp(36), background_color=(0.35, 0.22, 0.22, 1), font_size='12sp')
+        self.clip_x_btn.bind(on_press=lambda *_: self.dismiss_clipboard_banner())
+        self.clip_banner.add_widget(self.clip_lbl)
+        self.clip_banner.add_widget(self.clip_go_btn)
+        self.clip_banner.add_widget(self.clip_x_btn)
+        root.add_widget(self.clip_banner)
         self.fetch_btn = Button(text="Qualities Dekho", size_hint_y=None, height=dp(52), background_color=(0.1, 0.55, 0.9, 1), font_size="17sp", bold=True)
         self.fetch_btn.bind(on_press=lambda *_: self.start_fetch_in_app())
         root.add_widget(self.fetch_btn)
@@ -847,6 +982,14 @@ class MyTubeApp(App):
         root.add_widget(self.browser_btn)
         root.add_widget(self.wa_btn)
 
+        tools_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
+        self.downloads_btn = Button(text='My Downloads', background_color=(0.12, 0.42, 0.62, 1), font_size='14sp')
+        self.downloads_btn.bind(on_press=lambda *_: self.open_downloads_library())
+        self.update_btn = Button(text='Check Update', background_color=(0.24, 0.30, 0.40, 1), font_size='14sp')
+        self.update_btn.bind(on_press=lambda *_: self.check_app_update())
+        tools_row.add_widget(self.downloads_btn)
+        tools_row.add_widget(self.update_btn)
+        root.add_widget(tools_row)
         self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="15sp", bold=True)
         self.reopen_btn.bind(on_press=lambda *_: self.reopen_last_popup())
         root.add_widget(self.reopen_btn)
@@ -856,6 +999,7 @@ class MyTubeApp(App):
         root.add_widget(self.play_btn)
 
         self.stop_btn = Button(text="Stop All Downloads", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.85, 0.15, 0.15, 1), font_size="16sp", bold=True)
+        self.stop_btn.bind(on_press=lambda *_: self.cancel_playlist_queue())
         self.stop_btn.bind(on_press=lambda *_: self.stop_all_downloads())
         root.add_widget(self.stop_btn)
 
@@ -1177,6 +1321,7 @@ class MyTubeApp(App):
         except Exception: pass
 
     def on_start(self):
+        Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
         self.check_easy_setup()
         self.get_safe_data_dir(); self.update_overlay_button()
         if BRIDGE_READY and ShareBridge is not None:
@@ -1199,6 +1344,7 @@ class MyTubeApp(App):
         self.save_app_state(); return True
 
     def on_resume(self):
+        Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
         if getattr(self, '_app_in_bg', False): self._app_in_bg = False; self.clear_session_ui()
         self.refresh_easy_setup()
         self.update_overlay_button(); self.refresh_multi_dl_ui()
@@ -1222,6 +1368,8 @@ class MyTubeApp(App):
         self.handle_cold_intent(intent)
 
     def start_fetch_in_app(self, override_url=None, custom_headers=None, fallback_title="", is_direct=False):
+        _cand_pl = (locals().get('override_url') or (self.url_input.text if getattr(self, 'url_input', None) else '') or '').strip()
+        if self.maybe_handle_playlist_url(_cand_pl): return
         url = (override_url or self.url_input.text).strip()
         if not url: self.status_lbl.text = "Pehle koi link daalo ya Browser kholo!"; return
         if url.startswith("http://"): url = "https://" + url[7:]
@@ -1258,6 +1406,429 @@ class MyTubeApp(App):
             act.startActivity(Intent(act, WAAct))
         except Exception as e:
             show_toast(f'WA Status error: {e}')
+
+
+    def open_downloads_library(self):
+        try:
+            Intent = autoclass('android.content.Intent')
+            LibAct = autoclass('com.clipflowapps.clipflowsaver.DownloadsLibraryActivity')
+            act = autoclass('org.kivy.android.PythonActivity').mActivity
+            act.startActivity(Intent(act, LibAct))
+        except Exception as e:
+            try: show_toast(f"Downloads open error: {e}")
+            except Exception: pass
+
+    def _read_clipboard_url(self):
+        txt = ""
+        try:
+            from kivy.core.clipboard import Clipboard
+            txt = (Clipboard.paste() or "").strip()
+        except Exception:
+            txt = ""
+        if not txt:
+            return ""
+        m = re.search(r"https?://[^\s\]\)\"'<>]+", txt)
+        return m.group(0).strip() if m else ""
+
+    def check_clipboard_banner(self):
+        try:
+            if not getattr(self, "clip_banner", None):
+                return
+            u = self._read_clipboard_url()
+            cur = (self.url_input.text or "").strip() if getattr(self, "url_input", None) else ""
+            if (not u) or (u == cur) or (u == getattr(self, "_dismissed_clip_url", "")):
+                self.clip_banner.height = 0
+                self.clip_banner.opacity = 0
+                self.clip_banner.disabled = True
+                return
+            self._clip_detected_url = u
+            short = re.sub(r"^https?://(www\.)?", "", u)[:34]
+            self.clip_lbl.text = f"Copied: {short}..."
+            self.clip_banner.height = dp(42)
+            self.clip_banner.opacity = 1
+            self.clip_banner.disabled = False
+        except Exception:
+            pass
+
+    def use_clipboard_banner(self):
+        u = getattr(self, "_clip_detected_url", "")
+        self.dismiss_clipboard_banner()
+        if u and getattr(self, "url_input", None):
+            self.url_input.text = u
+            try:
+                self.start_fetch_in_app(override_url=u)
+            except Exception:
+                pass
+
+    def dismiss_clipboard_banner(self):
+        try:
+            if getattr(self, "_clip_detected_url", ""):
+                self._dismissed_clip_url = self._clip_detected_url
+            if getattr(self, "clip_banner", None):
+                self.clip_banner.height = 0
+                self.clip_banner.opacity = 0
+                self.clip_banner.disabled = True
+        except Exception:
+            pass
+
+    def cancel_playlist_queue(self):
+        try:
+            if getattr(self, "_playlist_cancel", None):
+                self._playlist_cancel.set()
+        except Exception:
+            pass
+
+    def maybe_handle_playlist_url(self, url):
+        try:
+            u = (url or "").strip()
+            if not u or u == getattr(self, "_bypass_playlist_url", ""):
+                self._bypass_playlist_url = ""
+                return False
+            low = u.lower()
+            if not (("youtube.com" in low or "youtu.be" in low) and "list=" in low):
+                return False
+            m_list = re.search(r"[?&]list=([A-Za-z0-9_-]+)", u)
+            if not m_list:
+                return False
+            lid = m_list.group(1)
+            if lid.upper() in ("WL", "LL") or lid.startswith("RD"):
+                return False
+            if "/playlist" in low:
+                self.open_playlist_picker(u)
+                return True
+            from kivy.uix.popup import Popup
+            box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+            lbl = Label(text="Is link mein poori YouTube Playlist hai.\nKya download karna hai?", halign="center", valign="middle")
+            lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+            box.add_widget(lbl)
+            pop = Popup(title="Playlist Mili!", content=box, size_hint=(0.88, None), height=dp(220))
+            b1 = Button(text="Poori Playlist Dekho", size_hint_y=None, height=dp(44), background_color=(0.12, 0.48, 0.78, 1))
+            b2 = Button(text="Sirf Yeh 1 Video", size_hint_y=None, height=dp(44), background_color=(0.22, 0.34, 0.28, 1))
+            def _go_pl(*_):
+                pop.dismiss()
+                self.open_playlist_picker(f"https://www.youtube.com/playlist?list={lid}")
+            def _go_one(*_):
+                pop.dismiss()
+                self._bypass_playlist_url = u
+                self.start_fetch_in_app(override_url=u)
+            b1.bind(on_press=_go_pl)
+            b2.bind(on_press=_go_one)
+            box.add_widget(b1)
+            box.add_widget(b2)
+            pop.open()
+            return True
+        except Exception:
+            return False
+
+    def open_playlist_picker(self, pl_url):
+        from kivy.uix.popup import Popup
+        from kivy.uix.scrollview import ScrollView
+        root = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(8))
+        info_lbl = Label(text="Playlist load ho rahi hai...", size_hint_y=None, height=dp(36), font_size="13sp")
+        root.add_widget(info_lbl)
+
+        state = {"mode": "720", "entries": [], "selected": set(), "btns": {}}
+
+        q_row = BoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(38))
+        q_btns = {}
+        for key, lbl_txt in (("1080", "1080p"), ("720", "720p"), ("480", "480p"), ("mp3", "MP3")):
+            qb = Button(text=lbl_txt, font_size="12sp")
+            q_btns[key] = qb
+            q_row.add_widget(qb)
+
+        def refresh_q():
+            for k, b in q_btns.items():
+                b.background_color = (0.12, 0.55, 0.85, 1) if state["mode"] == k else (0.20, 0.24, 0.30, 1)
+
+        for k, b in q_btns.items():
+            b.bind(on_press=lambda _, kk=k: (state.__setitem__("mode", kk), refresh_q()))
+        refresh_q()
+        root.add_widget(q_row)
+
+        sv = ScrollView(size_hint=(1, 1))
+        list_box = BoxLayout(orientation="vertical", spacing=dp(6), size_hint_y=None)
+        list_box.bind(minimum_height=list_box.setter("height"))
+        sv.add_widget(list_box)
+        root.add_widget(sv)
+
+        act_row = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(44))
+        sel_all_btn = Button(text="Sab Hatao", size_hint_x=0.35, background_color=(0.28, 0.32, 0.38, 1), font_size="12sp")
+        dl_btn = Button(text="Download (0)", size_hint_x=0.65, background_color=(0.15, 0.58, 0.30, 1), font_size="13sp")
+        dl_btn.disabled = True
+        act_row.add_widget(sel_all_btn)
+        act_row.add_widget(dl_btn)
+        root.add_widget(act_row)
+
+        close_btn = Button(text="Band Karo", size_hint_y=None, height=dp(38), background_color=(0.30, 0.34, 0.38, 1))
+        root.add_widget(close_btn)
+
+        pop = Popup(title="YouTube Playlist Downloader", content=root, size_hint=(0.94, 0.88))
+        close_btn.bind(on_press=lambda *_: pop.dismiss())
+
+        def refresh_counts():
+            cnt = len(state["selected"])
+            dl_btn.text = f"Download ({cnt})"
+            dl_btn.disabled = (cnt == 0)
+            sel_all_btn.text = "Sab Hatao" if cnt == len(state["entries"]) and cnt > 0 else "Sab Chuno"
+
+        def toggle_idx(idx):
+            if idx in state["selected"]:
+                state["selected"].discard(idx)
+            else:
+                state["selected"].add(idx)
+            e = state["entries"][idx]
+            b = state["btns"].get(idx)
+            if b:
+                mark = "[OK]" if idx in state["selected"] else "[  ]"
+                b.text = f"{mark} {idx+1}. {e['title'][:46]}"
+                b.background_color = (0.14, 0.36, 0.24, 1) if idx in state["selected"] else (0.18, 0.20, 0.26, 1)
+            refresh_counts()
+
+        def on_sel_all(*_):
+            if len(state["selected"]) == len(state["entries"]):
+                state["selected"].clear()
+            else:
+                state["selected"] = set(range(len(state["entries"])))
+            for idx, e in enumerate(state["entries"]):
+                b = state["btns"].get(idx)
+                if b:
+                    mark = "[OK]" if idx in state["selected"] else "[  ]"
+                    b.text = f"{mark} {idx+1}. {e['title'][:46]}"
+                    b.background_color = (0.14, 0.36, 0.24, 1) if idx in state["selected"] else (0.18, 0.20, 0.26, 1)
+            refresh_counts()
+
+        sel_all_btn.bind(on_press=on_sel_all)
+
+        def on_start_dl(*_):
+            chosen = [state["entries"][i] for i in sorted(state["selected"])]
+            mode = state["mode"]
+            pop.dismiss()
+            if chosen:
+                self.start_playlist_queue(chosen, mode)
+
+        dl_btn.bind(on_press=on_start_dl)
+        pop.open()
+
+        def _fetch():
+            try:
+                import yt_dlp
+                opts = {"extract_flat": "in_playlist", "quiet": True, "no_warnings": True, "skip_download": True}
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(pl_url, download=False) or {}
+                raw_entries = info.get("entries") or []
+                clean = []
+                for e in raw_entries:
+                    if not isinstance(e, dict):
+                        continue
+                    vid = e.get("id") or ""
+                    u = e.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else "")
+                    if u and not u.startswith("http"):
+                        u = f"https://www.youtube.com/watch?v={u}"
+                    if not u:
+                        continue
+                    t = (e.get("title") or f"Video {len(clean)+1}").strip()
+                    if t.lower() in ("[deleted video]", "[private video]"):
+                        continue
+                    clean.append({"url": u, "title": t, "thumb": extract_yt_thumb_fallback(u)})
+                pl_title = (info.get("title") or "YouTube Playlist")[:38]
+
+                def _fill(_dt):
+                    if not clean:
+                        info_lbl.text = "Playlist mein koi public video nahi mila."
+                        return
+                    state["entries"] = clean
+                    state["selected"] = set(range(len(clean)))
+                    info_lbl.text = f"{pl_title} ({len(clean)} videos)"
+                    for idx, item in enumerate(clean):
+                        rb = Button(
+                            text=f"[OK] {idx+1}. {item['title'][:46]}",
+                            size_hint_y=None,
+                            height=dp(44),
+                            halign="left",
+                            valign="middle",
+                            font_size="12sp",
+                            background_color=(0.14, 0.36, 0.24, 1),
+                        )
+                        rb.bind(size=lambda w, s: setattr(w, "text_size", (s[0] - dp(16), s[1])))
+                        rb.bind(on_press=lambda _, ii=idx: toggle_idx(ii))
+                        state["btns"][idx] = rb
+                        list_box.add_widget(rb)
+                    refresh_counts()
+                Clock.schedule_once(_fill, 0)
+            except Exception as ex:
+                Clock.schedule_once(lambda _dt, m=str(ex)[:70]: setattr(info_lbl, "text", f"Playlist load error: {m}"), 0)
+
+        threading.Thread(target=_fetch, daemon=True).start()
+
+    def start_playlist_queue(self, entries, mode):
+        self._playlist_cancel = threading.Event()
+        try:
+            show_toast(f"Playlist shuru: {len(entries)} items ({mode.upper()})")
+        except Exception:
+            pass
+
+        def _worker():
+            import yt_dlp
+            total = len(entries)
+            done = 0
+            kind = "audio" if mode == "mp3" else "video"
+            ffmpeg_bin, lib_dir = get_ffmpeg_bin()
+            if lib_dir:
+                os.environ["LD_LIBRARY_PATH"] = f"{lib_dir}:{os.environ.get('LD_LIBRARY_PATH', '')}".strip(":")
+            out_dir = os.path.join("/sdcard/Download/MyTube", "MP3" if kind == "audio" else "Video")
+            os.makedirs(out_dir, exist_ok=True)
+            svc_cls = None
+            act = None
+            try:
+                act = autoclass("org.kivy.android.PythonActivity").mActivity
+                svc_cls = autoclass("com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
+            except Exception:
+                pass
+            pl_jid = 900
+
+            for idx, item in enumerate(entries, 1):
+                if self._playlist_cancel.is_set():
+                    break
+                title = item["title"]
+                u = item["url"]
+                th = item.get("thumb") or extract_yt_thumb_fallback(u)
+                safe_t = re.sub(r'[\\/:*?"<>|\n\r]+', "_", title).strip()[:60] or f"Track_{idx}"
+                msg = f"Playlist {idx}/{total}: {safe_t[:28]}"
+                Clock.schedule_once(lambda _dt, m=msg: setattr(self.status_lbl, "text", m) if getattr(self, "status_lbl", None) else None, 0)
+                if svc_cls and act:
+                    try: svc_cls.notifyJobProgress(act, pl_jid, f"Playlist ({idx}/{total})", safe_t[:36], int((idx - 1) * 100 / max(1, total)))
+                    except Exception: pass
+
+                saved_paths = []
+                def _hook(d):
+                    if self._playlist_cancel.is_set():
+                        raise RuntimeError("Playlist cancelled")
+                    if d.get("status") == "finished" and d.get("filename"):
+                        saved_paths.append(d["filename"])
+
+                opts = {
+                    "quiet": True,
+                    "no_warnings": True,
+                    "noplaylist": True,
+                    "outtmpl": os.path.join(out_dir, f"{safe_t}.%(ext)s"),
+                    "progress_hooks": [_hook],
+                }
+                if ffmpeg_bin:
+                    opts["ffmpeg_location"] = os.path.dirname(ffmpeg_bin)
+                if kind == "audio":
+                    opts["format"] = "bestaudio/best"
+                    opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}]
+                else:
+                    h_lim = int(mode) if mode.isdigit() else 720
+                    opts["format"] = f"bestvideo[height<={h_lim}]+bestaudio/best[height<={h_lim}]/best"
+                    opts["merge_output_format"] = "mp4"
+
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        ydl.download([u])
+                    cand = os.path.join(out_dir, f"{safe_t}.{'mp3' if kind == 'audio' else 'mp4'}")
+                    if not os.path.isfile(cand) and saved_paths:
+                        cand = saved_paths[-1]
+                    if os.path.isfile(cand):
+                        auto_sort_mytube_file(cand, kind, th, u, embed_art=True)
+                    done += 1
+                except Exception:
+                    if self._playlist_cancel.is_set():
+                        break
+
+            if svc_cls and act:
+                try: svc_cls.cancelJobNotif(act, pl_jid)
+                except Exception: pass
+            final_msg = f"Playlist complete: {done}/{total} saved!" if not self._playlist_cancel.is_set() else f"Playlist ruk gayi ({done}/{total} saved)"
+            Clock.schedule_once(lambda _dt, m=final_msg: setattr(self.status_lbl, "text", m) if getattr(self, "status_lbl", None) else None, 0)
+            try: show_toast(final_msg)
+            except Exception: pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def check_app_update(self):
+        try: show_toast("Update check ho raha hai...")
+        except Exception: pass
+
+        def _parse_ver(s):
+            nums = re.findall(r"\d+", str(s or ""))
+            return tuple(int(x) for x in nums[:3]) if nums else (0,)
+
+        def _run():
+            import urllib.request, urllib.error
+            cur_ver = "6.8"
+            try:
+                req = urllib.request.Request(
+                    "https://api.github.com/repos/ramneopane1/MyTube-Downloader/releases/latest",
+                    headers={"Accept": "application/vnd.github+json", "User-Agent": "MyTube-App"},
+                )
+                data = json.loads(urllib.request.urlopen(req, timeout=12).read().decode("utf-8", errors="ignore"))
+                tag = str(data.get("tag_name") or "").strip()
+                apk_url = ""
+                for a in (data.get("assets") or []):
+                    if str(a.get("name") or "").lower().endswith(".apk"):
+                        apk_url = a.get("browser_download_url") or ""
+                        break
+                if tag and _parse_ver(tag) > _parse_ver(cur_ver) and apk_url:
+                    notes = (data.get("body") or "Naya update available hai!").strip()[:180]
+                    Clock.schedule_once(lambda _dt: self._show_update_popup(tag, notes, apk_url), 0)
+                else:
+                    Clock.schedule_once(lambda _dt: show_toast(f"Aap latest version v{cur_ver} par hain!"), 0)
+            except urllib.error.HTTPError as he:
+                if he.code == 404:
+                    Clock.schedule_once(lambda _dt: show_toast(f"Aap latest version v{cur_ver} par hain!"), 0)
+                else:
+                    Clock.schedule_once(lambda _dt: show_toast(f"Update check fail (HTTP {he.code})"), 0)
+            except Exception:
+                Clock.schedule_once(lambda _dt: show_toast("Internet check karein, update server nahi mila."), 0)
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    def _show_update_popup(self, tag, notes, apk_url):
+        from kivy.uix.popup import Popup
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+        lbl = Label(text=f"Naya Update {tag} Available Hai!\n\n{notes}", halign="center", valign="middle")
+        lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        box.add_widget(lbl)
+        dl_btn = Button(text=f"Download {tag} APK", size_hint_y=None, height=dp(44), background_color=(0.14, 0.56, 0.30, 1))
+        close_btn = Button(text="Baad Mein", size_hint_y=None, height=dp(40), background_color=(0.28, 0.32, 0.38, 1))
+        box.add_widget(dl_btn)
+        box.add_widget(close_btn)
+        pop = Popup(title="MyTube Update", content=box, size_hint=(0.88, None), height=dp(270))
+        close_btn.bind(on_press=lambda *_: pop.dismiss())
+
+        def _do_download(*_):
+            dl_btn.disabled = True
+            dl_btn.text = "Downloading..."
+            def _bg():
+                import urllib.request
+                out_path = f"/sdcard/Download/MyTube_{tag}.apk"
+                try:
+                    req = urllib.request.Request(apk_url, headers={"User-Agent": "MyTube-App"})
+                    with urllib.request.urlopen(req, timeout=60) as resp, open(out_path, "wb") as fp:
+                        tot = int(resp.headers.get("Content-Length") or 0)
+                        got = 0
+                        while True:
+                            ch = resp.read(65536)
+                            if not ch: break
+                            fp.write(ch); got += len(ch)
+                            if tot > 0:
+                                pct = int(got * 100 / tot)
+                                Clock.schedule_once(lambda _dt, p=pct: setattr(dl_btn, "text", f"Downloading {p}%"), 0)
+                    Clock.schedule_once(lambda _dt: (pop.dismiss(), show_toast(f"Saved: Download/MyTube_{tag}.apk — tap karke install karein!")), 0)
+                    try:
+                        _MSC = autoclass("android.media.MediaScannerConnection")
+                        _PA = autoclass("org.kivy.android.PythonActivity").mActivity
+                        if _PA:
+                            _MSC.scanFile(_PA, [out_path], ["application/vnd.android.package-archive"], None)
+                    except Exception:
+                        pass
+                except Exception as ex:
+                    Clock.schedule_once(lambda _dt, m=str(ex)[:50]: (setattr(dl_btn, "disabled", False), setattr(dl_btn, "text", "Retry"), show_toast(f"Download fail: {m}")), 0)
+            threading.Thread(target=_bg, daemon=True).start()
+
+        dl_btn.bind(on_press=_do_download)
+        pop.open()
 
     def fetch_formats(self, url, target_ui="app", custom_headers=None, fallback_title="", is_direct=False):
         if target_ui == "overlay": time.sleep(0.45)
@@ -1373,6 +1944,7 @@ class MyTubeApp(App):
             except Exception: pass
 
     def download_worker(self, job_id, cancel_ev, start_gen, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay=False, custom_headers=None):
+        _job_thumb = getattr(self, "_url_thumbs", {}).get(url, "") or getattr(self, "last_thumb", "") or extract_yt_thumb_fallback(url)
         wdir = None; uid = f"j{job_id}_{int(time.time() * 1000)}"; sem_acquired = False; final_ui_msg = None
         def check_cancelled():
             while globals().get("ShareBridge") is not None and ShareBridge.isJobPaused(job_id):
@@ -1399,7 +1971,7 @@ class MyTubeApp(App):
                 _hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"}
                 if custom_headers: _hdrs.update(custom_headers)
                 _req = urllib.request.Request(_furl, headers=_hdrs)
-                _out_dir = "/sdcard/Download/MyTube"
+                _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else "Photos")
                 os.makedirs(_out_dir, exist_ok=True)
                 _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
                 _out_path = os.path.join(_out_dir, _fname)
@@ -1531,7 +2103,11 @@ class MyTubeApp(App):
                     else: os.replace(raw_file, local_out)
 
             check_cancelled(); set_job_stage("Saving...", "Saving to Downloads...", 99)
+            if is_mp3:
+                try: embed_mp3_cover(local_out, _job_thumb)
+                except Exception: pass
             saved_path, media_uri, media_mime = save_to_public_downloads(local_out, final_filename, is_audio=is_mp3)
+            saved_path = auto_sort_mytube_file(saved_path, kind, _job_thumb, url, embed_art=False)
             show_done_notification("MP3 Ready! Tap to Play" if is_mp3 else "Video Ready! Tap to Play", final_filename[:55], media_uri, media_mime, 2000 + job_id)
             cancel_job_notif(job_id)
             if from_overlay: show_toast("Download complete!")
