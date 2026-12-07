@@ -182,6 +182,15 @@ public class DownloadKeepAliveService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        /* FGS_GUARD_V76 */
+        try {
+            String _fgT = (intent != null && intent.getStringExtra("title") != null) ? intent.getStringExtra("title") : "MyTube Downloader";
+            String _fgM = (intent != null && intent.getStringExtra("text") != null) ? intent.getStringExtra("text") : "Working...";
+            int _fgP = (intent != null) ? intent.getIntExtra("progress", -1) : -1;
+            boolean _fgS = (intent == null) || intent.getBooleanExtra("show_stop", true);
+            showForeground(buildFgNotif(_fgT, _fgM, _fgP, _fgS));
+        } catch (Throwable ignored) {}
+
         sInstance = this;
         if (intent == null) {
             try { showForeground(buildFgNotif("MyTube Downloader", "Ready", 0, false)); } catch (Exception ignored) {}

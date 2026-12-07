@@ -401,3 +401,17 @@ try:
                 open(_mpath, "w", encoding="utf-8").write(_mt2)
 except Exception:
     pass
+
+# Ensure Android 14-16 Foreground Service permissions exist in AndroidManifest.xml
+try:
+    for _mpath in [os.path.join(root, f) for root, _, fs in os.walk(".") for f in fs if f == "AndroidManifest.xml"]:
+        _mt = open(_mpath, encoding="utf-8").read()
+        if "<application" in _mt:
+            _mt2 = _mt
+            for _p in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC"):
+                if _p not in _mt2:
+                    _mt2 = _mt2.replace("<application", f'    <uses-permission android:name="{_p}" />\n    <application', 1)
+            if _mt2 != _mt:
+                open(_mpath, "w", encoding="utf-8").write(_mt2)
+except Exception:
+    pass

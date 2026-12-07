@@ -834,7 +834,12 @@ def update_fg_download_notification(title, text, progress=0, show_stop=True):
             svc_intent.putExtra("text", JString(str(text)))
             svc_intent.putExtra("progress", int(progress))
             svc_intent.putExtra("show_stop", bool(show_stop))
-            if BuildVersion.SDK_INT >= 26: ctx.startForegroundService(svc_intent)
+            if BuildVersion.SDK_INT >= 26:
+                try:
+                    ctx.startForegroundService(svc_intent)
+                except Exception:
+                    try: ctx.startService(svc_intent)
+                    except Exception: pass
             else: ctx.startService(svc_intent)
     except Exception: pass
 
@@ -1300,9 +1305,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v7.5"
+        self.title = "MyTube Downloader v7.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v7.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v7.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
