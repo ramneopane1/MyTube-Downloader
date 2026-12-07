@@ -213,6 +213,121 @@ def get_ffmpeg_bin():
         except Exception: pass
     return None, None
 
+SUPPORTED_MEDIA_DOMAINS = (
+    ("youtube.com", "YouTube"),
+    ("youtu.be", "YouTube"),
+    ("instagram.com", "Instagram"),
+    ("instagr.am", "Instagram"),
+    ("facebook.com", "Facebook"),
+    ("fb.watch", "Facebook"),
+    ("fb.com", "Facebook"),
+    ("twitter.com", "X / Twitter"),
+    ("x.com", "X / Twitter"),
+    ("tiktok.com", "TikTok"),
+    ("pinterest.com", "Pinterest"),
+    ("pin.it", "Pinterest"),
+    ("reddit.com", "Reddit"),
+    ("redd.it", "Reddit"),
+    ("threads.net", "Threads"),
+    ("threads.com", "Threads"),
+    ("snapchat.com", "Snapchat"),
+    ("sharechat.com", "ShareChat"),
+    ("mojapp.in", "Moj"),
+    ("myjosh.in", "Josh"),
+    ("vimeo.com", "Vimeo"),
+    ("dailymotion.com", "Dailymotion"),
+    ("dai.ly", "Dailymotion"),
+    ("soundcloud.com", "SoundCloud"),
+    ("twitch.tv", "Twitch"),
+    ("streamable.com", "Streamable"),
+    ("rumble.com", "Rumble"),
+    ("likee.video", "Likee"),
+    ("linkedin.com", "LinkedIn"),
+    ("imgur.com", "Imgur"),
+    ("tumblr.com", "Tumblr"),
+    ("bilibili.com", "Bilibili"),
+    ("ok.ru", "OK.ru"),
+    ("vk.com", "VK"),
+    ("drive.google.com", "Google Drive"),
+    ("terabox.com", "TeraBox"),
+    ("teraboxapp.com", "TeraBox"),
+    ("1024terabox.com", "TeraBox"),
+)
+
+DIRECT_MEDIA_EXTS = (
+    ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".m3u8",
+    ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac",
+    ".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf",
+)
+
+def is_supported_media_url(url):
+    try:
+        from urllib.parse import urlparse
+        u = str(url or "").strip()
+        if not u.startswith(("http://", "https://")):
+            return False, ""
+        p = urlparse(u)
+        host = (p.hostname or "").lower().strip(".")
+        if not host or "." not in host:
+            return False, ""
+        path_low = (p.path or "").lower()
+        if any(path_low.endswith(ext) for ext in DIRECT_MEDIA_EXTS):
+            if path_low.endswith(".pdf"):
+                return True, "PDF File"
+            if path_low.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+                return True, "Photo"
+            if path_low.endswith((".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac")):
+                return True, "Audio"
+            return True, "Direct Video"
+        for dom, label in SUPPORTED_MEDIA_DOMAINS:
+            if host == dom or host.endswith("." + dom):
+                if path_low in ("", "/") and not (p.query or "").strip():
+                    return False, ""
+                return True, label
+        return False, ""
+    except Exception:
+        return False, ""
+
+def _install_safe_click_patch():
+    try:
+        from kivy.uix.button import Button as _Btn
+        if getattr(_Btn, "_mytube_safe_click", False):
+            return
+        _Btn._mytube_safe_click = True
+        _orig_init = _Btn.__init__
+        _orig_down = _Btn.on_touch_down
+        _orig_up = _Btn.on_touch_up
+
+        def _safe_init(self, **kwargs):
+            kwargs.setdefault("always_release", False)
+            _orig_init(self, **kwargs)
+
+        def _safe_down(self, touch):
+            if self.collide_point(*touch.pos):
+                touch.ud[f"_sc_pt_{id(self)}"] = (touch.x, touch.y)
+            return _orig_down(self, touch)
+
+        def _safe_up(self, touch):
+            if touch.grab_current is self:
+                pt = touch.ud.pop(f"_sc_pt_{id(self)}", None)
+                moved = 0.0
+                if pt is not None:
+                    moved = ((touch.x - pt[0]) ** 2 + (touch.y - pt[1]) ** 2) ** 0.5
+                now = time.monotonic()
+                too_fast = (now - getattr(self, "_sc_last_ts", 0.0)) < 0.28
+                if moved > dp(14) or (not self.collide_point(*touch.pos)) or too_fast:
+                    touch.ungrab(self)
+                    self.state = "normal"
+                    return True
+                self._sc_last_ts = now
+            return _orig_up(self, touch)
+
+        _Btn.__init__ = _safe_init
+        _Btn.on_touch_down = _safe_down
+        _Btn.on_touch_up = _safe_up
+    except Exception:
+        pass
+
 def extract_yt_thumb_fallback(url):
     try:
         u = str(url or "")
@@ -936,16 +1051,19 @@ class MyTubeApp(App):
         except Exception: pass
 
     def build(self):
+        _install_safe_click_patch()
+        self._last_popup_clip_url = ''
+        self._clip_detect_popup = None
         self._url_thumbs = {}
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v6.9"
+        self.title = "MyTube Downloader v7.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v6.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v7.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
-        self.overlay_btn.bind(on_press=lambda *_: open_overlay_permission_settings())
+        self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
         root.add_widget(self.overlay_btn)
 
         self.url_input = TextInput(hint_text="Link paste karo, Share karo, ya Browser kholo...", multiline=True, size_hint_y=None, height=dp(80), font_size="16sp", padding=[dp(12), dp(10)])
@@ -954,9 +1072,9 @@ class MyTubeApp(App):
 
         btn_row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
         paste_btn = Button(text="Paste Link", background_color=(0.25, 0.25, 0.3, 1), font_size="15sp")
-        paste_btn.bind(on_press=lambda *_: self.paste_link())
+        paste_btn.bind(on_release=lambda *_: self.safe_paste_link())
         clear_btn = Button(text="Clear", background_color=(0.55, 0.2, 0.2, 1), font_size="15sp")
-        clear_btn.bind(on_press=lambda *_: self.clear_link())
+        clear_btn.bind(on_release=lambda *_: self.clear_link())
         btn_row.add_widget(paste_btn); btn_row.add_widget(clear_btn)
         root.add_widget(btn_row)
 
@@ -965,42 +1083,50 @@ class MyTubeApp(App):
         self.clip_lbl = Label(text='', halign='left', valign='middle', font_size='12sp', color=(0.75, 0.96, 0.88, 1))
         self.clip_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
         self.clip_go_btn = Button(text='Dekho', size_hint_x=None, width=dp(74), background_color=(0.08, 0.55, 0.42, 1), font_size='12sp')
-        self.clip_go_btn.bind(on_press=lambda *_: self.use_clipboard_banner())
+        self.clip_go_btn.bind(on_release=lambda *_: self.use_clipboard_banner())
         self.clip_x_btn = Button(text='X', size_hint_x=None, width=dp(36), background_color=(0.35, 0.22, 0.22, 1), font_size='12sp')
-        self.clip_x_btn.bind(on_press=lambda *_: self.dismiss_clipboard_banner())
+        self.clip_x_btn.bind(on_release=lambda *_: self.dismiss_clipboard_banner())
         self.clip_banner.add_widget(self.clip_lbl)
         self.clip_banner.add_widget(self.clip_go_btn)
         self.clip_banner.add_widget(self.clip_x_btn)
         root.add_widget(self.clip_banner)
         self.fetch_btn = Button(text="Qualities Dekho", size_hint_y=None, height=dp(52), background_color=(0.1, 0.55, 0.9, 1), font_size="17sp", bold=True)
-        self.fetch_btn.bind(on_press=lambda *_: self.start_fetch_in_app())
+        self.fetch_btn.bind(on_release=lambda *_: self.start_fetch_in_app())
         root.add_widget(self.fetch_btn)
 
         self.wa_btn = Button(text="WhatsApp Status", size_hint_y=None, height=dp(44), background_color=(0.05, 0.45, 0.25, 1)); self.wa_btn.bind(on_release=lambda *a: self.open_whatsapp_status())
         self.browser_btn = Button(text="Google Browser", size_hint_y=None, height=dp(50), background_color=(0.45, 0.22, 0.72, 1), font_size="16sp", bold=True)
-        self.browser_btn.bind(on_press=lambda *_: open_sniffer_browser())
+        self.browser_btn.bind(on_release=lambda *_: open_sniffer_browser())
         root.add_widget(self.browser_btn)
         root.add_widget(self.wa_btn)
 
         tools_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
         self.downloads_btn = Button(text='My Downloads', background_color=(0.12, 0.42, 0.62, 1), font_size='14sp')
-        self.downloads_btn.bind(on_press=lambda *_: self.open_downloads_library())
+        self.downloads_btn.bind(on_release=lambda *_: self.open_downloads_library())
         self.update_btn = Button(text='Check Update', background_color=(0.24, 0.30, 0.40, 1), font_size='14sp')
-        self.update_btn.bind(on_press=lambda *_: self.check_app_update())
+        self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         tools_row.add_widget(self.downloads_btn)
         tools_row.add_widget(self.update_btn)
         root.add_widget(tools_row)
+        studio_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
+        self.studio_btn = Button(text='Studio Tools', background_color=(0.38, 0.22, 0.58, 1), font_size='14sp')
+        self.studio_btn.bind(on_release=lambda *_: self.open_studio_tools())
+        self.locker_btn = Button(text='Private Locker', background_color=(0.50, 0.24, 0.18, 1), font_size='14sp')
+        self.locker_btn.bind(on_release=lambda *_: self.open_private_locker())
+        studio_row.add_widget(self.studio_btn)
+        studio_row.add_widget(self.locker_btn)
+        root.add_widget(studio_row)
         self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="15sp", bold=True)
-        self.reopen_btn.bind(on_press=lambda *_: self.reopen_last_popup())
+        self.reopen_btn.bind(on_release=lambda *_: self.reopen_last_popup())
         root.add_widget(self.reopen_btn)
 
         self.play_btn = Button(text="Play / Media Player Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.1, 0.68, 0.32, 1), font_size="16sp", bold=True)
-        self.play_btn.bind(on_press=lambda *_: open_downloaded_media(self.last_saved_uri, self.last_saved_mime))
+        self.play_btn.bind(on_release=lambda *_: open_downloaded_media(self.last_saved_uri, self.last_saved_mime))
         root.add_widget(self.play_btn)
 
         self.stop_btn = Button(text="Stop All Downloads", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.85, 0.15, 0.15, 1), font_size="16sp", bold=True)
-        self.stop_btn.bind(on_press=lambda *_: self.cancel_playlist_queue())
-        self.stop_btn.bind(on_press=lambda *_: self.stop_all_downloads())
+        self.stop_btn.bind(on_release=lambda *_: self.cancel_playlist_queue())
+        self.stop_btn.bind(on_release=lambda *_: self.stop_all_downloads())
         root.add_widget(self.stop_btn)
 
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
@@ -1251,9 +1377,9 @@ class MyTubeApp(App):
         popup = Popup(title="Download Complete", content=box, size_hint=(0.90, 0.42))
         if media_uri:
             p_btn = Button(text=btn_txt, size_hint_y=None, height=dp(52), background_color=(0.1, 0.68, 0.32, 1), font_size="16sp", bold=True)
-            p_btn.bind(on_press=lambda *_: (popup.dismiss(), open_downloaded_media(media_uri, media_mime))); box.add_widget(p_btn)
+            p_btn.bind(on_release=lambda *_: (popup.dismiss(), open_downloaded_media(media_uri, media_mime))); box.add_widget(p_btn)
         ok_btn = Button(text="Band Karo", size_hint_y=None, height=dp(48), font_size="15sp")
-        ok_btn.bind(on_press=popup.dismiss); box.add_widget(ok_btn); popup.open()
+        ok_btn.bind(on_release=popup.dismiss); box.add_widget(ok_btn); popup.open()
 
     def paste_link(self):
         try:
@@ -1369,6 +1495,13 @@ class MyTubeApp(App):
         self.handle_cold_intent(intent)
 
     def start_fetch_in_app(self, override_url=None, custom_headers=None, fallback_title="", is_direct=False):
+        _chk_u = (locals().get('override_url') or (self.url_input.text if getattr(self, 'url_input', None) else '') or '').strip()
+        if _chk_u and not locals().get('custom_headers'):
+            _ok_u, _ = is_supported_media_url(_chk_u)
+            if not _ok_u:
+                try: show_toast('Unsupported link! Sirf video, audio, photo ya PDF link dalein.')
+                except Exception: pass
+                return
         _cand_pl = (locals().get('override_url') or (self.url_input.text if getattr(self, 'url_input', None) else '') or '').strip()
         if self.maybe_handle_playlist_url(_cand_pl): return
         url = (override_url or self.url_input.text).strip()
@@ -1436,18 +1569,22 @@ class MyTubeApp(App):
             if not getattr(self, "clip_banner", None):
                 return
             u = self._read_clipboard_url()
+            ok, platform = is_supported_media_url(u) if u else (False, "")
             cur = (self.url_input.text or "").strip() if getattr(self, "url_input", None) else ""
-            if (not u) or (u == cur) or (u == getattr(self, "_dismissed_clip_url", "")):
+            if (not u) or (not ok) or (u == cur) or (u == getattr(self, "_dismissed_clip_url", "")):
                 self.clip_banner.height = 0
                 self.clip_banner.opacity = 0
                 self.clip_banner.disabled = True
                 return
             self._clip_detected_url = u
-            short = re.sub(r"^https?://(www\.)?", "", u)[:34]
-            self.clip_lbl.text = f"Copied: {short}..."
+            short = re.sub(r"^https?://(www\.)?", "", u)[:30]
+            self.clip_lbl.text = f"{platform}: {short}..."
             self.clip_banner.height = dp(42)
             self.clip_banner.opacity = 1
             self.clip_banner.disabled = False
+            if u != getattr(self, "_last_popup_clip_url", ""):
+                self._last_popup_clip_url = u
+                self._show_clipboard_detect_popup(u, platform)
         except Exception:
             pass
 
@@ -1471,6 +1608,119 @@ class MyTubeApp(App):
                 self.clip_banner.disabled = True
         except Exception:
             pass
+
+
+    def safe_paste_link(self):
+        u = self._read_clipboard_url()
+        if not u:
+            try: show_toast("Clipboard mein koi link nahi mila.")
+            except Exception: pass
+            return
+        ok, platform = is_supported_media_url(u)
+        if not ok:
+            try: show_toast("Unsupported link! Sirf YouTube, Insta, FB ya media link paste karein.")
+            except Exception: pass
+            return
+        if getattr(self, "url_input", None) is not None:
+            self.url_input.text = u
+        self._dismissed_clip_url = u
+        self._last_popup_clip_url = u
+        self.dismiss_clipboard_banner()
+        try: show_toast(f"{platform} link paste ho gaya!")
+        except Exception: pass
+
+    def _show_clipboard_detect_popup(self, u, platform):
+        try:
+            from kivy.core.window import Window as _Win
+            from kivy.uix.modalview import ModalView as _MV
+            from kivy.uix.popup import Popup
+            for _w in list(_Win.children):
+                if isinstance(_w, _MV):
+                    return
+            short = re.sub(r"^https?://(www\.)?", "", u)[:52]
+            box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+            lbl = Label(
+                text=f"{platform} Link Detect Hua!\n\n{short}",
+                halign="center",
+                valign="middle",
+                font_size="13sp",
+            )
+            lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+            box.add_widget(lbl)
+
+            dl_btn = Button(
+                text="Download Options Kholo",
+                size_hint_y=None,
+                height=dp(46),
+                background_color=(0.12, 0.56, 0.34, 1),
+                font_size="14sp",
+            )
+            cancel_btn = Button(
+                text="Band Karo",
+                size_hint_y=None,
+                height=dp(40),
+                background_color=(0.28, 0.32, 0.38, 1),
+                font_size="13sp",
+            )
+            box.add_widget(dl_btn)
+            box.add_widget(cancel_btn)
+
+            pop = Popup(
+                title=f"{platform} Link Mila!",
+                content=box,
+                size_hint=(0.90, None),
+                height=dp(245),
+                auto_dismiss=False,
+            )
+            self._clip_detect_popup = pop
+
+            def _go_dl(*_):
+                pop.dismiss()
+                self._dismissed_clip_url = u
+                self.dismiss_clipboard_banner()
+                if getattr(self, "url_input", None) is not None:
+                    self.url_input.text = u
+                try:
+                    self.start_fetch_in_app(override_url=u)
+                except Exception:
+                    pass
+
+            def _dismiss_pop(*_):
+                pop.dismiss()
+                self._dismissed_clip_url = u
+                self.dismiss_clipboard_banner()
+
+            dl_btn.bind(on_release=_go_dl)
+            cancel_btn.bind(on_release=_dismiss_pop)
+            pop.open()
+        except Exception:
+            pass
+
+    def open_studio_tools(self):
+        try:
+            Intent = autoclass("android.content.Intent")
+            StudioAct = autoclass("com.clipflowapps.clipflowsaver.StudioToolsActivity")
+            act = autoclass("org.kivy.android.PythonActivity").mActivity
+            intent = Intent(act, StudioAct)
+            ff_bin, ff_lib = get_ffmpeg_bin()
+            if ff_bin:
+                intent.putExtra("ffmpeg_bin", str(ff_bin))
+            if ff_lib:
+                intent.putExtra("lib_dir", str(ff_lib))
+            act.startActivity(intent)
+        except Exception as e:
+            try: show_toast(f"Studio open error: {e}")
+            except Exception: pass
+
+    def open_private_locker(self):
+        try:
+            Intent = autoclass("android.content.Intent")
+            LockAct = autoclass("com.clipflowapps.clipflowsaver.PrivateLockerActivity")
+            act = autoclass("org.kivy.android.PythonActivity").mActivity
+            act.startActivity(Intent(act, LockAct))
+        except Exception as e:
+            try: show_toast(f"Locker open error: {e}")
+            except Exception: pass
 
     def cancel_playlist_queue(self):
         try:
@@ -1512,8 +1762,8 @@ class MyTubeApp(App):
                 pop.dismiss()
                 self._bypass_playlist_url = u
                 self.start_fetch_in_app(override_url=u)
-            b1.bind(on_press=_go_pl)
-            b2.bind(on_press=_go_one)
+            b1.bind(on_release=_go_pl)
+            b2.bind(on_release=_go_one)
             box.add_widget(b1)
             box.add_widget(b2)
             pop.open()
@@ -1542,7 +1792,7 @@ class MyTubeApp(App):
                 b.background_color = (0.12, 0.55, 0.85, 1) if state["mode"] == k else (0.20, 0.24, 0.30, 1)
 
         for k, b in q_btns.items():
-            b.bind(on_press=lambda _, kk=k: (state.__setitem__("mode", kk), refresh_q()))
+            b.bind(on_release=lambda _, kk=k: (state.__setitem__("mode", kk), refresh_q()))
         refresh_q()
         root.add_widget(q_row)
 
@@ -1564,7 +1814,7 @@ class MyTubeApp(App):
         root.add_widget(close_btn)
 
         pop = Popup(title="YouTube Playlist Downloader", content=root, size_hint=(0.94, 0.88))
-        close_btn.bind(on_press=lambda *_: pop.dismiss())
+        close_btn.bind(on_release=lambda *_: pop.dismiss())
 
         def refresh_counts():
             cnt = len(state["selected"])
@@ -1598,7 +1848,7 @@ class MyTubeApp(App):
                     b.background_color = (0.14, 0.36, 0.24, 1) if idx in state["selected"] else (0.18, 0.20, 0.26, 1)
             refresh_counts()
 
-        sel_all_btn.bind(on_press=on_sel_all)
+        sel_all_btn.bind(on_release=on_sel_all)
 
         def on_start_dl(*_):
             chosen = [state["entries"][i] for i in sorted(state["selected"])]
@@ -1607,7 +1857,7 @@ class MyTubeApp(App):
             if chosen:
                 self.start_playlist_queue(chosen, mode)
 
-        dl_btn.bind(on_press=on_start_dl)
+        dl_btn.bind(on_release=on_start_dl)
         pop.open()
 
         def _fetch():
@@ -1651,7 +1901,7 @@ class MyTubeApp(App):
                             background_color=(0.14, 0.36, 0.24, 1),
                         )
                         rb.bind(size=lambda w, s: setattr(w, "text_size", (s[0] - dp(16), s[1])))
-                        rb.bind(on_press=lambda _, ii=idx: toggle_idx(ii))
+                        rb.bind(on_release=lambda _, ii=idx: toggle_idx(ii))
                         state["btns"][idx] = rb
                         list_box.add_widget(rb)
                     refresh_counts()
@@ -1774,7 +2024,7 @@ class MyTubeApp(App):
         box.add_widget(dl_btn)
         box.add_widget(close_btn)
         pop = Popup(title="MyTube Update", content=box, size_hint=(0.88, None), height=dp(270))
-        close_btn.bind(on_press=lambda *_: pop.dismiss())
+        close_btn.bind(on_release=lambda *_: pop.dismiss())
 
         def _do_download(*_):
             dl_btn.disabled = True
@@ -1806,7 +2056,7 @@ class MyTubeApp(App):
                     Clock.schedule_once(lambda _dt, m=str(ex)[:50]: (setattr(dl_btn, "disabled", False), setattr(dl_btn, "text", "Retry"), show_toast(f"Download fail: {m}")), 0)
             threading.Thread(target=_bg, daemon=True).start()
 
-        dl_btn.bind(on_press=_do_download)
+        dl_btn.bind(on_release=_do_download)
         pop.open()
 
     def fetch_formats(self, url, target_ui="app", custom_headers=None, fallback_title="", is_direct=False):
@@ -1900,7 +2150,7 @@ class MyTubeApp(App):
             list_box.add_widget(btn)
         scroll.add_widget(list_box); box.add_widget(scroll)
         close_btn = Button(text="Band Karo", size_hint_y=None, height=dp(50), font_size="15sp")
-        close_btn.bind(on_press=popup.dismiss); box.add_widget(close_btn); popup.open()
+        close_btn.bind(on_release=popup.dismiss); box.add_widget(close_btn); popup.open()
 
     def start_download_bg(self, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay=False, custom_headers=None):
         cancel_ev = threading.Event(); start_gen = 0

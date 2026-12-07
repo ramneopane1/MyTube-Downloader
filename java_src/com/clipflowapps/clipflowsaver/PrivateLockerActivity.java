@@ -1,0 +1,735 @@
+package com.clipflowapps.clipflowsaver;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ContentUris;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadataRetriever;
+import android.media.MediaPlayer;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.VideoView;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class PrivateLockerActivity extends Activity {
+    private static final String PREF_LOCKER = "mytube_private_locker_v1";
+    private static final String KEY_PIN_HASH = "pin_sha256";
+    private static final int REQ_PICK_FILE = 8821;
+
+    private static class LockedItem {
+        final File file;
+        final String origName;
+        final String origPath;
+        final String type;
+        final String mime;
+        final long size;
+        final long lockedAt;
+
+        LockedItem(File f, String name, String oPath, String t, String m, long ts) {
+            file = f;
+            origName = name;
+            origPath = oPath;
+            type = t;
+            mime = m;
+            size = f.length();
+            lockedAt = ts;
+        }
+    }
+
+    private LinearLayout rootContainer;
+    private LinearLayout listLayout;
+    private TextView infoTxt;
+    private final List<LockedItem> lockedItems = new ArrayList<>();
+    private final ExecutorService pool = Executors.newFixedThreadPool(2);
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private String enteredPin = "";
+    private String firstSetupPin = "";
+    private boolean changingPin = false;
+    private TextView pinTitleTv, pinDotsTv, pinHintTv;
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    public static File getLockerDir() {
+        File base = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
+        File dir = new File(base, ".locker");
+        if (!dir.exists()) dir.mkdirs();
+        File nomedia = new File(dir, ".nomedia");
+        if (!nomedia.exists()) {
+            try { nomedia.createNewFile(); } catch (Throwable ignored) {}
+        }
+        return dir;
+    }
+
+    private static String[] classifyExt(String name) {
+        String low = name.toLowerCase(Locale.US);
+        if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov")) {
+            return new String[]{"video", "video/mp4"};
+        } else if (low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".wav") || low.endsWith(".aac")) {
+            return new String[]{"audio", low.endsWith(".mp3") ? "audio/mpeg" : "audio/*"};
+        } else if (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) {
+            return new String[]{"photo", "image/*"};
+        } else if (low.endsWith(".pdf")) {
+            return new String[]{"pdf", "application/pdf"};
+        }
+        return new String[]{"file", "*/*"};
+    }
+
+    private static Uri queryMediaStoreUriStatic(Context ctx, File file) {
+        try {
+            Uri base = MediaStore.Files.getContentUri("external");
+            String[] proj = new String[]{MediaStore.Files.FileColumns._ID};
+            String sel = MediaStore.MediaColumns.DATA + "=?";
+            try (Cursor c = ctx.getContentResolver().query(base, proj, sel, new String[]{file.getAbsolutePath()}, null)) {
+                if (c != null && c.moveToFirst()) {
+                    return ContentUris.withAppendedId(base, c.getLong(0));
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean moveFileSafeStatic(Context ctx, File src, File dst) {
+        if (src.renameTo(dst)) return true;
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[32768];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        } catch (Throwable t) {
+            try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+            return false;
+        }
+        if (!src.delete()) {
+            Uri u = queryMediaStoreUriStatic(ctx, src);
+            if (u != null) {
+                try { ctx.getContentResolver().delete(u, null, null); } catch (Throwable ignored) {}
+            }
+        }
+        return true;
+    }
+
+    public static boolean moveFileToLocker(Context ctx, File src, String origName, String origPath, String type, String mime) {
+        if (ctx == null || src == null || !src.exists()) return false;
+        File dir = getLockerDir();
+        String safeName = (origName != null && !origName.trim().isEmpty()) ? origName.trim() : src.getName();
+        String[] cls = classifyExt(safeName);
+        String finalType = (type != null && !type.isEmpty()) ? type : cls[0];
+        String finalMime = (mime != null && !mime.isEmpty()) ? mime : cls[1];
+
+        String vaultName = "lk_" + System.currentTimeMillis() + ".vault";
+        File dst = new File(dir, vaultName);
+        if (!moveFileSafeStatic(ctx, src, dst)) return false;
+
+        try {
+            JSONObject meta = new JSONObject();
+            meta.put("origName", safeName);
+            meta.put("origPath", origPath != null ? origPath : src.getAbsolutePath());
+            meta.put("type", finalType);
+            meta.put("mime", finalMime);
+            meta.put("lockedAt", System.currentTimeMillis());
+            ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE)
+                .edit().putString("item_" + vaultName, meta.toString()).apply();
+        } catch (Throwable ignored) {}
+
+        Uri oldUri = queryMediaStoreUriStatic(ctx, src);
+        if (oldUri != null) {
+            try { ctx.getContentResolver().delete(oldUri, null, null); } catch (Throwable ignored) {}
+        }
+        MediaScannerConnection.scanFile(ctx, new String[]{src.getAbsolutePath()}, null, null);
+        return true;
+    }
+
+    private String hashPin(String pin) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] b = md.digest(("mytube_salt_70_" + pin).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format(Locale.US, "%02x", x));
+            return sb.toString();
+        } catch (Throwable t) {
+            return pin;
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        rootContainer = new LinearLayout(this);
+        rootContainer.setOrientation(LinearLayout.VERTICAL);
+        rootContainer.setBackgroundColor(Color.parseColor("#0D1118"));
+        setContentView(rootContainer);
+        showPinScreen(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { pool.shutdownNow(); } catch (Throwable ignored) {}
+        super.onDestroy();
+    }
+
+    private Button makeBtn(String txt, String hex) {
+        Button b = new Button(this);
+        b.setText(txt);
+        b.setTextColor(Color.WHITE);
+        b.setAllCaps(false);
+        b.setTextSize(13);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(Color.parseColor(hex));
+        gd.setCornerRadius(dp(10));
+        b.setBackground(gd);
+        return b;
+    }
+
+    private void showPinScreen(boolean isChange) {
+        changingPin = isChange;
+        enteredPin = "";
+        firstSetupPin = "";
+        rootContainer.removeAllViews();
+        rootContainer.setPadding(dp(20), dp(28), dp(20), dp(20));
+
+        boolean hasPin = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).contains(KEY_PIN_HASH);
+
+        pinTitleTv = new TextView(this);
+        pinTitleTv.setText(isChange ? "Naya 4-Digit PIN Set Karein" : (hasPin ? "Private Locker Unlock" : "Naya 4-Digit PIN Banayein"));
+        pinTitleTv.setTextColor(Color.WHITE);
+        pinTitleTv.setTextSize(20);
+        pinTitleTv.setGravity(Gravity.CENTER);
+        rootContainer.addView(pinTitleTv);
+
+        pinHintTv = new TextView(this);
+        pinHintTv.setText(isChange || !hasPin ? "Apna 4-digit secret PIN chunein" : "Apna 4-digit PIN dalein");
+        pinHintTv.setTextColor(Color.parseColor("#90A4AE"));
+        pinHintTv.setTextSize(13);
+        pinHintTv.setGravity(Gravity.CENTER);
+        pinHintTv.setPadding(0, dp(6), 0, dp(18));
+        rootContainer.addView(pinHintTv);
+
+        pinDotsTv = new TextView(this);
+        pinDotsTv.setText("○   ○   ○   ○");
+        pinDotsTv.setTextColor(Color.parseColor("#64B5F6"));
+        pinDotsTv.setTextSize(28);
+        pinDotsTv.setGravity(Gravity.CENTER);
+        pinDotsTv.setPadding(0, dp(8), 0, dp(22));
+        rootContainer.addView(pinDotsTv);
+
+        String[][] keys = {
+            {"1", "2", "3"},
+            {"4", "5", "6"},
+            {"7", "8", "9"},
+            {"Clear", "0", "⌫"}
+        };
+
+        LinearLayout pad = new LinearLayout(this);
+        pad.setOrientation(LinearLayout.VERTICAL);
+        for (String[] rowKeys : keys) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(58));
+            rlp.setMargins(0, 0, 0, dp(10));
+            for (int c = 0; c < 3; c++) {
+                final String k = rowKeys[c];
+                Button kb = makeBtn(k, k.length() == 1 ? "#1C2536" : "#2B3445");
+                kb.setTextSize(k.length() == 1 ? 20 : 14);
+                kb.setOnClickListener(v -> onPinKey(k));
+                LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, dp(58), 1f);
+                if (c > 0) klp.setMargins(dp(10), 0, 0, 0);
+                row.addView(kb, klp);
+            }
+            pad.addView(row, rlp);
+        }
+        rootContainer.addView(pad, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        Button backBtn = makeBtn("Band Karo", "#37474F");
+        backBtn.setOnClickListener(v -> {
+            if (changingPin) showVaultScreen();
+            else finish();
+        });
+        rootContainer.addView(backBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
+    }
+
+    private void updatePinDots() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            if (i > 0) sb.append("   ");
+            sb.append(i < enteredPin.length() ? "●" : "○");
+        }
+        pinDotsTv.setText(sb.toString());
+    }
+
+    private void onPinKey(String k) {
+        if ("Clear".equals(k)) {
+            enteredPin = "";
+            updatePinDots();
+            return;
+        }
+        if ("⌫".equals(k)) {
+            if (enteredPin.length() > 0) {
+                enteredPin = enteredPin.substring(0, enteredPin.length() - 1);
+                updatePinDots();
+            }
+            return;
+        }
+        if (enteredPin.length() >= 4) return;
+        enteredPin += k;
+        updatePinDots();
+
+        if (enteredPin.length() == 4) {
+            SharedPreferences sp = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE);
+            String savedHash = sp.getString(KEY_PIN_HASH, null);
+
+            if (changingPin || savedHash == null) {
+                if (firstSetupPin.isEmpty()) {
+                    firstSetupPin = enteredPin;
+                    enteredPin = "";
+                    updatePinDots();
+                    pinTitleTv.setText("PIN Confirm Karein");
+                    pinHintTv.setText("Wahi 4-digit PIN dubara dalein");
+                } else {
+                    if (firstSetupPin.equals(enteredPin)) {
+                        sp.edit().putString(KEY_PIN_HASH, hashPin(enteredPin)).apply();
+                        Toast.makeText(this, "PIN save ho gaya!", Toast.LENGTH_SHORT).show();
+                        showVaultScreen();
+                    } else {
+                        firstSetupPin = "";
+                        enteredPin = "";
+                        updatePinDots();
+                        pinTitleTv.setText("PIN Match Nahi Hua!");
+                        pinHintTv.setText("Dubara naya 4-digit PIN dalein");
+                    }
+                }
+            } else {
+                if (savedHash.equals(hashPin(enteredPin))) {
+                    showVaultScreen();
+                } else {
+                    enteredPin = "";
+                    updatePinDots();
+                    pinHintTv.setText("Galat PIN! Dubara try karein.");
+                    pinHintTv.setTextColor(Color.parseColor("#EF5350"));
+                }
+            }
+        }
+    }
+
+    private void showVaultScreen() {
+        rootContainer.removeAllViews();
+        rootContainer.setPadding(dp(12), dp(16), dp(12), dp(12));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText("Private Locker");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(19);
+        head.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button pinBtn = makeBtn("Change PIN", "#263238");
+        pinBtn.setTextSize(11);
+        pinBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        pinBtn.setOnClickListener(v -> showPinScreen(true));
+        head.addView(pinBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+        rootContainer.addView(head);
+
+        infoTxt = new TextView(this);
+        infoTxt.setTextColor(Color.parseColor("#9FB0C3"));
+        infoTxt.setTextSize(12);
+        infoTxt.setPadding(0, dp(4), 0, dp(8));
+        rootContainer.addView(infoTxt);
+
+        LinearLayout addRow = new LinearLayout(this);
+        addRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button addMtBtn = makeBtn("+ MyTube Se Lock", "#1565C0");
+        addMtBtn.setTextSize(12);
+        addMtBtn.setOnClickListener(v -> pickFromMyTubeToLock());
+        addRow.addView(addMtBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+        Button addGalBtn = makeBtn("+ Gallery Se Lock", "#6A1B9A");
+        addGalBtn.setTextSize(12);
+        addGalBtn.setOnClickListener(v -> pickFromGalleryToLock());
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        glp.setMargins(dp(8), 0, 0, 0);
+        addRow.addView(addGalBtn, glp);
+        rootContainer.addView(addRow);
+
+        ScrollView sv = new ScrollView(this);
+        listLayout = new LinearLayout(this);
+        listLayout.setOrientation(LinearLayout.VERTICAL);
+        listLayout.setPadding(0, dp(10), 0, dp(10));
+        sv.addView(listLayout);
+        rootContainer.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        Button lockExitBtn = makeBtn("Lock & Band Karo", "#37474F");
+        lockExitBtn.setOnClickListener(v -> finish());
+        rootContainer.addView(lockExitBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+
+        scanAndRenderVault();
+    }
+
+    private void pickFromMyTubeToLock() {
+        File base = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
+        final List<File> found = new ArrayList<>();
+        collectNormalFiles(base, found);
+        Collections.sort(found, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        if (found.isEmpty()) {
+            Toast.makeText(this, "MyTube folder mein koi file nahi mili", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[Math.min(found.size(), 40)];
+        for (int i = 0; i < labels.length; i++) labels[i] = found.get(i).getName();
+        new AlertDialog.Builder(this)
+            .setTitle("Lock Karne Ke Liye File Chunein")
+            .setItems(labels, (d, which) -> {
+                File f = found.get(which);
+                String[] cls = classifyExt(f.getName());
+                if (moveFileToLocker(this, f, f.getName(), f.getAbsolutePath(), cls[0], cls[1])) {
+                    Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
+                    scanAndRenderVault();
+                } else {
+                    Toast.makeText(this, "Lock nahi ho paya", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .show();
+    }
+
+    private void collectNormalFiles(File dir, List<File> out) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return;
+        File[] arr = dir.listFiles();
+        if (arr == null) return;
+        for (File f : arr) {
+            if (f == null || f.getName().startsWith(".")) continue;
+            if (f.isDirectory()) collectNormalFiles(f, out);
+            else if (f.isFile() && f.length() > 0) out.add(f);
+        }
+    }
+
+    private void pickFromGalleryToLock() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
+            startActivityForResult(i, REQ_PICK_FILE);
+        } catch (Throwable t) {
+            Toast.makeText(this, "File picker open nahi ho paya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            String dispName = "locked_" + System.currentTimeMillis();
+            try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (c != null && c.moveToFirst() && c.getString(0) != null) dispName = c.getString(0);
+            } catch (Throwable ignored) {}
+            final String fName = dispName;
+            final String[] cls = classifyExt(fName);
+            Toast.makeText(this, "Locker mein import ho raha hai...", Toast.LENGTH_SHORT).show();
+            pool.execute(() -> {
+                File dir = getLockerDir();
+                String vaultName = "lk_" + System.currentTimeMillis() + ".vault";
+                File dst = new File(dir, vaultName);
+                boolean ok = false;
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     FileOutputStream out = new FileOutputStream(dst)) {
+                    if (in != null) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        ok = dst.length() > 0;
+                    }
+                } catch (Throwable ignored) {}
+                if (ok) {
+                    String sub = "video".equals(cls[0]) ? "Video" : ("audio".equals(cls[0]) ? "MP3" : ("pdf".equals(cls[0]) ? "PDF" : "Photos"));
+                    File origRestore = new File(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/" + sub), fName);
+                    try {
+                        JSONObject meta = new JSONObject();
+                        meta.put("origName", fName);
+                        meta.put("origPath", origRestore.getAbsolutePath());
+                        meta.put("type", cls[0]);
+                        meta.put("mime", cls[1]);
+                        meta.put("lockedAt", System.currentTimeMillis());
+                        getSharedPreferences(PREF_LOCKER, MODE_PRIVATE)
+                            .edit().putString("item_" + vaultName, meta.toString()).apply();
+                    } catch (Throwable ignored) {}
+                    mainHandler.post(() -> {
+                        Toast.makeText(this, "Locker mein save ho gaya! (Original file aap Gallery se hata sakte hain)", Toast.LENGTH_LONG).show();
+                        scanAndRenderVault();
+                    });
+                } else {
+                    try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+                    mainHandler.post(() -> Toast.makeText(this, "File import fail ho gayi", Toast.LENGTH_SHORT).show());
+                }
+            });
+        }
+    }
+
+    private void scanAndRenderVault() {
+        lockedItems.clear();
+        File dir = getLockerDir();
+        File[] list = dir.listFiles();
+        SharedPreferences sp = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE);
+        if (list != null) {
+            for (File f : list) {
+                if (f == null || !f.isFile() || f.getName().startsWith(".")) continue;
+                String raw = sp.getString("item_" + f.getName(), null);
+                String name = f.getName();
+                String origPath = new File(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube"), name).getAbsolutePath();
+                String type = "video";
+                String mime = "video/mp4";
+                long ts = f.lastModified();
+                if (raw != null) {
+                    try {
+                        JSONObject o = new JSONObject(raw);
+                        name = o.optString("origName", name);
+                        origPath = o.optString("origPath", origPath);
+                        type = o.optString("type", type);
+                        mime = o.optString("mime", mime);
+                        ts = o.optLong("lockedAt", ts);
+                    } catch (Throwable ignored) {}
+                }
+                lockedItems.add(new LockedItem(f, name, origPath, type, mime, ts));
+            }
+        }
+        Collections.sort(lockedItems, (a, b) -> Long.compare(b.lockedAt, a.lockedAt));
+
+        listLayout.removeAllViews();
+        if (lockedItems.isEmpty()) {
+            infoTxt.setText("Private Locker khali hai — yahan rakhi files Gallery mein nahi dikhengi.");
+            return;
+        }
+        infoTxt.setText(lockedItems.size() + " hidden files locked hain (Gallery se safe)");
+
+        for (final LockedItem it : lockedItems) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#1A2233"));
+            bg.setCornerRadius(dp(10));
+            card.setBackground(bg);
+            card.setPadding(dp(10), dp(10), dp(10), dp(10));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cp.setMargins(0, 0, 0, dp(8));
+            card.setLayoutParams(cp);
+
+            TextView badge = new TextView(this);
+            badge.setText("video".equals(it.type) ? "▶" : ("audio".equals(it.type) ? "♪" : ("photo".equals(it.type) ? "IMG" : "FILE")));
+            badge.setTextColor(Color.WHITE);
+            badge.setTextSize(14);
+            badge.setGravity(Gravity.CENTER);
+            GradientDrawable bbg = new GradientDrawable();
+            bbg.setColor(Color.parseColor("#2E3B55"));
+            bbg.setCornerRadius(dp(8));
+            badge.setBackground(bbg);
+            card.addView(badge, new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(dp(10), 0, dp(8), 0);
+
+            TextView nm = new TextView(this);
+            nm.setText(it.origName);
+            nm.setTextColor(Color.WHITE);
+            nm.setTextSize(13);
+            nm.setMaxLines(2);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(nm);
+
+            String dt = new SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(new Date(it.lockedAt));
+            TextView meta = new TextView(this);
+            meta.setText(String.format(Locale.US, "%.1f MB • %s", it.size / 1048576.0, dt));
+            meta.setTextColor(Color.parseColor("#90A4AE"));
+            meta.setTextSize(11);
+            col.addView(meta);
+            card.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button unhideBtn = makeBtn("Unhide", "#2E7D32");
+            unhideBtn.setTextSize(11);
+            unhideBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+            unhideBtn.setOnClickListener(v -> unhideItem(it));
+            card.addView(unhideBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+
+            card.setOnClickListener(v -> showLockedActions(it));
+            listLayout.addView(card);
+        }
+    }
+
+    private void showLockedActions(final LockedItem it) {
+        String[] opts = new String[]{"View / Play Inside Locker", "Unhide (Gallery Mein Wapis)", "Delete Forever"};
+        new AlertDialog.Builder(this)
+            .setTitle(it.origName)
+            .setItems(opts, (d, which) -> {
+                if (which == 0) viewLockedItem(it);
+                else if (which == 1) unhideItem(it);
+                else confirmDeleteLocked(it);
+            })
+            .show();
+    }
+
+    private void viewLockedItem(final LockedItem it) {
+        if ("video".equals(it.type)) {
+            final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.BLACK);
+            root.setPadding(dp(10), dp(14), dp(10), dp(12));
+            final VideoView vv = new VideoView(this);
+            FrameLayout st = new FrameLayout(this);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            lp.gravity = Gravity.CENTER;
+            st.addView(vv, lp);
+            root.addView(st, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+            Button cl = makeBtn("Band Karo", "#37474F");
+            cl.setOnClickListener(v -> dlg.dismiss());
+            root.addView(cl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+            vv.setVideoPath(it.file.getAbsolutePath());
+            vv.setOnPreparedListener(mp -> { mp.setLooping(true); mp.start(); });
+            dlg.setOnDismissListener(d -> { try { vv.stopPlayback(); } catch (Throwable ignored) {} });
+            dlg.setContentView(root);
+            dlg.show();
+        } else if ("photo".equals(it.type)) {
+            final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.BLACK);
+            root.setPadding(dp(10), dp(14), dp(10), dp(12));
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            try {
+                Bitmap b = BitmapFactory.decodeFile(it.file.getAbsolutePath());
+                if (b != null) iv.setImageBitmap(b);
+            } catch (Throwable ignored) {}
+            root.addView(iv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+            Button cl = makeBtn("Band Karo", "#37474F");
+            cl.setOnClickListener(v -> dlg.dismiss());
+            root.addView(cl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+            dlg.setContentView(root);
+            dlg.show();
+        } else if ("audio".equals(it.type)) {
+            final Dialog dlg = new Dialog(this);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.parseColor("#10141C"));
+            root.setPadding(dp(18), dp(18), dp(18), dp(16));
+            TextView tv = new TextView(this);
+            tv.setText(it.origName);
+            tv.setTextColor(Color.WHITE);
+            tv.setGravity(Gravity.CENTER);
+            tv.setPadding(0, 0, 0, dp(12));
+            root.addView(tv);
+            final MediaPlayer[] holder = new MediaPlayer[1];
+            Button cl = makeBtn("Stop & Band", "#C62828");
+            cl.setOnClickListener(v -> dlg.dismiss());
+            root.addView(cl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+            try {
+                MediaPlayer mp = new MediaPlayer();
+                holder[0] = mp;
+                mp.setDataSource(it.file.getAbsolutePath());
+                mp.setLooping(true);
+                mp.prepare();
+                mp.start();
+            } catch (Throwable t) {
+                Toast.makeText(this, "Audio play nahi ho paya", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dlg.setOnDismissListener(d -> {
+                if (holder[0] != null) {
+                    try { holder[0].stop(); holder[0].release(); } catch (Throwable ignored) {}
+                }
+            });
+            dlg.setContentView(root);
+            dlg.show();
+        } else {
+            Toast.makeText(this, "Is file ko dekhne ke liye Unhide karein", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void unhideItem(final LockedItem it) {
+        File dst = new File(it.origPath);
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        if (dst.exists()) {
+            String nm = dst.getName();
+            int dot = nm.lastIndexOf('.');
+            String stem = dot > 0 ? nm.substring(0, dot) : nm;
+            String ext = dot > 0 ? nm.substring(dot) : "";
+            int n = 1;
+            while (dst.exists()) {
+                dst = new File(parent, stem + "_unlocked" + n + ext);
+                n++;
+            }
+        }
+        if (moveFileSafeStatic(this, it.file, dst)) {
+            getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit().remove("item_" + it.file.getName()).apply();
+            MediaScannerConnection.scanFile(this, new String[]{dst.getAbsolutePath()}, null, null);
+            Toast.makeText(this, "Unhidden: " + dst.getName(), Toast.LENGTH_SHORT).show();
+            scanAndRenderVault();
+        } else {
+            Toast.makeText(this, "Unhide nahi ho paya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmDeleteLocked(final LockedItem it) {
+        new AlertDialog.Builder(this)
+            .setTitle("Delete Forever?")
+            .setMessage(it.origName + "\n\nYeh file hamesha ke liye delete ho jayegi.")
+            .setPositiveButton("Delete", (d, w) -> {
+                if (it.file.delete()) {
+                    getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit().remove("item_" + it.file.getName()).apply();
+                    Toast.makeText(this, "Deleted!", Toast.LENGTH_SHORT).show();
+                    scanAndRenderVault();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+}

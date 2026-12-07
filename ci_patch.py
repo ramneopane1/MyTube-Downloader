@@ -78,6 +78,8 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             android:theme="@android:style/Theme.NoTitleBar" />
         <activity android:name="com.clipflowapps.clipflowsaver.WhatsAppStatusActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
         <activity android:name="com.clipflowapps.clipflowsaver.DownloadsLibraryActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <activity android:name="com.clipflowapps.clipflowsaver.StudioToolsActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <activity android:name="com.clipflowapps.clipflowsaver.PrivateLockerActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
         <service android:name="com.clipflowapps.clipflowsaver.UpdateCheckJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name="com.clipflowapps.clipflowsaver.UpdateInstallService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name="com.clipflowapps.clipflowsaver.UpdateActionReceiver" android:exported="false" />
