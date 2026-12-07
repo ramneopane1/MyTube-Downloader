@@ -1310,9 +1310,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v7.8"
+        self.title = "MyTube Downloader v7.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v7.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v7.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -1555,7 +1555,10 @@ class MyTubeApp(App):
                     sv = AndroidScrollView(ctx); sv.setVerticalScrollBarEnabled(True)
                     sv_lp = LinearLayoutParams(-1, min(int(screen_h * 0.46), dpx(390))); sv_lp.setMargins(0, 0, 0, dpx(10)); sv.setLayoutParams(sv_lp)
                     list_ll = LinearLayout(ctx); list_ll.setOrientation(1)
-                    for kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate in items:
+                    for _raw_item_v78 in items:
+                        _tup_v78 = tuple(_raw_item_v78)
+                        if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
+                        kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
                         btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
                         btn.setTextColor(Color.WHITE); btn.setTextSize(2, 15.0); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
                         bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
