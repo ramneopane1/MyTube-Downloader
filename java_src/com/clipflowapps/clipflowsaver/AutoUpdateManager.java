@@ -17,14 +17,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -32,15 +30,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class AutoUpdateManager {
-    public static final String RELEASE_API = "https://api.github.com/repos/ramneopane1/MyTube-Downloader/releases/latest";
+    public static final String RELEASE_API = "https://api.github.com/repos/ramneopane1/MyTube-Releases/releases/latest";
     public static final String CH_UPDATES = "mytube_updates";
     public static final int JOB_ID_CHECK = 7701;
     public static final int NOTIF_UPDATE_AVAIL = 7702;
-    public static final int NOTIF_UPDATE_READY = 7703;
-    public static final int NOTIF_UPDATE_DL = 7704;
 
     public static final String ACTION_DO_UPDATE = "com.clipflowapps.clipflowsaver.ACTION_DO_UPDATE";
-    public static final String ACTION_INSTALL_READY = "com.clipflowapps.clipflowsaver.ACTION_INSTALL_READY";
 
     private static final String PREF = "mytube_updater_prefs";
     private static final String KEY_LAST_TAG = "last_notified_tag";
@@ -52,7 +47,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "7.0";
+        return "7.1";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -93,7 +88,7 @@ public class AutoUpdateManager {
             if (nm == null) return;
             NotificationChannel ch = new NotificationChannel(
                 CH_UPDATES, "App Updates", NotificationManager.IMPORTANCE_HIGH);
-            ch.setDescription("MyTube naye version aur instant update alerts");
+            ch.setDescription("MyTube naye version aur update alerts");
             nm.createNotificationChannel(ch);
         } catch (Throwable ignored) {}
     }
@@ -173,6 +168,9 @@ public class AutoUpdateManager {
                     }
                 }
             }
+            if (apkUrl.isEmpty()) {
+                apkUrl = obj.optString("html_url", "");
+            }
 
             String curVer = getInstalledVersion(ctx);
             if (!tag.isEmpty() && !apkUrl.isEmpty() && isNewer(tag, curVer)) {
@@ -210,8 +208,8 @@ public class AutoUpdateManager {
         try {
             new AlertDialog.Builder(act)
                 .setTitle("Naya Update " + tag + " Available!")
-                .setMessage(notes + "\n\nPurane app par hi direct update hoga — aapka download data aur settings safe rahengi.")
-                .setPositiveButton("Update Now", (d, w) -> startUpdateDownload(act.getApplicationContext(), tag, apkUrl))
+                .setMessage(notes + "\n\nBrowser se direct download hokar purane app par hi update ho jayega — aapka data safe rahega.")
+                .setPositiveButton("Update Now", (d, w) -> openUpdateInBrowser(act.getApplicationContext(), apkUrl))
                 .setNegativeButton("Baad Mein", null)
                 .show();
         } catch (Throwable ignored) {}
@@ -236,7 +234,7 @@ public class AutoUpdateManager {
                 .setContentTitle("MyTube Update Available (" + tag + ")")
                 .setContentText("Naya update aa gaya! Purana data safe rahega. Update Now dabayein.")
                 .setStyle(new Notification.BigTextStyle().bigText(
-                    "MyTube " + tag + " ready hai. 'Update Now' dabate hi app download hokar purane app par hi update ho jayega — data safe rahega."))
+                    "MyTube " + tag + " ready hai. 'Update Now' dabate hi browser mein APK download khul jayega — purane app par hi update hoga."))
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .setPriority(Notification.PRIORITY_HIGH)
@@ -247,79 +245,19 @@ public class AutoUpdateManager {
         } catch (Throwable ignored) {}
     }
 
-    public static void showUpdateReadyNotif(Context ctx, String tag) {
-        ensureChannel(ctx);
-        try {
-            Intent instIntent = new Intent(ctx, UpdateActionReceiver.class);
-            instIntent.setAction(ACTION_INSTALL_READY);
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
-            PendingIntent pi = PendingIntent.getBroadcast(ctx, 7711, instIntent, flags);
-
-            Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(ctx, CH_UPDATES)
-                : new Notification.Builder(ctx);
-
-            b.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("MyTube " + tag + " Update Ready")
-                .setContentText("Install karne ke liye tap karein (data safe rahega)")
-                .setContentIntent(pi)
-                .setAutoCancel(true)
-                .setPriority(Notification.PRIORITY_HIGH)
-                .addAction(android.R.drawable.stat_sys_download_done, "Install Update", pi);
-
-            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.notify(NOTIF_UPDATE_READY, b.build());
-        } catch (Throwable ignored) {}
-    }
-
-    public static void startUpdateDownload(Context ctx, String tag, String apkUrl) {
+    public static void openUpdateInBrowser(Context ctx, String apkUrl) {
         if (ctx == null || apkUrl == null || apkUrl.isEmpty()) return;
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.cancel(NOTIF_UPDATE_AVAIL);
         } catch (Throwable ignored) {}
 
-        Intent svc = new Intent(ctx, UpdateInstallService.class);
-        svc.putExtra("tag", tag != null ? tag : "Latest");
-        svc.putExtra("apk_url", apkUrl);
         try {
-            if (Build.VERSION.SDK_INT >= 26) {
-                ctx.startForegroundService(svc);
-            } else {
-                ctx.startService(svc);
-            }
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(i);
         } catch (Throwable t) {
-            try { ctx.startService(svc); } catch (Throwable ignored) {}
-        }
-    }
-
-    public static void launchApkInstaller(Context ctx) {
-        if (ctx == null) return;
-        File f = UpdateApkProvider.getUpdateApkFile(ctx);
-        if (!f.exists() || f.length() == 0) {
-            postToast(ctx, "Update APK file nahi mili, dubara try karein.");
-            return;
-        }
-        try {
-            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(NOTIF_UPDATE_READY);
-        } catch (Throwable ignored) {}
-
-        try {
-            Uri uri = UpdateApkProvider.getUpdateApkUri();
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(uri, UpdateApkProvider.APK_MIME);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            ctx.startActivity(intent);
-        } catch (Throwable t) {
-            if (Build.VERSION.SDK_INT >= 26) {
-                try {
-                    postToast(ctx, "'Install unknown apps' allow karke notification par tap karein");
-                    Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.getPackageName()));
-                    s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(s);
-                } catch (Throwable ignored) {}
-            }
+            postToast(ctx, "Browser open nahi ho paya.");
         }
     }
 }
