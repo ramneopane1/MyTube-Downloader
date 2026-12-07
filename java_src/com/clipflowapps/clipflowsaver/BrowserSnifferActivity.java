@@ -203,6 +203,7 @@ public class BrowserSnifferActivity extends Activity {
     private void wipeBrowserDataSilently() {
         try {
             CookieManager cm = CookieManager.getInstance();
+            preserveInstagramCookie(BrowserSnifferActivity.this);
             if (Build.VERSION.SDK_INT >= 21) { cm.removeAllCookies(null); cm.flush(); }
             else { cm.removeAllCookie(); }
         } catch (Exception ignored) {}
@@ -226,6 +227,7 @@ public class BrowserSnifferActivity extends Activity {
     private void clearBrowserData() {
         try {
             CookieManager cm = CookieManager.getInstance();
+            preserveInstagramCookie(BrowserSnifferActivity.this);
             if (Build.VERSION.SDK_INT >= 21) { cm.removeAllCookies(null); cm.flush(); }
             else { cm.removeAllCookie(); }
         } catch (Exception ignored) {}
@@ -450,6 +452,8 @@ public class BrowserSnifferActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
+                if (url != null && url.toLowerCase().contains("instagram.com")) { preserveInstagramCookie(BrowserSnifferActivity.this); }
+
                 super.onPageFinished(view, url);
                 if (url != null && url.startsWith("https://")) { currentPageUrl = url; urlBar.setText(url); saveLastUrl(url); }
                 if (view.getTitle() != null && !view.getTitle().trim().isEmpty()) currentPageTitle = view.getTitle().trim();
@@ -764,4 +768,70 @@ public class BrowserSnifferActivity extends Activity {
         try { if (webView != null) { webView.loadUrl("about:blank"); webView.stopLoading(); webView.destroy(); } } catch (Exception ignored) {}
         super.onDestroy();
     }
+
+    private static volatile String sSavedIgCookie = "";
+    private static volatile boolean sIgToastShown = false;
+
+    public static void preserveInstagramCookie(android.content.Context ctx) {
+        if (ctx == null) return;
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            String ck = cm != null ? cm.getCookie("https://www.instagram.com/") : null;
+            if (ck != null && ck.contains("sessionid=")) {
+                sSavedIgCookie = ck;
+                ctx.getSharedPreferences("mytube_ig_auth", android.content.Context.MODE_PRIVATE)
+                    .edit().putString("ig_cookie", ck).apply();
+                java.io.File f = new java.io.File(ctx.getFilesDir(), "ig_session.ck");
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
+                    fos.write(ck.getBytes("UTF-8"));
+                }
+                if (!sIgToastShown) {
+                    sIgToastShown = true;
+                    final android.content.Context appCtx = ctx.getApplicationContext();
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                        try {
+                            android.widget.Toast.makeText(
+                                appCtx,
+                                "Instagram login save ho gaya! Ab Reels direct download honge.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show();
+                        } catch (Throwable ignored) {}
+                    });
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static String getSavedInstagramCookie(android.content.Context ctx) {
+        if (sSavedIgCookie != null && sSavedIgCookie.contains("sessionid=")) {
+            return sSavedIgCookie;
+        }
+        if (ctx != null) {
+            try {
+                String spCk = ctx.getSharedPreferences("mytube_ig_auth", android.content.Context.MODE_PRIVATE).getString("ig_cookie", "");
+                if (spCk != null && spCk.contains("sessionid=")) {
+                    sSavedIgCookie = spCk;
+                    return spCk;
+                }
+            } catch (Throwable ignored) {}
+            try {
+                java.io.File f = new java.io.File(ctx.getFilesDir(), "ig_session.ck");
+                if (f.exists() && f.length() > 10) {
+                    byte[] b = new byte[(int) Math.min(f.length(), 16384)];
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                        int n = fis.read(b);
+                        if (n > 0) {
+                            String fCk = new String(b, 0, n, "UTF-8").trim();
+                            if (fCk.contains("sessionid=")) {
+                                sSavedIgCookie = fCk;
+                                return fCk;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return "";
+    }
+
 }
