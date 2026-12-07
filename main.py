@@ -1310,9 +1310,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v7.7"
+        self.title = "MyTube Downloader v7.8"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v7.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v7.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -1503,6 +1503,12 @@ class MyTubeApp(App):
         _close()
 
     def show_native_overlay(self, title_text, meta_text, items=None, url=None, used_client=None, is_loading=False, move_back=False, retry_url=None, custom_headers=None):
+        # /* STOP_LOADING_FG_V78 */
+        if not is_loading:
+            try:
+                if self.active_download_count() == 0: self.stop_fg_download()
+            except Exception:
+                pass
         if title_text != "Qualities load ho rahi hain..." and getattr(self, "_overlay_aborted", False):
             self._overlay_aborted = False
             self._overlay_fetch_active = False
@@ -1608,6 +1614,10 @@ class MyTubeApp(App):
                         if mActivity: mActivity.moveTaskToBack(True); mActivity.overridePendingTransition(0, 0)
                     except Exception: pass
             except Exception as e:
+                try:
+                    if self.active_download_count() == 0: self.stop_fg_download()
+                except Exception:
+                    pass
                 show_toast(f"Popup Error: {str(e)[:60]}")
                 self._overlay_view = None; self._overlay_lp = None; self._overlay_listeners = []
         _show()
@@ -2362,13 +2372,13 @@ class MyTubeApp(App):
         if not best_result:
             _pt, _pitems = probe_photo_or_pdf(url, custom_headers)
             if _pitems:
-                _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext) for (lbl, u, ext) in _pitems]
+                _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, u, ext) in _pitems]
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
         _ig_ok = False
         if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
             _ig_photos = extract_instagram_photos(url)
             if _ig_photos:
-                _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext) for (lbl, ext, u) in _ig_photos]
+                _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, ext, u) in _ig_photos]
                 _pt = f'Instagram Photos ({len(_ig_photos)})' if len(_ig_photos) > 1 else 'Instagram Photo'
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
                 _ig_ok = True
