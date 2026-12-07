@@ -1,3 +1,10 @@
+# SSL_FIX_V80: Fix Android urllib CERTIFICATE_VERIFY_FAILED for Instagram/direct downloads
+import ssl as _ssl_v80
+try:
+    _ssl_v80._create_default_https_context = _ssl_v80._create_unverified_context
+except Exception:
+    pass
+
 import os, re, ssl, glob, json, time, shutil, threading, subprocess, urllib.request, certifi
 from concurrent.futures import ThreadPoolExecutor
 os.environ["SSL_CERT_FILE"] = certifi.where()
@@ -250,12 +257,35 @@ def write_instagram_cookiefile():
         return None
 
 
+def resolve_instagram_share_url(url):
+    u = str(url or "").strip()
+    if "/share/" not in u.lower():
+        return u
+    try:
+        import ssl, urllib.request
+        ssl_ctx = ssl._create_unverified_context()
+        req = urllib.request.Request(
+            u,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
+            fu = resp.geturl() or u
+            if "instagram.com" in fu.lower() and "accounts/login" not in fu.lower():
+                return fu
+    except Exception:
+        pass
+    return u
+
+
 def extract_instagram_photos(url):
     results = []
     seen = set()
     try:
-        import json, ssl, urllib.request, urllib.parse
-        u = str(url or "").strip()
+        import json, ssl, urllib.request
+        u = resolve_instagram_share_url(url)
         low = u.lower()
         if "instagram.com" not in low and "instagr.am" not in low:
             return []
@@ -270,16 +300,29 @@ def extract_instagram_photos(url):
         if _ig_ck:
             headers["Cookie"] = _ig_ck
 
+        is_reel_url = any(k in low for k in ("/reel/", "/reels/", "/tv/", "/share/reel/"))
         m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", u)
         if not m_sc:
             try:
                 req0 = urllib.request.Request(u, headers=headers)
                 with urllib.request.urlopen(req0, timeout=10, context=ssl_ctx) as resp0:
                     final_u = resp0.geturl() or u
+                    if any(k in final_u.lower() for k in ("/reel/", "/reels/", "/tv/")):
+                        is_reel_url = True
                     m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", final_u)
             except Exception:
                 pass
         shortcode = m_sc.group(1) if m_sc else ""
+
+        def _sc_to_media_id(sc):
+            alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            mid = 0
+            for ch in sc:
+                idx = alpha.find(ch)
+                if idx < 0:
+                    return ""
+                mid = mid * 64 + idx
+            return str(mid) if mid > 0 else ""
 
         def _clean_u(raw_u):
             cu = str(raw_u or "").strip()
@@ -291,12 +334,13 @@ def extract_instagram_photos(url):
                     .replace("\\\\u0026", "&")
                     .replace("&amp;", "&")
                 )
-            cu = cu.rstrip("\\")
-            return cu
+            return cu.rstrip("\\")
 
         def _add_vid(vid_u):
             cu = _clean_u(vid_u)
             if not cu.startswith("http"):
+                return
+            if any(b in cu.lower() for b in ("blank.", "sprite", "rsrc.php")):
                 return
             fname = cu.split("?")[0].rsplit("/", 1)[-1]
             key = "v:" + (fname or cu.split("?")[0])
@@ -304,7 +348,7 @@ def extract_instagram_photos(url):
                 return
             seen.add(key)
             idx = sum(1 for r in results if r[1] == "mp4") + 1
-            results.append((f"Video {idx} (HD)", "mp4", cu))
+            results.append((f"Video {idx} (HD MP4)", "mp4", cu))
 
         def _is_good_img(img_u):
             if not img_u or not img_u.startswith("http"):
@@ -321,6 +365,8 @@ def extract_instagram_photos(url):
             return ("cdninstagram.com" in il) or ("fbcdn.net" in il) or any(e in il for e in (".jpg", ".jpeg", ".png", ".webp"))
 
         def _add_img(img_u):
+            if is_reel_url:
+                return
             cu = _clean_u(img_u)
             if not _is_good_img(cu):
                 return
@@ -348,12 +394,22 @@ def extract_instagram_photos(url):
                 for item in cm:
                     _walk_media_node(item)
                 return
+            is_vid_node = bool(
+                node.get("is_video")
+                or node.get("media_type") == 2
+                or str(node.get("__typename", "")).lower() == "graphvideo"
+                or node.get("video_url")
+                or node.get("video_versions")
+            )
             if node.get("video_url"):
                 _add_vid(node.get("video_url"))
                 return
             vvs = node.get("video_versions")
             if isinstance(vvs, list) and vvs and isinstance(vvs[0], dict) and vvs[0].get("url"):
                 _add_vid(vvs[0].get("url"))
+                return
+            # Never grab cover thumbnail of a video node as a photo!
+            if is_vid_node:
                 return
             if node.get("display_url"):
                 _add_img(node.get("display_url"))
@@ -367,23 +423,39 @@ def extract_instagram_photos(url):
         def _parse_embed_html(html):
             if not html:
                 return
-            # 1. Try structured JSON embedded inside contextJSON / gql_data
+            found_vid_flag = False
             for m_ctx in re.finditer(r'"contextJSON"\s*:\s*"((?:\\.|[^"\\])+)"', html):
                 try:
                     decoded = json.loads('"' + m_ctx.group(1) + '"')
                     ctx_obj = json.loads(decoded)
                     gql = ctx_obj.get("gql_data") if isinstance(ctx_obj, dict) else None
-                    if isinstance(gql, dict) and isinstance(gql.get("shortcode_media"), dict):
-                        _walk_media_node(gql["shortcode_media"])
+                    sm = gql.get("shortcode_media") if isinstance(gql, dict) else None
+                    if isinstance(sm, dict):
+                        if sm.get("is_video") and not sm.get("edge_sidecar_to_children"):
+                            found_vid_flag = True
+                        _walk_media_node(sm)
                     if results:
                         return
                 except Exception:
                     pass
-            # 2. Unescape escaped quotes for regex extraction of carousel display_url / video_url
+
             norm = html.replace('\\"', '"')
-            for m in re.finditer(r'"video_url"\s*:\s*"(https?:[^"]+)"', norm, re.I):
-                _add_vid(m.group(1))
-            # Prefer carousel slides first if sidecar exists
+            for vpat in (
+                r'"video_url"\s*:\s*"(https?:[^"]+)"',
+                r'"playable_url_quality_hd"\s*:\s*"(https?:[^"]+)"',
+                r'"playable_url"\s*:\s*"(https?:[^"]+)"',
+                r'"contentUrl"\s*:\s*"(https?:[^"]+\.mp4[^"]*)"',
+                r'property=["\']og:video(?::secure_url)?["\'][^>]+content=["\'](https?:[^"\']+)["\']',
+                r'<video[^>]+src=["\'](https?:[^"\']+)["\']',
+            ):
+                for m in re.finditer(vpat, norm, re.I):
+                    _add_vid(m.group(1))
+
+            # If this is a Reel/Video post, stop here (don't treat cover photo as downloadable image)
+            if results or is_reel_url or found_vid_flag or '"is_video":true' in norm.replace(" ", "").lower():
+                if not results and "edge_sidecar_to_children" not in norm:
+                    return
+
             side_pos = norm.find("edge_sidecar_to_children")
             if side_pos != -1:
                 for m in re.finditer(r'"display_url"\s*:\s*"(https?:[^"]+)"', norm[side_pos:], re.I):
@@ -393,23 +465,28 @@ def extract_instagram_photos(url):
                     r'"display_url"\s*:\s*"(https?:[^"]+)"',
                     r'class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="(https?:[^"]+)"',
                     r'src="(https?:[^"]+)"[^>]+class="[^"]*EmbeddedMediaImage[^"]*"',
-                    r'property=["\']og:video(?::secure_url)?["\'][^>]+content=["\'](https?:[^"\']+)["\']',
                     r'property=["\']og:image["\'][^>]+content=["\'](https?:[^"\']+)["\']',
                 ):
                     for m in re.finditer(pat, norm, re.I):
-                        if "og:video" in pat:
-                            _add_vid(m.group(1))
-                        else:
-                            _add_img(m.group(1))
+                        _add_img(m.group(1))
                     if results:
                         break
 
-        # Layer 1 (Fastest & Proven Working): Public Embed pages (Carousel Photos + Videos)
+        # Layer 1: Embed pages (try /reel/ first if Reel URL, else /p/)
         if shortcode:
-            for ep in (
-                f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
-                f"https://www.instagram.com/p/{shortcode}/embed/",
-            ):
+            embed_urls = (
+                [
+                    f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
+                    f"https://www.instagram.com/reel/{shortcode}/embed/",
+                    f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
+                ]
+                if is_reel_url
+                else [
+                    f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
+                    f"https://www.instagram.com/p/{shortcode}/embed/",
+                ]
+            )
+            for ep in embed_urls:
                 try:
                     req = urllib.request.Request(ep, headers=headers)
                     with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
@@ -420,24 +497,31 @@ def extract_instagram_photos(url):
                 except Exception:
                     pass
 
-        # Layer 2: Web API JSON with WebView cookies (18+ / restricted posts after login)
+        # Layer 2: Web / Mobile API JSON (works for Reels & restricted posts with WebView cookies)
         if (not results) and shortcode and _ig_ck:
-            try:
-                api_hdrs = dict(headers)
-                api_hdrs["X-IG-App-ID"] = "936619743392459"
-                api_hdrs["Accept"] = "application/json"
-                req = urllib.request.Request(f"https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis", headers=api_hdrs)
-                with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
-                    data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
-                for it in (data.get("items") or []):
-                    _walk_media_node(it)
-                if isinstance(data.get("graphql"), dict):
-                    _walk_media_node(data["graphql"].get("shortcode_media"))
-            except Exception:
-                pass
+            api_hdrs = dict(headers)
+            api_hdrs["X-IG-App-ID"] = "936619743392459"
+            api_hdrs["Accept"] = "application/json"
+            mid = _sc_to_media_id(shortcode)
+            api_urls = [f"https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis"]
+            if mid:
+                api_urls.insert(0, f"https://www.instagram.com/api/v1/media/{mid}/info/")
+            for au in api_urls:
+                try:
+                    req = urllib.request.Request(au, headers=api_hdrs)
+                    with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
+                        data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
+                    for it in (data.get("items") or []):
+                        _walk_media_node(it)
+                    if isinstance(data.get("graphql"), dict):
+                        _walk_media_node(data["graphql"].get("shortcode_media"))
+                    if results:
+                        break
+                except Exception:
+                    pass
 
-        # Layer 3: Direct /media/?size=l redirect (proven HTTP 200 image fallback)
-        if (not results) and shortcode:
+        # Layer 3: Direct /media/?size=l ONLY for non-Reel photo posts
+        if (not results) and shortcode and (not is_reel_url):
             try:
                 req = urllib.request.Request(f"https://www.instagram.com/p/{shortcode}/media/?size=l", headers=headers)
                 with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
@@ -448,7 +532,7 @@ def extract_instagram_photos(url):
             except Exception:
                 pass
 
-        # Layer 4: Raw page og:image fallback
+        # Layer 4: Raw page fallback
         if not results:
             try:
                 req = urllib.request.Request(u, headers=headers)
@@ -1310,9 +1394,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v7.9"
+        self.title = "MyTube Downloader v8.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v7.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2344,6 +2428,8 @@ class MyTubeApp(App):
                 if custom_headers: opts["http_headers"] = dict(custom_headers)
                 if client is not None: opts["extractor_args"] = {"youtube": {"player_client": client}}
                 if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
+                    url = resolve_instagram_share_url(url)
+                    opts['nocheckcertificate'] = True
                     _ig_wv_ck = get_webview_cookie_header('https://www.instagram.com/')
                     if _ig_wv_ck:
                         opts.setdefault('http_headers', {})['Cookie'] = _ig_wv_ck
@@ -2382,7 +2468,8 @@ class MyTubeApp(App):
             _ig_photos = extract_instagram_photos(url)
             if _ig_photos:
                 _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, ext, u) in _ig_photos]
-                _pt = f'Instagram Photos ({len(_ig_photos)})' if len(_ig_photos) > 1 else 'Instagram Photo'
+                _has_v = any(_x[1] == 'mp4' for _x in _ig_photos); _has_i = any(_x[1] != 'mp4' for _x in _ig_photos)
+                _pt = (f'Instagram Videos ({len(_ig_photos)})' if len(_ig_photos) > 1 else 'Instagram Video') if (_has_v and not _has_i) else (f'Instagram Media ({len(_ig_photos)})' if (_has_v and _has_i) else (f'Instagram Photos ({len(_ig_photos)})' if len(_ig_photos) > 1 else 'Instagram Photo'))
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
                 _ig_ok = True
         if not _ig_ok:

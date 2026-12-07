@@ -44,6 +44,7 @@ import java.util.Locale;
 
 public class AutoUpdateManager {
     public static final String RELEASE_API = "https://api.github.com/repos/ramneopane1/MyTube-Releases/releases/latest";
+    public static final String RELEASE_WEB_LATEST = "https://github.com/ramneopane1/MyTube-Releases/releases/latest";
     public static final String ALLOWED_PREFIX = "https://github.com/ramneopane1/MyTube-Releases/";
     public static final int JOB_ID_CHECK = 7701;
 
@@ -69,7 +70,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "7.9";
+        return "8.0";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -145,43 +146,80 @@ public class AutoUpdateManager {
         Context appCtx = act.getApplicationContext();
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(RELEASE_API);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(12000);
-            conn.setRequestProperty("Accept", "application/vnd.github+json");
-            conn.setRequestProperty("User-Agent", "MyTube-Updater");
-
-            int code = conn.getResponseCode();
-            if (code == 404) {
-                if (manual) postToast(appCtx, "Aap latest version v" + getInstalledVersion(appCtx) + " par hain!");
-                return;
-            }
-            if (code != 200) {
-                if (manual) postToast(appCtx, "Update check fail (HTTP " + code + ")");
-                return;
-            }
-
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-            }
-
-            JSONObject obj = new JSONObject(sb.toString());
-            String tag = obj.optString("tag_name", "").trim();
-            String body = obj.optString("body", "").trim();
+            String tag = "";
+            String body = "MyTube ka naya update available hai.";
             String apkUrl = "";
-            JSONArray assets = obj.optJSONArray("assets");
-            if (assets != null) {
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject a = assets.optJSONObject(i);
-                    if (a == null) continue;
-                    String name = a.optString("name", "").toLowerCase(Locale.US);
-                    if (name.endsWith(".apk")) {
-                        apkUrl = a.optString("browser_download_url", "");
-                        break;
+            int lastHttpCode = 0;
+
+            // 1. Primary (Zero Rate-Limit, No HTTP 403): Direct GitHub /releases/latest 302 redirect
+            try {
+                HttpURLConnection redirConn = (HttpURLConnection) new URL(RELEASE_WEB_LATEST).openConnection();
+                redirConn.setInstanceFollowRedirects(false);
+                redirConn.setRequestMethod("GET");
+                redirConn.setConnectTimeout(12000);
+                redirConn.setReadTimeout(12000);
+                redirConn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36");
+                lastHttpCode = redirConn.getResponseCode();
+                String loc = redirConn.getHeaderField("Location");
+                redirConn.disconnect();
+
+                if (loc != null && loc.contains("/releases/tag/")) {
+                    int idx = loc.indexOf("/releases/tag/");
+                    String t = loc.substring(idx + "/releases/tag/".length()).trim();
+                    int q = t.indexOf('?');
+                    if (q != -1) t = t.substring(0, q);
+                    int hIdx = t.indexOf('#');
+                    if (hIdx != -1) t = t.substring(0, hIdx);
+                    while (t.endsWith("/")) t = t.substring(0, t.length() - 1);
+                    if (!t.isEmpty()) {
+                        tag = t;
+                        apkUrl = ALLOWED_PREFIX + "releases/download/" + tag + "/MyTube_" + tag + ".apk";
+                    }
+                } else if (lastHttpCode == 200 || (loc != null && loc.endsWith("/releases"))) {
+                    if (manual) postToast(appCtx, "Aap latest version v" + getInstalledVersion(appCtx) + " par hain!");
+                    return;
+                }
+            } catch (Throwable ignored) {}
+
+            // 2. Fallback: GitHub REST API
+            if (tag.isEmpty()) {
+                URL url = new URL(RELEASE_API);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(12000);
+                conn.setReadTimeout(12000);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "MyTube-Updater");
+
+                int code = conn.getResponseCode();
+                if (code == 404) {
+                    if (manual) postToast(appCtx, "Aap latest version v" + getInstalledVersion(appCtx) + " par hain!");
+                    return;
+                }
+                if (code != 200) {
+                    if (manual) postToast(appCtx, "Update check fail (HTTP " + code + ")");
+                    return;
+                }
+
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+
+                JSONObject obj = new JSONObject(sb.toString());
+                tag = obj.optString("tag_name", "").trim();
+                body = obj.optString("body", "").trim();
+                JSONArray assets = obj.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(Locale.US);
+                        if (name.endsWith(".apk")) {
+                            apkUrl = a.optString("browser_download_url", "");
+                            break;
+                        }
                     }
                 }
             }
