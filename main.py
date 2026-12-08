@@ -697,6 +697,62 @@ def _extract_ig_via_snapsave_v86(target_url, shortcode=""):
     return items
 
 
+def _post_done_notif_v87(title, body_text, file_path=""):
+    try:
+        from jnius import autoclass as _ac87, cast as _cast87
+        act = PythonActivity.mActivity if "PythonActivity" in globals() else None
+        if act is None:
+            return False
+        ctx = act.getApplicationContext()
+        Context = _ac87("android.content.Context")
+        BuildVersion = _ac87("android.os.Build$VERSION")
+        NM = _ac87("android.app.NotificationManager")
+        NotifBuilder = _ac87("android.app.Notification$Builder")
+        JString = _ac87("java.lang.String")
+        nm = _cast87("android.app.NotificationManager", ctx.getSystemService(Context.NOTIFICATION_SERVICE))
+        if nm is None:
+            return False
+
+        ch_id = "mytube_done_ch_v87"
+        if BuildVersion.SDK_INT >= 26:
+            NotifChannel = _ac87("android.app.NotificationChannel")
+            if nm.getNotificationChannel(JString(ch_id)) is None:
+                ch = NotifChannel(JString(ch_id), JString("Completed Downloads"), NM.IMPORTANCE_DEFAULT)
+                nm.createNotificationChannel(ch)
+            nb = NotifBuilder(ctx, JString(ch_id))
+        else:
+            nb = NotifBuilder(ctx)
+
+        nb.setContentTitle(JString(str(title or "Download Complete!")))
+        nb.setContentText(JString(str(body_text or "MyTube folder mein save ho gaya")))
+        nb.setAutoCancel(True)
+        nb.setOngoing(False)
+
+        icon_id = 17301634  # android.R.drawable.stat_sys_download_done
+        try:
+            RDraw = _ac87("android.R$drawable")
+            icon_id = int(RDraw.stat_sys_download_done)
+        except Exception:
+            pass
+        nb.setSmallIcon(icon_id)
+
+        try:
+            PendingIntent = _ac87("android.app.PendingIntent")
+            launch_i = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName())
+            if launch_i is not None:
+                flags = 0x08000000 | (0x04000000 if BuildVersion.SDK_INT >= 23 else 0)
+                pi = PendingIntent.getActivity(ctx, int(time.time() * 10) % 100000, launch_i, flags)
+                nb.setContentIntent(pi)
+        except Exception:
+            pass
+
+        notif_id = 4000 + (int(time.time() * 100) % 50000)
+        nm.notify(notif_id, nb.build())
+        return True
+    except Exception:
+        return False
+
+
 def _fmt_size_v84(n):
     try:
         n = int(n or 0)
@@ -709,31 +765,35 @@ def _fmt_size_v84(n):
         return ""
 
 
-def _probe_media_size_v84(url, headers=None):
+def _probe_media_size_v84(url, headers=None, fast_only=False):
     try:
         import ssl, urllib.request
         ssl_ctx = ssl._create_unverified_context()
+        u_low = str(url or "").lower()
+        is_ext_cdn = any(d in u_low for d in ("rapidcdn", "snapsave", "snapcdn"))
         hdrs = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            "Referer": ("https://snapsave.app/" if any(d in str(url).lower() for d in ("rapidcdn", "snapsave")) else "https://www.instagram.com/"),
+            "Referer": "https://snapsave.app/" if is_ext_cdn else "https://www.instagram.com/",
         }
         if headers:
             for k, v in headers.items():
-                if k.lower() in ("user-agent",) or (k.lower() == "cookie" and not any(d in str(url).lower() for d in ("rapidcdn", "snapsave"))):
+                if k.lower() == "user-agent" or (k.lower() == "cookie" and not is_ext_cdn):
                     hdrs[k] = v
         try:
             req = urllib.request.Request(url, headers=hdrs, method="HEAD")
-            with urllib.request.urlopen(req, timeout=4, context=ssl_ctx) as r:
+            with urllib.request.urlopen(req, timeout=2, context=ssl_ctx) as r:
                 cl = int(r.headers.get("Content-Length") or 0)
                 if cl > 0:
                     return cl
         except Exception:
             pass
+        if fast_only:
+            return 0
         try:
             rh = dict(hdrs)
             rh["Range"] = "bytes=0-0"
             req2 = urllib.request.Request(url, headers=rh)
-            with urllib.request.urlopen(req2, timeout=4, context=ssl_ctx) as r2:
+            with urllib.request.urlopen(req2, timeout=2, context=ssl_ctx) as r2:
                 cr = str(r2.headers.get("Content-Range") or "")
                 m_cr = re.search(r"/(\d+)\s*$", cr)
                 if m_cr:
@@ -756,8 +816,53 @@ def _build_media_meta_v84(v_items, mp3_items):
     has_song_lbl = False
     for it in list(v_items or []) + list(mp3_items or []):
         try:
-            if len(it) > 2 and str(it[2] or "").startswith("__batch__|"):
-                continue
+            if kind == "batch" or (isinstance(fid, str) and fid.startswith("__batch__|")):
+                import urllib.request
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+                _bid = str(fid).split("|", 1)[1] if "|" in str(fid) else ""
+                _bitems = _BATCH_STORE_V85.get(_bid) or []
+                if not _bitems:
+                    raise Exception("List expire ho gayi, dubara share karein.")
+                _tot_b = len(_bitems)
+                _saved_paths = []
+                _ts_b = int(time.time())
+                set_job_stage(f"Downloading 0/{_tot_b}...", f"Fast Saving {_tot_b} files", 5)
+                def _dl_one_b(_bi, _bext, _burl):
+                    _bhdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"}
+                    if custom_headers: _bhdrs.update(custom_headers)
+                    _breq = urllib.request.Request(_burl, headers=_bhdrs)
+                    _bdir = os.path.join("/sdcard/Download/MyTube", "MP3" if _bext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _bext in ("jpg", "jpeg", "png", "webp", "gif") else "Videos"))
+                    os.makedirs(_bdir, exist_ok=True)
+                    _bpath = os.path.join(_bdir, f"{base_name[:35]}_{_ts_b}_{_bi}.{_bext}")
+                    with urlopen_media_safe(_breq, timeout=20) as _br, open(_bpath, "wb") as _bf:
+                        while True:
+                            _ch = _br.read(65536)
+                            if not _ch: break
+                            _bf.write(_ch)
+                    return _bpath if (os.path.exists(_bpath) and os.path.getsize(_bpath) > 400) else ""
+                _done_b = 0
+                with ThreadPoolExecutor(max_workers=4) as _ex_b:
+                    _futs_b = [_ex_b.submit(_dl_one_b, _bi, _bext, _burl) for _bi, (_bext, _burl) in enumerate(_bitems, 1)]
+                    for _fb in as_completed(_futs_b):
+                        _done_b += 1
+                        try:
+                            _bp = _fb.result()
+                            if _bp: _saved_paths.append(_bp)
+                        except Exception:
+                            pass
+                        set_job_stage(f"Downloading {_done_b}/{_tot_b}...", f"Saved {len(_saved_paths)}/{_tot_b}", int((_done_b * 100) / max(1, _tot_b)))
+                if not _saved_paths:
+                    raise Exception("Photos save nahi ho paye, dubara try karein.")
+                try:
+                    _MSC = autoclass("android.media.MediaScannerConnection")
+                    if PythonActivity.mActivity: _MSC.scanFile(PythonActivity.mActivity, _saved_paths, None, None)
+                except Exception:
+                    pass
+                _scnt = len(_saved_paths)
+                set_job_stage("Saved!", f"{_scnt}/{_tot_b} Photos Saved", 100)
+                show_toast(f"{_scnt} files Gallery/MyTube mein save ho gayi!")
+                _post_done_notif_v87(f"{_scnt} Photos Saved!", "Gallery / Download/MyTube/Photos mein save ho gayi", _saved_paths[-1])
+                return
             k = str(it[0] or "").lower()
             lbl = str(it[1] or "").lower()
             ext = str(it[5] or "").lower() if len(it) > 5 else ""
@@ -789,12 +894,12 @@ def _build_media_meta_v84(v_items, mp3_items):
 
 
 def extract_instagram_photos(url):
-    raw_items = []  # list of (media_type, ext, url, extra_title, known_size)
+    raw_items = []  # (media_type, ext, url, extra_title, known_size)
     seen = set()
-    song_meta = []  # (song_name, artist_name) if IG hides direct audio URL without login
+    song_meta = []
     try:
         import json, ssl, urllib.request, urllib.parse
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import ThreadPoolExecutor, as_completed
 
         u = resolve_instagram_share_url(url) if "resolve_instagram_share_url" in globals() else str(url or "").strip()
         low = u.lower()
@@ -822,7 +927,7 @@ def extract_instagram_photos(url):
         if not m_sc:
             try:
                 req0 = urllib.request.Request(u, headers=headers)
-                with urllib.request.urlopen(req0, timeout=10, context=ssl_ctx) as resp0:
+                with urllib.request.urlopen(req0, timeout=6, context=ssl_ctx) as resp0:
                     final_u = resp0.geturl() or u
                     if any(k in final_u.lower() for k in ("/reel/", "/reels/", "/tv/")):
                         is_reel_url = True
@@ -831,16 +936,6 @@ def extract_instagram_photos(url):
             except Exception:
                 pass
         shortcode = m_sc.group(1) if m_sc else ""
-
-        def _sc_to_media_id(sc):
-            alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-            mid = 0
-            for ch in sc:
-                idx = alpha.find(ch)
-                if idx < 0:
-                    return ""
-                mid = mid * 64 + idx
-            return str(mid) if mid > 0 else ""
 
         def _clean_u(raw_u):
             cu = str(raw_u or "").strip()
@@ -949,17 +1044,6 @@ def extract_instagram_photos(url):
                         if osi.get(uk):
                             _add_aud(osi.get(uk), stitle)
                             break
-            mai2 = obj.get("music_asset_info")
-            if isinstance(mai2, dict):
-                stitle = mai2.get("title") or ""
-                _note_song_meta(stitle, mai2.get("display_artist") or "")
-                for uk in ("progressive_download_url", "fast_start_progressive_download_url"):
-                    if mai2.get(uk):
-                        _add_aud(mai2.get(uk), stitle)
-                        break
-            for uk in ("progressive_download_url", "fast_start_progressive_download_url", "audio_url"):
-                if obj.get(uk):
-                    _add_aud(obj.get(uk), obj.get("title") or "")
 
         def _walk_media_node(node):
             if not isinstance(node, dict):
@@ -982,7 +1066,6 @@ def extract_instagram_photos(url):
                 or str(node.get("__typename", "")).lower() == "graphvideo"
                 or node.get("video_url")
                 or node.get("video_versions")
-                or node.get("video_duration")
             )
             if is_vid_node:
                 post_is_video[0] = True
@@ -1035,7 +1118,6 @@ def extract_instagram_photos(url):
             norm = html.replace('\\"', '"')
             norm_compact = norm.replace(" ", "").lower()
 
-            # Direct audio URLs if exposed in HTML/JSON
             for apat in (
                 r'"progressive_download_url"\s*:\s*"(https?:[^"]+)"',
                 r'"fast_start_progressive_download_url"\s*:\s*"(https?:[^"]+)"',
@@ -1044,13 +1126,11 @@ def extract_instagram_photos(url):
                 for m in re.finditer(apat, norm, re.I):
                     _add_aud(m.group(1), "")
 
-            # Capture song title + artist metadata if attached to photo post
             m_sn = re.search(r'"song_name"\s*:\s*"([^"\\]{2,60})"', norm)
             m_an = re.search(r'"artist_name"\s*:\s*"([^"\\]{2,60})"', norm)
             if m_sn:
                 _note_song_meta(m_sn.group(1), m_an.group(1) if m_an else "")
 
-            # Direct video URLs
             for vpat in (
                 r'"video_url"\s*:\s*"(https?:[^"]+)"',
                 r'"playable_url_quality_hd"\s*:\s*"(https?:[^"]+)"',
@@ -1063,23 +1143,15 @@ def extract_instagram_photos(url):
                     post_is_video[0] = True
                     _add_vid(m.group(1))
 
-            # Accurate video detection ONLY on visible HTML (excluding <style>/<script>) + strict JSON flags
             has_sidecar = "edge_sidecar_to_children" in norm or "carousel_media" in norm
             if not has_sidecar:
                 visible_html = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", html, flags=re.I | re.S).lower()
                 vis_vid_markers = (
-                    "<video",
-                    "videospriteplaybutton",
-                    "embedvideo",
-                    'data-media-type="graphvideo"',
-                    "data-media-type='graphvideo'",
-                    ">watch on instagram<",
-                    ">watch more on instagram<",
+                    "<video", "videospriteplaybutton", "embedvideo",
+                    'data-media-type="graphvideo"', "data-media-type='graphvideo'",
+                    ">watch on instagram<", ">watch more on instagram<",
                 )
-                json_vid_markers = (
-                    '"is_video":true',
-                    '"__typename":"graphvideo"',
-                )
+                json_vid_markers = ('"is_video":true', '"__typename":"graphvideo"')
                 if any(vm in visible_html for vm in vis_vid_markers) or any(jm in norm_compact for jm in json_vid_markers):
                     post_is_video[0] = True
 
@@ -1104,87 +1176,69 @@ def extract_instagram_photos(url):
                     if any(x[0] == "photo" for x in raw_items):
                         break
 
-        # Layer 1 (Zero-Login Primary): Public Embed pages (proven HTTP 200 on Jio)
-        if shortcode:
-            embed_urls = (
-                [
-                    f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
-                    f"https://www.instagram.com/reel/{shortcode}/embed/",
-                    f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
-                ]
+        # Layer 1 (FAST PARALLEL): Run SnapSave + Public Embed simultaneously!
+        def _fetch_embed_once():
+            if not shortcode:
+                return ""
+            ep = (
+                f"https://www.instagram.com/reel/{shortcode}/embed/captioned/"
                 if is_reel_url
-                else [
-                    f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
-                    f"https://www.instagram.com/p/{shortcode}/embed/",
-                ]
+                else f"https://www.instagram.com/p/{shortcode}/embed/captioned/"
             )
-            for ep in embed_urls:
-                try:
-                    req = urllib.request.Request(ep, headers=headers)
-                    with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
-                        raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore")
-                    _parse_embed_html(raw)
-                    if any(x[0] in ("photo", "video") for x in raw_items):
-                        break
-                except Exception:
-                    pass
-
-        # Layer 2 (Optional if session already exists): Mobile Media API
-        if (not any(x[0] in ("photo", "video") for x in raw_items)) and shortcode and _ig_ck and "sessionid=" in _ig_ck:
-            api_hdrs = {
-                "User-Agent": headers["User-Agent"],
-                "Cookie": _ig_ck,
-                "X-IG-App-ID": "936619743392459",
-                "X-ASBD-ID": "129477",
-                "Accept": "*/*",
-                "Origin": "https://www.instagram.com",
-                "Referer": f"https://www.instagram.com/p/{shortcode}/",
-            }
-            if _csrf:
-                api_hdrs["X-CSRFToken"] = _csrf
-            mid = _sc_to_media_id(shortcode)
-            api_urls = ([f"https://www.instagram.com/api/v1/media/{mid}/info/"] if mid else []) + [
-                f"https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis"
-            ]
-            for au in api_urls:
-                try:
-                    req = urllib.request.Request(au, headers=api_hdrs)
-                    with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
-                        data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
-                    for it in (data.get("items") or []):
-                        _walk_media_node(it)
-                    if isinstance(data.get("graphql"), dict):
-                        _walk_media_node(data["graphql"].get("shortcode_media"))
-                    if any(x[0] in ("photo", "video") for x in raw_items):
-                        break
-                except Exception:
-                    pass
-
-        # Layer 3 (Zero-Login Photo Fallback): /media/?size=l ONLY if confirmed NOT a video post
-        if (not any(x[0] in ("photo", "video") for x in raw_items)) and shortcode and (not is_reel_url) and (not post_is_video[0]):
             try:
-                req = urllib.request.Request(f"https://www.instagram.com/p/{shortcode}/media/?size=l", headers=headers)
-                with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
-                    ct = (resp.headers.get("Content-Type") or "").lower()
-                    fu = resp.geturl() or ""
-                    if "image/" in ct and "accounts/login" not in fu.lower():
-                        _add_img(fu)
+                req = urllib.request.Request(ep, headers=headers)
+                with urllib.request.urlopen(req, timeout=5, context=ssl_ctx) as resp:
+                    return resp.read(1500000).decode("utf-8", errors="ignore")
             except Exception:
-                pass
+                return ""
 
-        # Layer 4 (Zero-Login Attached Song Resolver):
-        # If Photo has an attached Song name in embed but IG hid direct .m4a URL, resolve song audio via yt-dlp
+        ss_items = []
+        embed_html = ""
+        ex_p = ThreadPoolExecutor(max_workers=2)
+        try:
+            f_ss = ex_p.submit(_extract_ig_via_snapsave_v86, u, shortcode)
+            f_em = ex_p.submit(_fetch_embed_once)
+            try:
+                ss_items = f_ss.result(timeout=8) or []
+            except Exception:
+                ss_items = []
+            try:
+                embed_html = f_em.result(timeout=(0.4 if ss_items else 5.0)) or ""
+            except Exception:
+                embed_html = ""
+        finally:
+            ex_p.shutdown(wait=False, cancel_futures=True)
+
+        if embed_html:
+            _parse_embed_html(embed_html)
+
+        # If Embed returned nothing (Jio block), use SnapSave results immediately
+        if (not any(x[0] in ("photo", "video") for x in raw_items)) and ss_items:
+            for (_smt, _sext, _su, _sst) in ss_items:
+                _skey = f"ss:{_smt}:{_su.split('#')[0]}"
+                if _skey not in seen:
+                    seen.add(_skey)
+                    raw_items.append((_smt, _sext, _su, _sst, 0))
+
+        # Layer 2 (Only if both SnapSave & Embed returned nothing): Headless fallback
+        if not any(x[0] in ("photo", "video") for x in raw_items):
+            if "_extract_ig_via_headless_v85" in globals():
+                _hl_items = _extract_ig_via_headless_v85(u)
+                for (_hmt, _hext, _hu, _hst) in _hl_items:
+                    _hkey = f"hl:{_hmt}:{_hu.split('#')[0]}"
+                    if _hkey not in seen:
+                        seen.add(_hkey)
+                        raw_items.append((_hmt, _hext, _hu, _hst, 0))
+
+        # Layer 3 (Attached Song Resolver if Embed exposed song_name)
         if any(x[0] == "photo" for x in raw_items) and (not any(x[0] == "audio" for x in raw_items)) and song_meta:
             try:
                 import yt_dlp as _ytd_s
                 st, sa = song_meta[0]
                 q = f"{st} {sa} audio".strip()
                 with _ytd_s.YoutubeDL({
-                    "quiet": True,
-                    "no_warnings": True,
-                    "noplaylist": True,
-                    "nocheckcertificate": True,
-                    "socket_timeout": 6,
+                    "quiet": True, "no_warnings": True, "noplaylist": True,
+                    "nocheckcertificate": True, "socket_timeout": 4,
                     "format": "bestaudio[ext=m4a]/bestaudio",
                 }) as _ydl_s:
                     _info_s = _ydl_s.extract_info(f"ytsearch1:{q}", download=False)
@@ -1198,41 +1252,27 @@ def extract_instagram_photos(url):
             except Exception:
                 pass
 
-        # Layer 4B (Zero-Login Fast SnapSave Pure-Python Engine)
-        if not any(x[0] in ('photo', 'video') for x in raw_items):
-            _ss_items = _extract_ig_via_snapsave_v86(u, shortcode)
-            for (_smt, _sext, _su, _sst) in _ss_items:
-                _skey = f'ss:{_smt}:{_su.split("#")[0]}'
-                if _skey not in seen:
-                    seen.add(_skey)
-                    raw_items.append((_smt, _sext, _su, _sst, 0))
-
-        # Layer 5 (Zero-Login Snaptube-Style Headless Engine)
-        if not any(x[0] in ('photo', 'video') for x in raw_items):
-            _hl_items = _extract_ig_via_headless_v85(u)
-            for (_hmt, _hext, _hu, _hst) in _hl_items:
-                _hkey = f'hl:{_hmt}:{_hu.split("#")[0]}'
-                if _hkey not in seen:
-                    seen.add(_hkey)
-                    raw_items.append((_hmt, _hext, _hu, _hst, 0))
-
         if not raw_items:
             return []
 
-        # Concurrent real file-size probe for all items missing known_size
+        # Fast capped concurrent file-size probe (MAX 2.2 seconds total!)
         sizes = [int(it[4] or 0) for it in raw_items]
         need_probe = [i for i, sz in enumerate(sizes) if sz <= 0]
         if need_probe:
+            fast_only = len(need_probe) > 4
+            ex_sz = ThreadPoolExecutor(max_workers=min(12, len(need_probe)))
             try:
-                with ThreadPoolExecutor(max_workers=min(6, len(need_probe))) as ex:
-                    fmap = {ex.submit(_probe_media_size_v84, raw_items[i][2], headers): i for i in need_probe}
-                    for fut, idx_f in fmap.items():
-                        try:
-                            sizes[idx_f] = fut.result(timeout=5)
-                        except Exception:
-                            sizes[idx_f] = 0
+                fmap = {ex_sz.submit(_probe_media_size_v84, raw_items[i][2], headers, fast_only): i for i in need_probe}
+                for fut in as_completed(fmap, timeout=2.2):
+                    idx_f = fmap[fut]
+                    try:
+                        sizes[idx_f] = fut.result(timeout=0.1)
+                    except Exception:
+                        sizes[idx_f] = 0
             except Exception:
                 pass
+            finally:
+                ex_sz.shutdown(wait=False, cancel_futures=True)
 
         tot_v = sum(1 for x in raw_items if x[0] == "video")
         tot_p = sum(1 for x in raw_items if x[0] == "photo")
@@ -2109,9 +2149,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v8.6"
+        self.title = "MyTube Downloader v8.7"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v8.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3145,6 +3185,11 @@ class MyTubeApp(App):
                 if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
                     url = resolve_instagram_share_url(url)
                     opts['nocheckcertificate'] = True
+                    opts['retries'] = 0
+                    opts['extractor_retries'] = 0
+                    opts['socket_timeout'] = 5
+                    if '/p/' in str(url).lower() and not any(k in str(url).lower() for k in ('/reel/', '/reels/', '/tv/')):
+                        raise RuntimeError('IG_FAST_PATH_V87')
                     _ig_wv_ck = get_webview_cookie_header('https://www.instagram.com/')
                     if _ig_wv_ck:
                         _ig_hdrs = opts.setdefault('http_headers', {})
@@ -3171,7 +3216,7 @@ class MyTubeApp(App):
                     best_result = (score, t_title, info.get("thumbnail", ""), v_items, mp3_items, client)
                 if len(v_items) >= 2 and len(mp3_items) >= 1: break
             except Exception as e:
-                last_err = str(e)
+                last_err = ('Instagram post load nahi ho payi, Dubara Try karein.' if 'IG_FAST_PATH_V87' in str(e) else str(e))
                 if idx == 0 and is_yt: time.sleep(0.8)
 
         if (not best_result) and is_direct:
@@ -3395,6 +3440,7 @@ class MyTubeApp(App):
                     _Svc.cancelJobNotif(_PA2, job_id)
                 except Exception: pass
                 show_toast("Download complete!")
+                _post_done_notif_v87("Download Complete!", f"{_fname} MyTube folder mein save ho gaya", _out_path)
                 return
             ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]
 
@@ -3511,7 +3557,7 @@ class MyTubeApp(App):
             if wdir: self.cleanup_job_files(wdir, uid)
             cancel_job_notif(job_id); show_toast(f"Stopped: {str(title)[:28]}"); final_ui_msg = "Download stop kar diya gaya."
         except Exception as e:
-            err = str(e)[:150]
+            err = ('Instagram post load nahi ho payi, Dubara Try karein.' if 'IG_FAST_PATH_V87' in str(e) else str(e))[:150]
             if wdir: self.cleanup_job_files(wdir, uid)
             cancel_job_notif(job_id); show_done_notification("Download Failed", f"{str(title)[:24]}: {err}", "", "", 3000 + job_id)
             show_toast(f"Failed: {err[:50]}"); final_ui_msg = f"Download Failed: {err}"
