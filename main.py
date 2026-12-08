@@ -342,6 +342,8 @@ def urlopen_media_safe(url_or_req, *args, **kwargs):
                     req.add_header("Cookie", _ck)
             except Exception:
                 pass
+    if any(d in low for d in ("rapidcdn", "snapsave")) and "referer" not in hdrs:
+        req.add_header("Referer", "https://snapsave.app/")
     return _ur_m.urlopen(req, *args, **kwargs)
 
 
@@ -552,9 +554,9 @@ def _extract_ig_via_headless_v85(target_url):
             return []
         Extractor = autoclass("com.clipflowapps.clipflowsaver.HiddenIgExtractor")
         js = _build_headless_js_v85(target_url)
-        for site in ("https://fastdl.app/en", "https://sssinstagram.com/", "https://igram.world/"):
+        for site in ("https://fastdl.app/en",):
             try:
-                raw = str(Extractor.extract(act, site, js, 12) or "").strip()
+                raw = str(Extractor.extract(act, site, js, 6) or "").strip()
                 if raw:
                     parsed = _parse_headless_ig_payload_v85(raw)
                     if parsed:
@@ -564,6 +566,135 @@ def _extract_ig_via_headless_v85(target_url):
     except Exception:
         pass
     return []
+
+
+def _decode_snapsave_v86(raw_js):
+    try:
+        m = re.search(
+            r'\}\s*\(\s*(["\'])((?:\\.|(?!\1).)+)\1\s*,\s*(\d+)\s*,\s*(["\'])((?:\\.|(?!\4).)+)\4\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)',
+            raw_js,
+            re.S,
+        )
+        if not m:
+            return ""
+        h = m.group(2).replace('\\"', '"').replace("\\'", "'").replace("\\\\", "\\")
+        n = m.group(5)
+        t = int(m.group(6))
+        e = int(m.group(7))
+        if e <= 0 or e >= len(n):
+            return ""
+        delim = n[e]
+        alph = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/"
+        out = bytearray()
+        for chunk in h.split(delim):
+            if not chunk:
+                continue
+            s = chunk
+            for j, ch in enumerate(n):
+                s = s.replace(ch, str(j))
+            val = 0
+            for ch in s:
+                idx = alph.find(ch)
+                if idx < 0:
+                    val = -1
+                    break
+                val = val * e + idx
+            if val < 0:
+                continue
+            b = val - t
+            if 0 <= b <= 255:
+                out.append(b)
+        return out.decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
+def _extract_ig_via_snapsave_v86(target_url, shortcode=""):
+    items = []  # (media_type, ext, url, extra_title)
+    seen = set()
+    try:
+        import ssl, urllib.request, urllib.parse
+        clean_u = str(target_url or "").strip()
+        if shortcode:
+            kind_seg = "reel" if any(k in clean_u.lower() for k in ("/reel/", "/reels/")) else "p"
+            clean_u = f"https://www.instagram.com/{kind_seg}/{shortcode}/"
+
+        ctx = ssl._create_unverified_context()
+        ua = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        body = urllib.parse.urlencode({"url": clean_u}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://snapsave.app/action.php?lang=en",
+            data=body,
+            headers={
+                "User-Agent": ua,
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "Origin": "https://snapsave.app",
+                "Referer": "https://snapsave.app/",
+                "Accept": "*/*",
+                "X-Requested-With": "XMLHttpRequest",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+            raw = resp.read(500000).decode("utf-8", errors="ignore")
+
+        decoded = _decode_snapsave_v86(raw) or raw
+        html_dec = (
+            decoded.replace('\\"', '"')
+            .replace("\\'", "'")
+            .replace("\\/", "/")
+            .replace("\\n", "\n")
+            .replace("\\t", " ")
+            .replace("&amp;", "&")
+        )
+
+        skip_hosts = (
+            "snapsave.app", "play.google.com", "apps.apple.com",
+            "instagram.com", "facebook.com", "twitter.com", "x.com",
+            "t.me/", "youtube.com", "tiktok.com", "mailto:", "javascript:",
+        )
+
+        for m_a in re.finditer(r"<a\b([^>]*)>(.*?)</a>", html_dec, re.I | re.S):
+            attrs, inner = m_a.group(1), m_a.group(2)
+            m_href = re.search(r'href\s*=\s*(["\'])(https?://[^"\']+)\1', attrs, re.I)
+            if not m_href:
+                continue
+            href = m_href.group(2).strip()
+            hl = href.lower()
+            if any(sh in hl for sh in skip_hosts):
+                continue
+
+            txt = re.sub(r"<[^>]+>", " ", inner)
+            txt = re.sub(r"\s+", " ", txt).strip()
+            tl = txt.lower()
+            al = attrs.lower()
+
+            is_dl = (
+                any(k in hl for k in ("rapidcdn", "snapcdn", "cdninstagram", "fbcdn", "/d?token=", "/v2?", "dl."))
+                or "download" in tl
+                or "download" in al
+                or "is-success" in al
+            )
+            if not is_dl:
+                continue
+
+            if any(k in tl for k in ("video", "mp4", "1080", "720", "480", "hd")) and "photo" not in tl and "image" not in tl:
+                mtype, ext = "video", "mp4"
+            elif any(k in hl for k in (".mp4", "type=mp4", "ext=mp4")):
+                mtype, ext = "video", "mp4"
+            elif any(k in tl for k in ("audio", "mp3", "music", "song")) or any(k in hl for k in (".mp3", ".m4a")):
+                mtype, ext = "audio", ("mp3" if "mp3" in tl or ".mp3" in hl else "m4a")
+            else:
+                mtype, ext = "photo", ("png" if ".png" in hl else "jpg")
+
+            key = mtype + ":" + href
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append((mtype, ext, href, ""))
+    except Exception:
+        pass
+    return items
 
 
 def _fmt_size_v84(n):
@@ -584,11 +715,11 @@ def _probe_media_size_v84(url, headers=None):
         ssl_ctx = ssl._create_unverified_context()
         hdrs = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            "Referer": "https://www.instagram.com/",
+            "Referer": ("https://snapsave.app/" if any(d in str(url).lower() for d in ("rapidcdn", "snapsave")) else "https://www.instagram.com/"),
         }
         if headers:
             for k, v in headers.items():
-                if k.lower() in ("cookie", "user-agent", "referer"):
+                if k.lower() in ("user-agent",) or (k.lower() == "cookie" and not any(d in str(url).lower() for d in ("rapidcdn", "snapsave"))):
                     hdrs[k] = v
         try:
             req = urllib.request.Request(url, headers=hdrs, method="HEAD")
@@ -1066,6 +1197,15 @@ def extract_instagram_photos(url):
                         _add_aud(_ent["url"], st, known_sz=_sz, force_ext=_ext_s)
             except Exception:
                 pass
+
+        # Layer 4B (Zero-Login Fast SnapSave Pure-Python Engine)
+        if not any(x[0] in ('photo', 'video') for x in raw_items):
+            _ss_items = _extract_ig_via_snapsave_v86(u, shortcode)
+            for (_smt, _sext, _su, _sst) in _ss_items:
+                _skey = f'ss:{_smt}:{_su.split("#")[0]}'
+                if _skey not in seen:
+                    seen.add(_skey)
+                    raw_items.append((_smt, _sext, _su, _sst, 0))
 
         # Layer 5 (Zero-Login Snaptube-Style Headless Engine)
         if not any(x[0] in ('photo', 'video') for x in raw_items):
@@ -1969,9 +2109,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v8.5"
+        self.title = "MyTube Downloader v8.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v8.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
