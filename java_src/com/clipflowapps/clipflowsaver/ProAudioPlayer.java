@@ -40,7 +40,7 @@ public class ProAudioPlayer {
     private static final ExecutorService META_POOL = Executors.newSingleThreadExecutor();
     private static final LruCache<String, TrackMeta> META_CACHE = new LruCache<>(64);
     private static final Map<String, TrackMeta> ONLINE_META = new ConcurrentHashMap<>();
-    private static final Map<String, String> ONLINE_STREAM_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, String[]> ONLINE_STREAM_CACHE = new ConcurrentHashMap<>();
     private static final ExecutorService STREAM_POOL = Executors.newCachedThreadPool();
     private static volatile int playGeneration = 0;
 
@@ -280,13 +280,17 @@ public class ProAudioPlayer {
         return null;
     }
 
-    private static String resolveYouTubeAudioStream(String vid) {
-        String cached = ONLINE_STREAM_CACHE.get(vid);
-        if (cached != null && !cached.isEmpty()) return cached;
+    private static String[] resolveYouTubeAudioStream(String vid) {
+        String[] cached = ONLINE_STREAM_CACHE.get(vid);
+        if (cached != null && cached.length >= 2 && cached[0] != null && !cached[0].isEmpty()) {
+            return cached;
+        }
 
         String[][] clients = {
-            {"ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; Quest 3) gzip"},
-            {"IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)"}
+            {"ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; Quest 3) gzip", "28"},
+            {"TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 TV Safari/537.36", "85"},
+            {"IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", "5"},
+            {"ANDROID_TESTSUITE", "1.9", "com.google.android.youtube/1.9 (Linux; U; Android 12; en_US) gzip", "30"}
         };
 
         for (String[] cl : clients) {
@@ -295,25 +299,38 @@ public class ProAudioPlayer {
                 URL u = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
                 conn = (HttpURLConnection) u.openConnection();
                 conn.setRequestMethod("POST");
-                conn.setConnectTimeout(9000);
-                conn.setReadTimeout(11000);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(12000);
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 conn.setRequestProperty("User-Agent", cl[2]);
+                conn.setRequestProperty("X-YouTube-Client-Name", cl[3]);
+                conn.setRequestProperty("X-YouTube-Client-Version", cl[1]);
+                conn.setRequestProperty("Origin", "https://www.youtube.com");
+                conn.setRequestProperty("Referer", "https://www.youtube.com/");
 
                 JSONObject cObj = new JSONObject();
                 cObj.put("clientName", cl[0]);
                 cObj.put("clientVersion", cl[1]);
                 cObj.put("gl", "IN");
                 cObj.put("hl", "en");
-                if ("ANDROID_VR".equals(cl[0])) cObj.put("androidSdkVersion", 32);
+                if ("ANDROID_VR".equals(cl[0])) {
+                    cObj.put("androidSdkVersion", 32);
+                }
 
                 JSONObject ctx = new JSONObject();
                 ctx.put("client", cObj);
+                if ("TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(cl[0])) {
+                    JSONObject tp = new JSONObject();
+                    tp.put("embedUrl", "https://www.youtube.com/");
+                    ctx.put("thirdParty", tp);
+                }
 
                 JSONObject body = new JSONObject();
                 body.put("context", ctx);
                 body.put("videoId", vid);
+                body.put("contentCheckOk", true);
+                body.put("racyCheckOk", true);
 
                 OutputStream os = conn.getOutputStream();
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
@@ -330,28 +347,32 @@ public class ProAudioPlayer {
                     JSONObject root = new JSONObject(sb.toString());
                     JSONObject sd = root.optJSONObject("streamingData");
                     if (sd != null) {
-                        JSONArray af = sd.optJSONArray("adaptiveFormats");
                         String bestUrl = null;
-                        int bestBitrate = -1;
-                        if (af != null) {
-                            for (int i = 0; i < af.length(); i++) {
-                                JSONObject fmt = af.optJSONObject(i);
+                        int bestScore = -1;
+                        JSONArray[] lists = {sd.optJSONArray("adaptiveFormats"), sd.optJSONArray("formats")};
+                        for (JSONArray arr : lists) {
+                            if (arr == null) continue;
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject fmt = arr.optJSONObject(i);
                                 if (fmt == null) continue;
                                 String mime = fmt.optString("mimeType", "");
                                 String url = fmt.optString("url", "");
-                                if (mime.startsWith("audio/") && !url.isEmpty()) {
-                                    int brate = fmt.optInt("bitrate", 0);
-                                    if (mime.contains("mp4")) brate += 50000;
-                                    if (brate > bestBitrate) {
-                                        bestBitrate = brate;
-                                        bestUrl = url;
-                                    }
+                                if (url.isEmpty()) continue;
+                                int brate = fmt.optInt("bitrate", 0);
+                                int score = -1;
+                                if (mime.startsWith("audio/mp4")) score = brate + 300000;
+                                else if (mime.startsWith("audio/")) score = brate + 100000;
+                                else if (mime.startsWith("video/mp4") && mime.contains("mp4a")) score = brate;
+                                if (score > bestScore) {
+                                    bestScore = score;
+                                    bestUrl = url;
                                 }
                             }
                         }
                         if (bestUrl != null) {
-                            ONLINE_STREAM_CACHE.put(vid, bestUrl);
-                            return bestUrl;
+                            String[] pair = new String[]{bestUrl, cl[2]};
+                            ONLINE_STREAM_CACHE.put(vid, pair);
+                            return pair;
                         }
                     }
                 }
@@ -851,7 +872,7 @@ public class ProAudioPlayer {
                 curArtist = "Connecting stream...";
                 notifyUi();
                 STREAM_POOL.submit(() -> {
-                    final String streamUrl = resolveYouTubeAudioStream(vid);
+                    final String[] streamPair = resolveYouTubeAudioStream(vid);
                     final Bitmap artBmp = fetchOnlineArtSync(vid);
                     MAIN.post(() -> {
                         if (myGen != playGeneration || mp == null) return;
@@ -864,16 +885,26 @@ public class ProAudioPlayer {
                             TrackMeta om = ONLINE_META.get(vid);
                             if (om != null) curArtist = om.artist;
                         }
-                        if (streamUrl == null || streamUrl.isEmpty()) {
-                            if (appCtx != null) Toast.makeText(appCtx, "Stream unavailable — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
+                        if (streamPair == null || streamPair.length < 2 || streamPair[0] == null || streamPair[0].isEmpty()) {
+                            curArtist = "Stream blocked — 3-dot se Download karein";
+                            if (appCtx != null) Toast.makeText(appCtx, "Stream block hua — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
                             notifyUi();
                             return;
                         }
                         try {
-                            mp.setDataSource(streamUrl);
+                            Map<String, String> hdrs = new HashMap<>();
+                            hdrs.put("User-Agent", streamPair[1]);
+                            hdrs.put("Referer", "https://www.youtube.com/");
+                            hdrs.put("Origin", "https://www.youtube.com");
+                            if (appCtx != null) {
+                                mp.setDataSource(appCtx, Uri.parse(streamPair[0]), hdrs);
+                            } else {
+                                mp.setDataSource(streamPair[0]);
+                            }
                             mp.prepareAsync();
                             notifyUi();
                         } catch (Throwable t) {
+                            ONLINE_STREAM_CACHE.remove(vid);
                             if (appCtx != null) Toast.makeText(appCtx, "Stream error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
                         }
                     });
@@ -909,7 +940,8 @@ public class ProAudioPlayer {
                 }
             });
             mp.setOnErrorListener((p, w, e) -> {
-                if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya", Toast.LENGTH_SHORT).show();
+                if (isOnlineFile(f)) ONLINE_STREAM_CACHE.remove(extractOnlineVid(f));
+                if (appCtx != null) Toast.makeText(appCtx, "Stream error (" + w + "/" + e + ") — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
                 return true;
             });
             mp.prepareAsync();
