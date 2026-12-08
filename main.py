@@ -2131,9 +2131,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v9.8"
+        self.title = "MyTube Downloader v9.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v9.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v9.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2178,6 +2178,9 @@ class MyTubeApp(App):
         self.downloads_btn.bind(on_release=lambda *_: self.open_downloads_library())
         self.update_btn = Button(text='Check Update', background_color=(0.24, 0.30, 0.40, 1), font_size='14sp')
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
+        self.audio_lib_btn = Button(text='Audio Library', background_color=(0.15, 0.125, 0.105, 1))
+        self.audio_lib_btn.bind(on_release=lambda *_: self.open_device_audio_library())
+        tools_row.add_widget(self.audio_lib_btn)
         tools_row.add_widget(self.downloads_btn)
         tools_row.add_widget(self.update_btn)
         root.add_widget(tools_row)
@@ -2208,6 +2211,20 @@ class MyTubeApp(App):
         root.add_widget(BoxLayout())
         self._apply_ymusic_home_theme(root, paste_btn, clear_btn)
         return root
+
+
+    def open_device_audio_library(self):
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            Intent = autoclass('android.content.Intent')
+            LibCls = autoclass('com.clipflowapps.clipflowsaver.DeviceAudioLibraryActivity')
+            act = PythonActivity.mActivity
+            it = Intent(act, LibCls)
+            act.startActivity(it)
+        except Exception as e:
+            if getattr(self, 'status_lbl', None) is not None:
+                self.status_lbl.text = f"Audio Library error: {e}"
 
     def _ym_paint_box(self, w, bg_rgba, border_rgba=None, radius_dp=12):
         if w is None:
@@ -2268,7 +2285,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v9.8[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v9.9[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -2308,6 +2325,7 @@ class MyTubeApp(App):
             self._ym_style_btn(getattr(self, 'fetch_btn', None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
             self._ym_style_btn(getattr(self, 'browser_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'wa_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+            self._ym_style_btn(getattr(self, 'audio_lib_btn', None), (0.17, 0.13, 0.10, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'downloads_btn', None), (0.15, 0.125, 0.105, 1), orange_bd, (0.99, 0.86, 0.74, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'update_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
             self._ym_style_btn(getattr(self, 'studio_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)

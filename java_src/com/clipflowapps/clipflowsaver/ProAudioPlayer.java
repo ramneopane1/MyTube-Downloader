@@ -1702,4 +1702,64 @@ public class ProAudioPlayer {
         }
         dlg.show();
     }
+
+    // === v9.9 DEVICE LIBRARY & MINI-PLAYER HOOKS ===
+    public static boolean isPlayingNow() {
+        try { return mp != null && prepared && mp.isPlaying(); } catch (Throwable t) { return false; }
+    }
+
+    public static String getCurrentTitle() {
+        return curTitle;
+    }
+
+    public static String getCurrentArtist() {
+        return curArtist;
+    }
+
+    public static Bitmap getCurrentArt() {
+        return curArt;
+    }
+
+    public static void togglePlayPause() {
+        togglePlay();
+    }
+
+    public static void skipNext() {
+        playNext();
+    }
+
+    public static void enqueueNext(Context c, File f) {
+        if (f == null || !f.exists()) return;
+        ensureInit(c);
+        if (queue.isEmpty() || mp == null) {
+            isPrivateMode = false;
+            queue.clear();
+            queue.add(f);
+            curIdx = 0;
+            playAt(0, null);
+        } else {
+            int ins = Math.min(queue.size(), curIdx + 1);
+            queue.add(ins, f);
+            notifyUi();
+        }
+        if (appCtx != null) {
+            Toast.makeText(appCtx, "Play next mein add kar diya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    public static void playCustomList(final Activity act, final List<File> files, final int startIdx, final boolean enableShuffle) {
+        if (act == null || files == null || files.isEmpty()) return;
+        ensureInit(act);
+        isPrivateMode = false;
+        queue.clear();
+        queue.addAll(files);
+        if (enableShuffle) {
+            shuffleOn = true;
+            savePrefs();
+        }
+        int idx = Math.max(0, Math.min(startIdx, queue.size() - 1));
+        playAt(idx, null);
+        showInternal(act, queue.get(idx), curTitle, null, null, true);
+    }
+
 }
