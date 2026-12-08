@@ -895,39 +895,7 @@ public class PrivateLockerActivity extends Activity {
             dlg.setContentView(root);
             dlg.show();
         } else if ("audio".equals(it.type)) {
-            final Dialog dlg = new Dialog(this);
-            LinearLayout root = new LinearLayout(this);
-            root.setOrientation(LinearLayout.VERTICAL);
-            root.setBackgroundColor(Color.parseColor("#10141C"));
-            root.setPadding(dp(18), dp(18), dp(18), dp(16));
-            TextView tv = new TextView(this);
-            tv.setText(it.origName);
-            tv.setTextColor(Color.WHITE);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(0, 0, 0, dp(12));
-            root.addView(tv);
-            final MediaPlayer[] holder = new MediaPlayer[1];
-            Button cl = makeBtn("Stop & Band", "#C62828");
-            cl.setOnClickListener(v -> dlg.dismiss());
-            root.addView(cl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
-            try {
-                MediaPlayer mp = new MediaPlayer();
-                holder[0] = mp;
-                mp.setDataSource(it.file.getAbsolutePath());
-                mp.setLooping(true);
-                mp.prepare();
-                mp.start();
-            } catch (Throwable t) {
-                Toast.makeText(this, "Audio play nahi ho paya", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            dlg.setOnDismissListener(d -> {
-                if (holder[0] != null) {
-                    try { holder[0].stop(); holder[0].release(); } catch (Throwable ignored) {}
-                }
-            });
-            dlg.setContentView(root);
-            dlg.show();
+            ProAudioPlayer.show(this, it.file, it.origName, null);
         } else {
             Toast.makeText(this, "Is file ko dekhne ke liye Unhide karein", Toast.LENGTH_SHORT).show();
         }
