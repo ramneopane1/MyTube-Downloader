@@ -609,6 +609,26 @@ def _decode_snapsave_v86(raw_js):
         return ""
 
 
+def _unwrap_snapsave_jwt_v88(u):
+    try:
+        import base64 as _b64, json as _j88
+        m_tok = re.search(r"[?&]token=([^&]+)", str(u or ""))
+        if not m_tok:
+            return str(u or "")
+        parts = m_tok.group(1).split(".")
+        if len(parts) < 2:
+            return str(u or "")
+        p = parts[1]
+        p += "=" * (-len(p) % 4)
+        payload = _j88.loads(_b64.urlsafe_b64decode(p).decode("utf-8", errors="ignore"))
+        raw_u = str(payload.get("url") or "").strip()
+        if raw_u.startswith("http"):
+            return raw_u
+    except Exception:
+        pass
+    return str(u or "")
+
+
 def _extract_ig_via_snapsave_v86(target_url, shortcode=""):
     items = []  # (media_type, ext, url, extra_title)
     seen = set()
@@ -678,20 +698,24 @@ def _extract_ig_via_snapsave_v86(target_url, shortcode=""):
             if not is_dl:
                 continue
 
-            if any(k in tl for k in ("video", "mp4", "1080", "720", "480", "hd")) and "photo" not in tl and "image" not in tl:
-                mtype, ext = "video", "mp4"
-            elif any(k in hl for k in (".mp4", "type=mp4", "ext=mp4")):
-                mtype, ext = "video", "mp4"
-            elif any(k in tl for k in ("audio", "mp3", "music", "song")) or any(k in hl for k in (".mp3", ".m4a")):
-                mtype, ext = "audio", ("mp3" if "mp3" in tl or ".mp3" in hl else "m4a")
-            else:
-                mtype, ext = "photo", ("png" if ".png" in hl else "jpg")
+            direct_u = _unwrap_snapsave_jwt_v88(href)
+            dl_low = direct_u.lower()
 
-            key = mtype + ":" + href
+            if any(k in dl_low for k in (".mp4", "mime_type=video", "type=mp4", "ext=mp4")):
+                mtype, ext = "video", "mp4"
+            elif any(k in tl for k in ("video", "mp4", "1080", "720", "480", "hd")) and "photo" not in tl and "image" not in tl and ".jpg" not in dl_low and ".jpeg" not in dl_low and ".webp" not in dl_low:
+                mtype, ext = "video", "mp4"
+            elif any(k in tl for k in ("audio", "mp3", "music", "song")) or any(k in dl_low for k in (".mp3", ".m4a")):
+                mtype, ext = "audio", ("mp3" if "mp3" in tl or ".mp3" in dl_low else "m4a")
+            else:
+                mtype, ext = "photo", ("png" if ".png" in dl_low else ("webp" if ".webp" in dl_low and "dst-jpg" not in dl_low else "jpg"))
+
+            fname_key = direct_u.split("?")[0].rsplit("/", 1)[-1] or direct_u
+            key = mtype + ":" + fname_key
             if key in seen:
                 continue
             seen.add(key)
-            items.append((mtype, ext, href, ""))
+            items.append((mtype, ext, direct_u, ""))
     except Exception:
         pass
     return items
@@ -699,58 +723,20 @@ def _extract_ig_via_snapsave_v86(target_url, shortcode=""):
 
 def _post_done_notif_v87(title, body_text, file_path=""):
     try:
-        from jnius import autoclass as _ac87, cast as _cast87
-        act = PythonActivity.mActivity if "PythonActivity" in globals() else None
-        if act is None:
-            return False
-        ctx = act.getApplicationContext()
-        Context = _ac87("android.content.Context")
-        BuildVersion = _ac87("android.os.Build$VERSION")
-        NM = _ac87("android.app.NotificationManager")
-        NotifBuilder = _ac87("android.app.Notification$Builder")
-        JString = _ac87("java.lang.String")
-        nm = _cast87("android.app.NotificationManager", ctx.getSystemService(Context.NOTIFICATION_SERVICE))
-        if nm is None:
-            return False
-
-        ch_id = "mytube_done_ch_v87"
-        if BuildVersion.SDK_INT >= 26:
-            NotifChannel = _ac87("android.app.NotificationChannel")
-            if nm.getNotificationChannel(JString(ch_id)) is None:
-                ch = NotifChannel(JString(ch_id), JString("Completed Downloads"), NM.IMPORTANCE_DEFAULT)
-                nm.createNotificationChannel(ch)
-            nb = NotifBuilder(ctx, JString(ch_id))
-        else:
-            nb = NotifBuilder(ctx)
-
-        nb.setContentTitle(JString(str(title or "Download Complete!")))
-        nb.setContentText(JString(str(body_text or "MyTube folder mein save ho gaya")))
-        nb.setAutoCancel(True)
-        nb.setOngoing(False)
-
-        icon_id = 17301634  # android.R.drawable.stat_sys_download_done
-        try:
-            RDraw = _ac87("android.R$drawable")
-            icon_id = int(RDraw.stat_sys_download_done)
-        except Exception:
-            pass
-        nb.setSmallIcon(icon_id)
-
-        try:
-            PendingIntent = _ac87("android.app.PendingIntent")
-            launch_i = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName())
-            if launch_i is not None:
-                flags = 0x08000000 | (0x04000000 if BuildVersion.SDK_INT >= 23 else 0)
-                pi = PendingIntent.getActivity(ctx, int(time.time() * 10) % 100000, launch_i, flags)
-                nb.setContentIntent(pi)
-        except Exception:
-            pass
-
-        notif_id = 4000 + (int(time.time() * 100) % 50000)
-        nm.notify(notif_id, nb.build())
-        return True
+        ctx = get_app_context() if "get_app_context" in globals() else None
+        if ctx is None and "PythonActivity" in globals():
+            ctx = PythonActivity.mActivity
+        if ctx is not None:
+            if "DownloadServiceCls" in globals() and DownloadServiceCls is not None and hasattr(DownloadServiceCls, "postDoneNotif"):
+                DownloadServiceCls.postDoneNotif(ctx, str(title or "Download Complete!"), str(body_text or "MyTube folder mein save ho gaya"))
+                return True
+            from jnius import autoclass as _ac88
+            _Svc88 = _ac88("com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
+            _Svc88.postDoneNotif(ctx, str(title or "Download Complete!"), str(body_text or "MyTube folder mein save ho gaya"))
+            return True
     except Exception:
-        return False
+        pass
+    return False
 
 
 def _fmt_size_v84(n):
@@ -859,7 +845,21 @@ def _build_media_meta_v84(v_items, mp3_items):
                 except Exception:
                     pass
                 _scnt = len(_saved_paths)
-                set_job_stage("Saved!", f"{_scnt}/{_tot_b} Photos Saved", 100)
+                try:
+                    with self._jobs_lock:
+                        self.active_jobs.pop(job_id, None)
+                        _rem_jobs = len(self.active_jobs)
+                except Exception:
+                    _rem_jobs = 0
+                try:
+                    cancel_job_notif(job_id)
+                except Exception:
+                    pass
+                if _rem_jobs == 0:
+                    try:
+                        stop_fg_download_service()
+                    except Exception:
+                        pass
                 show_toast(f"{_scnt} files Gallery/MyTube mein save ho gayi!")
                 _post_done_notif_v87(f"{_scnt} Photos Saved!", "Gallery / Download/MyTube/Photos mein save ho gayi", _saved_paths[-1])
                 return
@@ -2149,9 +2149,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v8.7"
+        self.title = "MyTube Downloader v8.8"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v8.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3440,6 +3440,21 @@ class MyTubeApp(App):
                     _Svc.cancelJobNotif(_PA2, job_id)
                 except Exception: pass
                 show_toast("Download complete!")
+                try:
+                    with self._jobs_lock:
+                        self.active_jobs.pop(job_id, None)
+                        _rem_f = len(self.active_jobs)
+                except Exception:
+                    _rem_f = 0
+                try:
+                    cancel_job_notif(job_id)
+                except Exception:
+                    pass
+                if _rem_f == 0:
+                    try:
+                        stop_fg_download_service()
+                    except Exception:
+                        pass
                 _post_done_notif_v87("Download Complete!", f"{_fname} MyTube folder mein save ho gaya", _out_path)
                 return
             ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]

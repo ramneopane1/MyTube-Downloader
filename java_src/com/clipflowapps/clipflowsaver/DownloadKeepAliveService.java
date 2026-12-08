@@ -271,4 +271,52 @@ public class DownloadKeepAliveService extends Service {
         } catch (Throwable ignored) {}
     }
 
+
+    public static void postDoneNotif(android.content.Context ctx, String title, String text) {
+        if (ctx == null) return;
+        try {
+            android.content.Context appCtx = ctx.getApplicationContext();
+            android.app.NotificationManager nm = (android.app.NotificationManager) appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String chId = "mytube_done_v88";
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                if (nm.getNotificationChannel(chId) == null) {
+                    android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        chId, "Completed Downloads", android.app.NotificationManager.IMPORTANCE_DEFAULT
+                    );
+                    nm.createNotificationChannel(ch);
+                }
+            }
+            android.app.Notification.Builder nb = (android.os.Build.VERSION.SDK_INT >= 26)
+                ? new android.app.Notification.Builder(appCtx, chId)
+                : new android.app.Notification.Builder(appCtx);
+            int iconRes = android.R.drawable.stat_sys_download_done;
+            try {
+                int appIcon = appCtx.getApplicationInfo().icon;
+                if (appIcon != 0) iconRes = appIcon;
+            } catch (Throwable ignored) {}
+            nb.setContentTitle(title != null ? title : "Download Complete!")
+              .setContentText(text != null ? text : "MyTube folder mein save ho gaya")
+              .setSmallIcon(iconRes)
+              .setAutoCancel(true)
+              .setOngoing(false)
+              .setShowWhen(true);
+            try {
+                android.content.Intent li = appCtx.getPackageManager().getLaunchIntentForPackage(appCtx.getPackageName());
+                if (li != null) {
+                    int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                        flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
+                    }
+                    android.app.PendingIntent pi = android.app.PendingIntent.getActivity(
+                        appCtx, (int) (System.currentTimeMillis() % 100000), li, flags
+                    );
+                    nb.setContentIntent(pi);
+                }
+            } catch (Throwable ignored) {}
+            int notifId = 5000 + (int) (System.currentTimeMillis() % 40000);
+            nm.notify(notifId, nb.build());
+        } catch (Throwable ignored) {}
+    }
+
 }
