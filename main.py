@@ -2131,9 +2131,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v10.2"
+        self.title = "MyTube Downloader v10.3"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v10.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v10.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2224,6 +2224,11 @@ class MyTubeApp(App):
         root.add_widget(self.status_lbl)
         root.add_widget(BoxLayout())
         self._apply_ymusic_home_theme(root, paste_btn, clear_btn)
+        try:
+            from kivy.clock import Clock
+            Clock.schedule_once(lambda *_: _ensure_ytm_local_bridge(), 0.8)
+        except Exception:
+            pass
         return root
 
 
@@ -2256,7 +2261,156 @@ class MyTubeApp(App):
                 self.status_lbl.text = f"Library error: {e}"
 
 
+
+_YTM_BRIDGE_PORT = 0
+
+def _ensure_ytm_local_bridge():
+    global _YTM_BRIDGE_PORT
+    if _YTM_BRIDGE_PORT:
+        return _YTM_BRIDGE_PORT
+    try:
+        import threading, json, urllib.parse
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        def _fmt_dur(sec):
+            try:
+                s = int(float(sec or 0))
+                if s <= 0:
+                    return ""
+                m, r = divmod(s, 60)
+                h, m = divmod(m, 60)
+                return f"{h}:{m:02d}:{r:02d}" if h else f"{m}:{r:02d}"
+            except Exception:
+                return ""
+
+        class _YtmHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def _send_json(self, code, obj):
+                raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                try:
+                    parsed = urllib.parse.urlparse(self.path)
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    if parsed.path == "/search":
+                        q = (qs.get("q", [""])[0] or "").strip()
+                        if not q:
+                            return self._send_json(400, {"ok": False, "err": "empty_query"})
+                        import yt_dlp
+                        opts = {
+                            "quiet": True,
+                            "no_warnings": True,
+                            "extract_flat": "in_playlist",
+                            "skip_download": True,
+                            "socket_timeout": 12,
+                        }
+                        items = []
+                        with yt_dlp.YoutubeDL(opts) as ydl:
+                            info = ydl.extract_info(f"ytsearch25:{q}", download=False)
+                        for ent in (info or {}).get("entries") or []:
+                            if not ent:
+                                continue
+                            vid = str(ent.get("id") or "")
+                            if len(vid) != 11:
+                                continue
+                            title = str(ent.get("title") or "").strip()
+                            artist = str(ent.get("uploader") or ent.get("channel") or "YouTube Music").strip()
+                            dur = str(ent.get("duration_string") or _fmt_dur(ent.get("duration"))).strip()
+                            vc = ent.get("view_count")
+                            views = f"{int(vc):,} views" if isinstance(vc, (int, float)) and vc > 0 else ""
+                            if title:
+                                items.append({
+                                    "id": vid,
+                                    "title": title,
+                                    "artist": artist,
+                                    "duration": dur or "3:30",
+                                    "views": views,
+                                    "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                                })
+                        return self._send_json(200, {"ok": True, "items": items})
+
+                    elif parsed.path == "/stream":
+                        vid = (qs.get("id", [""])[0] or "").strip()
+                        if len(vid) != 11:
+                            return self._send_json(400, {"ok": False, "err": "bad_id"})
+                        import yt_dlp
+                        opts = {
+                            "quiet": True,
+                            "no_warnings": True,
+                            "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/bestaudio/18",
+                            "skip_download": True,
+                            "socket_timeout": 14,
+                        }
+                        with yt_dlp.YoutubeDL(opts) as ydl:
+                            info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+                        best_url = ""
+                        hdrs = dict((info or {}).get("http_headers") or {})
+                        fmts = (info or {}).get("formats") or []
+                        cand = []
+                        for f in fmts:
+                            u = str(f.get("url") or "")
+                            if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
+                                continue
+                            ac = str(f.get("acodec") or "none")
+                            vc = str(f.get("vcodec") or "none")
+                            ext = str(f.get("ext") or "")
+                            abr = float(f.get("abr") or f.get("tbr") or 0)
+                            if ac != "none" and vc == "none":
+                                score = abr + (500 if ext == "m4a" else 100)
+                                cand.append((score, u, f.get("http_headers")))
+                            elif ac != "none" and ext == "mp4":
+                                cand.append((abr, u, f.get("http_headers")))
+                        if cand:
+                            cand.sort(key=lambda x: x[0], reverse=True)
+                            best_url = cand[0][1]
+                            if cand[0][2]:
+                                hdrs = dict(cand[0][2])
+                        if not best_url:
+                            u0 = str((info or {}).get("url") or "")
+                            if u0.startswith("http") and ".m3u8" not in u0:
+                                best_url = u0
+                        if not best_url:
+                            return self._send_json(404, {"ok": False, "err": "no_direct_audio"})
+                        return self._send_json(200, {"ok": True, "url": best_url, "headers": hdrs})
+
+                    return self._send_json(404, {"ok": False})
+                except Exception as ex:
+                    return self._send_json(500, {"ok": False, "err": str(ex)[:140]})
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _YtmHandler)
+        _YTM_BRIDGE_PORT = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def _prewarm():
+            try:
+                import yt_dlp  # noqa: F401
+            except Exception:
+                pass
+        threading.Thread(target=_prewarm, daemon=True).start()
+
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            act = PythonActivity.mActivity
+            if act is not None:
+                sp = act.getSharedPreferences("mytube_audio_v94", 0)
+                sp.edit().putInt("ytm_bridge_port", int(_YTM_BRIDGE_PORT)).commit()
+        except Exception:
+            pass
+        return _YTM_BRIDGE_PORT
+    except Exception as _be:
+        print("YTM bridge err:", _be)
+        return 0
+
     def open_ymusic_online_hub(self):
+        _ensure_ytm_local_bridge()
         try:
             from jnius import autoclass
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
@@ -2327,7 +2481,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.2[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.3[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

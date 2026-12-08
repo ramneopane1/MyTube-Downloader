@@ -19,6 +19,7 @@ import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.io.*;
+import java.util.zip.GZIPInputStream;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
@@ -280,17 +281,66 @@ public class ProAudioPlayer {
         return null;
     }
 
+    private static String readStreamAutoGzip(HttpURLConnection conn) throws Exception {
+        InputStream raw = conn.getInputStream();
+        PushbackInputStream pb = new PushbackInputStream(raw, 2);
+        byte[] sig = new byte[2];
+        int n = pb.read(sig);
+        if (n > 0) pb.unread(sig, 0, n);
+        InputStream in = (n == 2 && (sig[0] == (byte) 0x1f) && (sig[1] == (byte) 0x8b))
+            ? new GZIPInputStream(pb)
+            : pb;
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String ln;
+        while ((ln = br.readLine()) != null) sb.append(ln);
+        br.close();
+        return sb.toString();
+    }
+
     private static String[] resolveYouTubeAudioStream(String vid) {
         String[] cached = ONLINE_STREAM_CACHE.get(vid);
         if (cached != null && cached.length >= 2 && cached[0] != null && !cached[0].isEmpty()) {
             return cached;
         }
 
+        if (appCtx != null) {
+            int port = appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
+            for (int w = 0; w < 15 && port <= 0; w++) {
+                try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+                port = appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
+            }
+            if (port > 0) {
+                HttpURLConnection bConn = null;
+                try {
+                    URL bu = new URL("http://127.0.0.1:" + port + "/stream?id=" + vid);
+                    bConn = (HttpURLConnection) bu.openConnection();
+                    bConn.setRequestMethod("GET");
+                    bConn.setConnectTimeout(4000);
+                    bConn.setReadTimeout(18000);
+                    if (bConn.getResponseCode() == 200) {
+                        JSONObject root = new JSONObject(readStreamAutoGzip(bConn));
+                        String u = root.optString("url", "");
+                        if (u.startsWith("http")) {
+                            JSONObject hj = root.optJSONObject("headers");
+                            String ua = (hj != null) ? hj.optString("User-Agent", "") : "";
+                            if (ua.isEmpty()) ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36";
+                            String[] pair = new String[]{u, ua};
+                            ONLINE_STREAM_CACHE.put(vid, pair);
+                            return pair;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (bConn != null) bConn.disconnect();
+                }
+            }
+        }
+
         String[][] clients = {
             {"ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; Quest 3) gzip", "28"},
             {"TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 TV Safari/537.36", "85"},
-            {"IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", "5"},
-            {"ANDROID_TESTSUITE", "1.9", "com.google.android.youtube/1.9 (Linux; U; Android 12; en_US) gzip", "30"}
+            {"IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", "5"}
         };
 
         for (String[] cl : clients) {
@@ -314,9 +364,7 @@ public class ProAudioPlayer {
                 cObj.put("clientVersion", cl[1]);
                 cObj.put("gl", "IN");
                 cObj.put("hl", "en");
-                if ("ANDROID_VR".equals(cl[0])) {
-                    cObj.put("androidSdkVersion", 32);
-                }
+                if ("ANDROID_VR".equals(cl[0])) cObj.put("androidSdkVersion", 32);
 
                 JSONObject ctx = new JSONObject();
                 ctx.put("client", cObj);
@@ -338,13 +386,7 @@ public class ProAudioPlayer {
                 os.close();
 
                 if (conn.getResponseCode() == 200) {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                    StringBuilder sb = new StringBuilder();
-                    String ln;
-                    while ((ln = br.readLine()) != null) sb.append(ln);
-                    br.close();
-
-                    JSONObject root = new JSONObject(sb.toString());
+                    JSONObject root = new JSONObject(readStreamAutoGzip(conn));
                     JSONObject sd = root.optJSONObject("streamingData");
                     if (sd != null) {
                         String bestUrl = null;
@@ -357,7 +399,7 @@ public class ProAudioPlayer {
                                 if (fmt == null) continue;
                                 String mime = fmt.optString("mimeType", "");
                                 String url = fmt.optString("url", "");
-                                if (url.isEmpty()) continue;
+                                if (url.isEmpty() || url.contains(".m3u8")) continue;
                                 int brate = fmt.optInt("bitrate", 0);
                                 int score = -1;
                                 if (mime.startsWith("audio/mp4")) score = brate + 300000;

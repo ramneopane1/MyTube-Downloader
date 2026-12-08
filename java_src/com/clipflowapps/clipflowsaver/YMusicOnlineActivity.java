@@ -11,6 +11,7 @@ import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
+import java.util.zip.GZIPInputStream;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -591,6 +592,25 @@ public class YMusicOnlineActivity extends Activity {
 
     private volatile String lastFeedErr = "";
 
+    private volatile String lastFeedErr = "";
+
+    private static String readHttpStream(HttpURLConnection conn) throws Exception {
+        InputStream raw = conn.getInputStream();
+        PushbackInputStream pb = new PushbackInputStream(raw, 2);
+        byte[] sig = new byte[2];
+        int n = pb.read(sig);
+        if (n > 0) pb.unread(sig, 0, n);
+        InputStream in = (n == 2 && (sig[0] == (byte) 0x1f) && (sig[1] == (byte) 0x8b))
+            ? new GZIPInputStream(pb)
+            : pb;
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line).append('\n');
+        br.close();
+        return sb.toString();
+    }
+
     private void loadCurrentFeed(boolean forceRefresh) {
         final String query = buildFeedQuery();
         if (!forceRefresh && FEED_CACHE.containsKey(query)) {
@@ -609,12 +629,9 @@ public class YMusicOnlineActivity extends Activity {
         tvStatus.setText("Loading " + tvSectionTitle.getText() + "...");
 
         NET_POOL.submit(() -> {
-            List<OnlineTrack> fetched = fetchYouTubeHtmlTracks(query);
+            List<OnlineTrack> fetched = fetchViaLocalYtDlpBridge(query);
             if (fetched.isEmpty()) {
-                fetched = fetchYtMusicRemixSearch(query);
-            }
-            if (fetched.isEmpty()) {
-                fetched = fetchInnerTubeSearch(query);
+                fetched = fetchYouTubeHtmlTracks(query);
             }
             if (!fetched.isEmpty()) {
                 FEED_CACHE.put(query, fetched);
@@ -627,7 +644,7 @@ public class YMusicOnlineActivity extends Activity {
                 if (tracks.isEmpty()) {
                     tvStatus.setVisibility(View.VISIBLE);
                     String msg = lastFeedErr.isEmpty()
-                        ? "Tracks load nahi hue — Dobara tap karein"
+                        ? "Feed load nahi hua — Dobara tap karein"
                         : ("Feed error: " + lastFeedErr + " — Dobara tap karein");
                     tvStatus.setText(msg);
                     tvStatus.setOnClickListener(v -> loadCurrentFeed(true));
@@ -637,6 +654,59 @@ public class YMusicOnlineActivity extends Activity {
                 listAdapter.notifyDataSetChanged();
             });
         });
+    }
+
+    private List<OnlineTrack> fetchViaLocalYtDlpBridge(String query) {
+        List<OnlineTrack> out = new ArrayList<>();
+        int port = getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
+        for (int w = 0; w < 15 && port <= 0; w++) {
+            try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+            port = getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
+        }
+        if (port <= 0) {
+            lastFeedErr = "Bridge warming up";
+            return out;
+        }
+        HttpURLConnection conn = null;
+        try {
+            String enc = URLEncoder.encode(query, "UTF-8");
+            URL u = new URL("http://127.0.0.1:" + port + "/search?q=" + enc);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(16000);
+            int code = conn.getResponseCode();
+            if (code == 200) {
+                String body = readHttpStream(conn);
+                JSONObject root = new JSONObject(body);
+                JSONArray arr = root.optJSONArray("items");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String vid = o.optString("id", "");
+                        String title = o.optString("title", "");
+                        if (vid.length() == 11 && !title.isEmpty()) {
+                            out.add(new OnlineTrack(
+                                vid,
+                                title,
+                                o.optString("artist", "YouTube Music"),
+                                o.optString("duration", ""),
+                                o.optString("views", ""),
+                                o.optString("thumb", "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg")
+                            ));
+                        }
+                    }
+                }
+            } else {
+                lastFeedErr = "Bridge HTTP " + code;
+            }
+        } catch (Throwable t) {
+            lastFeedErr = "Bridge " + t.getClass().getSimpleName();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return out;
     }
 
     private List<OnlineTrack> fetchYouTubeHtmlTracks(String query) {
@@ -651,27 +721,21 @@ public class YMusicOnlineActivity extends Activity {
             conn.setConnectTimeout(11000);
             conn.setReadTimeout(13000);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36");
-            conn.setRequestProperty("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36");
+            conn.setRequestProperty("Accept-Language", "en-IN,en;q=0.9");
             conn.setRequestProperty("Cookie", "CONSENT=YES+cb.20210328-17-p0.en+FX+999; SOCS=CAI");
 
             int code = conn.getResponseCode();
             if (code == 200) {
-                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line).append('\n');
-                br.close();
-
-                String jsonStr = extractYtInitialDataJson(sb.toString());
+                String html = readHttpStream(conn);
+                String jsonStr = extractYtInitialDataJson(html);
                 if (jsonStr != null) {
-                    JSONObject root = new JSONObject(jsonStr);
-                    collectVideoRenderers(root, out, seenIds);
+                    collectVideoRenderers(new JSONObject(jsonStr), out, seenIds);
                 } else {
                     lastFeedErr = "HTML parse empty";
                 }
             } else {
-                lastFeedErr = "HTML HTTP " + code;
+                lastFeedErr = "HTTP " + code;
             }
         } catch (Throwable t) {
             lastFeedErr = t.getClass().getSimpleName();
@@ -683,8 +747,8 @@ public class YMusicOnlineActivity extends Activity {
 
     private static String extractYtInitialDataJson(String html) {
         if (html == null) return null;
-        final char openB = 123;
-        final char closeB = 125;
+        final char openB = (char) 123;
+        final char closeB = (char) 125;
         String[] markers = {"var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "};
         int start = -1;
         for (String m : markers) {
@@ -715,184 +779,6 @@ public class YMusicOnlineActivity extends Activity {
         return null;
     }
 
-    private List<OnlineTrack> fetchYtMusicRemixSearch(String query) {
-        List<OnlineTrack> out = new ArrayList<>();
-        LinkedHashSet<String> seenIds = new LinkedHashSet<>();
-        HttpURLConnection conn = null;
-        try {
-            URL u = new URL("https://music.youtube.com/youtubei/v1/search?prettyPrint=false");
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36");
-            conn.setRequestProperty("X-YouTube-Client-Name", "67");
-            conn.setRequestProperty("X-YouTube-Client-Version", "1.20241127.01.00");
-            conn.setRequestProperty("Origin", "https://music.youtube.com");
-            conn.setRequestProperty("Referer", "https://music.youtube.com/");
-
-            JSONObject client = new JSONObject();
-            client.put("clientName", "WEB_REMIX");
-            client.put("clientVersion", "1.20241127.01.00");
-            client.put("gl", "IN");
-            client.put("hl", "en");
-
-            JSONObject ctx = new JSONObject();
-            ctx.put("client", client);
-
-            JSONObject body = new JSONObject();
-            body.put("context", ctx);
-            body.put("query", query);
-            body.put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D");
-
-            OutputStream os = conn.getOutputStream();
-            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-            os.flush();
-            os.close();
-
-            int code = conn.getResponseCode();
-            if (code == 200) {
-                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
-
-                JSONObject root = new JSONObject(sb.toString());
-                collectMusicListItems(root, out, seenIds);
-            } else {
-                lastFeedErr = "YTM HTTP " + code;
-            }
-        } catch (Throwable t) {
-            lastFeedErr = t.getClass().getSimpleName();
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-        return out;
-    }
-
-    private static void collectMusicListItems(Object node, List<OnlineTrack> out, Set<String> seen) {
-        if (node == null || out.size() >= 32) return;
-        if (node instanceof JSONObject) {
-            JSONObject obj = (JSONObject) node;
-            JSONObject mr = obj.optJSONObject("musicResponsiveListItemRenderer");
-            if (mr != null) {
-                String vid = "";
-                JSONObject overlay = mr.optJSONObject("overlay");
-                if (overlay != null) {
-                    JSONObject mto = overlay.optJSONObject("musicItemThumbnailOverlayRenderer");
-                    if (mto != null) {
-                        JSONObject content = mto.optJSONObject("content");
-                        if (content != null) {
-                            JSONObject mpb = content.optJSONObject("musicPlayButtonRenderer");
-                            if (mpb != null) {
-                                JSONObject nav = mpb.optJSONObject("playNavigationEndpoint");
-                                if (nav != null) {
-                                    JSONObject we = nav.optJSONObject("watchEndpoint");
-                                    if (we != null) vid = we.optString("videoId", "");
-                                }
-                            }
-                        }
-                    }
-                }
-                if (vid.length() == 11 && !seen.contains(vid)) {
-                    String title = "";
-                    String artist = "YT Music";
-                    String dur = "";
-                    JSONArray cols = mr.optJSONArray("flexColumns");
-                    if (cols != null) {
-                        if (cols.length() > 0) {
-                            JSONObject c0 = cols.optJSONObject(0);
-                            JSONObject r0 = c0 != null ? c0.optJSONObject("musicResponsiveListItemFlexColumnRenderer") : null;
-                            title = readTextObj(r0 != null ? r0.optJSONObject("text") : null);
-                        }
-                        if (cols.length() > 1) {
-                            JSONObject c1 = cols.optJSONObject(1);
-                            JSONObject r1 = c1 != null ? c1.optJSONObject("musicResponsiveListItemFlexColumnRenderer") : null;
-                            String sub = readTextObj(r1 != null ? r1.optJSONObject("text") : null);
-                            if (!sub.isEmpty()) {
-                                String[] parts = sub.split("•");
-                                artist = parts[0].trim();
-                                if (parts.length > 1) dur = parts[parts.length - 1].trim();
-                            }
-                        }
-                    }
-                    if (!title.isEmpty()) {
-                        seen.add(vid);
-                        String th = "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg";
-                        out.add(new OnlineTrack(vid, title, artist, dur, "", th));
-                    }
-                }
-            }
-            Iterator<String> keys = obj.keys();
-            while (keys.hasNext()) {
-                collectMusicListItems(obj.opt(keys.next()), out, seen);
-            }
-        } else if (node instanceof JSONArray) {
-            JSONArray arr = (JSONArray) node;
-            for (int i = 0; i < arr.length(); i++) {
-                collectMusicListItems(arr.opt(i), out, seen);
-            }
-        }
-    }
-
-    private List<OnlineTrack> fetchInnerTubeSearch(String query) {
-        List<OnlineTrack> out = new ArrayList<>();
-        LinkedHashSet<String> seenIds = new LinkedHashSet<>();
-        HttpURLConnection conn = null;
-        try {
-            URL u = new URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false");
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36");
-            conn.setRequestProperty("Origin", "https://www.youtube.com");
-            conn.setRequestProperty("Referer", "https://www.youtube.com/");
-
-            JSONObject client = new JSONObject();
-            client.put("clientName", "WEB");
-            client.put("clientVersion", "2.20241126.01.00");
-            client.put("gl", "IN");
-            client.put("hl", "en");
-
-            JSONObject ctx = new JSONObject();
-            ctx.put("client", client);
-
-            JSONObject body = new JSONObject();
-            body.put("context", ctx);
-            body.put("query", query);
-
-            OutputStream os = conn.getOutputStream();
-            os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-            os.flush();
-            os.close();
-
-            int code = conn.getResponseCode();
-            if (code == 200) {
-                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
-
-                JSONObject root = new JSONObject(sb.toString());
-                collectVideoRenderers(root, out, seenIds);
-            } else if (lastFeedErr.isEmpty()) {
-                lastFeedErr = "API HTTP " + code;
-            }
-        } catch (Throwable t) {
-            if (lastFeedErr.isEmpty()) lastFeedErr = t.getClass().getSimpleName();
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-        return out;
-    }
-
     private static void collectVideoRenderers(Object node, List<OnlineTrack> out, Set<String> seen) {
         if (node == null || out.size() >= 32) return;
         if (node instanceof JSONObject) {
@@ -908,11 +794,9 @@ public class YMusicOnlineActivity extends Activity {
                     if (artist.isEmpty()) artist = readTextObj(vr.optJSONObject("shortBylineText"));
                     String dur = readTextObj(vr.optJSONObject("lengthText"));
                     String views = readTextObj(vr.optJSONObject("shortViewCountText"));
-                    if (views.isEmpty()) views = readTextObj(vr.optJSONObject("viewCountText"));
                     if (!title.isEmpty() && !dur.isEmpty()) {
                         seen.add(vid);
-                        String th = "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg";
-                        out.add(new OnlineTrack(vid, title, artist.isEmpty() ? "YouTube Music" : artist, dur, views, th));
+                        out.add(new OnlineTrack(vid, title, artist.isEmpty() ? "YouTube Music" : artist, dur, views, "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg"));
                     }
                 }
             }
