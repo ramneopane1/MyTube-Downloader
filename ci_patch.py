@@ -119,6 +119,12 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
     android:configChanges="orientation|screenSize|keyboardHidden"
     android:hardwareAccelerated="true"
     android:theme="@android:style/Theme.NoTitleBar" />
+<activity
+    android:name="com.clipflowapps.clipflowsaver.YMusicOnlineActivity"
+    android:exported="false"
+    android:configChanges="orientation|screenSize|keyboardHidden"
+    android:hardwareAccelerated="true"
+    android:theme="@android:style/Theme.NoTitleBar" />
 <!-- MYTUBE_COMPONENTS_END -->"""
 
 REQUIRED_COMPONENTS = (
@@ -127,6 +133,7 @@ REQUIRED_COMPONENTS = (
     "com.clipflowapps.clipflowsaver.DownloadKeepAliveService",
     "com.clipflowapps.clipflowsaver.DeviceAudioLibraryActivity",
     "com.clipflowapps.clipflowsaver.DeviceMediaLibrariesActivity",
+    "com.clipflowapps.clipflowsaver.YMusicOnlineActivity",
 )
 
 def _is_java17(jdk_dir):

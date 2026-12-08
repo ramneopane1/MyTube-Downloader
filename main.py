@@ -2131,9 +2131,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v10.0"
+        self.title = "MyTube Downloader v10.1"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v10.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v10.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2166,6 +2166,9 @@ class MyTubeApp(App):
         self.fetch_btn = Button(text="Qualities Dekho", size_hint_y=None, height=dp(52), background_color=(0.1, 0.55, 0.9, 1), font_size="17sp", bold=True)
         self.fetch_btn.bind(on_release=lambda *_: self.start_fetch_in_app())
         root.add_widget(self.fetch_btn)
+        self.ym_online_btn = Button(text='YT Music  •  Trending & Mixes', size_hint_y=None, height=dp(45))
+        self.ym_online_btn.bind(on_release=lambda *_: self.open_ymusic_online_hub())
+        root.add_widget(self.ym_online_btn)
 
         self.wa_btn = Button(text="WhatsApp Status", size_hint_y=None, height=dp(44), background_color=(0.05, 0.45, 0.25, 1)); self.wa_btn.bind(on_release=lambda *a: self.open_whatsapp_status())
         self.browser_btn = Button(text="Google Browser", size_hint_y=None, height=dp(50), background_color=(0.45, 0.22, 0.72, 1), font_size="16sp", bold=True)
@@ -2252,6 +2255,19 @@ class MyTubeApp(App):
             if getattr(self, 'status_lbl', None) is not None:
                 self.status_lbl.text = f"Library error: {e}"
 
+
+    def open_ymusic_online_hub(self):
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            Intent = autoclass('android.content.Intent')
+            HubCls = autoclass('com.clipflowapps.clipflowsaver.YMusicOnlineActivity')
+            act = PythonActivity.mActivity
+            act.startActivity(Intent(act, HubCls))
+        except Exception as e:
+            if getattr(self, 'status_lbl', None) is not None:
+                self.status_lbl.text = f"YT Music error: {e}"
+
     def _ym_paint_box(self, w, bg_rgba, border_rgba=None, radius_dp=12):
         if w is None:
             return
@@ -2311,7 +2327,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.0[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.1[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -2349,6 +2365,7 @@ class MyTubeApp(App):
                 self._ym_style_btn(getattr(self, 'clip_x_btn', None), (0.22, 0.22, 0.22, 1), None, (0.85, 0.85, 0.85, 1), h_dp=32, radius_dp=14, f_sp=12)
 
             self._ym_style_btn(getattr(self, 'fetch_btn', None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
+            self._ym_style_btn(getattr(self, 'ym_online_btn', None), (0.17, 0.13, 0.10, 1), (0.976, 0.451, 0.086, 0.75), (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=14, f_sp=14)
             self._ym_style_btn(getattr(self, 'browser_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'wa_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'audio_lib_btn', None), (0.17, 0.13, 0.10, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=13, f_sp=13.5)

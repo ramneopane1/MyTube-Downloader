@@ -18,7 +18,11 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.*;
+import org.json.*;
 
 public class ProAudioPlayer {
     private static final String PREF = "mytube_audio_v94";
@@ -35,6 +39,10 @@ public class ProAudioPlayer {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService META_POOL = Executors.newSingleThreadExecutor();
     private static final LruCache<String, TrackMeta> META_CACHE = new LruCache<>(64);
+    private static final Map<String, TrackMeta> ONLINE_META = new ConcurrentHashMap<>();
+    private static final Map<String, String> ONLINE_STREAM_CACHE = new ConcurrentHashMap<>();
+    private static final ExecutorService STREAM_POOL = Executors.newCachedThreadPool();
+    private static volatile int playGeneration = 0;
 
     private static Context appCtx;
     private static MediaPlayer mp;
@@ -242,7 +250,138 @@ public class ProAudioPlayer {
         return out;
     }
 
+    private static boolean isOnlineFile(File f) {
+        return f != null && f.getPath() != null && f.getPath().startsWith("/online/");
+    }
+
+    private static String extractOnlineVid(File f) {
+        String n = f.getName();
+        int dot = n.lastIndexOf('.');
+        return dot > 0 ? n.substring(0, dot) : n;
+    }
+
+    private static Bitmap fetchOnlineArtSync(String vid) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL("https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg");
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            if (conn.getResponseCode() == 200) {
+                InputStream is = conn.getInputStream();
+                Bitmap b = BitmapFactory.decodeStream(is);
+                is.close();
+                return b;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
+    private static String resolveYouTubeAudioStream(String vid) {
+        String cached = ONLINE_STREAM_CACHE.get(vid);
+        if (cached != null && !cached.isEmpty()) return cached;
+
+        String[][] clients = {
+            {"ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; Quest 3) gzip"},
+            {"IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)"}
+        };
+
+        for (String[] cl : clients) {
+            HttpURLConnection conn = null;
+            try {
+                URL u = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(9000);
+                conn.setReadTimeout(11000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                conn.setRequestProperty("User-Agent", cl[2]);
+
+                JSONObject cObj = new JSONObject();
+                cObj.put("clientName", cl[0]);
+                cObj.put("clientVersion", cl[1]);
+                cObj.put("gl", "IN");
+                cObj.put("hl", "en");
+                if ("ANDROID_VR".equals(cl[0])) cObj.put("androidSdkVersion", 32);
+
+                JSONObject ctx = new JSONObject();
+                ctx.put("client", cObj);
+
+                JSONObject body = new JSONObject();
+                body.put("context", ctx);
+                body.put("videoId", vid);
+
+                OutputStream os = conn.getOutputStream();
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                os.close();
+
+                if (conn.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                    br.close();
+
+                    JSONObject root = new JSONObject(sb.toString());
+                    JSONObject sd = root.optJSONObject("streamingData");
+                    if (sd != null) {
+                        JSONArray af = sd.optJSONArray("adaptiveFormats");
+                        String bestUrl = null;
+                        int bestBitrate = -1;
+                        if (af != null) {
+                            for (int i = 0; i < af.length(); i++) {
+                                JSONObject fmt = af.optJSONObject(i);
+                                if (fmt == null) continue;
+                                String mime = fmt.optString("mimeType", "");
+                                String url = fmt.optString("url", "");
+                                if (mime.startsWith("audio/") && !url.isEmpty()) {
+                                    int brate = fmt.optInt("bitrate", 0);
+                                    if (mime.contains("mp4")) brate += 50000;
+                                    if (brate > bestBitrate) {
+                                        bestBitrate = brate;
+                                        bestUrl = url;
+                                    }
+                                }
+                            }
+                        }
+                        if (bestUrl != null) {
+                            ONLINE_STREAM_CACHE.put(vid, bestUrl);
+                            return bestUrl;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
     private static TrackMeta loadMetaSync(File f, boolean priv) {
+        if (isOnlineFile(f)) {
+            String vid = extractOnlineVid(f);
+            TrackMeta om = ONLINE_META.get(vid);
+            if (om == null) {
+                om = new TrackMeta();
+                om.title = "YT Music Track";
+                om.artist = "YouTube Music";
+                om.art = makeDefaultArt(vid, false);
+                om.blur = makeBlurBackdrop(om.art);
+                ONLINE_META.put(vid, om);
+            }
+            if (om.art == null) {
+                Bitmap fetchedArt = fetchOnlineArtSync(vid);
+                om.art = (fetchedArt != null) ? fetchedArt : makeDefaultArt(om.title, false);
+                om.blur = makeBlurBackdrop(om.art);
+            }
+            return om;
+        }
         String key = (priv ? "P:" : "N:") + f.getAbsolutePath();
         TrackMeta cached = META_CACHE.get(key);
         if (cached != null) return cached;
@@ -705,6 +844,41 @@ public class ProAudioPlayer {
                 mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
             } else {
                 mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            }
+            if (isOnlineFile(f)) {
+                final int myGen = ++playGeneration;
+                final String vid = extractOnlineVid(f);
+                curArtist = "Connecting stream...";
+                notifyUi();
+                STREAM_POOL.submit(() -> {
+                    final String streamUrl = resolveYouTubeAudioStream(vid);
+                    final Bitmap artBmp = fetchOnlineArtSync(vid);
+                    MAIN.post(() -> {
+                        if (myGen != playGeneration || mp == null) return;
+                        if (artBmp != null) {
+                            curArt = artBmp;
+                            curBlurArt = makeBlurBackdrop(artBmp);
+                            TrackMeta om = ONLINE_META.get(vid);
+                            if (om != null) { om.art = artBmp; om.blur = curBlurArt; curArtist = om.artist; }
+                        } else {
+                            TrackMeta om = ONLINE_META.get(vid);
+                            if (om != null) curArtist = om.artist;
+                        }
+                        if (streamUrl == null || streamUrl.isEmpty()) {
+                            if (appCtx != null) Toast.makeText(appCtx, "Stream unavailable — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
+                            notifyUi();
+                            return;
+                        }
+                        try {
+                            mp.setDataSource(streamUrl);
+                            mp.prepareAsync();
+                            notifyUi();
+                        } catch (Throwable t) {
+                            if (appCtx != null) Toast.makeText(appCtx, "Stream error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                });
+                return;
             }
             mp.setDataSource(f.getAbsolutePath());
             mp.setOnPreparedListener(p -> {
@@ -1294,6 +1468,18 @@ public class ProAudioPlayer {
         }
         MenuAdder ma = new MenuAdder();
 
+        if (!queue.isEmpty() && curIdx < queue.size() && isOnlineFile(queue.get(curIdx))) {
+            final String curVid = extractOnlineVid(queue.get(curIdx));
+            ma.add("down", "Download in MyTube", "MP3/MP4", ORANGE, () -> {
+                try {
+                    Intent it = new Intent(Intent.ACTION_SEND);
+                    it.setType("text/plain");
+                    it.putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=" + curVid);
+                    it.setClassName(act.getPackageName(), "com.clipflowapps.clipflowsaver.ShareProxyActivity");
+                    act.startActivity(it);
+                } catch (Throwable ignored) {}
+            });
+        }
         if (!isPrivateMode) {
             ma.add("share", "Share", "", Color.WHITE, () -> {
                 if (onShare != null) { try { onShare.run(); return; } catch (Throwable ignored) {} }
@@ -1362,7 +1548,7 @@ public class ProAudioPlayer {
     }
 
     private static void showInternal(final Activity act, final File file, final String titleText, final Runnable onShare, final Runnable onMinimize, final boolean reopenOnly) {
-        if (act == null || file == null || !file.exists()) return;
+        if (act == null || file == null || (!isOnlineFile(file) && !file.exists())) return;
         ensureInit(act);
 
         if (!reopenOnly) {
@@ -1756,6 +1942,25 @@ public class ProAudioPlayer {
         if (enableShuffle) {
             shuffleOn = true;
             savePrefs();
+        }
+        int idx = Math.max(0, Math.min(startIdx, queue.size() - 1));
+        playAt(idx, null);
+        showInternal(act, queue.get(idx), curTitle, null, null, true);
+    }
+
+
+    public static void playOnlineList(final Activity act, final List<String> videoIds, final List<String> titles, final List<String> artists, final int startIdx) {
+        if (act == null || videoIds == null || videoIds.isEmpty()) return;
+        ensureInit(act);
+        isPrivateMode = false;
+        queue.clear();
+        for (int i = 0; i < videoIds.size(); i++) {
+            String vid = videoIds.get(i);
+            TrackMeta tm = new TrackMeta();
+            tm.title = (titles != null && i < titles.size()) ? titles.get(i) : "YT Music";
+            tm.artist = (artists != null && i < artists.size()) ? artists.get(i) : "YouTube Music";
+            ONLINE_META.put(vid, tm);
+            queue.add(new File("/online/" + vid + ".m4a"));
         }
         int idx = Math.max(0, Math.min(startIdx, queue.size() - 1));
         playAt(idx, null);
