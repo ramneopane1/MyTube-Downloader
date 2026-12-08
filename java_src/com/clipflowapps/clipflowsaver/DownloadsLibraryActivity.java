@@ -563,7 +563,7 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private void showItemActions(final MediaItem it) {
-        String[] opts = new String[]{"Play / Open", "Open External App", "Share", "Rename", "Move to Private Locker", "Move to Recycle Bin"};
+        String[] opts = new String[]{"Play / Open", "Open External App", "Share", "Rename", "Move to Private Locker", "Move to Recycle Bin", "Permanent Delete"};
         new AlertDialog.Builder(this)
             .setTitle(it.name)
             .setItems(opts, (d, which) -> {
@@ -572,15 +572,13 @@ public class DownloadsLibraryActivity extends Activity {
                 else if (which == 2) shareItem(it);
                 else if (which == 3) renameItem(it);
                 else if (which == 4) {
-                PrivateLockerActivity.verifyPinAndRun(this, "Locker Mein Move Karne Ke Liye PIN Dalein", () -> {
                     if (PrivateLockerActivity.moveFileToLocker(this, it.file, it.name, it.origPath, it.type, it.mime)) {
                         Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
                         scanAndRender();
                     } else {
                         Toast.makeText(this, "Locker mein move nahi ho paya", Toast.LENGTH_SHORT).show();
                     }
-                });
-            }
+                }
                 else if (which == 5) confirmDelete(it);
             else if (which == 6) confirmPermanentDeleteItemV91(it);
             })
@@ -1010,11 +1008,8 @@ public class DownloadsLibraryActivity extends Activity {
             .setMessage("Kya aap \"" + it.name + "\" ko hamesha ke liye delete karna chahte hain?\n\nYeh Recycle Bin mein nahi jayega aur wapas nahi aayega.")
             .setPositiveButton("Confirm Delete", (d, w) -> {
                 try {
-                    boolean ok = it.file.delete();
-                    if (ok) {
-                        try {
-                            android.media.MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null);
-                        } catch (Throwable ignored) {}
+                    if (it.file.delete()) {
+                        try { android.media.MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null); } catch (Throwable ignored) {}
                         android.widget.Toast.makeText(this, "File permanent delete ho gayi!", android.widget.Toast.LENGTH_SHORT).show();
                         scanAndRender();
                     } else {

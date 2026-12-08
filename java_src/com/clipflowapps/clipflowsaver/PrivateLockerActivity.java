@@ -90,7 +90,6 @@ public class PrivateLockerActivity extends Activity {
     private String enteredPin = "";
     private String firstSetupPin = "";
     private boolean changingPin = false;
-    private boolean isVaultUnlockedV91 = false;
     private TextView pinTitleTv, pinDotsTv, pinHintTv;
 
     private int dp(int v) {
@@ -379,7 +378,6 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private void showVaultScreen() {
-        isVaultUnlockedV91 = true;
         rootContainer.removeAllViews();
         rootContainer.setPadding(dp(12), dp(16), dp(12), dp(12));
 
@@ -437,8 +435,6 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private void pickFromMyTubeToLock() {
-        if (!isVaultUnlockedV91) { Toast.makeText(this, "Pehle Private Locker PIN daal kar unlock karein!", Toast.LENGTH_SHORT).show(); return; }
-
         File base = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
         final List<File> found = new ArrayList<>();
         collectNormalFiles(base, found);
@@ -447,192 +443,21 @@ public class PrivateLockerActivity extends Activity {
             Toast.makeText(this, "MyTube folder mein koi file nahi mili", Toast.LENGTH_SHORT).show();
             return;
         }
-        showThumbPickerV91(found);
-    }
-
-    private static android.graphics.Bitmap makeBadgeBmpV91(String label, int color) {
-        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas cv = new android.graphics.Canvas(b);
-        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        p.setColor(color);
-        cv.drawRoundRect(new android.graphics.RectF(0, 0, 96, 96), 16, 16, p);
-        p.setColor(android.graphics.Color.WHITE);
-        p.setTextSize(26);
-        p.setFakeBoldText(true);
-        p.setTextAlign(android.graphics.Paint.Align.CENTER);
-        cv.drawText(label, 48, 57, p);
-        return b;
-    }
-
-    private static String fmtSzV91(long n) {
-        if (n >= 1048576L) return String.format(java.util.Locale.US, "%.1f MB", n / 1048576.0);
-        return Math.max(1L, Math.round(n / 1024.0)) + " KB";
-    }
-
-    private void showThumbPickerV91(final java.util.List<File> found) {
-        final int limit = Math.min(found.size(), 80);
-        final java.util.List<File> list = found.subList(0, limit);
-        final android.app.Dialog dlg = new android.app.Dialog(this);
-        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.setBackgroundColor(0xFF0F172A);
-        box.setPadding(dp(12), dp(14), dp(12), dp(10));
-
-        android.widget.TextView hdr = new android.widget.TextView(this);
-        hdr.setText("Lock Karne Ke Liye File Chunein (" + limit + ")");
-        hdr.setTextColor(android.graphics.Color.WHITE);
-        hdr.setTextSize(16);
-        hdr.setTypeface(null, android.graphics.Typeface.BOLD);
-        hdr.setPadding(dp(4), 0, dp(4), dp(10));
-        box.addView(hdr);
-
-        final android.util.LruCache<String, android.graphics.Bitmap> cache = new android.util.LruCache<>(48);
-        final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
-        final android.os.Handler uiH = new android.os.Handler(android.os.Looper.getMainLooper());
-        final android.graphics.Bitmap bmpAud = makeBadgeBmpV91("MP3", 0xFF15803D);
-        final android.graphics.Bitmap bmpPdf = makeBadgeBmpV91("PDF", 0xFFB91C1C);
-        final android.graphics.Bitmap bmpFile = makeBadgeBmpV91("FILE", 0xFF1D4ED8);
-        final android.graphics.Bitmap bmpLoad = makeBadgeBmpV91("...", 0xFF334155);
-
-        android.widget.ListView lv = new android.widget.ListView(this);
-        lv.setDividerHeight(dp(6));
-        lv.setDivider(new android.graphics.drawable.ColorDrawable(0xFF0F172A));
-
-        lv.setAdapter(new android.widget.BaseAdapter() {
-            @Override public int getCount() { return list.size(); }
-            @Override public Object getItem(int i) { return list.get(i); }
-            @Override public long getItemId(int i) { return i; }
-            @Override public android.view.View getView(int i, android.view.View cv, android.view.ViewGroup parent) {
-                final File f = list.get(i);
-                android.widget.LinearLayout row = new android.widget.LinearLayout(PrivateLockerActivity.this);
-                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(8), dp(8), dp(10), dp(8));
-                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-                bg.setColor(0xFF1E293B);
-                bg.setCornerRadius(dp(10));
-                row.setBackground(bg);
-
-                final android.widget.ImageView iv = new android.widget.ImageView(PrivateLockerActivity.this);
-                iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-                final String pth = f.getAbsolutePath();
-                iv.setTag(pth);
-                row.addView(iv, new android.widget.LinearLayout.LayoutParams(dp(56), dp(56)));
-
-                String low = f.getName().toLowerCase(java.util.Locale.US);
-                boolean isVid = low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov") || low.endsWith(".3gp");
-                boolean isImg = low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp") || low.endsWith(".gif");
-                boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".aac") || low.endsWith(".opus") || low.endsWith(".wav");
-                boolean isPdf = low.endsWith(".pdf");
-                String typeTag = isVid ? "Video" : (isImg ? "Photo" : (isAud ? "Audio" : (isPdf ? "PDF" : "File")));
-
-                android.graphics.Bitmap cached = cache.get(pth);
-                if (cached != null) {
-                    iv.setImageBitmap(cached);
-                } else if (isAud) {
-                    iv.setImageBitmap(bmpAud);
-                } else if (isPdf) {
-                    iv.setImageBitmap(bmpPdf);
-                } else if (!isImg && !isVid) {
-                    iv.setImageBitmap(bmpFile);
+        String[] labels = new String[Math.min(found.size(), 40)];
+        for (int i = 0; i < labels.length; i++) labels[i] = found.get(i).getName();
+        new AlertDialog.Builder(this)
+            .setTitle("Lock Karne Ke Liye File Chunein")
+            .setItems(labels, (d, which) -> {
+                File f = found.get(which);
+                String[] cls = classifyExt(f.getName());
+                if (moveFileToLocker(this, f, f.getName(), f.getAbsolutePath(), cls[0], cls[1])) {
+                    Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
+                    scanAndRenderVault();
                 } else {
-                    iv.setImageBitmap(bmpLoad);
-                    pool.submit(() -> {
-                        android.graphics.Bitmap b = null;
-                        try {
-                            if (isImg) {
-                                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
-                                o.inJustDecodeBounds = true;
-                                android.graphics.BitmapFactory.decodeFile(pth, o);
-                                int s = 1;
-                                while (o.outWidth / s > 180 && o.outHeight / s > 180) s *= 2;
-                                android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
-                                o2.inSampleSize = s;
-                                b = android.graphics.BitmapFactory.decodeFile(pth, o2);
-                            } else if (isVid) {
-                                b = android.media.ThumbnailUtils.createVideoThumbnail(pth, android.provider.MediaStore.Images.Thumbnails.MINI_KIND);
-                            }
-                        } catch (Throwable ignored) {}
-                        final android.graphics.Bitmap fb = (b != null) ? b : makeBadgeBmpV91(isVid ? "VID" : "IMG", 0xFF0284C7);
-                        cache.put(pth, fb);
-                        uiH.post(() -> {
-                            if (pth.equals(iv.getTag())) iv.setImageBitmap(fb);
-                        });
-                    });
+                    Toast.makeText(this, "Lock nahi ho paya", Toast.LENGTH_SHORT).show();
                 }
-
-                android.widget.LinearLayout info = new android.widget.LinearLayout(PrivateLockerActivity.this);
-                info.setOrientation(android.widget.LinearLayout.VERTICAL);
-                android.widget.LinearLayout.LayoutParams ilp = new android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                ilp.leftMargin = dp(10);
-                ilp.rightMargin = dp(6);
-
-                android.widget.TextView tvN = new android.widget.TextView(PrivateLockerActivity.this);
-                tvN.setText(f.getName());
-                tvN.setTextColor(android.graphics.Color.WHITE);
-                tvN.setTextSize(13);
-                tvN.setMaxLines(2);
-                tvN.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                info.addView(tvN);
-
-                android.widget.TextView tvM = new android.widget.TextView(PrivateLockerActivity.this);
-                tvM.setText(typeTag + " • " + fmtSzV91(f.length()));
-                tvM.setTextColor(0xFF94A3B8);
-                tvM.setTextSize(11);
-                info.addView(tvM);
-                row.addView(info, ilp);
-
-                android.widget.TextView tag = new android.widget.TextView(PrivateLockerActivity.this);
-                tag.setText("Lock");
-                tag.setTextColor(android.graphics.Color.WHITE);
-                tag.setTextSize(11);
-                tag.setPadding(dp(10), dp(5), dp(10), dp(5));
-                android.graphics.drawable.GradientDrawable tg = new android.graphics.drawable.GradientDrawable();
-                tg.setColor(0xFF2563EB);
-                tg.setCornerRadius(dp(12));
-                tag.setBackground(tg);
-                row.addView(tag);
-
-                return row;
-            }
-        });
-
-        lv.setOnItemClickListener((parent, view, pos, id) -> {
-            File f = list.get(pos);
-            if (moveFileToLocker(PrivateLockerActivity.this, f, f.getName(), f.getAbsolutePath())) {
-                Toast.makeText(PrivateLockerActivity.this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
-                scanAndRenderVault();
-                dlg.dismiss();
-            } else {
-                Toast.makeText(PrivateLockerActivity.this, "Lock nahi ho paya", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        android.widget.LinearLayout.LayoutParams lvLp = new android.widget.LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        );
-        box.addView(lv, lvLp);
-
-        android.widget.Button btnClose = makeBtn("Band Karo", "#37474F");
-        btnClose.setOnClickListener(v -> dlg.dismiss());
-        android.widget.LinearLayout.LayoutParams clp = new android.widget.LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        clp.topMargin = dp(8);
-        box.addView(btnClose, clp);
-
-        dlg.setOnDismissListener(d -> {
-            try { pool.shutdownNow(); } catch (Throwable ignored) {}
-        });
-        dlg.setContentView(box);
-        if (dlg.getWindow() != null) {
-            int sw = getResources().getDisplayMetrics().widthPixels;
-            int sh = getResources().getDisplayMetrics().heightPixels;
-            dlg.getWindow().setLayout((int) (sw * 0.94), (int) (sh * 0.82));
-        }
-        dlg.show();
+            })
+            .show();
     }
 
     private void collectNormalFiles(File dir, List<File> out) {
@@ -647,7 +472,6 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private void pickFromGalleryToLock() {
-        if (!isVaultUnlockedV91) { Toast.makeText(this, "Pehle Private Locker PIN daal kar unlock karein!", Toast.LENGTH_SHORT).show(); return; }
         String[] opts = new String[]{
             "Gallery (Photos & Videos)",
             "Audio / Music Apps",
@@ -720,7 +544,6 @@ public class PrivateLockerActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (!isVaultUnlockedV91) { Toast.makeText(this, "Pehle Private Locker PIN daal kar unlock karein!", Toast.LENGTH_SHORT).show(); return; }
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_PICK_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             final Uri uri = data.getData();
@@ -876,7 +699,25 @@ public class PrivateLockerActivity extends Activity {
 
     private void viewLockedItem(final LockedItem it) {
         if ("video".equals(it.type)) {
-            ProVideoPlayer.show(this, it.file, it.name, null);
+            final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setBackgroundColor(Color.BLACK);
+            root.setPadding(dp(10), dp(14), dp(10), dp(12));
+            final VideoView vv = new VideoView(this);
+            FrameLayout st = new FrameLayout(this);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            lp.gravity = Gravity.CENTER;
+            st.addView(vv, lp);
+            root.addView(st, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+            Button cl = makeBtn("Band Karo", "#37474F");
+            cl.setOnClickListener(v -> dlg.dismiss());
+            root.addView(cl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+            vv.setVideoPath(it.file.getAbsolutePath());
+            vv.setOnPreparedListener(mp -> { mp.setLooping(true); mp.start(); });
+            dlg.setOnDismissListener(d -> { try { vv.stopPlayback(); } catch (Throwable ignored) {} });
+            dlg.setContentView(root);
+            dlg.show();
         } else if ("photo".equals(it.type)) {
             final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
             LinearLayout root = new LinearLayout(this);
@@ -973,54 +814,4 @@ public class PrivateLockerActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .show();
     }
-
-    public static String hashPinStatic(String pin) {
-        try {
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] b = md.digest(("mytube_salt_70_" + pin).getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte x : b) sb.append(String.format(java.util.Locale.US, "%02x", x));
-            return sb.toString();
-        } catch (Throwable t) {
-            return pin;
-        }
-    }
-
-    public static void verifyPinAndRun(final android.content.Context ctx, final String title, final Runnable onOk) {
-        if (ctx == null || onOk == null) return;
-        final android.content.SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, android.content.Context.MODE_PRIVATE);
-        final String savedHash = sp.getString(KEY_PIN_HASH, "");
-        if (savedHash == null || savedHash.isEmpty()) {
-            new android.app.AlertDialog.Builder(ctx)
-                .setTitle("PIN Set Nahi Hai")
-                .setMessage("Bina PIN dale Private Locker mein file add nahi kar sakte. Pehle Private Locker khol kar apna PIN set karein.")
-                .setPositiveButton("OK", null)
-                .show();
-            return;
-        }
-        final android.widget.EditText et = new android.widget.EditText(ctx);
-        et.setHint("Apna Private Locker PIN dalein");
-        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        et.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
-        android.widget.LinearLayout wrap = new android.widget.LinearLayout(ctx);
-        int p = Math.round(18 * ctx.getResources().getDisplayMetrics().density);
-        wrap.setPadding(p, p / 2, p, 0);
-        wrap.addView(et, new android.widget.LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-        new android.app.AlertDialog.Builder(ctx)
-            .setTitle(title != null ? title : "Private Locker PIN Dalein")
-            .setView(wrap)
-            .setPositiveButton("Confirm", (d, w) -> {
-                String pin = et.getText() != null ? et.getText().toString().trim() : "";
-                if (!pin.isEmpty() && hashPinStatic(pin).equals(savedHash)) {
-                    onOk.run();
-                } else {
-                    android.widget.Toast.makeText(ctx, "Galat PIN! File locker mein move nahi hui.", android.widget.Toast.LENGTH_SHORT).show();
-                }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
-    }
-
 }
