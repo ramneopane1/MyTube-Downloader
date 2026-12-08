@@ -305,6 +305,80 @@ public class ProAudioPlayer {
         return sb.toString();
     }
 
+    private static void setupAudioAttributes(MediaPlayer player) {
+        if (player == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 21) {
+                player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build());
+            } else {
+                player.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void attachMediaPlayerListeners(final MediaPlayer player, final File f) {
+        if (player == null) return;
+        setupAudioAttributes(player);
+        player.setOnPreparedListener(p -> {
+            prepared = true;
+            requestFocus();
+            try { p.setLooping(repeatMode == 2); } catch (Throwable ignored) {}
+            attachEffects(p.getAudioSessionId());
+            p.start();
+            applySpeedPitch();
+            syncSessionMetadata();
+            syncSessionState();
+            updateNotif();
+            notifyUi();
+        });
+        player.setOnCompletionListener(p -> {
+            if (sleepEndOfTrack) {
+                sleepEndOfTrack = false;
+                sleepMinsActive = 0;
+                sleepEndAtMs = 0L;
+                syncSessionState(); updateNotif(); notifyUi();
+                return;
+            }
+            if (repeatMode == 2) return;
+            if (queue.size() > 1 && (shuffleOn || repeatMode == 1 || curIdx < queue.size() - 1)) {
+                playNext();
+            } else {
+                syncSessionState(); updateNotif(); notifyUi();
+            }
+        });
+        player.setOnErrorListener((p, w, e) -> {
+            if (isOnlineFile(f)) {
+                String errVid = extractOnlineVid(f);
+                String[] cachedInfo = ONLINE_STREAM_CACHE.get(errVid);
+                String proxyU = (cachedInfo != null && cachedInfo.length >= 3) ? cachedInfo[2] : "";
+                String cacheU = (cachedInfo != null && cachedInfo.length >= 4) ? cachedInfo[3] : "";
+                if (onlineStage < 2 && !proxyU.isEmpty()) {
+                    onlineStage = 2;
+                    curArtist = "Switching stream...";
+                    notifyUi();
+                    try {
+                        player.reset();
+                        attachMediaPlayerListeners(player, f);
+                        player.setDataSource(proxyU);
+                        player.prepareAsync();
+                        return true;
+                    } catch (Throwable ignored) {}
+                }
+                if (onlineStage < 3 && !cacheU.isEmpty()) {
+                    onlineStage = 3;
+                    triggerBufferedCachePlay(errVid, cacheU, playGeneration, f);
+                    return true;
+                }
+                ONLINE_STREAM_CACHE.remove(errVid);
+            }
+            if (appCtx != null) Toast.makeText(appCtx, "Stream error (" + w + "/" + e + ") — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
+            return true;
+        });
+    }
+
     // Returns [directUrl, userAgent, proxyUrl, cacheUrl, errMsg]
     private static String[] resolveYouTubeAudioStream(String vid) {
         String[] cached = ONLINE_STREAM_CACHE.get(vid);
@@ -445,28 +519,35 @@ public class ProAudioPlayer {
         return new String[]{"", "", "", "", bridgeErr};
     }
 
-    private static void triggerBufferedCachePlay(final String vid, final String cacheUrl, final int gen) {
+    private static void triggerBufferedCachePlay(final String vid, final String cacheUrl, final int gen, final File f) {
         if (cacheUrl == null || cacheUrl.isEmpty()) return;
         curArtist = "Buffering audio...";
         notifyUi();
-        STREAM_POOL.submit(() -> {
+        new Thread(() -> {
             HttpURLConnection cConn = null;
             String filePath = "";
+            String errDetail = "";
             try {
                 URL cu = new URL(cacheUrl);
                 cConn = (HttpURLConnection) cu.openConnection();
                 cConn.setRequestMethod("GET");
                 cConn.setConnectTimeout(5000);
-                cConn.setReadTimeout(28000);
-                if (cConn.getResponseCode() == 200) {
-                    JSONObject obj = new JSONObject(readStreamAutoGzip(cConn));
+                cConn.setReadTimeout(30000);
+                int code = cConn.getResponseCode();
+                String body = readStreamAutoGzip(cConn);
+                if (code == 200 && !body.isEmpty()) {
+                    JSONObject obj = new JSONObject(body);
                     filePath = obj.optString("file", "");
+                } else {
+                    errDetail = "cache_" + code;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                errDetail = t.getClass().getSimpleName();
             } finally {
                 if (cConn != null) cConn.disconnect();
             }
             final String finalPath = filePath;
+            final String finalErr = errDetail;
             MAIN.post(() -> {
                 if (gen != playGeneration || mp == null) return;
                 TrackMeta om = ONLINE_META.get(vid);
@@ -474,16 +555,21 @@ public class ProAudioPlayer {
                     if (om != null) curArtist = om.artist;
                     try {
                         mp.reset();
+                        attachMediaPlayerListeners(mp, f);
                         mp.setDataSource(finalPath);
                         mp.prepareAsync();
                         notifyUi();
                         return;
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable t) {
+                        curArtist = "Cache play error: " + t.getMessage();
+                        notifyUi();
+                        return;
+                    }
                 }
-                curArtist = "Stream unavailable — 3-dot se Download karein";
+                curArtist = "Stream unavailable (" + (finalErr.isEmpty() ? "no_cache" : finalErr) + ")";
                 notifyUi();
             });
-        });
+        }, "ytm-cache-loader").start();
     }
 
     private static TrackMeta loadMetaSync(File f, boolean priv) {
@@ -994,6 +1080,18 @@ public class ProAudioPlayer {
                             notifyUi();
                             return;
                         }
+                        attachMediaPlayerListeners(mp, f);
+                        String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
+                        String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
+                        if (!proxyU.isEmpty()) {
+                            onlineStage = 2;
+                            try {
+                                mp.setDataSource(proxyU);
+                                mp.prepareAsync();
+                                notifyUi();
+                                return;
+                            } catch (Throwable ignored) {}
+                        }
                         onlineStage = 1;
                         try {
                             Map<String, String> hdrs = new HashMap<>();
@@ -1009,21 +1107,9 @@ public class ProAudioPlayer {
                             mp.prepareAsync();
                             notifyUi();
                         } catch (Throwable t) {
-                            String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
-                            if (!proxyU.isEmpty()) {
-                                try {
-                                    onlineStage = 2;
-                                    mp.reset();
-                                    mp.setDataSource(proxyU);
-                                    mp.prepareAsync();
-                                    notifyUi();
-                                    return;
-                                } catch (Throwable ignored) {}
-                            }
-                            String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
                             if (!cacheU.isEmpty()) {
                                 onlineStage = 3;
-                                triggerBufferedCachePlay(vid, cacheU, myGen);
+                                triggerBufferedCachePlay(vid, cacheU, myGen, f);
                                 return;
                             }
                             ONLINE_STREAM_CACHE.remove(vid);
@@ -1034,58 +1120,7 @@ public class ProAudioPlayer {
                 return;
             }
             mp.setDataSource(f.getAbsolutePath());
-            mp.setOnPreparedListener(p -> {
-                prepared = true;
-                requestFocus();
-                try { p.setLooping(repeatMode == 2); } catch (Throwable ignored) {}
-                attachEffects(p.getAudioSessionId());
-                p.start();
-                applySpeedPitch();
-                syncSessionMetadata();
-                syncSessionState();
-                updateNotif();
-                notifyUi();
-            });
-            mp.setOnCompletionListener(p -> {
-                if (sleepEndOfTrack) {
-                    sleepEndOfTrack = false;
-                    sleepMinsActive = 0;
-                    sleepEndAtMs = 0L;
-                    syncSessionState(); updateNotif(); notifyUi();
-                    return;
-                }
-                if (repeatMode == 2) return;
-                if (queue.size() > 1 && (shuffleOn || repeatMode == 1 || curIdx < queue.size() - 1)) {
-                    playNext();
-                } else {
-                    syncSessionState(); updateNotif(); notifyUi();
-                }
-            });
-            mp.setOnErrorListener((p, w, e) -> {
-                if (isOnlineFile(f)) {
-                    String errVid = extractOnlineVid(f);
-                    String[] cachedInfo = ONLINE_STREAM_CACHE.get(errVid);
-                    String proxyU = (cachedInfo != null && cachedInfo.length >= 3) ? cachedInfo[2] : "";
-                    String cacheU = (cachedInfo != null && cachedInfo.length >= 4) ? cachedInfo[3] : "";
-                    if (onlineStage < 2 && !proxyU.isEmpty()) {
-                        onlineStage = 2;
-                        try {
-                            mp.reset();
-                            mp.setDataSource(proxyU);
-                            mp.prepareAsync();
-                            return true;
-                        } catch (Throwable ignored) {}
-                    }
-                    if (onlineStage < 3 && !cacheU.isEmpty()) {
-                        onlineStage = 3;
-                        triggerBufferedCachePlay(errVid, cacheU, playGeneration);
-                        return true;
-                    }
-                    ONLINE_STREAM_CACHE.remove(errVid);
-                }
-                if (appCtx != null) Toast.makeText(appCtx, "Stream error (" + w + "/" + e + ") — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
-                return true;
-            });
+            attachMediaPlayerListeners(mp, f);
             mp.prepareAsync();
             notifyUi();
         } catch (Throwable t) {
