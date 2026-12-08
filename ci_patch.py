@@ -179,19 +179,20 @@ def patch_android_manifests():
             txt = open(mf, encoding="utf-8", errors="ignore").read()
             if "</application>" not in txt:
                 continue
-            if "MYTUBE_COMPONENTS_START" in txt:
+            new_txt = txt
+            if "<application" in new_txt and "usesCleartextTraffic" not in new_txt:
+                new_txt = re.sub(r"<application\b", '<application android:usesCleartextTraffic="true"', new_txt, count=1)
+            if "MYTUBE_COMPONENTS_START" in new_txt:
                 new_txt = re.sub(
                     r"(?s)[ \t]*<!-- MYTUBE_COMPONENTS_START -->.*?<!-- MYTUBE_COMPONENTS_END -->",
                     MANIFEST_COMPONENTS,
-                    txt,
+                    new_txt,
                 )
-            elif "BrowserSnifferActivity" in txt:
-                continue
-            else:
-                new_txt = txt.replace("</application>", MANIFEST_COMPONENTS + "\n    </application>", 1)
+            elif "BrowserSnifferActivity" not in new_txt:
+                new_txt = new_txt.replace("</application>", MANIFEST_COMPONENTS + "\n    </application>", 1)
             if new_txt != txt:
                 open(mf, "w", encoding="utf-8").write(new_txt)
-                print(f"[PATCH] Registered Browser/Share/Service in {mf}", flush=True)
+                print(f"[PATCH] Registered components + cleartext in {mf}", flush=True)
                 patched += 1
         except Exception as e:
             print(f"[PATCH] Skipped manifest {mf}: {e}", flush=True)
@@ -203,8 +204,8 @@ def manifest_has_components():
         return False
     for mf in mfs:
         txt = open(mf, encoding="utf-8", errors="ignore").read()
-        if all(c in txt for c in REQUIRED_COMPONENTS):
-            print(f"[PATCH] Verified all custom components in {mf}", flush=True)
+        if all(c in txt for c in REQUIRED_COMPONENTS) and 'usesCleartextTraffic="true"' in txt:
+            print(f"[PATCH] Verified all custom components + cleartext in {mf}", flush=True)
             return True
     return False
 
@@ -436,21 +437,3 @@ try:
                 open(_mpath, "w", encoding="utf-8").write(_mt2)
 except Exception:
     pass
-
-
-# MYTUBE_CLEARTEXT_LOCALHOST_HOOK
-def _enable_cleartext_localhost():
-    import glob as _g, re as _r
-    for mf in _g.glob("**/AndroidManifest.xml", recursive=True):
-        if ".git" in mf:
-            continue
-        try:
-            txt = open(mf, encoding="utf-8").read()
-            if "<application" in txt and "usesCleartextTraffic" not in txt:
-                txt = _r.sub(r"<application\b", '<application android:usesCleartextTraffic="true"', txt, count=1)
-                open(mf, "w", encoding="utf-8").write(txt)
-                print("[ci_patch] Enabled android:usesCleartextTraffic=true in", mf)
-        except Exception as _e:
-            print("[ci_patch] manifest cleartext warn:", _e)
-
-_enable_cleartext_localhost()
