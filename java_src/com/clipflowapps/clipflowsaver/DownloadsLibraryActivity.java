@@ -572,13 +572,15 @@ public class DownloadsLibraryActivity extends Activity {
                 else if (which == 2) shareItem(it);
                 else if (which == 3) renameItem(it);
                 else if (which == 4) {
+                PrivateLockerActivity.verifyPinAndRun(this, "Locker Mein Move Karne Ke Liye PIN Dalein", () -> {
                     if (PrivateLockerActivity.moveFileToLocker(this, it.file, it.name, it.origPath, it.type, it.mime)) {
                         Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
                         scanAndRender();
                     } else {
                         Toast.makeText(this, "Locker mein move nahi ho paya", Toast.LENGTH_SHORT).show();
                     }
-                }
+                });
+            }
                 else if (which == 5) confirmDelete(it);
             else if (which == 6) confirmPermanentDeleteItemV91(it);
             })
