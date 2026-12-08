@@ -22,6 +22,8 @@ public class DownloadKeepAliveService extends Service {
     private static final String CHANNEL_ID = "mytube_dl_channel";
     private static final String DONE_CHANNEL_ID = "mytube_done_channel";
     private static final int FG_NOTIF_ID = 101;
+    private static volatile int sLastJobNotifId = 0;
+    private static volatile android.app.Notification sLastJobNotif = null;
     private static volatile DownloadKeepAliveService sInstance = null;
     private static volatile int sFgJobId = -1;
     private static volatile boolean sFgStarted = false;
@@ -103,15 +105,18 @@ public class DownloadKeepAliveService extends Service {
         if (inst != null && sFgJobId == -1) {
             sFgJobId = jobId;
             sFgStarted = true;
+            sLastJobNotifId = JOB_NOTIF_BASE + jobId; sLastJobNotif = jNotif;
             inst.showForegroundWithId(JOB_NOTIF_BASE + jobId, jNotif);
             try { nm.cancel(FG_NOTIF_ID); } catch (Exception ignored) {}
         } else {
+            sLastJobNotifId = JOB_NOTIF_BASE + jobId; sLastJobNotif = jNotif;
+            try { nm.cancel(FG_NOTIF_ID); } catch (Exception ignored) {}
             nm.notify(JOB_NOTIF_BASE + jobId, jNotif);
         }
         } catch (Exception ignored) {}
     }
 
-    public static void cancelJobNotif(Context ctx, int jobId) { sLastJobMeta.remove(Integer.valueOf(jobId));
+    public static void cancelJobNotif(Context ctx, int jobId) { if (sLastJobNotifId == JOB_NOTIF_BASE + jobId) { sLastJobNotifId = 0; sLastJobNotif = null; } sLastJobMeta.remove(Integer.valueOf(jobId));
         if (ctx == null) return;
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -165,6 +170,12 @@ public class DownloadKeepAliveService extends Service {
         }
     }
     private void showForeground(Notification notif) {
+        if (sLastJobNotifId > 0 && sLastJobNotif != null) {
+            showForegroundWithId(sLastJobNotifId, sLastJobNotif);
+            try { android.app.NotificationManager _nm9 = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE); if (_nm9 != null) _nm9.cancel(FG_NOTIF_ID); } catch (Throwable ignored) {}
+            return;
+        }
+
         sInstance = this;
         if (sFgJobId != -1 && sFgStarted) {
             return;
@@ -229,7 +240,7 @@ public class DownloadKeepAliveService extends Service {
     }
 
     @Override public void onDestroy() {
-        try { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true); } catch (Exception ignored) {}
+        sLastJobNotifId = 0; sLastJobNotif = null; try { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true); } catch (Exception ignored) {}
         sInstance = null; sFgJobId = -1;
         super.onDestroy();
     }
@@ -241,6 +252,12 @@ public class DownloadKeepAliveService extends Service {
     }
 
     private void ensureForegroundSafe() {
+        if (sLastJobNotifId > 0 && sLastJobNotif != null) {
+            showForegroundWithId(sLastJobNotifId, sLastJobNotif);
+            try { android.app.NotificationManager _nm9 = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE); if (_nm9 != null) _nm9.cancel(FG_NOTIF_ID); } catch (Throwable ignored) {}
+            return;
+        }
+
         try {
             String chId = "mytube_dl_safe_ch";
             android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(android.content.Context.NOTIFICATION_SERVICE);
@@ -328,6 +345,7 @@ public class DownloadKeepAliveService extends Service {
             }
             android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getApplicationContext().getSystemService(android.content.Context.NOTIFICATION_SERVICE);
             if (nm != null) {
+                if (clearFg || (jobId > 0 && sLastJobNotifId == JOB_NOTIF_BASE + jobId)) { sLastJobNotifId = 0; sLastJobNotif = null; }
                 if (clearFg) {
                     try { nm.cancel(FG_NOTIF_ID); } catch (Throwable ignored) {}
                 }

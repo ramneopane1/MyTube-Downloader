@@ -164,6 +164,84 @@ public class BrowserSnifferActivity extends Activity {
         return d;
     }
 
+    private volatile long lastManualNavMsV90 = 0L;
+    private volatile long lastBlockToastMsV90 = 0L;
+    private static final String[] POP_BAD_V90 = {
+        "popads","popcash","propellerads","monetag","exoclick","adsterra","hilltopads","clickadu",
+        "galaksion","trafficstars","juicyads","doubleclick","googlesyndication","adnxs","outbrain",
+        "taboola","mgid","revcontent","admaven","adskeeper","tsyndicate","realsrv","magsrv",
+        "onclkds","alwingulla","1xbet","bet365","parimatch","mostbet","melbet","4rabet","dafabet",
+        "teenpatti","rummycircle","afu.php","/popunder","clickunder","adclick","play.google.com/store"
+    };
+    private static final String[] BAD_TLDS_V90 = {
+        ".cfd",".sbs",".cyou",".icu",".buzz",".monster",".rest",".click",".loan",".gq",".tk",
+        ".ml",".cf",".ga",".bid",".quest",".hair",".beauty",".skin",".makeup",".casa",".work"
+    };
+    private static final String[] SEARCH_ROOTS_V90 = {
+        "google.com","google.co.in","bing.com","duckduckgo.com","yahoo.com","yandex.com","yandex.ru","brave.com","ecosia.org","startpage.com"
+    };
+    private static final String[] TRUSTED_DEST_V90 = {
+        "google.com","google.co.in","youtube.com","youtu.be","instagram.com","facebook.com","fb.com",
+        "twitter.com","x.com","whatsapp.com","telegram.org","t.me","github.com","wikipedia.org",
+        "reddit.com","vimeo.com","dailymotion.com","cloudflare.com"
+    };
+
+    private String rootDomV90(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String h = raw.trim();
+        try {
+            if (h.contains("://")) {
+                String ph = android.net.Uri.parse(h).getHost();
+                h = (ph != null) ? ph : "";
+            }
+        } catch (Throwable ignored) {}
+        h = h.toLowerCase(java.util.Locale.US).trim();
+        if (h.startsWith("www.")) h = h.substring(4);
+        if (h.startsWith("m.")) h = h.substring(2);
+        String[] p = h.split("\\.");
+        if (p.length <= 2) return h;
+        String last = p[p.length - 1], prev = p[p.length - 2];
+        if (last.length() == 2 && (prev.equals("co") || prev.equals("com") || prev.equals("org") || prev.equals("net") || prev.equals("gov") || prev.equals("in"))) {
+            return p[p.length - 3] + "." + prev + "." + last;
+        }
+        return prev + "." + last;
+    }
+
+    private boolean isPopunderOrRedirectV90(String fromUrl, String toUrl, boolean mainFrame) {
+        if (!adBlockEnabled || toUrl == null || toUrl.isEmpty()) return false;
+        String l = toUrl.toLowerCase(java.util.Locale.US).trim();
+        if (l.startsWith("intent:") || l.startsWith("market:") || l.startsWith("itms-apps:") || l.startsWith("tel:") || l.startsWith("sms:")) return true;
+        if (!l.startsWith("http://") && !l.startsWith("https://")) return false;
+        String dstHost = "";
+        try { String ph = android.net.Uri.parse(toUrl).getHost(); if (ph != null) dstHost = ph.toLowerCase(java.util.Locale.US); } catch (Throwable ignored) {}
+        for (String b : POP_BAD_V90) { if (l.contains(b) || dstHost.contains(b)) return true; }
+        for (String t : BAD_TLDS_V90) { if (dstHost.endsWith(t)) return true; }
+        if (!mainFrame) return false;
+        if (System.currentTimeMillis() - lastManualNavMsV90 < 3500L) return false;
+        String curR = rootDomV90(fromUrl), dstR = rootDomV90(toUrl);
+        if (curR.isEmpty() || dstR.isEmpty() || curR.equals(dstR)) return false;
+        for (String s : SEARCH_ROOTS_V90) { if (curR.equals(s)) return false; }
+        for (String td : TRUSTED_DEST_V90) { if (dstR.equals(td)) return false; }
+        return true;
+    }
+
+    private void showBlockHintV90() {
+        long now = System.currentTimeMillis();
+        if (now - lastBlockToastMsV90 < 2500L) return;
+        lastBlockToastMsV90 = now;
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try { android.widget.Toast.makeText(BrowserSnifferActivity.this, "Ad redirect blocked", android.widget.Toast.LENGTH_SHORT).show(); } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private void injectAntiPopJsV90(android.webkit.WebView v) {
+        if (v == null || android.os.Build.VERSION.SDK_INT < 19) return;
+        String js = "(function(){if(window.__mtPop90)return;window.__mtPop90=1;window.open=function(){return null;};var sr=['google.','bing.com','duckduckgo.com','yahoo.com','yandex.','brave.com'];var h=location.hostname.toLowerCase();var isS=sr.some(function(s){return h.indexOf(s)!==-1;});document.addEventListener('click',function(e){try{var t=e.target;if(t&&t.nodeType===1){var cs=getComputedStyle(t);var r=t.getBoundingClientRect();if(!isS&&(cs.position==='fixed'||cs.position==='absolute')&&parseInt(cs.zIndex||'0',10)>=999&&r.width>innerWidth*0.6&&r.height>innerHeight*0.4&&(cs.opacity==='0'||(t.innerText||'').trim()==='')&&t.tagName!=='VIDEO'&&!t.querySelector('video')){e.preventDefault();e.stopPropagation();t.remove();return;}}var a=t&&t.closest?t.closest('a[href]'):null;if(a&&!isS){var ah=a.href||'';if(ah.indexOf('http')===0){var u=new URL(ah);var r1=h.split('.').slice(-2).join('.');var r2=u.hostname.toLowerCase().split('.').slice(-2).join('.');if(r1===r2){if(a.target==='_blank')a.removeAttribute('target');}else if(a.target==='_blank'){e.preventDefault();e.stopPropagation();}}}}catch(x){}},true);})();";
+        try { v.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+    }
+
     private boolean isAdUrl(String reqUrl) {
         if (reqUrl == null || reqUrl.isEmpty()) return false;
         try {
@@ -428,6 +506,7 @@ public class BrowserSnifferActivity extends Activity {
                 try {
                     String u = request.getUrl().toString();
                     if (adBlockEnabled && isAdUrl(u)) { blockedAdsCount.incrementAndGet(); return true; }
+            if (isPopunderOrRedirectV90(currentPageUrl, u, request.isForMainFrame())) { blockedAdsCount.incrementAndGet(); showBlockHintV90(); return true; }
                     if (u.startsWith("https://")) return false;
                     if (u.startsWith("http://")) { view.loadUrl("https://" + u.substring(7)); return true; }
                     return true;
@@ -455,6 +534,7 @@ public class BrowserSnifferActivity extends Activity {
                 if (url != null && url.toLowerCase().contains("instagram.com")) { preserveInstagramCookie(BrowserSnifferActivity.this); }
 
                 super.onPageFinished(view, url);
+            if (adBlockEnabled) injectAntiPopJsV90(view);
                 if (url != null && url.startsWith("https://")) { currentPageUrl = url; urlBar.setText(url); saveLastUrl(url); }
                 if (view.getTitle() != null && !view.getTitle().trim().isEmpty()) currentPageTitle = view.getTitle().trim();
                 injectDomScan(view);
@@ -519,7 +599,7 @@ public class BrowserSnifferActivity extends Activity {
         else if (q.contains(".") && !q.contains(" ")) target = "https://" + q;
         else target = "https://www.google.com/search?q=" + Uri.encode(q);
         hideKeyboard();
-        webView.loadUrl(target);
+        lastManualNavMsV90 = System.currentTimeMillis(); webView.loadUrl(target);
     }
 
     private void hideKeyboard() {
