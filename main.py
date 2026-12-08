@@ -2041,6 +2041,167 @@ def probe_photo_or_pdf(url, custom_headers=None):
     return title, found[:4]
 
 
+
+_YTM_SOCK_PORT = 0
+
+def _start_ytm_socket_bridge():
+    global _YTM_SOCK_PORT
+    if _YTM_SOCK_PORT:
+        return _YTM_SOCK_PORT
+    try:
+        import socket, threading, json, urllib.parse
+
+        def _fmt_dur(sec):
+            try:
+                s = int(float(sec or 0))
+                if s <= 0:
+                    return ""
+                m, r = divmod(s, 60)
+                h, m = divmod(m, 60)
+                return f"{h}:{m:02d}:{r:02d}" if h else f"{m}:{r:02d}"
+            except Exception:
+                return ""
+
+        def _reply(conn, code, obj):
+            try:
+                raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                hdr = (
+                    f"HTTP/1.1 {code} OK\r\n"
+                    f"Content-Type: application/json; charset=utf-8\r\n"
+                    f"Content-Length: {len(raw)}\r\n"
+                    f"Connection: close\r\n\r\n"
+                ).encode("ascii")
+                conn.sendall(hdr + raw)
+            except Exception:
+                pass
+
+        def _handle_conn(conn):
+            try:
+                conn.settimeout(20.0)
+                buf = b""
+                while b"\r\n\r\n" not in buf and len(buf) < 8192:
+                    chunk = conn.recv(2048)
+                    if not chunk:
+                        break
+                    buf += chunk
+                first = buf.split(b"\r\n", 1)[0].decode("utf-8", "ignore")
+                parts = first.split(" ")
+                if len(parts) < 2:
+                    return _reply(conn, 400, {"ok": False})
+                parsed = urllib.parse.urlparse(parts[1])
+                qs = urllib.parse.parse_qs(parsed.query)
+
+                if parsed.path == "/search":
+                    q = (qs.get("q", [""])[0] or "").strip()
+                    if not q:
+                        return _reply(conn, 400, {"ok": False, "err": "empty_query"})
+                    import yt_dlp
+                    opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "extract_flat": "in_playlist",
+                        "skip_download": True,
+                        "socket_timeout": 12,
+                    }
+                    items = []
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(f"ytsearch25:{q}", download=False)
+                    for ent in (info or {}).get("entries") or []:
+                        if not ent:
+                            continue
+                        vid = str(ent.get("id") or "")
+                        if len(vid) != 11:
+                            continue
+                        title = str(ent.get("title") or "").strip()
+                        artist = str(ent.get("uploader") or ent.get("channel") or "YouTube Music").strip()
+                        dur = str(ent.get("duration_string") or _fmt_dur(ent.get("duration"))).strip()
+                        vc = ent.get("view_count")
+                        views = f"{int(vc):,} views" if isinstance(vc, (int, float)) and vc > 0 else ""
+                        if title:
+                            items.append({
+                                "id": vid,
+                                "title": title,
+                                "artist": artist,
+                                "duration": dur or "3:30",
+                                "views": views,
+                                "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                            })
+                    return _reply(conn, 200, {"ok": True, "items": items})
+
+                elif parsed.path == "/stream":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    if len(vid) != 11:
+                        return _reply(conn, 400, {"ok": False, "err": "bad_id"})
+                    import yt_dlp
+                    opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/bestaudio/18",
+                        "skip_download": True,
+                        "socket_timeout": 14,
+                    }
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+                    best_url = ""
+                    hdrs = dict((info or {}).get("http_headers") or {})
+                    fmts = (info or {}).get("formats") or []
+                    cand = []
+                    for f in fmts:
+                        u = str(f.get("url") or "")
+                        if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
+                            continue
+                        ac = str(f.get("acodec") or "none")
+                        vc = str(f.get("vcodec") or "none")
+                        ext = str(f.get("ext") or "")
+                        abr = float(f.get("abr") or f.get("tbr") or 0)
+                        if ac != "none" and vc == "none":
+                            score = abr + (500 if ext == "m4a" else 100)
+                            cand.append((score, u, f.get("http_headers")))
+                        elif ac != "none" and ext == "mp4":
+                            cand.append((abr, u, f.get("http_headers")))
+                    if cand:
+                        cand.sort(key=lambda x: x[0], reverse=True)
+                        best_url = cand[0][1]
+                        if cand[0][2]:
+                            hdrs = dict(cand[0][2])
+                    if not best_url:
+                        u0 = str((info or {}).get("url") or "")
+                        if u0.startswith("http") and ".m3u8" not in u0:
+                            best_url = u0
+                    if not best_url:
+                        return _reply(conn, 404, {"ok": False, "err": "no_direct_audio"})
+                    return _reply(conn, 200, {"ok": True, "url": best_url, "headers": hdrs})
+
+                return _reply(conn, 404, {"ok": False})
+            except Exception as ex:
+                _reply(conn, 500, {"ok": False, "err": str(ex)[:140]})
+            finally:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(16)
+        _YTM_SOCK_PORT = srv.getsockname()[1]
+
+        def _accept_loop():
+            while True:
+                try:
+                    c, _ = srv.accept()
+                    threading.Thread(target=_handle_conn, args=(c,), daemon=True).start()
+                except Exception:
+                    break
+
+        threading.Thread(target=_accept_loop, daemon=True).start()
+        return _YTM_SOCK_PORT
+    except Exception as _se:
+        print("YTM socket bridge err:", _se)
+        return 0
+
+
 class MyTubeApp(App):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -2257,164 +2418,6 @@ class MyTubeApp(App):
 
 
 
-_YTM_SOCK_PORT = 0
-
-def _start_ytm_socket_bridge():
-    global _YTM_SOCK_PORT
-    if _YTM_SOCK_PORT:
-        return _YTM_SOCK_PORT
-    try:
-        import socket, threading, json, urllib.parse
-
-        def _fmt_dur(sec):
-            try:
-                s = int(float(sec or 0))
-                if s <= 0:
-                    return ""
-                m, r = divmod(s, 60)
-                h, m = divmod(m, 60)
-                return f"{h}:{m:02d}:{r:02d}" if h else f"{m}:{r:02d}"
-            except Exception:
-                return ""
-
-        def _reply(conn, code, obj):
-            try:
-                raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-                hdr = (
-                    f"HTTP/1.1 {code} OK\r\n"
-                    f"Content-Type: application/json; charset=utf-8\r\n"
-                    f"Content-Length: {len(raw)}\r\n"
-                    f"Connection: close\r\n\r\n"
-                ).encode("ascii")
-                conn.sendall(hdr + raw)
-            except Exception:
-                pass
-
-        def _handle_conn(conn):
-            try:
-                conn.settimeout(20.0)
-                buf = b""
-                while b"\r\n\r\n" not in buf and len(buf) < 8192:
-                    chunk = conn.recv(2048)
-                    if not chunk:
-                        break
-                    buf += chunk
-                first = buf.split(b"\r\n", 1)[0].decode("utf-8", "ignore")
-                parts = first.split(" ")
-                if len(parts) < 2:
-                    return _reply(conn, 400, {"ok": False})
-                parsed = urllib.parse.urlparse(parts[1])
-                qs = urllib.parse.parse_qs(parsed.query)
-
-                if parsed.path == "/search":
-                    q = (qs.get("q", [""])[0] or "").strip()
-                    if not q:
-                        return _reply(conn, 400, {"ok": False, "err": "empty_query"})
-                    import yt_dlp
-                    opts = {
-                        "quiet": True,
-                        "no_warnings": True,
-                        "extract_flat": "in_playlist",
-                        "skip_download": True,
-                        "socket_timeout": 12,
-                    }
-                    items = []
-                    with yt_dlp.YoutubeDL(opts) as ydl:
-                        info = ydl.extract_info(f"ytsearch25:{q}", download=False)
-                    for ent in (info or {}).get("entries") or []:
-                        if not ent:
-                            continue
-                        vid = str(ent.get("id") or "")
-                        if len(vid) != 11:
-                            continue
-                        title = str(ent.get("title") or "").strip()
-                        artist = str(ent.get("uploader") or ent.get("channel") or "YouTube Music").strip()
-                        dur = str(ent.get("duration_string") or _fmt_dur(ent.get("duration"))).strip()
-                        vc = ent.get("view_count")
-                        views = f"{int(vc):,} views" if isinstance(vc, (int, float)) and vc > 0 else ""
-                        if title:
-                            items.append({
-                                "id": vid,
-                                "title": title,
-                                "artist": artist,
-                                "duration": dur or "3:30",
-                                "views": views,
-                                "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                            })
-                    return _reply(conn, 200, {"ok": True, "items": items})
-
-                elif parsed.path == "/stream":
-                    vid = (qs.get("id", [""])[0] or "").strip()
-                    if len(vid) != 11:
-                        return _reply(conn, 400, {"ok": False, "err": "bad_id"})
-                    import yt_dlp
-                    opts = {
-                        "quiet": True,
-                        "no_warnings": True,
-                        "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/bestaudio/18",
-                        "skip_download": True,
-                        "socket_timeout": 14,
-                    }
-                    with yt_dlp.YoutubeDL(opts) as ydl:
-                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-                    best_url = ""
-                    hdrs = dict((info or {}).get("http_headers") or {})
-                    fmts = (info or {}).get("formats") or []
-                    cand = []
-                    for f in fmts:
-                        u = str(f.get("url") or "")
-                        if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
-                            continue
-                        ac = str(f.get("acodec") or "none")
-                        vc = str(f.get("vcodec") or "none")
-                        ext = str(f.get("ext") or "")
-                        abr = float(f.get("abr") or f.get("tbr") or 0)
-                        if ac != "none" and vc == "none":
-                            score = abr + (500 if ext == "m4a" else 100)
-                            cand.append((score, u, f.get("http_headers")))
-                        elif ac != "none" and ext == "mp4":
-                            cand.append((abr, u, f.get("http_headers")))
-                    if cand:
-                        cand.sort(key=lambda x: x[0], reverse=True)
-                        best_url = cand[0][1]
-                        if cand[0][2]:
-                            hdrs = dict(cand[0][2])
-                    if not best_url:
-                        u0 = str((info or {}).get("url") or "")
-                        if u0.startswith("http") and ".m3u8" not in u0:
-                            best_url = u0
-                    if not best_url:
-                        return _reply(conn, 404, {"ok": False, "err": "no_direct_audio"})
-                    return _reply(conn, 200, {"ok": True, "url": best_url, "headers": hdrs})
-
-                return _reply(conn, 404, {"ok": False})
-            except Exception as ex:
-                _reply(conn, 500, {"ok": False, "err": str(ex)[:140]})
-            finally:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(16)
-        _YTM_SOCK_PORT = srv.getsockname()[1]
-
-        def _accept_loop():
-            while True:
-                try:
-                    c, _ = srv.accept()
-                    threading.Thread(target=_handle_conn, args=(c,), daemon=True).start()
-                except Exception:
-                    break
-
-        threading.Thread(target=_accept_loop, daemon=True).start()
-        return _YTM_SOCK_PORT
-    except Exception as _se:
-        print("YTM socket bridge err:", _se)
-        return 0
 
     def open_ymusic_online_hub(self):
         try:
@@ -2424,6 +2427,12 @@ def _start_ytm_socket_bridge():
             Intent = autoclass('android.content.Intent')
             HubCls = autoclass('com.clipflowapps.clipflowsaver.YMusicOnlineActivity')
             act = PythonActivity.mActivity
+            if port > 0:
+                try:
+                    sp = act.getSharedPreferences('mytube_audio_v94', 0)
+                    sp.edit().putInt('ytm_bridge_port', int(port)).commit()
+                except Exception:
+                    pass
             it = Intent(act, HubCls)
             it.putExtra('ytm_bridge_port', int(port))
             act.startActivity(it)
