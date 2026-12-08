@@ -2046,6 +2046,8 @@ def probe_photo_or_pdf(url, custom_headers=None):
 
 
 
+
+
 _YTM_SOCK_PORT = 0
 _YTM_URL_CACHE = {}
 
@@ -2054,7 +2056,7 @@ def _start_ytm_socket_bridge():
     if _YTM_SOCK_PORT:
         return _YTM_SOCK_PORT
     try:
-        import ssl, socket, threading, json, time, urllib.parse, urllib.request
+        import os, ssl, socket, threading, json, time, tempfile, urllib.parse, urllib.request
         _SSL_CTX = ssl._create_unverified_context()
 
         def _fmt_dur(sec):
@@ -2128,6 +2130,49 @@ def _start_ytm_socket_bridge():
                     last_err = str(ex)[:110]
             return "", {}, last_err
 
+        def _download_cache_audio(vid):
+            cdir = os.path.join(tempfile.gettempdir(), "ytm_stream_cache")
+            os.makedirs(cdir, exist_ok=True)
+            # Clean old cached tracks (keep latest 5)
+            try:
+                files = sorted(
+                    [os.path.join(cdir, fn) for fn in os.listdir(cdir)],
+                    key=lambda p: os.path.getmtime(p)
+                )
+                for old_f in files[:-5]:
+                    try:
+                        os.remove(old_f)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            for fn in os.listdir(cdir):
+                if fn.startswith(f"ytm_{vid}.") and os.path.getsize(os.path.join(cdir, fn)) > 8192:
+                    return os.path.join(cdir, fn), ""
+
+            import yt_dlp
+            out_tpl = os.path.join(cdir, f"ytm_{vid}.%(ext)s")
+            opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "nocheckcertificate": True,
+                "geo_bypass": True,
+                "cachedir": False,
+                "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/bestaudio/18",
+                "outtmpl": out_tpl,
+                "socket_timeout": 15,
+            }
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    ydl.download([f"https://www.youtube.com/watch?v={vid}"])
+                for fn in os.listdir(cdir):
+                    fp = os.path.join(cdir, fn)
+                    if fn.startswith(f"ytm_{vid}.") and os.path.getsize(fp) > 4096:
+                        return fp, ""
+                return "", "cache_empty"
+            except Exception as ex:
+                return "", str(ex)[:110]
+
         def _reply_json(conn, code, obj):
             try:
                 raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -2143,7 +2188,7 @@ def _start_ytm_socket_bridge():
 
         def _handle_conn(conn):
             try:
-                conn.settimeout(25.0)
+                conn.settimeout(30.0)
                 buf = b""
                 while b"\r\n\r\n" not in buf and len(buf) < 8192:
                     chunk = conn.recv(2048)
@@ -2212,12 +2257,23 @@ def _start_ytm_socket_bridge():
                     if not best_u:
                         return _reply_json(conn, 404, {"ok": False, "err": err or "no_audio"})
                     proxy_u = f"http://127.0.0.1:{_YTM_SOCK_PORT}/proxy?id={vid}"
+                    cache_u = f"http://127.0.0.1:{_YTM_SOCK_PORT}/cache?id={vid}"
                     return _reply_json(conn, 200, {
                         "ok": True,
                         "url": best_u,
                         "proxy_url": proxy_u,
+                        "cache_url": cache_u,
                         "headers": best_h,
                     })
+
+                elif parsed.path == "/cache":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    fp, cerr = _download_cache_audio(vid)
+                    if not fp:
+                        return _reply_json(conn, 500, {"ok": False, "err": cerr or "cache_fail"})
+                    return _reply_json(conn, 200, {"ok": True, "file": fp})
 
                 elif parsed.path == "/proxy":
                     vid = (qs.get("id", [""])[0] or "").strip()
@@ -2232,10 +2288,9 @@ def _start_ytm_socket_bridge():
                         "Referer": "https://www.youtube.com/",
                         "Origin": "https://www.youtube.com",
                     }
-                    if "cookie" in {k.lower() for k in best_h}:
-                        for k, v in best_h.items():
-                            if k.lower() == "cookie":
-                                up_hdrs["Cookie"] = v
+                    for k, v in best_h.items():
+                        if k.lower() == "cookie":
+                            up_hdrs["Cookie"] = v
                     if "range" in in_hdrs:
                         up_hdrs["Range"] = in_hdrs["range"]
 
@@ -2399,9 +2454,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v10.5"
+        self.title = "MyTube Downloader v10.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v10.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v10.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2605,7 +2660,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.5[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.6[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

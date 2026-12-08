@@ -436,3 +436,21 @@ try:
                 open(_mpath, "w", encoding="utf-8").write(_mt2)
 except Exception:
     pass
+
+
+# MYTUBE_CLEARTEXT_LOCALHOST_HOOK
+def _enable_cleartext_localhost():
+    import glob as _g, re as _r
+    for mf in _g.glob("**/AndroidManifest.xml", recursive=True):
+        if ".git" in mf:
+            continue
+        try:
+            txt = open(mf, encoding="utf-8").read()
+            if "<application" in txt and "usesCleartextTraffic" not in txt:
+                txt = _r.sub(r"<application\b", '<application android:usesCleartextTraffic="true"', txt, count=1)
+                open(mf, "w", encoding="utf-8").write(txt)
+                print("[ci_patch] Enabled android:usesCleartextTraffic=true in", mf)
+        except Exception as _e:
+            print("[ci_patch] manifest cleartext warn:", _e)
+
+_enable_cleartext_localhost()
