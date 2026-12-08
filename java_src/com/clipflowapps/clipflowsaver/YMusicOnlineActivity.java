@@ -658,9 +658,10 @@ public class YMusicOnlineActivity extends Activity {
 
     private List<OnlineTrack> fetchViaLocalYtDlpBridge(String query) {
         List<OnlineTrack> out = new ArrayList<>();
-        int port = getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
-        for (int w = 0; w < 15 && port <= 0; w++) {
-            try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+        int port = getIntent() != null ? getIntent().getIntExtra("ytm_bridge_port", 0) : 0;
+        if (port > 0) {
+            getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).edit().putInt("ytm_bridge_port", port).apply();
+        } else {
             port = getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
         }
         if (port <= 0) {
