@@ -2131,9 +2131,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v9.9"
+        self.title = "MyTube Downloader v10.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v9.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v10.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2184,6 +2184,17 @@ class MyTubeApp(App):
         tools_row.add_widget(self.downloads_btn)
         tools_row.add_widget(self.update_btn)
         root.add_widget(tools_row)
+        media_libs_row = BoxLayout(orientation='horizontal', spacing=dp(8), size_hint_y=None, height=dp(44))
+        self.video_lib_btn = Button(text='Video Lib', background_color=(0.125, 0.125, 0.125, 1))
+        self.video_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('video'))
+        self.image_lib_btn = Button(text='Image Lib', background_color=(0.125, 0.125, 0.125, 1))
+        self.image_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('image'))
+        self.pdf_lib_btn = Button(text='PDF Lib', background_color=(0.125, 0.125, 0.125, 1))
+        self.pdf_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('pdf'))
+        media_libs_row.add_widget(self.video_lib_btn)
+        media_libs_row.add_widget(self.image_lib_btn)
+        media_libs_row.add_widget(self.pdf_lib_btn)
+        root.add_widget(media_libs_row)
         studio_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
         self.studio_btn = Button(text='Media Tools', background_color=(0.38, 0.22, 0.58, 1), font_size='14sp')
         self.studio_btn.bind(on_release=lambda *_: self.open_studio_tools())
@@ -2225,6 +2236,21 @@ class MyTubeApp(App):
         except Exception as e:
             if getattr(self, 'status_lbl', None) is not None:
                 self.status_lbl.text = f"Audio Library error: {e}"
+
+
+    def open_device_media_library(self, mode='video'):
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            Intent = autoclass('android.content.Intent')
+            LibCls = autoclass('com.clipflowapps.clipflowsaver.DeviceMediaLibrariesActivity')
+            act = PythonActivity.mActivity
+            it = Intent(act, LibCls)
+            it.putExtra('lib_mode', str(mode))
+            act.startActivity(it)
+        except Exception as e:
+            if getattr(self, 'status_lbl', None) is not None:
+                self.status_lbl.text = f"Library error: {e}"
 
     def _ym_paint_box(self, w, bg_rgba, border_rgba=None, radius_dp=12):
         if w is None:
@@ -2285,7 +2311,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v9.9[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.0[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -2326,6 +2352,9 @@ class MyTubeApp(App):
             self._ym_style_btn(getattr(self, 'browser_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'wa_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'audio_lib_btn', None), (0.17, 0.13, 0.10, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+            self._ym_style_btn(getattr(self, 'video_lib_btn', None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
+            self._ym_style_btn(getattr(self, 'image_lib_btn', None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
+            self._ym_style_btn(getattr(self, 'pdf_lib_btn', None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
             self._ym_style_btn(getattr(self, 'downloads_btn', None), (0.15, 0.125, 0.105, 1), orange_bd, (0.99, 0.86, 0.74, 1), h_dp=45, radius_dp=13, f_sp=13.5)
             self._ym_style_btn(getattr(self, 'update_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
             self._ym_style_btn(getattr(self, 'studio_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
