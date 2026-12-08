@@ -345,6 +345,227 @@ def urlopen_media_safe(url_or_req, *args, **kwargs):
     return _ur_m.urlopen(req, *args, **kwargs)
 
 
+_BATCH_STORE_V85 = {}
+
+
+def _build_headless_js_v85(target_url):
+    import json as _j85
+    t_json = _j85.dumps(str(target_url or ""))
+    return r"""(function(){
+try{
+if(window.__mtInjected)return;
+window.__mtInjected=true;
+var TARGET=""" + t_json + r""";
+var sent=false;
+function emit(kind,data){
+  if(sent)return;
+  sent=true;
+  try{window.__mtBridge.onResult(JSON.stringify({k:kind,d:data}));}catch(e){}
+}
+function looksLikeMediaJson(txt){
+  if(!txt||txt.length<45)return false;
+  var c=txt.trim()[0];
+  if(c!=='{'&&c!=='[')return false;
+  var l=txt.toLowerCase();
+  var hasHost=(l.indexOf('cdninstagram')!==-1||l.indexOf('fbcdn')!==-1||l.indexOf('media.fastdl')!==-1||l.indexOf('rapidcdn')!==-1||l.indexOf('snapcdn')!==-1||l.indexOf('dl.')!==-1||l.indexOf('igram')!==-1||l.indexOf('sssinstagram')!==-1);
+  var hasMedia=(l.indexOf('"url"')!==-1||l.indexOf('video')!==-1||l.indexOf('jpg')!==-1||l.indexOf('mp4')!==-1||l.indexOf('jpeg')!==-1);
+  return hasHost&&hasMedia;
+}
+var origFetch=window.fetch;
+if(origFetch){
+  window.fetch=function(){
+    return origFetch.apply(this,arguments).then(function(res){
+      try{
+        res.clone().text().then(function(txt){
+          if(looksLikeMediaJson(txt))emit('JSON',txt);
+        }).catch(function(){});
+      }catch(e){}
+      return res;
+    });
+  };
+}
+var origSend=XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.send=function(){
+  this.addEventListener('load',function(){
+    try{
+      var txt=this.responseText||'';
+      if(looksLikeMediaJson(txt))emit('JSON',txt);
+    }catch(e){}
+  });
+  return origSend.apply(this,arguments);
+};
+var submitted=false,tries=0;
+function trySubmit(){
+  if(sent||submitted||tries>16)return;
+  tries++;
+  var inps=document.querySelectorAll('input[type="text"],input[type="url"],input[type="search"],input:not([type])');
+  var inp=null;
+  for(var i=0;i<inps.length;i++){
+    var el=inps[i],tp=(el.type||'').toLowerCase();
+    if(tp==='hidden'||tp==='checkbox'||tp==='radio'||el.disabled)continue;
+    inp=el;break;
+  }
+  if(!inp){setTimeout(trySubmit,350);return;}
+  try{
+    var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+    setter.call(inp,TARGET);
+  }catch(e){inp.value=TARGET;}
+  inp.dispatchEvent(new Event('input',{bubbles:true}));
+  inp.dispatchEvent(new Event('change',{bubbles:true}));
+  inp.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true,key:'a'}));
+  setTimeout(function(){
+    if(sent||submitted)return;
+    var form=inp.closest?inp.closest('form'):null;
+    var btns=(form||document).querySelectorAll('button,input[type="submit"]');
+    var btn=null;
+    for(var j=0;j<btns.length;j++){
+      var b=btns[j];
+      var bt=((b.innerText||b.value||b.getAttribute('aria-label')||'')+'').toLowerCase().trim();
+      if(bt.indexOf('paste')!==-1||bt.indexOf('clear')!==-1||bt.indexOf('close')!==-1||bt.indexOf('menu')!==-1||bt.indexOf('lang')!==-1)continue;
+      if(b.type==='submit'||bt.indexOf('download')!==-1||bt.indexOf('search')!==-1||bt.indexOf('start')!==-1||bt.indexOf('get')!==-1||bt==='go'){
+        btn=b;break;
+      }
+    }
+    if(btn){submitted=true;btn.click();}
+    else if(form){submitted=true;try{form.submit();}catch(e){}}
+    else{setTimeout(trySubmit,400);}
+  },380);
+}
+setTimeout(trySubmit,220);
+var domStable=0,lastCount=0;
+var poll=setInterval(function(){
+  if(sent){clearInterval(poll);return;}
+  var links=[],seenH={};
+  var as=document.querySelectorAll('a[href]');
+  for(var k=0;k<as.length;k++){
+    var a=as[k],h=a.href||'',hl=h.toLowerCase();
+    if(!h||h.indexOf('http')!==0||seenH[h])continue;
+    if(hl.indexOf('play.google')!==-1||hl.indexOf('apple.com')!==-1||hl.indexOf('instagram.com/')!==-1||hl.indexOf('facebook.com')!==-1||hl.indexOf('twitter.com')!==-1||hl.indexOf('privacy')!==-1||hl.indexOf('terms')!==-1||hl.indexOf('contact')!==-1)continue;
+    var hasDl=a.hasAttribute('download')||hl.indexOf('media.fastdl')!==-1||hl.indexOf('cdninstagram')!==-1||hl.indexOf('fbcdn')!==-1||hl.indexOf('rapidcdn')!==-1||hl.indexOf('snapcdn')!==-1||hl.indexOf('/get?')!==-1||hl.indexOf('dl.')!==-1;
+    if(hasDl){
+      seenH[h]=1;
+      links.push({href:h,text:(a.innerText||'').trim().slice(0,45)});
+    }
+  }
+  if(links.length>0){
+    if(links.length===lastCount){
+      domStable++;
+      if(domStable>=2){clearInterval(poll);emit('DOM',links);}
+    }else{lastCount=links.length;domStable=0;}
+  }
+},700);
+}catch(e){}
+})();"""
+
+
+def _parse_headless_ig_payload_v85(raw_payload):
+    items = []  # (media_type, ext, url, extra_title)
+    seen = set()
+    try:
+        import json as _j85
+        pkg = _j85.loads(raw_payload)
+        kind = pkg.get("k")
+        data = pkg.get("d")
+
+        def _push(mtype, ext, u_str, stitle=""):
+            cu = str(u_str or "").strip()
+            if not cu.startswith("http"):
+                return
+            key = mtype + ":" + cu.split("#")[0]
+            if key in seen:
+                return
+            seen.add(key)
+            items.append((mtype, ext, cu, stitle))
+
+        def _guess_type_ext(u_str, hint=""):
+            h_only = str(hint or "").lower()
+            u_only = str(u_str or "").lower()
+            hl = h_only + " " + u_only
+            if any(k in hl for k in (".mp4", "video", "type=mp4", "ext=mp4", "dl_mp4")) or re.search(r"\b(mp4|mov|webm)\b", h_only):
+                return ("video", "mp4")
+            if any(k in hl for k in (".mp3", ".m4a", "audio", "music", "song")) or re.search(r"\b(mp3|m4a|aac|opus)\b", h_only):
+                return ("audio", "mp3" if ".mp3" in hl or re.search(r"\bmp3\b", h_only) else "m4a")
+            if ".png" in u_only or re.search(r"\bpng\b", h_only):
+                return ("photo", "png")
+            if (".webp" in u_only or re.search(r"\bwebp\b", h_only)) and "jpg" not in hl and "jpeg" not in hl:
+                return ("photo", "webp")
+            return ("photo", "jpg")
+
+        def _walk_json(obj):
+            if isinstance(obj, list):
+                for el in obj:
+                    _walk_json(el)
+                return
+            if not isinstance(obj, dict):
+                return
+            # Standard FastDL / iGram / SSSInstagram item: {"url": [{"url": "...", "type": "jpg"|"mp4", ...}], "thumb": "..."}
+            u_field = obj.get("url")
+            if isinstance(u_field, list) and u_field:
+                best = None
+                for cand in u_field:
+                    if isinstance(cand, dict) and str(cand.get("url") or "").startswith("http"):
+                        best = cand
+                        t_l = str(cand.get("type") or cand.get("ext") or cand.get("name") or "").lower()
+                        if "mp4" in t_l or "video" in t_l or "hd" in t_l:
+                            break
+                if best is not None:
+                    hint = f"{best.get('type','')} {best.get('ext','')} {best.get('name','')}"
+                    mt, ex = _guess_type_ext(best["url"], hint)
+                    _push(mt, ex, best["url"])
+                    # Also check if a separate audio track exists in same url list
+                    for cand in u_field:
+                        if isinstance(cand, dict) and str(cand.get("url") or "").startswith("http"):
+                            t_l = str(cand.get("type") or cand.get("ext") or cand.get("name") or "").lower()
+                            if any(k in t_l for k in ("mp3", "m4a", "audio")):
+                                _push("audio", "mp3" if "mp3" in t_l else "m4a", cand["url"])
+                return
+            if isinstance(u_field, str) and u_field.startswith("http"):
+                hint = f"{obj.get('type','')} {obj.get('ext','')} {obj.get('name','')} {obj.get('media_type','')}"
+                mt, ex = _guess_type_ext(u_field, hint)
+                _push(mt, ex, u_field)
+                return
+            for k in ("data", "items", "medias", "media", "result", "links", "downloads"):
+                if k in obj and isinstance(obj[k], (list, dict)):
+                    _walk_json(obj[k])
+
+        if kind == "JSON" and isinstance(data, str):
+            _walk_json(_j85.loads(data))
+        elif kind == "DOM" and isinstance(data, list):
+            for el in data:
+                if not isinstance(el, dict):
+                    continue
+                href = str(el.get("href") or "")
+                txt = str(el.get("text") or "")
+                mt, ex = _guess_type_ext(href, txt)
+                _push(mt, ex, href)
+    except Exception:
+        pass
+    return items
+
+
+def _extract_ig_via_headless_v85(target_url):
+    try:
+        if "autoclass" not in globals() or "PythonActivity" not in globals():
+            return []
+        act = PythonActivity.mActivity
+        if act is None:
+            return []
+        Extractor = autoclass("com.clipflowapps.clipflowsaver.HiddenIgExtractor")
+        js = _build_headless_js_v85(target_url)
+        for site in ("https://fastdl.app/en", "https://sssinstagram.com/", "https://igram.world/"):
+            try:
+                raw = str(Extractor.extract(act, site, js, 12) or "").strip()
+                if raw:
+                    parsed = _parse_headless_ig_payload_v85(raw)
+                    if parsed:
+                        return parsed
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return []
+
+
 def _fmt_size_v84(n):
     try:
         n = int(n or 0)
@@ -404,6 +625,8 @@ def _build_media_meta_v84(v_items, mp3_items):
     has_song_lbl = False
     for it in list(v_items or []) + list(mp3_items or []):
         try:
+            if len(it) > 2 and str(it[2] or "").startswith("__batch__|"):
+                continue
             k = str(it[0] or "").lower()
             lbl = str(it[1] or "").lower()
             ext = str(it[5] or "").lower() if len(it) > 5 else ""
@@ -843,6 +1066,15 @@ def extract_instagram_photos(url):
                         _add_aud(_ent["url"], st, known_sz=_sz, force_ext=_ext_s)
             except Exception:
                 pass
+
+        # Layer 5 (Zero-Login Snaptube-Style Headless Engine)
+        if not any(x[0] in ('photo', 'video') for x in raw_items):
+            _hl_items = _extract_ig_via_headless_v85(u)
+            for (_hmt, _hext, _hu, _hst) in _hl_items:
+                _hkey = f'hl:{_hmt}:{_hu.split("#")[0]}'
+                if _hkey not in seen:
+                    seen.add(_hkey)
+                    raw_items.append((_hmt, _hext, _hu, _hst, 0))
 
         if not raw_items:
             return []
@@ -1737,9 +1969,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v8.4"
+        self.title = "MyTube Downloader v8.5"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v8.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2839,6 +3071,13 @@ class MyTubeApp(App):
                     _pt = f'Instagram Media ({_nv + _np})' + (' + Song' if _na > 0 else '')
                 else:
                     _pt = 'Instagram Song'
+            if len(_v_photo) >= 2:
+                _bid = f'ig_{int(time.time() * 1000)}'
+                _BATCH_STORE_V85[_bid] = [(_x[5], str(_x[2]).split('|', 2)[2]) for _x in _v_photo if str(_x[2]).startswith('__file__|')]
+                if len(_BATCH_STORE_V85) > 12:
+                    for _ok in list(_BATCH_STORE_V85.keys())[:-6]: _BATCH_STORE_V85.pop(_ok, None)
+                _blbl = f'Sab Photos Download Karo ({len(_v_photo)})' if _nv == 0 else f'Sab Media Download Karo ({len(_v_photo)})'
+                _v_photo.insert(0, ('batch', _blbl, f'__batch__|{_bid}', False, None, 'jpg', 0))
                 best_result = ((len(_v_photo), len(_a_photo)), _pt, '', _v_photo, _a_photo, custom_headers or {})
                 _ig_ok = True
         if not _ig_ok:
@@ -2935,6 +3174,48 @@ class MyTubeApp(App):
             while not sem_acquired:
                 check_cancelled(); sem_acquired = self.dl_semaphore.acquire(timeout=0.5)
             wdir = self.work_dir(); base_name = safe_filename(title); target_ext = out_ext or "mp4"; is_mp3 = (kind == "mp3")
+            if kind == "batch" or (isinstance(fid, str) and fid.startswith("__batch__|")):
+                import urllib.request
+                _bid = str(fid).split("|", 1)[1] if "|" in str(fid) else ""
+                _bitems = _BATCH_STORE_V85.get(_bid) or []
+                if not _bitems:
+                    raise Exception("List expire ho gayi, dubara share karein.")
+                _saved_cnt = 0
+                _tot_b = len(_bitems)
+                _last_saved_path = ""
+                for _bi, (_bext, _burl) in enumerate(_bitems, 1):
+                    set_job_stage(f"Downloading {_bi}/{_tot_b}...", f"Saving {_bi}/{_tot_b}", int(((_bi - 1) * 100) / max(1, _tot_b)))
+                    _bhdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"}
+                    if custom_headers: _bhdrs.update(custom_headers)
+                    _breq = urllib.request.Request(_burl, headers=_bhdrs)
+                    _bdir = os.path.join("/sdcard/Download/MyTube", "MP3" if _bext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _bext in ("jpg", "jpeg", "png", "webp", "gif") else "Videos"))
+                    os.makedirs(_bdir, exist_ok=True)
+                    _bpath = os.path.join(_bdir, f"{base_name[:35]}_{int(time.time())}_{_bi}.{_bext}")
+                    try:
+                        with urlopen_media_safe(_breq, timeout=25) as _br, open(_bpath, "wb") as _bf:
+                            while True:
+                                _ch = _br.read(65536)
+                                if not _ch: break
+                                _bf.write(_ch)
+                        if os.path.exists(_bpath) and os.path.getsize(_bpath) > 400:
+                            _saved_cnt += 1
+                            _last_saved_path = _bpath
+                            try:
+                                _MSC = autoclass("android.media.MediaScannerConnection")
+                                if PythonActivity.mActivity: _MSC.scanFile(PythonActivity.mActivity, [_bpath], None, None)
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                if _saved_cnt == 0:
+                    raise Exception("Photos save nahi ho paye, dubara try karein.")
+                set_job_stage("Saved!", f"{_saved_cnt}/{_tot_b} Photos Saved", 100)
+                show_toast(f"{_saved_cnt} files Gallery/MyTube mein save ho gayi!")
+                try:
+                    show_done_notification(f"{_saved_cnt} Photos Saved!", _last_saved_path)
+                except Exception:
+                    pass
+                return
             if kind == "file" or (isinstance(fid, str) and fid.startswith("__file__|")):
                 import urllib.request
                 _parts = str(fid).split("|", 2)
