@@ -345,11 +345,103 @@ def urlopen_media_safe(url_or_req, *args, **kwargs):
     return _ur_m.urlopen(req, *args, **kwargs)
 
 
+def _fmt_size_v84(n):
+    try:
+        n = int(n or 0)
+        if n <= 0:
+            return ""
+        if n >= 1024 * 1024:
+            return f"~{n / (1024 * 1024):.1f} MB"
+        return f"~{max(1, int(round(n / 1024.0)))} KB"
+    except Exception:
+        return ""
+
+
+def _probe_media_size_v84(url, headers=None):
+    try:
+        import ssl, urllib.request
+        ssl_ctx = ssl._create_unverified_context()
+        hdrs = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Referer": "https://www.instagram.com/",
+        }
+        if headers:
+            for k, v in headers.items():
+                if k.lower() in ("cookie", "user-agent", "referer"):
+                    hdrs[k] = v
+        try:
+            req = urllib.request.Request(url, headers=hdrs, method="HEAD")
+            with urllib.request.urlopen(req, timeout=4, context=ssl_ctx) as r:
+                cl = int(r.headers.get("Content-Length") or 0)
+                if cl > 0:
+                    return cl
+        except Exception:
+            pass
+        try:
+            rh = dict(hdrs)
+            rh["Range"] = "bytes=0-0"
+            req2 = urllib.request.Request(url, headers=rh)
+            with urllib.request.urlopen(req2, timeout=4, context=ssl_ctx) as r2:
+                cr = str(r2.headers.get("Content-Range") or "")
+                m_cr = re.search(r"/(\d+)\s*$", cr)
+                if m_cr:
+                    return int(m_cr.group(1))
+                cl2 = int(r2.headers.get("Content-Length") or 0)
+                if cl2 > 1:
+                    return cl2
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return 0
+
+
+def _build_media_meta_v84(v_items, mp3_items):
+    n_vid = 0
+    n_pho = 0
+    n_aud = 0
+    n_oth = 0
+    has_song_lbl = False
+    for it in list(v_items or []) + list(mp3_items or []):
+        try:
+            k = str(it[0] or "").lower()
+            lbl = str(it[1] or "").lower()
+            ext = str(it[5] or "").lower() if len(it) > 5 else ""
+        except Exception:
+            continue
+        if k == "photo" or ext in ("jpg", "jpeg", "png", "webp", "gif") or "photo" in lbl:
+            n_pho += 1
+        elif k == "audio" or ext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") or "song" in lbl:
+            n_aud += 1
+            if "song" in lbl:
+                has_song_lbl = True
+        elif k == "video" or ext in ("mp4", "mkv", "webm", "mov"):
+            n_vid += 1
+        else:
+            n_oth += 1
+    parts = []
+    if n_vid:
+        parts.append(f"{n_vid} Video")
+    if n_pho:
+        parts.append(f"{n_pho} Photo" if n_pho == 1 else f"{n_pho} Photos")
+    if n_aud:
+        if has_song_lbl:
+            parts.append(f"{n_aud} Song" if n_aud == 1 else f"{n_aud} Songs")
+        else:
+            parts.append(f"{n_aud} MP3")
+    if n_oth:
+        parts.append(f"{n_oth} File" if n_oth == 1 else f"{n_oth} Files")
+    return " • ".join(parts) if parts else f"{len(v_items or [])} Video • {len(mp3_items or [])} MP3"
+
+
 def extract_instagram_photos(url):
-    results = []
+    raw_items = []  # list of (media_type, ext, url, extra_title, known_size)
     seen = set()
+    song_meta = []  # (song_name, artist_name) if IG hides direct audio URL without login
     try:
         import json, ssl, urllib.request, urllib.parse
+        from concurrent.futures import ThreadPoolExecutor
+
         u = resolve_instagram_share_url(url) if "resolve_instagram_share_url" in globals() else str(url or "").strip()
         low = u.lower()
         if "instagram.com" not in low and "instagr.am" not in low:
@@ -370,6 +462,8 @@ def extract_instagram_photos(url):
                 _csrf = m_cs.group(1).strip()
 
         is_reel_url = any(k in low for k in ("/reel/", "/reels/", "/tv/", "/share/reel/"))
+        post_is_video = [is_reel_url]
+
         m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", u)
         if not m_sc:
             try:
@@ -378,6 +472,7 @@ def extract_instagram_photos(url):
                     final_u = resp0.geturl() or u
                     if any(k in final_u.lower() for k in ("/reel/", "/reels/", "/tv/")):
                         is_reel_url = True
+                        post_is_video[0] = True
                     m_sc = re.search(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,20})", final_u)
             except Exception:
                 pass
@@ -416,8 +511,31 @@ def extract_instagram_photos(url):
             if key in seen:
                 return
             seen.add(key)
-            idx = sum(1 for r in results if r[1] == "mp4") + 1
-            results.append((f"Video {idx} (HD MP4)", "mp4", cu))
+            raw_items.append(("video", "mp4", cu, "", 0))
+
+        def _add_aud(aud_u, song_title="", known_sz=0, force_ext=""):
+            cu = _clean_u(aud_u)
+            if not cu.startswith("http"):
+                return
+            if any(b in cu.lower() for b in ("blank.", "sprite", "rsrc.php")):
+                return
+            fname = cu.split("?")[0].rsplit("/", 1)[-1]
+            key = "a:" + (fname or cu.split("?")[0])
+            if key in seen:
+                return
+            seen.add(key)
+            pl = cu.split("?")[0].lower()
+            ext = force_ext or ("mp3" if pl.endswith(".mp3") else "m4a")
+            st = re.sub(r"\s+", " ", str(song_title or "")).strip()[:24]
+            raw_items.append(("audio", ext, cu, st, int(known_sz or 0)))
+
+        def _note_song_meta(title, artist=""):
+            t = re.sub(r"\s+", " ", str(title or "")).strip()
+            a = re.sub(r"\s+", " ", str(artist or "")).strip()
+            if not t or t.lower() in ("original audio", "audio", "unknown", "null", "none"):
+                return
+            if (t, a) not in song_meta:
+                song_meta.append((t, a))
 
         def _is_good_img(img_u):
             if not img_u or not img_u.startswith("http"):
@@ -446,12 +564,53 @@ def extract_instagram_photos(url):
             seen.add(key)
             pl = cu.split("?")[0].lower()
             ext = "png" if pl.endswith(".png") else ("webp" if pl.endswith(".webp") and "dst-jpg" not in cu.lower() else "jpg")
-            idx = sum(1 for r in results if r[1] != "mp4") + 1
-            results.append((f"Photo {idx} (HD)", ext, cu))
+            raw_items.append(("photo", ext, cu, "", 0))
+
+        def _extract_music_from_obj(obj):
+            if not isinstance(obj, dict):
+                return
+            for attr_k in ("clips_music_attribution_info", "music_attribution_info"):
+                ma = obj.get(attr_k)
+                if isinstance(ma, dict):
+                    _note_song_meta(ma.get("song_name") or ma.get("title"), ma.get("artist_name"))
+            for meta_key in ("music_metadata", "clips_metadata"):
+                mm = obj.get(meta_key)
+                if not isinstance(mm, dict):
+                    continue
+                mi = mm.get("music_info")
+                if isinstance(mi, dict):
+                    mai = mi.get("music_asset_info") or mi
+                    if isinstance(mai, dict):
+                        stitle = mai.get("title") or mai.get("song_name") or ""
+                        sart = mai.get("display_artist") or mai.get("artist_name") or ""
+                        _note_song_meta(stitle, sart)
+                        for uk in ("progressive_download_url", "fast_start_progressive_download_url", "audio_url"):
+                            if mai.get(uk):
+                                _add_aud(mai.get(uk), stitle)
+                                break
+                osi = mm.get("original_sound_info")
+                if isinstance(osi, dict):
+                    stitle = osi.get("original_audio_title") or "Original Audio"
+                    for uk in ("progressive_download_url", "fast_start_progressive_download_url", "audio_url"):
+                        if osi.get(uk):
+                            _add_aud(osi.get(uk), stitle)
+                            break
+            mai2 = obj.get("music_asset_info")
+            if isinstance(mai2, dict):
+                stitle = mai2.get("title") or ""
+                _note_song_meta(stitle, mai2.get("display_artist") or "")
+                for uk in ("progressive_download_url", "fast_start_progressive_download_url"):
+                    if mai2.get(uk):
+                        _add_aud(mai2.get(uk), stitle)
+                        break
+            for uk in ("progressive_download_url", "fast_start_progressive_download_url", "audio_url"):
+                if obj.get(uk):
+                    _add_aud(obj.get(uk), obj.get("title") or "")
 
         def _walk_media_node(node):
             if not isinstance(node, dict):
                 return
+            _extract_music_from_obj(node)
             sidecar = node.get("edge_sidecar_to_children")
             if isinstance(sidecar, dict) and sidecar.get("edges"):
                 for ed in sidecar.get("edges") or []:
@@ -469,14 +628,23 @@ def extract_instagram_photos(url):
                 or str(node.get("__typename", "")).lower() == "graphvideo"
                 or node.get("video_url")
                 or node.get("video_versions")
+                or node.get("video_duration")
             )
+            if is_vid_node:
+                post_is_video[0] = True
             if node.get("video_url"):
                 _add_vid(node.get("video_url"))
                 return
             vvs = node.get("video_versions")
-            if isinstance(vvs, list) and vvs and isinstance(vvs[0], dict) and vvs[0].get("url"):
-                _add_vid(vvs[0].get("url"))
-                return
+            if isinstance(vvs, list) and vvs:
+                best_v = max(
+                    (v for v in vvs if isinstance(v, dict) and v.get("url")),
+                    key=lambda v: int(v.get("width") or 0) * int(v.get("height") or 0),
+                    default=None,
+                )
+                if best_v:
+                    _add_vid(best_v.get("url"))
+                    return
             if is_vid_node:
                 return
             if node.get("display_url"):
@@ -486,14 +654,17 @@ def extract_instagram_photos(url):
             if isinstance(iv2, dict):
                 cands = iv2.get("candidates")
                 if isinstance(cands, list) and cands:
-                    best_c = max((c for c in cands if isinstance(c, dict) and c.get("url")), key=lambda c: int(c.get("width") or 0) * int(c.get("height") or 0), default=None)
+                    best_c = max(
+                        (c for c in cands if isinstance(c, dict) and c.get("url")),
+                        key=lambda c: int(c.get("width") or 0) * int(c.get("height") or 0),
+                        default=None,
+                    )
                     if best_c:
                         _add_img(best_c.get("url"))
 
         def _parse_embed_html(html):
             if not html:
                 return
-            found_vid_flag = False
             for m_ctx in re.finditer(r'"contextJSON"\s*:\s*"((?:\\.|[^"\\])+)"', html):
                 try:
                     decoded = json.loads('"' + m_ctx.group(1) + '"')
@@ -501,15 +672,31 @@ def extract_instagram_photos(url):
                     gql = ctx_obj.get("gql_data") if isinstance(ctx_obj, dict) else None
                     sm = gql.get("shortcode_media") if isinstance(gql, dict) else None
                     if isinstance(sm, dict):
-                        if sm.get("is_video") and not sm.get("edge_sidecar_to_children"):
-                            found_vid_flag = True
+                        if (sm.get("is_video") or str(sm.get("__typename", "")).lower() == "graphvideo") and not sm.get("edge_sidecar_to_children"):
+                            post_is_video[0] = True
                         _walk_media_node(sm)
-                    if results:
-                        return
                 except Exception:
                     pass
 
             norm = html.replace('\\"', '"')
+            norm_compact = norm.replace(" ", "").lower()
+
+            # Direct audio URLs if exposed in HTML/JSON
+            for apat in (
+                r'"progressive_download_url"\s*:\s*"(https?:[^"]+)"',
+                r'"fast_start_progressive_download_url"\s*:\s*"(https?:[^"]+)"',
+                r'"audio_url"\s*:\s*"(https?:[^"]+)"',
+            ):
+                for m in re.finditer(apat, norm, re.I):
+                    _add_aud(m.group(1), "")
+
+            # Capture song title + artist metadata if attached to photo post
+            m_sn = re.search(r'"song_name"\s*:\s*"([^"\\]{2,60})"', norm)
+            m_an = re.search(r'"artist_name"\s*:\s*"([^"\\]{2,60})"', norm)
+            if m_sn:
+                _note_song_meta(m_sn.group(1), m_an.group(1) if m_an else "")
+
+            # Direct video URLs
             for vpat in (
                 r'"video_url"\s*:\s*"(https?:[^"]+)"',
                 r'"playable_url_quality_hd"\s*:\s*"(https?:[^"]+)"',
@@ -519,17 +706,39 @@ def extract_instagram_photos(url):
                 r'<video[^>]+src=["\'](https?:[^"\']+)["\']',
             ):
                 for m in re.finditer(vpat, norm, re.I):
+                    post_is_video[0] = True
                     _add_vid(m.group(1))
 
-            if results or is_reel_url or found_vid_flag or '"is_video":true' in norm.replace(" ", "").lower():
-                if not results and "edge_sidecar_to_children" not in norm:
-                    return
+            # Accurate video detection ONLY on visible HTML (excluding <style>/<script>) + strict JSON flags
+            has_sidecar = "edge_sidecar_to_children" in norm or "carousel_media" in norm
+            if not has_sidecar:
+                visible_html = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", html, flags=re.I | re.S).lower()
+                vis_vid_markers = (
+                    "<video",
+                    "videospriteplaybutton",
+                    "embedvideo",
+                    'data-media-type="graphvideo"',
+                    "data-media-type='graphvideo'",
+                    ">watch on instagram<",
+                    ">watch more on instagram<",
+                )
+                json_vid_markers = (
+                    '"is_video":true',
+                    '"__typename":"graphvideo"',
+                )
+                if any(vm in visible_html for vm in vis_vid_markers) or any(jm in norm_compact for jm in json_vid_markers):
+                    post_is_video[0] = True
+
+            if post_is_video[0] and not has_sidecar:
+                return
+            if any(x[0] in ("photo", "video") for x in raw_items):
+                return
 
             side_pos = norm.find("edge_sidecar_to_children")
             if side_pos != -1:
                 for m in re.finditer(r'"display_url"\s*:\s*"(https?:[^"]+)"', norm[side_pos:], re.I):
                     _add_img(m.group(1))
-            if not results:
+            if not any(x[0] == "photo" for x in raw_items):
                 for pat in (
                     r'"display_url"\s*:\s*"(https?:[^"]+)"',
                     r'class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="(https?:[^"]+)"',
@@ -538,68 +747,11 @@ def extract_instagram_photos(url):
                 ):
                     for m in re.finditer(pat, norm, re.I):
                         _add_img(m.group(1))
-                    if results:
+                    if any(x[0] == "photo" for x in raw_items):
                         break
 
-        # Layer 1 (Authenticated): Mobile Media Info + Web JSON + Authenticated GraphQL
-        if shortcode and _ig_ck and "sessionid=" in _ig_ck:
-            api_hdrs = {
-                "User-Agent": headers["User-Agent"],
-                "Cookie": _ig_ck,
-                "X-IG-App-ID": "936619743392459",
-                "X-ASBD-ID": "129477",
-                "X-IG-WWW-Claim": "0",
-                "Accept": "*/*",
-                "Origin": "https://www.instagram.com",
-                "Referer": f"https://www.instagram.com/p/{shortcode}/",
-            }
-            if _csrf:
-                api_hdrs["X-CSRFToken"] = _csrf
-            mid = _sc_to_media_id(shortcode)
-            api_urls = []
-            if mid:
-                api_urls.append(f"https://www.instagram.com/api/v1/media/{mid}/info/")
-            api_urls.append(f"https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis")
-            for au in api_urls:
-                try:
-                    req = urllib.request.Request(au, headers=api_hdrs)
-                    with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
-                        data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
-                    for it in (data.get("items") or []):
-                        _walk_media_node(it)
-                    if isinstance(data.get("graphql"), dict):
-                        _walk_media_node(data["graphql"].get("shortcode_media"))
-                    if results:
-                        break
-                except Exception:
-                    pass
-
-            if not results:
-                gql_hdrs = dict(api_hdrs)
-                gql_hdrs["Content-Type"] = "application/x-www-form-urlencoded"
-                gql_hdrs["X-FB-LSD"] = "AVqbxe3J_YA"
-                for doc_id in ("8845758582119845", "10015901848480474"):
-                    try:
-                        body = urllib.parse.urlencode({
-                            "av": "0",
-                            "lsd": "AVqbxe3J_YA",
-                            "variables": json.dumps({"shortcode": shortcode}),
-                            "doc_id": doc_id,
-                        }).encode("utf-8")
-                        req = urllib.request.Request("https://www.instagram.com/graphql/query", data=body, headers=gql_hdrs)
-                        with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
-                            data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
-                        d_obj = data.get("data") or {}
-                        media = d_obj.get("xdt_shortcode_media") or d_obj.get("shortcode_media")
-                        if isinstance(media, dict):
-                            _walk_media_node(media)
-                        if results:
-                            break
-                    except Exception:
-                        pass
-
-        # Layer 2: Embed pages (works without login for Photo Carousels & public posts)
-        if (not results) and shortcode:
+        # Layer 1 (Zero-Login Primary): Public Embed pages (proven HTTP 200 on Jio)
+        if shortcode:
             embed_urls = (
                 [
                     f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
@@ -618,16 +770,47 @@ def extract_instagram_photos(url):
                     with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
                         raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore")
                     _parse_embed_html(raw)
-                    if results:
+                    if any(x[0] in ("photo", "video") for x in raw_items):
                         break
                 except Exception:
                     pass
 
-        # Layer 3: Direct /media/?size=l ONLY for non-Reel photo posts
-        if (not results) and shortcode and (not is_reel_url):
+        # Layer 2 (Optional if session already exists): Mobile Media API
+        if (not any(x[0] in ("photo", "video") for x in raw_items)) and shortcode and _ig_ck and "sessionid=" in _ig_ck:
+            api_hdrs = {
+                "User-Agent": headers["User-Agent"],
+                "Cookie": _ig_ck,
+                "X-IG-App-ID": "936619743392459",
+                "X-ASBD-ID": "129477",
+                "Accept": "*/*",
+                "Origin": "https://www.instagram.com",
+                "Referer": f"https://www.instagram.com/p/{shortcode}/",
+            }
+            if _csrf:
+                api_hdrs["X-CSRFToken"] = _csrf
+            mid = _sc_to_media_id(shortcode)
+            api_urls = ([f"https://www.instagram.com/api/v1/media/{mid}/info/"] if mid else []) + [
+                f"https://www.instagram.com/p/{shortcode}/?__a=1&__d=dis"
+            ]
+            for au in api_urls:
+                try:
+                    req = urllib.request.Request(au, headers=api_hdrs)
+                    with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
+                        data = json.loads(resp.read(2 * 1024 * 1024).decode("utf-8", errors="ignore"))
+                    for it in (data.get("items") or []):
+                        _walk_media_node(it)
+                    if isinstance(data.get("graphql"), dict):
+                        _walk_media_node(data["graphql"].get("shortcode_media"))
+                    if any(x[0] in ("photo", "video") for x in raw_items):
+                        break
+                except Exception:
+                    pass
+
+        # Layer 3 (Zero-Login Photo Fallback): /media/?size=l ONLY if confirmed NOT a video post
+        if (not any(x[0] in ("photo", "video") for x in raw_items)) and shortcode and (not is_reel_url) and (not post_is_video[0]):
             try:
                 req = urllib.request.Request(f"https://www.instagram.com/p/{shortcode}/media/?size=l", headers=headers)
-                with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
+                with urllib.request.urlopen(req, timeout=10, context=ssl_ctx) as resp:
                     ct = (resp.headers.get("Content-Type") or "").lower()
                     fu = resp.geturl() or ""
                     if "image/" in ct and "accounts/login" not in fu.lower():
@@ -635,17 +818,74 @@ def extract_instagram_photos(url):
             except Exception:
                 pass
 
-        # Layer 4: Raw page fallback
-        if not results:
+        # Layer 4 (Zero-Login Attached Song Resolver):
+        # If Photo has an attached Song name in embed but IG hid direct .m4a URL, resolve song audio via yt-dlp
+        if any(x[0] == "photo" for x in raw_items) and (not any(x[0] == "audio" for x in raw_items)) and song_meta:
             try:
-                req = urllib.request.Request(u, headers=headers)
-                with urllib.request.urlopen(req, timeout=12, context=ssl_ctx) as resp:
-                    _parse_embed_html(resp.read(1500000).decode("utf-8", errors="ignore"))
+                import yt_dlp as _ytd_s
+                st, sa = song_meta[0]
+                q = f"{st} {sa} audio".strip()
+                with _ytd_s.YoutubeDL({
+                    "quiet": True,
+                    "no_warnings": True,
+                    "noplaylist": True,
+                    "nocheckcertificate": True,
+                    "socket_timeout": 6,
+                    "format": "bestaudio[ext=m4a]/bestaudio",
+                }) as _ydl_s:
+                    _info_s = _ydl_s.extract_info(f"ytsearch1:{q}", download=False)
+                    _ent = (_info_s.get("entries") or [None])[0] if isinstance(_info_s, dict) else None
+                    if isinstance(_ent, dict) and _ent.get("url"):
+                        _sz = int(_ent.get("filesize") or _ent.get("filesize_approx") or 0)
+                        _ext_s = str(_ent.get("ext") or "m4a").lower()
+                        if _ext_s not in ("m4a", "mp3", "aac", "opus", "ogg", "wav"):
+                            _ext_s = "m4a"
+                        _add_aud(_ent["url"], st, known_sz=_sz, force_ext=_ext_s)
             except Exception:
                 pass
+
+        if not raw_items:
+            return []
+
+        # Concurrent real file-size probe for all items missing known_size
+        sizes = [int(it[4] or 0) for it in raw_items]
+        need_probe = [i for i, sz in enumerate(sizes) if sz <= 0]
+        if need_probe:
+            try:
+                with ThreadPoolExecutor(max_workers=min(6, len(need_probe))) as ex:
+                    fmap = {ex.submit(_probe_media_size_v84, raw_items[i][2], headers): i for i in need_probe}
+                    for fut, idx_f in fmap.items():
+                        try:
+                            sizes[idx_f] = fut.result(timeout=5)
+                        except Exception:
+                            sizes[idx_f] = 0
+            except Exception:
+                pass
+
+        tot_v = sum(1 for x in raw_items if x[0] == "video")
+        tot_p = sum(1 for x in raw_items if x[0] == "photo")
+        tot_a = sum(1 for x in raw_items if x[0] == "audio")
+        iv = ip = ia = 0
+        results = []
+        for (mtype, ext, media_u, stitle, _ksz), sz in zip(raw_items, sizes):
+            sz_txt = _fmt_size_v84(sz)
+            ext_u = ext.upper()
+            if mtype == "video":
+                iv += 1
+                base = f"Video {iv}" if tot_v > 1 else "Video"
+                lbl = f"{base} (HD {ext_u} {sz_txt})" if sz_txt else f"{base} (HD {ext_u})"
+            elif mtype == "audio":
+                ia += 1
+                base = f"Song: {stitle}" if stitle else (f"Post Song {ia}" if tot_a > 1 else "Post Song")
+                lbl = f"{base} ({ext_u} {sz_txt})" if sz_txt else f"{base} ({ext_u})"
+            else:
+                ip += 1
+                base = f"Photo {ip}" if tot_p > 1 else "Photo"
+                lbl = f"{base} (HD {ext_u} {sz_txt})" if sz_txt else f"{base} (HD {ext_u})"
+            results.append((lbl, ext, media_u))
+        return results
     except Exception:
-        pass
-    return results
+        return []
 
 SUPPORTED_MEDIA_DOMAINS = (
     ("youtube.com", "YouTube"),
@@ -1497,9 +1737,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v8.3"
+        self.title = "MyTube Downloader v8.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v8.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2578,10 +2818,28 @@ class MyTubeApp(App):
         if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
             _ig_photos = extract_instagram_photos(url)
             if _ig_photos:
-                _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, ext, u) in _ig_photos]
-                _has_v = any(_x[1] == 'mp4' for _x in _ig_photos); _has_i = any(_x[1] != 'mp4' for _x in _ig_photos)
-                _pt = (f'Instagram Videos ({len(_ig_photos)})' if len(_ig_photos) > 1 else 'Instagram Video') if (_has_v and not _has_i) else (f'Instagram Media ({len(_ig_photos)})' if (_has_v and _has_i) else (f'Instagram Photos ({len(_ig_photos)})' if len(_ig_photos) > 1 else 'Instagram Photo'))
-                best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
+                _v_photo = []
+                _a_photo = []
+                for _lbl, _ext, _u in _ig_photos:
+                    _el = str(_ext or '').lower()
+                    if _el in ('m4a', 'mp3', 'aac', 'opus', 'wav', 'ogg'):
+                        _a_photo.append(('audio', _lbl, f'__file__|{_ext}|{_u}', False, None, _ext, 0))
+                    elif _el in ('mp4', 'mkv', 'webm', 'mov'):
+                        _v_photo.append(('video', _lbl, f'__file__|{_ext}|{_u}', False, None, _ext, 0))
+                    else:
+                        _v_photo.append(('photo', _lbl, f'__file__|{_ext}|{_u}', False, None, _ext, 0))
+                _nv = sum(1 for _x in _v_photo if _x[0] == 'video')
+                _np = sum(1 for _x in _v_photo if _x[0] == 'photo')
+                _na = len(_a_photo)
+                if _np > 0 and _nv == 0:
+                    _pt = (f'Instagram Photos ({_np})' if _np > 1 else 'Instagram Photo') + (' + Song' if _na > 0 else '')
+                elif _nv > 0 and _np == 0:
+                    _pt = f'Instagram Videos ({_nv})' if _nv > 1 else 'Instagram Video'
+                elif _nv > 0 and _np > 0:
+                    _pt = f'Instagram Media ({_nv + _np})' + (' + Song' if _na > 0 else '')
+                else:
+                    _pt = 'Instagram Song'
+                best_result = ((len(_v_photo), len(_a_photo)), _pt, '', _v_photo, _a_photo, custom_headers or {})
                 _ig_ok = True
         if not _ig_ok:
             if not best_result:
@@ -2591,14 +2849,14 @@ class MyTubeApp(App):
                 elif target_ui == "overlay":
                     if self.active_download_count() == 0: stop_fg_download_service()
                     if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower()) and any(k in str(err).lower() for k in ("isn't available to everyone", 'certain audiences', 'login required', 'rate-limit', 'empty media response', 'without being logged')):
-                        err = ('Instagram ne bina login ke yeh Reel block ki hai. 1 baar app ke Google Browser mein instagram.com login karein — ab aapka login permanent save rahega!' if 'sessionid=' not in get_webview_cookie_header('https://www.instagram.com/') else err)
+                        err = ('Instagram ne is video ko bina login ke Jio IP par block kiya hai. Thodi der baad Dubara Try karein.' if 'sessionid=' not in get_webview_cookie_header('https://www.instagram.com/') else err)
                     self.show_native_overlay("Load nahi ho paya", err, is_loading=True, move_back=False, retry_url=url)
                 else:
                     Clock.schedule_once(lambda *_: self.set_status(f"Error: {err}", True))
                 return
 
         _, title, thumb, v_items, mp3_items, used_client = best_result
-        all_items = v_items + mp3_items; meta = f"{len(v_items)} Video • {len(mp3_items)} MP3"
+        all_items = v_items + mp3_items; meta = _build_media_meta_v84(v_items, mp3_items)
         self.last_url, self.last_title, self.last_thumb = url, title, thumb
         self.last_items = [list(x) for x in all_items]; self.last_client, self.last_meta, self.last_headers = used_client, meta, custom_headers
         self.save_app_state()
@@ -2686,7 +2944,7 @@ class MyTubeApp(App):
                 _hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"}
                 if custom_headers: _hdrs.update(custom_headers)
                 _req = urllib.request.Request(_furl, headers=_hdrs)
-                _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else "Photos")
+                _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else ("MP3" if _fext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _fext in ("jpg", "jpeg", "png", "webp", "gif") else "Videos")))
                 os.makedirs(_out_dir, exist_ok=True)
                 _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
                 _out_path = os.path.join(_out_dir, _fname)
