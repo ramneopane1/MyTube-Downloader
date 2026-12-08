@@ -2042,14 +2042,18 @@ def probe_photo_or_pdf(url, custom_headers=None):
 
 
 
+
+
 _YTM_SOCK_PORT = 0
+_YTM_URL_CACHE = {}
 
 def _start_ytm_socket_bridge():
     global _YTM_SOCK_PORT
     if _YTM_SOCK_PORT:
         return _YTM_SOCK_PORT
     try:
-        import socket, threading, json, urllib.parse
+        import ssl, socket, threading, json, time, urllib.parse, urllib.request
+        _SSL_CTX = ssl._create_unverified_context()
 
         def _fmt_dur(sec):
             try:
@@ -2062,7 +2066,67 @@ def _start_ytm_socket_bridge():
             except Exception:
                 return ""
 
-        def _reply(conn, code, obj):
+        def _resolve_stream_info(vid, force=False):
+            now = time.time()
+            if not force and vid in _YTM_URL_CACHE:
+                u, hdrs, exp = _YTM_URL_CACHE[vid]
+                if u and now < exp:
+                    return u, hdrs, ""
+
+            import yt_dlp
+            client_sets = [
+                ["android_vr", "tv_embedded", "ios"],
+                ["mweb", "web_safari", "web"],
+            ]
+            last_err = "no_formats"
+            for clients in client_sets:
+                try:
+                    opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "nocheckcertificate": True,
+                        "geo_bypass": True,
+                        "cachedir": False,
+                        "ignore_no_formats_error": True,
+                        "skip_download": True,
+                        "socket_timeout": 15,
+                        "extractor_args": {"youtube": {"player_client": clients}},
+                    }
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+                    if not info:
+                        continue
+                    base_hdrs = dict(info.get("http_headers") or {})
+                    fmts = info.get("formats") or []
+                    cand = []
+                    for f in fmts:
+                        u = str(f.get("url") or "")
+                        if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
+                            continue
+                        ac = str(f.get("acodec") or "none")
+                        vc = str(f.get("vcodec") or "none")
+                        ext = str(f.get("ext") or "")
+                        abr = float(f.get("abr") or f.get("tbr") or 0)
+                        fh = dict(f.get("http_headers") or base_hdrs)
+                        if ac != "none" and vc == "none":
+                            score = abr + (600 if ext == "m4a" else (300 if ext == "mp4" else 150))
+                            cand.append((score, u, fh))
+                        elif ac != "none" and ext == "mp4":
+                            cand.append((abr + 50, u, fh))
+                    if cand:
+                        cand.sort(key=lambda x: x[0], reverse=True)
+                        best_u, best_h = cand[0][1], cand[0][2]
+                        _YTM_URL_CACHE[vid] = (best_u, best_h, now + 1800)
+                        return best_u, best_h, ""
+                    u0 = str(info.get("url") or "")
+                    if u0.startswith("http") and ".m3u8" not in u0:
+                        _YTM_URL_CACHE[vid] = (u0, base_hdrs, now + 1800)
+                        return u0, base_hdrs, ""
+                except Exception as ex:
+                    last_err = str(ex)[:110]
+            return "", {}, last_err
+
+        def _reply_json(conn, code, obj):
             try:
                 raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
                 hdr = (
@@ -2077,28 +2141,38 @@ def _start_ytm_socket_bridge():
 
         def _handle_conn(conn):
             try:
-                conn.settimeout(20.0)
+                conn.settimeout(25.0)
                 buf = b""
                 while b"\r\n\r\n" not in buf and len(buf) < 8192:
                     chunk = conn.recv(2048)
                     if not chunk:
                         break
                     buf += chunk
-                first = buf.split(b"\r\n", 1)[0].decode("utf-8", "ignore")
-                parts = first.split(" ")
+                head_txt = buf.split(b"\r\n\r\n", 1)[0].decode("utf-8", "ignore")
+                lines = head_txt.split("\r\n")
+                parts = lines[0].split(" ")
                 if len(parts) < 2:
-                    return _reply(conn, 400, {"ok": False})
+                    return _reply_json(conn, 400, {"ok": False})
                 parsed = urllib.parse.urlparse(parts[1])
                 qs = urllib.parse.parse_qs(parsed.query)
+
+                in_hdrs = {}
+                for ln in lines[1:]:
+                    if ":" in ln:
+                        k, v = ln.split(":", 1)
+                        in_hdrs[k.strip().lower()] = v.strip()
 
                 if parsed.path == "/search":
                     q = (qs.get("q", [""])[0] or "").strip()
                     if not q:
-                        return _reply(conn, 400, {"ok": False, "err": "empty_query"})
+                        return _reply_json(conn, 400, {"ok": False, "err": "empty_query"})
                     import yt_dlp
                     opts = {
                         "quiet": True,
                         "no_warnings": True,
+                        "nocheckcertificate": True,
+                        "geo_bypass": True,
+                        "cachedir": False,
                         "extract_flat": "in_playlist",
                         "skip_download": True,
                         "socket_timeout": 12,
@@ -2126,55 +2200,86 @@ def _start_ytm_socket_bridge():
                                 "views": views,
                                 "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                             })
-                    return _reply(conn, 200, {"ok": True, "items": items})
+                    return _reply_json(conn, 200, {"ok": True, "items": items})
 
                 elif parsed.path == "/stream":
                     vid = (qs.get("id", [""])[0] or "").strip()
                     if len(vid) != 11:
-                        return _reply(conn, 400, {"ok": False, "err": "bad_id"})
-                    import yt_dlp
-                    opts = {
-                        "quiet": True,
-                        "no_warnings": True,
-                        "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/bestaudio/18",
-                        "skip_download": True,
-                        "socket_timeout": 14,
-                    }
-                    with yt_dlp.YoutubeDL(opts) as ydl:
-                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-                    best_url = ""
-                    hdrs = dict((info or {}).get("http_headers") or {})
-                    fmts = (info or {}).get("formats") or []
-                    cand = []
-                    for f in fmts:
-                        u = str(f.get("url") or "")
-                        if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
-                            continue
-                        ac = str(f.get("acodec") or "none")
-                        vc = str(f.get("vcodec") or "none")
-                        ext = str(f.get("ext") or "")
-                        abr = float(f.get("abr") or f.get("tbr") or 0)
-                        if ac != "none" and vc == "none":
-                            score = abr + (500 if ext == "m4a" else 100)
-                            cand.append((score, u, f.get("http_headers")))
-                        elif ac != "none" and ext == "mp4":
-                            cand.append((abr, u, f.get("http_headers")))
-                    if cand:
-                        cand.sort(key=lambda x: x[0], reverse=True)
-                        best_url = cand[0][1]
-                        if cand[0][2]:
-                            hdrs = dict(cand[0][2])
-                    if not best_url:
-                        u0 = str((info or {}).get("url") or "")
-                        if u0.startswith("http") and ".m3u8" not in u0:
-                            best_url = u0
-                    if not best_url:
-                        return _reply(conn, 404, {"ok": False, "err": "no_direct_audio"})
-                    return _reply(conn, 200, {"ok": True, "url": best_url, "headers": hdrs})
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    best_u, best_h, err = _resolve_stream_info(vid, force=False)
+                    if not best_u:
+                        return _reply_json(conn, 404, {"ok": False, "err": err or "no_audio"})
+                    proxy_u = f"http://127.0.0.1:{_YTM_SOCK_PORT}/proxy?id={vid}"
+                    return _reply_json(conn, 200, {
+                        "ok": True,
+                        "url": best_u,
+                        "proxy_url": proxy_u,
+                        "headers": best_h,
+                    })
 
-                return _reply(conn, 404, {"ok": False})
+                elif parsed.path == "/proxy":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False})
+                    best_u, best_h, _ = _resolve_stream_info(vid, force=False)
+                    if not best_u:
+                        return _reply_json(conn, 404, {"ok": False})
+                    up_hdrs = {
+                        "User-Agent": best_h.get("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36"),
+                        "Accept": "*/*",
+                        "Referer": "https://www.youtube.com/",
+                        "Origin": "https://www.youtube.com",
+                    }
+                    if "cookie" in {k.lower() for k in best_h}:
+                        for k, v in best_h.items():
+                            if k.lower() == "cookie":
+                                up_hdrs["Cookie"] = v
+                    if "range" in in_hdrs:
+                        up_hdrs["Range"] = in_hdrs["range"]
+
+                    req = urllib.request.Request(best_u, headers=up_hdrs)
+                    try:
+                        resp = urllib.request.urlopen(req, timeout=20, context=_SSL_CTX)
+                    except Exception:
+                        best_u, best_h, _ = _resolve_stream_info(vid, force=True)
+                        if not best_u:
+                            return _reply_json(conn, 502, {"ok": False})
+                        req = urllib.request.Request(best_u, headers=up_hdrs)
+                        resp = urllib.request.urlopen(req, timeout=20, context=_SSL_CTX)
+
+                    st_code = getattr(resp, "status", 200)
+                    ctype = resp.headers.get("Content-Type", "audio/mp4")
+                    clen = resp.headers.get("Content-Length")
+                    crange = resp.headers.get("Content-Range")
+
+                    resp_lines = [
+                        f"HTTP/1.1 {st_code} OK",
+                        f"Content-Type: {ctype}",
+                        "Accept-Ranges: bytes",
+                        "Connection: close",
+                    ]
+                    if clen:
+                        resp_lines.append(f"Content-Length: {clen}")
+                    if crange:
+                        resp_lines.append(f"Content-Range: {crange}")
+                    conn.sendall(("\r\n".join(resp_lines) + "\r\n\r\n").encode("ascii"))
+
+                    while True:
+                        chunk = resp.read(32768)
+                        if not chunk:
+                            break
+                        conn.sendall(chunk)
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+                    return
+
+                return _reply_json(conn, 404, {"ok": False})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             except Exception as ex:
-                _reply(conn, 500, {"ok": False, "err": str(ex)[:140]})
+                _reply_json(conn, 500, {"ok": False, "err": str(ex)[:140]})
             finally:
                 try:
                     conn.close()
@@ -2184,7 +2289,7 @@ def _start_ytm_socket_bridge():
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", 0))
-        srv.listen(16)
+        srv.listen(24)
         _YTM_SOCK_PORT = srv.getsockname()[1]
 
         def _accept_loop():
@@ -2292,9 +2397,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v10.4"
+        self.title = "MyTube Downloader v10.5"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v10.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v10.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2498,7 +2603,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.4[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.5[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
