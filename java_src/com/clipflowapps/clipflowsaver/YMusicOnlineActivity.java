@@ -590,9 +590,7 @@ public class YMusicOnlineActivity extends Activity {
         return "bollywood hit song mixes audio 2026";
     }
 
-    private volatile String lastFeedErr = "";
 
-    private volatile String lastFeedErr = "";
 
     private static String readHttpStream(HttpURLConnection conn) throws Exception {
         InputStream raw = conn.getInputStream();
@@ -610,6 +608,8 @@ public class YMusicOnlineActivity extends Activity {
         br.close();
         return sb.toString();
     }
+
+    private volatile String lastFeedErr = "";
 
     private void loadCurrentFeed(boolean forceRefresh) {
         final String query = buildFeedQuery();
