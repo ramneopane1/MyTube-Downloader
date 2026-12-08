@@ -2056,8 +2056,17 @@ def _start_ytm_socket_bridge():
     if _YTM_SOCK_PORT:
         return _YTM_SOCK_PORT
     try:
-        import os, ssl, socket, threading, json, time, tempfile, urllib.parse, urllib.request
+        import os, ssl, socket, threading, json, time, tempfile, urllib.parse, urllib.request, urllib.error
         _SSL_CTX = ssl._create_unverified_context()
+        _STATUS_TXT = {
+            200: "OK",
+            206: "Partial Content",
+            400: "Bad Request",
+            403: "Forbidden",
+            404: "Not Found",
+            500: "Internal Server Error",
+            502: "Bad Gateway",
+        }
 
         def _fmt_dur(sec):
             try:
@@ -2070,6 +2079,20 @@ def _start_ytm_socket_bridge():
             except Exception:
                 return ""
 
+        def _probe_stream_url(u, hdrs):
+            try:
+                ph = dict(hdrs or {})
+                ph.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36")
+                ph["Accept"] = "*/*"
+                ph["Range"] = "bytes=0-1023"
+                req = urllib.request.Request(u, headers=ph)
+                with urllib.request.urlopen(req, timeout=7, context=_SSL_CTX) as r:
+                    st = getattr(r, "status", 200)
+                    chunk = r.read(64)
+                    return st in (200, 206) and len(chunk) > 0
+            except Exception:
+                return False
+
         def _resolve_stream_info(vid, force=False):
             now = time.time()
             if not force and vid in _YTM_URL_CACHE:
@@ -2078,12 +2101,14 @@ def _start_ytm_socket_bridge():
                     return u, hdrs, ""
 
             import yt_dlp
-            client_sets = [
+            # Default yt-dlp client FIRST (verified 2.2s + HTTP 206 audio/mp4)
+            client_configs = [
+                None,
                 ["android_vr", "tv_embedded", "ios"],
-                ["mweb", "web_safari", "web"],
+                ["ios", "mweb"],
             ]
-            last_err = "no_formats"
-            for clients in client_sets:
+            last_err = "no_playable_audio"
+            for clients in client_configs:
                 try:
                     opts = {
                         "quiet": True,
@@ -2093,17 +2118,23 @@ def _start_ytm_socket_bridge():
                         "cachedir": False,
                         "ignore_no_formats_error": True,
                         "skip_download": True,
-                        "socket_timeout": 15,
-                        "extractor_args": {"youtube": {"player_client": clients}},
+                        "socket_timeout": 12,
+                        "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
                     }
+                    if clients:
+                        opts["extractor_args"] = {"youtube": {"player_client": clients}}
                     with yt_dlp.YoutubeDL(opts) as ydl:
                         info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
                     if not info:
                         continue
+
                     base_hdrs = dict(info.get("http_headers") or {})
-                    fmts = info.get("formats") or []
                     cand = []
-                    for f in fmts:
+                    u0 = str(info.get("url") or "")
+                    if u0.startswith("http") and ".m3u8" not in u0 and "manifest.googlevideo.com" not in u0:
+                        cand.append((2000.0, u0, base_hdrs))
+
+                    for f in (info.get("formats") or []):
                         u = str(f.get("url") or "")
                         if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
                             continue
@@ -2117,15 +2148,17 @@ def _start_ytm_socket_bridge():
                             cand.append((score, u, fh))
                         elif ac != "none" and ext == "mp4":
                             cand.append((abr + 50, u, fh))
-                    if cand:
-                        cand.sort(key=lambda x: x[0], reverse=True)
-                        best_u, best_h = cand[0][1], cand[0][2]
-                        _YTM_URL_CACHE[vid] = (best_u, best_h, now + 1800)
-                        return best_u, best_h, ""
-                    u0 = str(info.get("url") or "")
-                    if u0.startswith("http") and ".m3u8" not in u0:
-                        _YTM_URL_CACHE[vid] = (u0, base_hdrs, now + 1800)
-                        return u0, base_hdrs, ""
+
+                    cand.sort(key=lambda x: x[0], reverse=True)
+                    seen_u = set()
+                    for _, cu, ch in cand[:4]:
+                        if cu in seen_u:
+                            continue
+                        seen_u.add(cu)
+                        if _probe_stream_url(cu, ch):
+                            _YTM_URL_CACHE[vid] = (cu, ch, now + 1800)
+                            return cu, ch, ""
+                    last_err = "probe_403"
                 except Exception as ex:
                     last_err = str(ex)[:110]
             return "", {}, last_err
@@ -2133,7 +2166,6 @@ def _start_ytm_socket_bridge():
         def _download_cache_audio(vid):
             cdir = os.path.join(tempfile.gettempdir(), "ytm_stream_cache")
             os.makedirs(cdir, exist_ok=True)
-            # Clean old cached tracks (keep latest 5)
             try:
                 files = sorted(
                     [os.path.join(cdir, fn) for fn in os.listdir(cdir)],
@@ -2158,7 +2190,7 @@ def _start_ytm_socket_bridge():
                 "nocheckcertificate": True,
                 "geo_bypass": True,
                 "cachedir": False,
-                "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/bestaudio/18",
+                "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
                 "outtmpl": out_tpl,
                 "socket_timeout": 15,
             }
@@ -2176,13 +2208,26 @@ def _start_ytm_socket_bridge():
         def _reply_json(conn, code, obj):
             try:
                 raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+                reason = _STATUS_TXT.get(code, "OK")
                 hdr = (
-                    f"HTTP/1.1 {code} OK\r\n"
+                    f"HTTP/1.1 {code} {reason}\r\n"
                     f"Content-Type: application/json; charset=utf-8\r\n"
                     f"Content-Length: {len(raw)}\r\n"
                     f"Connection: close\r\n\r\n"
                 ).encode("ascii")
                 conn.sendall(hdr + raw)
+            except Exception:
+                pass
+
+        def _reply_empty(conn, code):
+            try:
+                reason = _STATUS_TXT.get(code, "Error")
+                hdr = (
+                    f"HTTP/1.1 {code} {reason}\r\n"
+                    f"Content-Length: 0\r\n"
+                    f"Connection: close\r\n\r\n"
+                ).encode("ascii")
+                conn.sendall(hdr)
             except Exception:
                 pass
 
@@ -2199,7 +2244,8 @@ def _start_ytm_socket_bridge():
                 lines = head_txt.split("\r\n")
                 parts = lines[0].split(" ")
                 if len(parts) < 2:
-                    return _reply_json(conn, 400, {"ok": False})
+                    return _reply_empty(conn, 400)
+                method = parts[0].upper()
                 parsed = urllib.parse.urlparse(parts[1])
                 qs = urllib.parse.parse_qs(parsed.query)
 
@@ -2278,62 +2324,75 @@ def _start_ytm_socket_bridge():
                 elif parsed.path == "/proxy":
                     vid = (qs.get("id", [""])[0] or "").strip()
                     if len(vid) != 11:
-                        return _reply_json(conn, 400, {"ok": False})
+                        return _reply_empty(conn, 400)
                     best_u, best_h, _ = _resolve_stream_info(vid, force=False)
                     if not best_u:
-                        return _reply_json(conn, 404, {"ok": False})
-                    up_hdrs = {
-                        "User-Agent": best_h.get("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36"),
-                        "Accept": "*/*",
-                        "Referer": "https://www.youtube.com/",
-                        "Origin": "https://www.youtube.com",
-                    }
-                    for k, v in best_h.items():
-                        if k.lower() == "cookie":
-                            up_hdrs["Cookie"] = v
-                    if "range" in in_hdrs:
-                        up_hdrs["Range"] = in_hdrs["range"]
+                        return _reply_empty(conn, 404)
 
-                    req = urllib.request.Request(best_u, headers=up_hdrs)
+                    def _open_up(u_url, u_hdrs):
+                        h_req = dict(u_hdrs or {})
+                        h_req.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36")
+                        h_req["Accept"] = "*/*"
+                        if "range" in in_hdrs:
+                            h_req["Range"] = in_hdrs["range"]
+                        elif method == "HEAD":
+                            h_req["Range"] = "bytes=0-0"
+                        req_obj = urllib.request.Request(u_url, headers=h_req)
+                        return urllib.request.urlopen(req_obj, timeout=15, context=_SSL_CTX)
+
+                    resp = None
                     try:
-                        resp = urllib.request.urlopen(req, timeout=20, context=_SSL_CTX)
+                        resp = _open_up(best_u, best_h)
                     except Exception:
                         best_u, best_h, _ = _resolve_stream_info(vid, force=True)
                         if not best_u:
-                            return _reply_json(conn, 502, {"ok": False})
-                        req = urllib.request.Request(best_u, headers=up_hdrs)
-                        resp = urllib.request.urlopen(req, timeout=20, context=_SSL_CTX)
+                            return _reply_empty(conn, 502)
+                        try:
+                            resp = _open_up(best_u, best_h)
+                        except Exception:
+                            return _reply_empty(conn, 502)
 
-                    st_code = getattr(resp, "status", 200)
-                    ctype = resp.headers.get("Content-Type", "audio/mp4")
-                    clen = resp.headers.get("Content-Length")
-                    crange = resp.headers.get("Content-Range")
-
-                    resp_lines = [
-                        f"HTTP/1.1 {st_code} OK",
-                        f"Content-Type: {ctype}",
-                        "Accept-Ranges: bytes",
-                        "Connection: close",
-                    ]
-                    if clen:
-                        resp_lines.append(f"Content-Length: {clen}")
-                    if crange:
-                        resp_lines.append(f"Content-Range: {crange}")
-                    conn.sendall(("\r\n".join(resp_lines) + "\r\n\r\n").encode("ascii"))
-
-                    while True:
-                        chunk = resp.read(32768)
-                        if not chunk:
-                            break
-                        conn.sendall(chunk)
                     try:
-                        resp.close()
-                    except Exception:
-                        pass
+                        st_code = getattr(resp, "status", 200)
+                        if method == "HEAD":
+                            st_code = 200
+                        reason = _STATUS_TXT.get(st_code, "OK")
+                        ctype = resp.headers.get("Content-Type", "audio/mp4")
+                        clen = resp.headers.get("Content-Length")
+                        crange = resp.headers.get("Content-Range")
+                        if method == "HEAD" and crange and "/" in crange:
+                            tot = crange.rsplit("/", 1)[-1].strip()
+                            if tot.isdigit():
+                                clen = tot
+                                crange = None
+
+                        resp_lines = [
+                            f"HTTP/1.1 {st_code} {reason}",
+                            f"Content-Type: {ctype}",
+                            "Accept-Ranges: bytes",
+                            "Connection: close",
+                        ]
+                        if clen:
+                            resp_lines.append(f"Content-Length: {clen}")
+                        if crange:
+                            resp_lines.append(f"Content-Range: {crange}")
+                        conn.sendall(("\r\n".join(resp_lines) + "\r\n\r\n").encode("ascii"))
+
+                        if method != "HEAD":
+                            while True:
+                                chunk = resp.read(32768)
+                                if not chunk:
+                                    break
+                                conn.sendall(chunk)
+                    finally:
+                        try:
+                            resp.close()
+                        except Exception:
+                            pass
                     return
 
-                return _reply_json(conn, 404, {"ok": False})
-            except (BrokenPipeError, ConnectionResetError):
+                return _reply_empty(conn, 404)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout):
                 pass
             except Exception as ex:
                 _reply_json(conn, 500, {"ok": False, "err": str(ex)[:140]})
@@ -2454,9 +2513,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v10.9"
+        self.title = "MyTube Downloader v11.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v10.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v11.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2660,7 +2719,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v10.9[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.0[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

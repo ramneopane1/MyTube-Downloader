@@ -324,6 +324,10 @@ public class ProAudioPlayer {
         setupAudioAttributes(player);
         player.setOnPreparedListener(p -> {
             prepared = true;
+            if (isOnlineFile(f)) {
+                TrackMeta om = ONLINE_META.get(extractOnlineVid(f));
+                if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
+            }
             requestFocus();
             try { p.setLooping(repeatMode == 2); } catch (Throwable ignored) {}
             attachEffects(p.getAudioSessionId());
@@ -357,6 +361,7 @@ public class ProAudioPlayer {
                 String cacheU = (cachedInfo != null && cachedInfo.length >= 4) ? cachedInfo[3] : "";
                 if (onlineStage < 2 && !proxyU.isEmpty()) {
                     onlineStage = 2;
+                    prepared = false;
                     curArtist = "[S2] Proxy stream (" + w + "/" + e + ")...";
                     notifyUi();
                     try {
@@ -369,6 +374,7 @@ public class ProAudioPlayer {
                 }
                 if (onlineStage < 3 && !cacheU.isEmpty()) {
                     onlineStage = 3;
+                    prepared = false;
                     curArtist = "[S3] Caching M4A (" + w + "/" + e + ")...";
                     notifyUi();
                     triggerBufferedCachePlay(errVid, cacheU, playGeneration, f);
@@ -1102,15 +1108,24 @@ public class ProAudioPlayer {
                             return;
                         }
                         attachMediaPlayerListeners(mp, f);
-                        String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
-                        String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
+                        final String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
+                        final String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
                         if (!proxyU.isEmpty()) {
                             onlineStage = 2;
+                            prepared = false;
                             curArtist = "[S2] Loading proxy audio...";
                             notifyUi();
                             try {
                                 mp.setDataSource(proxyU);
                                 mp.prepareAsync();
+                                MAIN.postDelayed(() -> {
+                                    if (myGen == playGeneration && !prepared && mp != null && onlineStage == 2 && !cacheU.isEmpty()) {
+                                        onlineStage = 3;
+                                        curArtist = "[S3] Proxy timeout -> Buffering M4A...";
+                                        notifyUi();
+                                        triggerBufferedCachePlay(vid, cacheU, myGen, f);
+                                    }
+                                }, 12000);
                                 return;
                             } catch (Throwable t) {
                                 curArtist = "[S2] Ex: " + t.getClass().getSimpleName();
@@ -1118,11 +1133,10 @@ public class ProAudioPlayer {
                             }
                         }
                         onlineStage = 1;
+                        prepared = false;
                         try {
                             Map<String, String> hdrs = new HashMap<>();
                             hdrs.put("User-Agent", (streamPair.length >= 2 && !streamPair[1].isEmpty()) ? streamPair[1] : "Mozilla/5.0");
-                            hdrs.put("Referer", "https://www.youtube.com/");
-                            hdrs.put("Origin", "https://www.youtube.com");
                             hdrs.put("Accept", "*/*");
                             if (appCtx != null) {
                                 mp.setDataSource(appCtx, Uri.parse(streamPair[0]), hdrs);
