@@ -301,6 +301,7 @@ public class ProAudioPlayer {
     }
 
     // Returns [directUrl, userAgent, proxyUrl, errMsg]
+    // Returns [directUrl, userAgent, proxyUrl, errMsg]
     private static String[] resolveYouTubeAudioStream(String vid) {
         String[] cached = ONLINE_STREAM_CACHE.get(vid);
         if (cached != null && cached.length >= 3 && cached[0] != null && !cached[0].isEmpty()) {
@@ -973,7 +974,7 @@ public class ProAudioPlayer {
                             if (appCtx != null) Toast.makeText(appCtx, "Stream error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
                         }
                     });
-                }););
+                });););
                 return;
             }
             mp.setDataSource(f.getAbsolutePath());
