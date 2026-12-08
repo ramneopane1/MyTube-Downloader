@@ -319,4 +319,23 @@ public class DownloadKeepAliveService extends Service {
         } catch (Throwable ignored) {}
     }
 
+
+    public static void clearProgressNotif(android.content.Context ctx, int jobId, boolean clearFg) {
+        if (ctx == null) return;
+        try {
+            if (jobId > 0) {
+                try { cancelJobNotif(ctx, jobId); } catch (Throwable ignored) {}
+            }
+            android.app.NotificationManager nm = (android.app.NotificationManager) ctx.getApplicationContext().getSystemService(android.content.Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                if (clearFg) {
+                    try { nm.cancel(FG_NOTIF_ID); } catch (Throwable ignored) {}
+                }
+                if (jobId > 0) {
+                    try { nm.cancel(jobId); } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
 }

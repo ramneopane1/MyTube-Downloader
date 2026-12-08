@@ -739,6 +739,46 @@ def _post_done_notif_v87(title, body_text, file_path=""):
     return False
 
 
+def _clean_clip_v89(txt):
+    try:
+        s = str(txt or "").strip()
+        if not s:
+            return ""
+        # Ignore multi-line shell/Python scripts copied for Termux
+        if len(s) > 350 or ("\n" in s and any(k in s for k in ("import ", "def ", "python3", "EOF", "subprocess", "termux-", "urllib."))):
+            return ""
+        # Ignore placeholder template URLs like https://www.instagram.com/{kind_seg}/{shortcode}/
+        if any(ch in s for ch in ("{", "}", "<", ">", "`")):
+            return ""
+        return s
+    except Exception:
+        return ""
+
+
+def _clear_progress_v89(job_id, clear_fg=True):
+    try:
+        cancel_job_notif(job_id)
+    except Exception:
+        pass
+    try:
+        ctx = get_app_context() if "get_app_context" in globals() else None
+        if ctx is None and "PythonActivity" in globals():
+            ctx = PythonActivity.mActivity
+        if ctx is not None:
+            _svc = DownloadServiceCls if ("DownloadServiceCls" in globals() and DownloadServiceCls is not None) else None
+            if _svc is None and "autoclass" in globals():
+                _svc = autoclass("com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
+            if _svc is not None and hasattr(_svc, "clearProgressNotif"):
+                _svc.clearProgressNotif(ctx, int(job_id or 0), bool(clear_fg))
+    except Exception:
+        pass
+    if clear_fg:
+        try:
+            stop_fg_download_service()
+        except Exception:
+            pass
+
+
 def _fmt_size_v84(n):
     try:
         n = int(n or 0)
@@ -802,67 +842,8 @@ def _build_media_meta_v84(v_items, mp3_items):
     has_song_lbl = False
     for it in list(v_items or []) + list(mp3_items or []):
         try:
-            if kind == "batch" or (isinstance(fid, str) and fid.startswith("__batch__|")):
-                import urllib.request
-                from concurrent.futures import ThreadPoolExecutor, as_completed
-                _bid = str(fid).split("|", 1)[1] if "|" in str(fid) else ""
-                _bitems = _BATCH_STORE_V85.get(_bid) or []
-                if not _bitems:
-                    raise Exception("List expire ho gayi, dubara share karein.")
-                _tot_b = len(_bitems)
-                _saved_paths = []
-                _ts_b = int(time.time())
-                set_job_stage(f"Downloading 0/{_tot_b}...", f"Fast Saving {_tot_b} files", 5)
-                def _dl_one_b(_bi, _bext, _burl):
-                    _bhdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"}
-                    if custom_headers: _bhdrs.update(custom_headers)
-                    _breq = urllib.request.Request(_burl, headers=_bhdrs)
-                    _bdir = os.path.join("/sdcard/Download/MyTube", "MP3" if _bext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _bext in ("jpg", "jpeg", "png", "webp", "gif") else "Videos"))
-                    os.makedirs(_bdir, exist_ok=True)
-                    _bpath = os.path.join(_bdir, f"{base_name[:35]}_{_ts_b}_{_bi}.{_bext}")
-                    with urlopen_media_safe(_breq, timeout=20) as _br, open(_bpath, "wb") as _bf:
-                        while True:
-                            _ch = _br.read(65536)
-                            if not _ch: break
-                            _bf.write(_ch)
-                    return _bpath if (os.path.exists(_bpath) and os.path.getsize(_bpath) > 400) else ""
-                _done_b = 0
-                with ThreadPoolExecutor(max_workers=4) as _ex_b:
-                    _futs_b = [_ex_b.submit(_dl_one_b, _bi, _bext, _burl) for _bi, (_bext, _burl) in enumerate(_bitems, 1)]
-                    for _fb in as_completed(_futs_b):
-                        _done_b += 1
-                        try:
-                            _bp = _fb.result()
-                            if _bp: _saved_paths.append(_bp)
-                        except Exception:
-                            pass
-                        set_job_stage(f"Downloading {_done_b}/{_tot_b}...", f"Saved {len(_saved_paths)}/{_tot_b}", int((_done_b * 100) / max(1, _tot_b)))
-                if not _saved_paths:
-                    raise Exception("Photos save nahi ho paye, dubara try karein.")
-                try:
-                    _MSC = autoclass("android.media.MediaScannerConnection")
-                    if PythonActivity.mActivity: _MSC.scanFile(PythonActivity.mActivity, _saved_paths, None, None)
-                except Exception:
-                    pass
-                _scnt = len(_saved_paths)
-                try:
-                    with self._jobs_lock:
-                        self.active_jobs.pop(job_id, None)
-                        _rem_jobs = len(self.active_jobs)
-                except Exception:
-                    _rem_jobs = 0
-                try:
-                    cancel_job_notif(job_id)
-                except Exception:
-                    pass
-                if _rem_jobs == 0:
-                    try:
-                        stop_fg_download_service()
-                    except Exception:
-                        pass
-                show_toast(f"{_scnt} files Gallery/MyTube mein save ho gayi!")
-                _post_done_notif_v87(f"{_scnt} Photos Saved!", "Gallery / Download/MyTube/Photos mein save ho gayi", _saved_paths[-1])
-                return
+            if len(it) > 2 and str(it[2] or "").startswith("__batch__|"):
+                continue
             k = str(it[0] or "").lower()
             lbl = str(it[1] or "").lower()
             ext = str(it[5] or "").lower() if len(it) > 5 else ""
@@ -1729,6 +1710,7 @@ def extract_url_from_intent(intent, mActivity=None):
                     if t is not None: texts.append(str(t.toString()))
                     elif mActivity is not None:
                         ct = item.coerceToText(mActivity)
+                        ct = _clean_clip_v89(ct)
                         if ct is not None: texts.append(str(ct.toString()))
     except Exception: pass
     try:
@@ -2149,9 +2131,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v8.8"
+        self.title = "MyTube Downloader v8.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v8.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v8.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2487,7 +2469,7 @@ class MyTubeApp(App):
 
     def paste_link(self):
         try:
-            txt = Clipboard.paste()
+            txt = _clean_clip_v89(Clipboard.paste())
             if txt: self.url_input.text = txt.strip()
         except Exception: pass
 
@@ -2667,7 +2649,7 @@ class MyTubeApp(App):
         txt = ""
         try:
             from kivy.core.clipboard import Clipboard
-            txt = (Clipboard.paste() or "").strip()
+            txt = (_clean_clip_v89(Clipboard.paste()) or "").strip()
         except Exception:
             txt = ""
         if not txt:
@@ -3184,6 +3166,9 @@ class MyTubeApp(App):
                 if client is not None: opts["extractor_args"] = {"youtube": {"player_client": client}}
                 if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
                     url = resolve_instagram_share_url(url)
+                    # PLACEHOLDER_URL_GUARD_V89
+                    if any(ch in str(url or '') for ch in ('{', '}', '<', '>')):
+                        raise RuntimeError('Galat code/placeholder link hai. Clear dabakar asli link paste karein.')
                     opts['nocheckcertificate'] = True
                     opts['retries'] = 0
                     opts['extractor_retries'] = 0
@@ -3361,45 +3346,61 @@ class MyTubeApp(App):
             wdir = self.work_dir(); base_name = safe_filename(title); target_ext = out_ext or "mp4"; is_mp3 = (kind == "mp3")
             if kind == "batch" or (isinstance(fid, str) and fid.startswith("__batch__|")):
                 import urllib.request
+                from concurrent.futures import ThreadPoolExecutor, as_completed
                 _bid = str(fid).split("|", 1)[1] if "|" in str(fid) else ""
                 _bitems = _BATCH_STORE_V85.get(_bid) or []
                 if not _bitems:
                     raise Exception("List expire ho gayi, dubara share karein.")
-                _saved_cnt = 0
                 _tot_b = len(_bitems)
-                _last_saved_path = ""
-                for _bi, (_bext, _burl) in enumerate(_bitems, 1):
-                    set_job_stage(f"Downloading {_bi}/{_tot_b}...", f"Saving {_bi}/{_tot_b}", int(((_bi - 1) * 100) / max(1, _tot_b)))
+                _saved_paths = []
+                _ts_b = int(time.time())
+                set_job_stage(f"Downloading 0/{_tot_b}...", f"Fast Saving {_tot_b} files", 5)
+                def _dl_one_b(_bi, _bext, _burl):
                     _bhdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"}
                     if custom_headers: _bhdrs.update(custom_headers)
                     _breq = urllib.request.Request(_burl, headers=_bhdrs)
                     _bdir = os.path.join("/sdcard/Download/MyTube", "MP3" if _bext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _bext in ("jpg", "jpeg", "png", "webp", "gif") else "Videos"))
                     os.makedirs(_bdir, exist_ok=True)
-                    _bpath = os.path.join(_bdir, f"{base_name[:35]}_{int(time.time())}_{_bi}.{_bext}")
-                    try:
-                        with urlopen_media_safe(_breq, timeout=25) as _br, open(_bpath, "wb") as _bf:
-                            while True:
-                                _ch = _br.read(65536)
-                                if not _ch: break
-                                _bf.write(_ch)
-                        if os.path.exists(_bpath) and os.path.getsize(_bpath) > 400:
-                            _saved_cnt += 1
-                            _last_saved_path = _bpath
-                            try:
-                                _MSC = autoclass("android.media.MediaScannerConnection")
-                                if PythonActivity.mActivity: _MSC.scanFile(PythonActivity.mActivity, [_bpath], None, None)
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-                if _saved_cnt == 0:
+                    _bpath = os.path.join(_bdir, f"{base_name[:35]}_{_ts_b}_{_bi}.{_bext}")
+                    with urlopen_media_safe(_breq, timeout=20) as _br, open(_bpath, "wb") as _bf:
+                        while True:
+                            _ch = _br.read(65536)
+                            if not _ch: break
+                            _bf.write(_ch)
+                    return _bpath if (os.path.exists(_bpath) and os.path.getsize(_bpath) > 400) else ""
+                _done_b = 0
+                with ThreadPoolExecutor(max_workers=4) as _ex_b:
+                    _futs_b = [_ex_b.submit(_dl_one_b, _bi, _bext, _burl) for _bi, (_bext, _burl) in enumerate(_bitems, 1)]
+                    for _fb in as_completed(_futs_b):
+                        _done_b += 1
+                        try:
+                            _bp = _fb.result()
+                            if _bp: _saved_paths.append(_bp)
+                        except Exception:
+                            pass
+                        if _done_b < _tot_b:
+                            set_job_stage(f"Downloading {_done_b}/{_tot_b}...", f"Saving {_done_b}/{_tot_b} Photos", int((_done_b * 100) / max(1, _tot_b)))
+                if not _saved_paths:
                     raise Exception("Photos save nahi ho paye, dubara try karein.")
-                set_job_stage("Saved!", f"{_saved_cnt}/{_tot_b} Photos Saved", 100)
-                show_toast(f"{_saved_cnt} files Gallery/MyTube mein save ho gayi!")
                 try:
-                    show_done_notification(f"{_saved_cnt} Photos Saved!", _last_saved_path)
+                    _MSC = autoclass("android.media.MediaScannerConnection")
+                    if PythonActivity.mActivity: _MSC.scanFile(PythonActivity.mActivity, _saved_paths, None, None)
                 except Exception:
                     pass
+                _scnt = len(_saved_paths)
+                try:
+                    with self._jobs_lock:
+                        self.active_jobs.pop(job_id, None)
+                        _rem_jobs = len(self.active_jobs)
+                except Exception:
+                    _rem_jobs = 0
+                _clear_progress_v89(job_id, _rem_jobs == 0)
+                try:
+                    Clock.schedule_once(lambda _dt, _j=job_id, _cf=(_rem_jobs == 0): _clear_progress_v89(_j, _cf), 0.45)
+                except Exception:
+                    pass
+                show_toast(f"{_scnt} Photos Gallery/MyTube mein save ho gayi!")
+                _post_done_notif_v87(f"{_scnt} Photos Saved!", "Gallery / Download/MyTube/Photos mein save ho gayi", _saved_paths[-1])
                 return
             if kind == "file" or (isinstance(fid, str) and fid.startswith("__file__|")):
                 import urllib.request
@@ -3455,6 +3456,17 @@ class MyTubeApp(App):
                         stop_fg_download_service()
                     except Exception:
                         pass
+                try:
+                    with self._jobs_lock:
+                        self.active_jobs.pop(job_id, None)
+                        _rem_f = len(self.active_jobs)
+                except Exception:
+                    _rem_f = 0
+                _clear_progress_v89(job_id, _rem_f == 0)
+                try:
+                    Clock.schedule_once(lambda _dt, _j=job_id, _cf=(_rem_f == 0): _clear_progress_v89(_j, _cf), 0.45)
+                except Exception:
+                    pass
                 _post_done_notif_v87("Download Complete!", f"{_fname} MyTube folder mein save ho gaya", _out_path)
                 return
             ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]
