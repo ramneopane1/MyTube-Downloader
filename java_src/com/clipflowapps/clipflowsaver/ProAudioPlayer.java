@@ -450,63 +450,40 @@ public class ProAudioPlayer {
         curArtist = "Buffering audio...";
         notifyUi();
         STREAM_POOL.submit(() -> {
-                    final String[] streamPair = resolveYouTubeAudioStream(vid);
-                    final Bitmap artBmp = fetchOnlineArtSync(vid);
-                    MAIN.post(() -> {
-                        if (myGen != playGeneration || mp == null) return;
-                        if (artBmp != null) {
-                            curArt = artBmp;
-                            curBlurArt = makeBlurBackdrop(artBmp);
-                            TrackMeta om = ONLINE_META.get(vid);
-                            if (om != null) { om.art = artBmp; om.blur = curBlurArt; curArtist = om.artist; }
-                        } else {
-                            TrackMeta om = ONLINE_META.get(vid);
-                            if (om != null) curArtist = om.artist;
-                        }
-                        if (streamPair == null || streamPair.length < 1 || streamPair[0] == null || streamPair[0].isEmpty()) {
-                            String reason = (streamPair != null && streamPair.length >= 5 && !streamPair[4].isEmpty()) ? (" (" + streamPair[4] + ")") : "";
-                            curArtist = "Stream unavailable" + reason;
-                            if (appCtx != null) Toast.makeText(appCtx, "Stream unavailable" + reason, Toast.LENGTH_LONG).show();
-                            notifyUi();
-                            return;
-                        }
-                        onlineStage = 1;
-                        try {
-                            Map<String, String> hdrs = new HashMap<>();
-                            hdrs.put("User-Agent", (streamPair.length >= 2 && !streamPair[1].isEmpty()) ? streamPair[1] : "Mozilla/5.0");
-                            hdrs.put("Referer", "https://www.youtube.com/");
-                            hdrs.put("Origin", "https://www.youtube.com");
-                            hdrs.put("Accept", "*/*");
-                            if (appCtx != null) {
-                                mp.setDataSource(appCtx, Uri.parse(streamPair[0]), hdrs);
-                            } else {
-                                mp.setDataSource(streamPair[0]);
-                            }
-                            mp.prepareAsync();
-                            notifyUi();
-                        } catch (Throwable t) {
-                            String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
-                            if (!proxyU.isEmpty()) {
-                                try {
-                                    onlineStage = 2;
-                                    mp.reset();
-                                    mp.setDataSource(proxyU);
-                                    mp.prepareAsync();
-                                    notifyUi();
-                                    return;
-                                } catch (Throwable ignored) {}
-                            }
-                            String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
-                            if (!cacheU.isEmpty()) {
-                                onlineStage = 3;
-                                triggerBufferedCachePlay(vid, cacheU, myGen);
-                                return;
-                            }
-                            ONLINE_STREAM_CACHE.remove(vid);
-                            if (appCtx != null) Toast.makeText(appCtx, "Stream error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                });
+            HttpURLConnection cConn = null;
+            String filePath = "";
+            try {
+                URL cu = new URL(cacheUrl);
+                cConn = (HttpURLConnection) cu.openConnection();
+                cConn.setRequestMethod("GET");
+                cConn.setConnectTimeout(5000);
+                cConn.setReadTimeout(28000);
+                if (cConn.getResponseCode() == 200) {
+                    JSONObject obj = new JSONObject(readStreamAutoGzip(cConn));
+                    filePath = obj.optString("file", "");
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (cConn != null) cConn.disconnect();
+            }
+            final String finalPath = filePath;
+            MAIN.post(() -> {
+                if (gen != playGeneration || mp == null) return;
+                TrackMeta om = ONLINE_META.get(vid);
+                if (!finalPath.isEmpty() && new File(finalPath).exists()) {
+                    if (om != null) curArtist = om.artist;
+                    try {
+                        mp.reset();
+                        mp.setDataSource(finalPath);
+                        mp.prepareAsync();
+                        notifyUi();
+                        return;
+                    } catch (Throwable ignored) {}
+                }
+                curArtist = "Stream unavailable — 3-dot se Download karein";
+                notifyUi();
+            });
+        });
     }
 
     private static TrackMeta loadMetaSync(File f, boolean priv) {
@@ -1010,17 +987,20 @@ public class ProAudioPlayer {
                             TrackMeta om = ONLINE_META.get(vid);
                             if (om != null) curArtist = om.artist;
                         }
-                        if (streamPair == null || streamPair.length < 2 || streamPair[0] == null || streamPair[0].isEmpty()) {
-                            curArtist = "Stream blocked — 3-dot se Download karein";
-                            if (appCtx != null) Toast.makeText(appCtx, "Stream block hua — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
+                        if (streamPair == null || streamPair.length < 1 || streamPair[0] == null || streamPair[0].isEmpty()) {
+                            String reason = (streamPair != null && streamPair.length >= 5 && !streamPair[4].isEmpty()) ? (" (" + streamPair[4] + ")") : "";
+                            curArtist = "Stream unavailable" + reason;
+                            if (appCtx != null) Toast.makeText(appCtx, "Stream unavailable" + reason, Toast.LENGTH_LONG).show();
                             notifyUi();
                             return;
                         }
+                        onlineStage = 1;
                         try {
                             Map<String, String> hdrs = new HashMap<>();
-                            hdrs.put("User-Agent", streamPair[1]);
+                            hdrs.put("User-Agent", (streamPair.length >= 2 && !streamPair[1].isEmpty()) ? streamPair[1] : "Mozilla/5.0");
                             hdrs.put("Referer", "https://www.youtube.com/");
                             hdrs.put("Origin", "https://www.youtube.com");
+                            hdrs.put("Accept", "*/*");
                             if (appCtx != null) {
                                 mp.setDataSource(appCtx, Uri.parse(streamPair[0]), hdrs);
                             } else {
@@ -1029,6 +1009,23 @@ public class ProAudioPlayer {
                             mp.prepareAsync();
                             notifyUi();
                         } catch (Throwable t) {
+                            String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
+                            if (!proxyU.isEmpty()) {
+                                try {
+                                    onlineStage = 2;
+                                    mp.reset();
+                                    mp.setDataSource(proxyU);
+                                    mp.prepareAsync();
+                                    notifyUi();
+                                    return;
+                                } catch (Throwable ignored) {}
+                            }
+                            String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
+                            if (!cacheU.isEmpty()) {
+                                onlineStage = 3;
+                                triggerBufferedCachePlay(vid, cacheU, myGen);
+                                return;
+                            }
                             ONLINE_STREAM_CACHE.remove(vid);
                             if (appCtx != null) Toast.makeText(appCtx, "Stream error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
                         }
