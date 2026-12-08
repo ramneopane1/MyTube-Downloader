@@ -45,7 +45,6 @@ public class ProAudioPlayer {
     private static final ExecutorService STREAM_POOL = Executors.newCachedThreadPool();
     private static volatile int playGeneration = 0;
     private static volatile boolean onlineProxyTried = false;
-    private static volatile String lastStreamErr = "";
 
     private static Context appCtx;
     private static MediaPlayer mp;
@@ -300,7 +299,6 @@ public class ProAudioPlayer {
         return sb.toString();
     }
 
-    // Returns [directUrl, userAgent, proxyUrl, errMsg]
     // Returns [directUrl, userAgent, proxyUrl, errMsg]
     private static String[] resolveYouTubeAudioStream(String vid) {
         String[] cached = ONLINE_STREAM_CACHE.get(vid);
@@ -974,7 +972,7 @@ public class ProAudioPlayer {
                             if (appCtx != null) Toast.makeText(appCtx, "Stream error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
                         }
                     });
-                });););
+                });
                 return;
             }
             mp.setDataSource(f.getAbsolutePath());
