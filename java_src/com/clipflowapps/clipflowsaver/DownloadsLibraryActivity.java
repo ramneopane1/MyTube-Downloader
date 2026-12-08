@@ -210,6 +210,8 @@ public class DownloadsLibraryActivity extends Activity {
         updateTabColors();
         updateModeUi();
         scanAndRender();
+    
+        handleDirectAudioIntentV96(getIntent(), true);
     }
 
     @Override
@@ -900,6 +902,25 @@ public class DownloadsLibraryActivity extends Activity {
             })
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleDirectAudioIntentV96(intent, false);
+    }
+
+    private void handleDirectAudioIntentV96(final android.content.Intent it, final boolean launchedFresh) {
+        if (it != null && it.getBooleanExtra("open_audio_player", false)) {
+            it.removeExtra("open_audio_player");
+            if (ProAudioPlayer.hasActiveMedia()) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                    ProAudioPlayer.showCurrent(DownloadsLibraryActivity.this, launchedFresh ? DownloadsLibraryActivity.this::finish : null)
+                );
+            }
+        }
     }
 
 }

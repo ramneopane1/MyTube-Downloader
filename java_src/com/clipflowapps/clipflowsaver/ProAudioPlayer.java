@@ -14,7 +14,9 @@ import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -23,8 +25,8 @@ public class ProAudioPlayer {
     private static final String CH_ID = "mytube_media_v95";
     private static final int NOTIF_ID = 4201;
     private static final int ORANGE = 0xFFF97316;
-    private static final int BG_DARK = 0xFF161616;
-    private static final int BG_CARD = 0xFF222222;
+    private static final int BG_DARK = 0xFF141414;
+    private static final int BG_SURFACE = 0xFF212121;
     private static final String ACT_PREV = "com.clipflowapps.clipflowsaver.AUD_PREV";
     private static final String ACT_TOGGLE = "com.clipflowapps.clipflowsaver.AUD_TOGGLE";
     private static final String ACT_NEXT = "com.clipflowapps.clipflowsaver.AUD_NEXT";
@@ -65,10 +67,14 @@ public class ProAudioPlayer {
     private static boolean shuffleOn = false;
     private static int repeatMode = 0; // 0=Off, 1=All, 2=One
     private static int sleepMinsActive = 0;
+    private static boolean sleepEndOfTrack = false;
+    private static long sleepEndAtMs = 0L;
     private static final int[] savedBands = new int[10];
     private static boolean prefsLoaded = false;
 
     private static Runnable uiRefreshCb;
+    private static WeakReference<Dialog> activeDlgRef;
+    private static boolean replacingDlg = false;
 
     private static class TrackMeta {
         String title;
@@ -80,6 +86,8 @@ public class ProAudioPlayer {
 
     private static final Runnable sleepStopper = () -> {
         sleepMinsActive = 0;
+        sleepEndOfTrack = false;
+        sleepEndAtMs = 0L;
         if (mp != null && prepared) {
             try { if (mp.isPlaying()) mp.pause(); } catch (Throwable ignored) {}
         }
@@ -94,14 +102,32 @@ public class ProAudioPlayer {
             if (ch == AudioManager.AUDIOFOCUS_LOSS) {
                 pausedByFocus = false;
                 if (mp.isPlaying()) mp.pause();
-                syncSessionState(); updateNotif(); notifyUi();
+                // Keep session & notification alive so MyTube stays in media shade
+                syncSessionState();
+                updateNotif();
+                MAIN.postDelayed(() -> {
+                    if (mp != null) { syncSessionState(); updateNotif(); }
+                }, 450);
+                notifyUi();
             } else if (ch == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                if (mp.isPlaying()) { pausedByFocus = true; mp.pause(); syncSessionState(); updateNotif(); notifyUi(); }
+                if (mp.isPlaying()) {
+                    pausedByFocus = true;
+                    mp.pause();
+                    syncSessionState();
+                    updateNotif();
+                    notifyUi();
+                }
             } else if (ch == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                 mp.setVolume(0.25f, 0.25f);
             } else if (ch == AudioManager.AUDIOFOCUS_GAIN) {
                 mp.setVolume(1f, 1f);
-                if (pausedByFocus) { pausedByFocus = false; mp.start(); syncSessionState(); updateNotif(); notifyUi(); }
+                if (pausedByFocus) {
+                    pausedByFocus = false;
+                    mp.start();
+                    syncSessionState();
+                    updateNotif();
+                    notifyUi();
+                }
             }
         } catch (Throwable ignored) {}
     };
@@ -116,6 +142,10 @@ public class ProAudioPlayer {
             else if (ACT_STOP.equals(a)) stopEngine();
         }
     };
+
+    public static boolean hasActiveMedia() {
+        return mp != null && !queue.isEmpty();
+    }
 
     private static int dp(Context c, int v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
@@ -132,6 +162,40 @@ public class ProAudioPlayer {
         String s = raw.replaceFirst("\\.[^.]+$", "");
         s = s.replace('_', ' ').replaceAll("\\s+", " ").trim();
         return s.isEmpty() ? raw : s;
+    }
+
+    // Razor-thin 3dp YMusic SeekBar (eliminates chunky HyperOS thick bars)
+    private static void styleSleekSeekBar(Context c, SeekBar sb) {
+        int trackH = Math.max(3, dp(c, 3));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF424242);
+        bg.setCornerRadius(trackH);
+
+        GradientDrawable fg = new GradientDrawable();
+        fg.setColor(ORANGE);
+        fg.setCornerRadius(trackH);
+
+        ClipDrawable clip = new ClipDrawable(fg, Gravity.LEFT, ClipDrawable.HORIZONTAL);
+        LayerDrawable ld = new LayerDrawable(new Drawable[]{bg, clip});
+        ld.setId(0, android.R.id.background);
+        ld.setId(1, android.R.id.progress);
+        if (Build.VERSION.SDK_INT >= 23) {
+            ld.setLayerHeight(0, trackH);
+            ld.setLayerGravity(0, Gravity.CENTER_VERTICAL);
+            ld.setLayerHeight(1, trackH);
+            ld.setLayerGravity(1, Gravity.CENTER_VERTICAL);
+        }
+        sb.setProgressDrawable(ld);
+
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setShape(GradientDrawable.OVAL);
+        thumb.setColor(ORANGE);
+        int ts = dp(c, 14);
+        thumb.setSize(ts, ts);
+        sb.setThumb(thumb);
+        sb.setThumbOffset(ts / 2);
+        if (Build.VERSION.SDK_INT >= 21) sb.setSplitTrack(false);
+        sb.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
     }
 
     private static Bitmap makeDefaultArt(String seed, boolean priv) {
@@ -222,8 +286,6 @@ public class ProAudioPlayer {
         Bitmap b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(Color.WHITE);
-        p.setStyle(Paint.Style.FILL);
         drawGlyph(cv, p, kind, 64, 64, Color.WHITE);
         return b;
     }
@@ -236,10 +298,7 @@ public class ProAudioPlayer {
         Path pt = new Path();
         if ("play".equals(k)) {
             p.setStyle(Paint.Style.FILL);
-            pt.moveTo(cx - u * 0.65f, cy - u);
-            pt.lineTo(cx + u * 1.05f, cy);
-            pt.lineTo(cx - u * 0.65f, cy + u);
-            pt.close();
+            pt.moveTo(cx - u * 0.65f, cy - u); pt.lineTo(cx + u * 1.05f, cy); pt.lineTo(cx - u * 0.65f, cy + u); pt.close();
             cv.drawPath(pt, p);
         } else if ("pause".equals(k)) {
             p.setStyle(Paint.Style.FILL);
@@ -249,18 +308,12 @@ public class ProAudioPlayer {
         } else if ("prev".equals(k)) {
             p.setStyle(Paint.Style.FILL);
             cv.drawRect(cx - u, cy - u * 0.85f, cx - u * 0.68f, cy + u * 0.85f, p);
-            pt.moveTo(cx - u * 0.55f, cy);
-            pt.lineTo(cx + u * 0.95f, cy - u * 0.85f);
-            pt.lineTo(cx + u * 0.95f, cy + u * 0.85f);
-            pt.close();
+            pt.moveTo(cx - u * 0.55f, cy); pt.lineTo(cx + u * 0.95f, cy - u * 0.85f); pt.lineTo(cx + u * 0.95f, cy + u * 0.85f); pt.close();
             cv.drawPath(pt, p);
         } else if ("next".equals(k)) {
             p.setStyle(Paint.Style.FILL);
             cv.drawRect(cx + u * 0.68f, cy - u * 0.85f, cx + u, cy + u * 0.85f, p);
-            pt.moveTo(cx + u * 0.55f, cy);
-            pt.lineTo(cx - u * 0.95f, cy - u * 0.85f);
-            pt.lineTo(cx - u * 0.95f, cy + u * 0.85f);
-            pt.close();
+            pt.moveTo(cx + u * 0.55f, cy); pt.lineTo(cx - u * 0.95f, cy - u * 0.85f); pt.lineTo(cx - u * 0.95f, cy + u * 0.85f); pt.close();
             cv.drawPath(pt, p);
         } else if ("rew".equals(k)) {
             p.setStyle(Paint.Style.FILL);
@@ -283,9 +336,12 @@ public class ProAudioPlayer {
         } else if ("more".equals(k)) {
             p.setStyle(Paint.Style.FILL);
             float r = u * 0.22f;
-            cv.drawCircle(cx, cy - u * 0.75f, r, p);
-            cv.drawCircle(cx, cy, r, p);
-            cv.drawCircle(cx, cy + u * 0.75f, r, p);
+            cv.drawCircle(cx, cy - u * 0.75f, r, p); cv.drawCircle(cx, cy, r, p); cv.drawCircle(cx, cy + u * 0.75f, r, p);
+        } else if ("stable".equals(k)) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.2f);
+            cv.drawCircle(cx, cy, u * 0.9f, p);
+            p.setStyle(Paint.Style.FILL); p.setTextSize(u * 1.15f); p.setTextAlign(Paint.Align.CENTER); p.setFakeBoldText(true);
+            cv.drawText("S", cx, cy + u * 0.4f, p);
         } else if ("timer".equals(k)) {
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.22f);
             cv.drawCircle(cx, cy + u * 0.1f, u * 0.82f, p);
@@ -300,6 +356,31 @@ public class ProAudioPlayer {
             cv.drawCircle(cx - u * 0.55f, cy, u * 0.28f, p);
             cv.drawCircle(cx + u * 0.55f, cy - u * 0.65f, u * 0.28f, p);
             cv.drawCircle(cx + u * 0.55f, cy + u * 0.65f, u * 0.28f, p);
+        } else if ("lyrics".equals(k)) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.2f);
+            cv.drawRect(cx - u * 0.8f, cy - u * 0.8f, cx + u * 0.8f, cy + u * 0.8f, p);
+            cv.drawLine(cx - u * 0.45f, cy - u * 0.3f, cx + u * 0.45f, cy - u * 0.3f, p);
+            cv.drawLine(cx - u * 0.45f, cy + u * 0.1f, cx + u * 0.45f, cy + u * 0.1f, p);
+            cv.drawLine(cx - u * 0.45f, cy + u * 0.48f, cx + u * 0.1f, cy + u * 0.48f, p);
+        } else if ("speed".equals(k)) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.22f);
+            cv.drawArc(new RectF(cx - u * 0.9f, cy - u * 0.7f, cx + u * 0.9f, cy + u * 1.1f), 180, 180, false, p);
+            cv.drawLine(cx, cy + u * 0.25f, cx + u * 0.55f, cy - u * 0.45f, p);
+        } else if ("eq".equals(k)) {
+            p.setStyle(Paint.Style.FILL);
+            float bw = u * 0.36f;
+            cv.drawRect(cx - u * 0.85f, cy - u * 0.1f, cx - u * 0.85f + bw, cy + u * 0.85f, p);
+            cv.drawRect(cx - bw / 2f, cy - u * 0.85f, cx + bw / 2f, cy + u * 0.85f, p);
+            cv.drawRect(cx + u * 0.85f - bw, cy - u * 0.45f, cx + u * 0.85f, cy + u * 0.85f, p);
+        } else if ("reload".equals(k)) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.22f);
+            cv.drawArc(new RectF(cx - u * 0.75f, cy - u * 0.75f, cx + u * 0.75f, cy + u * 0.75f), 40, 290, false, p);
+            cv.drawLine(cx + u * 0.35f, cy - u * 0.85f, cx + u * 0.8f, cy - u * 0.45f, p);
+        } else if ("focus".equals(k)) {
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.22f);
+            cv.drawCircle(cx, cy, u * 0.75f, p);
+            p.setStyle(Paint.Style.FILL);
+            cv.drawCircle(cx, cy, u * 0.3f, p);
         } else if ("repeat".equals(k) || "repeat1".equals(k)) {
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.22f);
             cv.drawLine(cx - u * 0.8f, cy - u * 0.45f, cx + u * 0.75f, cy - u * 0.45f, p);
@@ -367,20 +448,28 @@ public class ProAudioPlayer {
             float cy = h / 2f;
             int n = phases.length;
             float stepX = w / (float) (n + 1);
-            p.setStrokeWidth(Math.max(3f, stepX * 0.34f));
+            p.setStrokeWidth(Math.max(2.5f, stepX * 0.3f));
             for (int i = 0; i < n; i++) {
                 float x = stepX * (i + 1);
                 float halfH;
                 if (!animating) {
-                    halfH = 1.6f;
+                    halfH = 1.4f;
                 } else {
-                    float centerWeight = 1f - Math.abs((i - (n - 1) / 2f) / (n / 2f));
+                    float cw = 1f - Math.abs((i - (n - 1) / 2f) / (n / 2f));
                     float wave = (float) Math.abs(Math.sin(tick * 0.35f + phases[i]) * Math.cos(tick * 0.19f + i * 0.9f));
-                    halfH = Math.max(2.5f, (h * 0.42f) * (0.14f + 0.86f * centerWeight * wave));
+                    halfH = Math.max(2.2f, (h * 0.42f) * (0.14f + 0.86f * cw * wave));
                 }
                 cv.drawLine(x, cy - halfH, x, cy + halfH, p);
             }
         }
+    }
+
+    private static PendingIntent buildDirectPlayerPi() {
+        Intent it = new Intent(appCtx, DownloadsLibraryActivity.class);
+        it.putExtra("open_audio_player", true);
+        it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getActivity(appCtx, 405, it, fl);
     }
 
     private static void ensureInit(Context c) {
@@ -421,8 +510,9 @@ public class ProAudioPlayer {
     private static void ensureMediaSession() {
         if (mediaSession != null || appCtx == null || Build.VERSION.SDK_INT < 21) return;
         try {
-            mediaSession = new MediaSession(appCtx, "MyTubeProAudioV95");
+            mediaSession = new MediaSession(appCtx, "MyTubeProAudioV96");
             mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+            mediaSession.setSessionActivity(buildDirectPlayerPi());
             mediaSession.setCallback(new MediaSession.Callback() {
                 @Override public void onPlay() { if (mp != null && prepared && !mp.isPlaying()) togglePlay(); }
                 @Override public void onPause() { if (mp != null && prepared && mp.isPlaying()) togglePlay(); }
@@ -457,6 +547,7 @@ public class ProAudioPlayer {
                 .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
                 .putBitmap(MediaMetadata.METADATA_KEY_ART, bmp);
             mediaSession.setMetadata(mb.build());
+            mediaSession.setSessionActivity(buildDirectPlayerPi());
         } catch (Throwable ignored) {}
     }
 
@@ -629,6 +720,13 @@ public class ProAudioPlayer {
                 notifyUi();
             });
             mp.setOnCompletionListener(p -> {
+                if (sleepEndOfTrack) {
+                    sleepEndOfTrack = false;
+                    sleepMinsActive = 0;
+                    sleepEndAtMs = 0L;
+                    syncSessionState(); updateNotif(); notifyUi();
+                    return;
+                }
                 if (repeatMode == 2) return;
                 if (queue.size() > 1 && (shuffleOn || repeatMode == 1 || curIdx < queue.size() - 1)) {
                     playNext();
@@ -689,6 +787,8 @@ public class ProAudioPlayer {
     public static void stopEngine() {
         MAIN.removeCallbacks(sleepStopper);
         sleepMinsActive = 0;
+        sleepEndOfTrack = false;
+        sleepEndAtMs = 0L;
         prepared = false;
         releaseEffects();
         if (mp != null) {
@@ -743,23 +843,19 @@ public class ProAudioPlayer {
             int smallIc = android.R.drawable.ic_media_play;
             try { int ai = appCtx.getApplicationInfo().icon; if (ai != 0) smallIc = ai; } catch (Throwable ignored) {}
 
+            // Keep ongoing=true while track is loaded so pausing via another app doesn't dismiss it
             nb.setContentTitle(nTitle)
               .setContentText(nSub)
               .setSmallIcon(smallIc)
               .setLargeIcon(art)
-              .setOngoing(playing)
+              .setOngoing(true)
               .setOnlyAlertOnce(true)
               .setShowWhen(false)
+              .setContentIntent(buildDirectPlayerPi())
               .setDeleteIntent(actionPi(ACT_STOP, 404));
             if (Build.VERSION.SDK_INT >= 21) {
                 nb.setVisibility(Notification.VISIBILITY_PUBLIC)
                   .setCategory(Notification.CATEGORY_TRANSPORT);
-            }
-
-            Intent li = appCtx.getPackageManager().getLaunchIntentForPackage(appCtx.getPackageName());
-            if (li != null) {
-                int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
-                nb.setContentIntent(PendingIntent.getActivity(appCtx, 400, li, fl));
             }
 
             addMediaBtn(nb, "prev", android.R.drawable.ic_media_previous, "Previous", ACT_PREV, 401);
@@ -789,14 +885,172 @@ public class ProAudioPlayer {
         if (r != null) MAIN.post(r);
     }
 
+    // === EXACT YMUSIC SLEEP TIMER DIALOG ===
+    private static void showSleepTimerDialog(final Activity act) {
+        final Dialog d = new Dialog(act);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(act, 20), dp(act, 18), dp(act, 20), dp(act, 14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(BG_SURFACE); bg.setCornerRadius(dp(act, 16));
+        box.setBackground(bg);
+
+        TextView hdr = new TextView(act);
+        hdr.setText("Sleep timer");
+        hdr.setTextColor(Color.WHITE); hdr.setTextSize(17); hdr.setTypeface(null, Typeface.BOLD);
+        box.addView(hdr);
+
+        final int[] selMins = {sleepMinsActive > 0 ? sleepMinsActive : 20};
+        final boolean[] selEnd = {sleepEndOfTrack};
+
+        final TextView tvBig = new TextView(act);
+        tvBig.setTextColor(Color.WHITE); tvBig.setTextSize(32); tvBig.setTypeface(null, Typeface.BOLD);
+        tvBig.setGravity(Gravity.CENTER);
+        tvBig.setPadding(0, dp(act, 16), 0, dp(act, 2));
+        box.addView(tvBig);
+
+        final TextView tvStopAt = new TextView(act);
+        tvStopAt.setTextColor(0xFFA3A3A3); tvStopAt.setTextSize(13);
+        tvStopAt.setGravity(Gravity.CENTER);
+        tvStopAt.setPadding(0, 0, 0, dp(act, 12));
+        box.addView(tvStopAt);
+
+        final SeekBar sb = new SeekBar(act);
+        sb.setMax(115); // 5..120 min
+        sb.setProgress(Math.max(0, Math.min(115, selMins[0] - 5)));
+        styleSleekSeekBar(act, sb);
+        box.addView(sb);
+
+        final int[] presets = {15, 30, 45, 60, 90, -1};
+        final String[] labels = {"15 min", "30 min", "45 min", "60 min", "90 min", "End of track"};
+        final TextView[] chips = new TextView[6];
+        final GradientDrawable[] chipBgs = new GradientDrawable[6];
+
+        final Runnable updateView = () -> {
+            if (selEnd[0]) {
+                tvBig.setText("End of track");
+                tvStopAt.setText("Stops when current song finishes");
+            } else {
+                tvBig.setText(selMins[0] + " min");
+                String tm = new SimpleDateFormat("h:mm a", Locale.US).format(new Date(System.currentTimeMillis() + selMins[0] * 60000L));
+                tvStopAt.setText("Stops at " + tm);
+            }
+            for (int i = 0; i < 6; i++) {
+                boolean active = (presets[i] == -1 && selEnd[0]) || (!selEnd[0] && presets[i] == selMins[0]);
+                chipBgs[i].setStroke(dp(act, 1), active ? ORANGE : 0xFF525252);
+                chips[i].setTextColor(active ? ORANGE : 0xFFE5E5E5);
+            }
+        };
+
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(act, r == 0 ? 14 : 8);
+            for (int c = 0; c < 3; c++) {
+                final int idx = r * 3 + c;
+                TextView ch = new TextView(act);
+                ch.setText(labels[idx]);
+                ch.setTextSize(12);
+                ch.setGravity(Gravity.CENTER);
+                ch.setPadding(dp(act, 8), dp(act, 8), dp(act, 8), dp(act, 8));
+                GradientDrawable cb = new GradientDrawable();
+                cb.setColor(0xFF262626); cb.setCornerRadius(dp(act, 20)); cb.setStroke(dp(act, 1), 0xFF525252);
+                ch.setBackground(cb);
+                chips[idx] = ch; chipBgs[idx] = cb;
+                ch.setOnClickListener(v -> {
+                    if (presets[idx] == -1) {
+                        selEnd[0] = true;
+                    } else {
+                        selEnd[0] = false;
+                        selMins[0] = presets[idx];
+                        sb.setProgress(Math.max(0, Math.min(115, selMins[0] - 5)));
+                    }
+                    updateView.run();
+                });
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (c > 0) clp.leftMargin = dp(act, 8);
+                row.addView(ch, clp);
+            }
+            box.addView(row, rlp);
+        }
+
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int pr, boolean u) {
+                if (!u) return;
+                selEnd[0] = false;
+                selMins[0] = 5 + pr;
+                updateView.run();
+            }
+        });
+        updateView.run();
+
+        LinearLayout bot = new LinearLayout(act);
+        bot.setOrientation(LinearLayout.HORIZONTAL);
+        bot.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        bot.setPadding(0, dp(act, 18), 0, 0);
+
+        if (sleepMinsActive > 0 || sleepEndOfTrack) {
+            TextView bOff = new TextView(act);
+            bOff.setText("Turn off"); bOff.setTextColor(0xFFEF4444); bOff.setTextSize(14);
+            bOff.setPadding(dp(act, 10), dp(act, 8), dp(act, 14), dp(act, 8));
+            bOff.setOnClickListener(v -> {
+                MAIN.removeCallbacks(sleepStopper);
+                sleepMinsActive = 0; sleepEndOfTrack = false; sleepEndAtMs = 0L;
+                notifyUi();
+                Toast.makeText(act, "Sleep timer band kar diya", Toast.LENGTH_SHORT).show();
+                d.dismiss();
+            });
+            bot.addView(bOff);
+            bot.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
+        }
+
+        TextView bCan = new TextView(act);
+        bCan.setText("Cancel"); bCan.setTextColor(0xFFB5B5B5); bCan.setTextSize(14);
+        bCan.setPadding(dp(act, 14), dp(act, 8), dp(act, 14), dp(act, 8));
+        bCan.setOnClickListener(v -> d.dismiss());
+
+        TextView bStart = new TextView(act);
+        bStart.setText("Start"); bStart.setTextColor(ORANGE); bStart.setTextSize(14); bStart.setTypeface(null, Typeface.BOLD);
+        bStart.setPadding(dp(act, 14), dp(act, 8), dp(act, 8), dp(act, 8));
+        bStart.setOnClickListener(v -> {
+            MAIN.removeCallbacks(sleepStopper);
+            if (selEnd[0]) {
+                sleepEndOfTrack = true; sleepMinsActive = 0; sleepEndAtMs = 0L;
+                Toast.makeText(act, "Current song khatam hone par ruk jayega", Toast.LENGTH_SHORT).show();
+            } else {
+                sleepEndOfTrack = false;
+                sleepMinsActive = selMins[0];
+                sleepEndAtMs = System.currentTimeMillis() + sleepMinsActive * 60000L;
+                MAIN.postDelayed(sleepStopper, sleepMinsActive * 60000L);
+                Toast.makeText(act, sleepMinsActive + " min baad audio pause ho jayega", Toast.LENGTH_SHORT).show();
+            }
+            notifyUi();
+            d.dismiss();
+        });
+        bot.addView(bCan); bot.addView(bStart);
+        box.addView(bot);
+
+        d.setContentView(box);
+        if (d.getWindow() != null) {
+            d.getWindow().setLayout((int) (act.getResources().getDisplayMetrics().widthPixels * 0.88), ViewGroup.LayoutParams.WRAP_CONTENT);
+            d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
+        d.show();
+    }
+
+    // === SLEEK EQUALIZER DIALOG ===
     private static void showEqDialog(final Activity act) {
         final Dialog d = new Dialog(act);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(act, 16), dp(act, 16), dp(act, 16), dp(act, 14));
+        box.setPadding(dp(act, 18), dp(act, 16), dp(act, 18), dp(act, 14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF1A1A1A); bg.setCornerRadius(dp(act, 16));
+        bg.setColor(BG_SURFACE); bg.setCornerRadius(dp(act, 16));
         box.setBackground(bg);
 
         LinearLayout hdr = new LinearLayout(act);
@@ -810,8 +1064,7 @@ public class ProAudioPlayer {
         btnOn.setOnClickListener(v -> {
             eqEnabled = !eqEnabled;
             if (eq != null) { try { eq.setEnabled(eqEnabled); } catch (Throwable ignored) {} }
-            btnOn.setText(eqEnabled ? "ON" : "OFF");
-            obg.setColor(eqEnabled ? ORANGE : 0xFF333333);
+            btnOn.setText(eqEnabled ? "ON" : "OFF"); obg.setColor(eqEnabled ? ORANGE : 0xFF333333);
             savePrefs();
         });
         hdr.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -834,9 +1087,9 @@ public class ProAudioPlayer {
                     for (short pi = 0; pi < np; pi++) {
                         final short fpi = pi;
                         TextView pb = new TextView(act);
-                        pb.setText(eq.getPresetName(fpi)); pb.setTextColor(Color.WHITE); pb.setTextSize(11);
+                        pb.setText(eq.getPresetName(fpi)); pb.setTextColor(0xFFE5E5E5); pb.setTextSize(11);
                         pb.setPadding(dp(act, 11), dp(act, 6), dp(act, 11), dp(act, 6));
-                        GradientDrawable pbg = new GradientDrawable(); pbg.setColor(0xFF2B2B2B); pbg.setCornerRadius(dp(act, 14));
+                        GradientDrawable pbg = new GradientDrawable(); pbg.setColor(0xFF2B2B2B); pbg.setCornerRadius(dp(act, 16)); pbg.setStroke(dp(act, 1), 0xFF444444);
                         pb.setBackground(pbg);
                         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                         if (pi > 0) plp.leftMargin = dp(act, 6);
@@ -863,11 +1116,11 @@ public class ProAudioPlayer {
                     String fl = hz >= 1000 ? String.format(Locale.US, "%.1fk", hz / 1000f) : (hz + "Hz");
                     LinearLayout row = new LinearLayout(act);
                     row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setPadding(0, dp(act, 5), 0, dp(act, 5));
-                    TextView l1 = new TextView(act); l1.setText(fl); l1.setTextColor(0xFFD4D4D4); l1.setTextSize(12); l1.setWidth(dp(act, 48));
+                    row.setPadding(0, dp(act, 6), 0, dp(act, 6));
+                    TextView l1 = new TextView(act); l1.setText(fl); l1.setTextColor(0xFFB5B5B5); l1.setTextSize(12); l1.setWidth(dp(act, 46));
                     SeekBar sb = new SeekBar(act); sb.setMax(span); sb.setProgress(Math.max(0, Math.min(span, eq.getBandLevel(fb) - rng[0])));
-                    tintSeekBar(sb);
-                    final TextView l2 = new TextView(act); l2.setText((eq.getBandLevel(fb) / 100) + "dB"); l2.setTextColor(ORANGE); l2.setTextSize(11); l2.setWidth(dp(act, 38));
+                    styleSleekSeekBar(act, sb);
+                    final TextView l2 = new TextView(act); l2.setText((eq.getBandLevel(fb) / 100) + "dB"); l2.setTextColor(ORANGE); l2.setTextSize(11); l2.setWidth(dp(act, 38)); l2.setGravity(Gravity.END);
                     sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                         @Override public void onStartTrackingTouch(SeekBar s) {}
                         @Override public void onStopTrackingTouch(SeekBar s) { savePrefs(); }
@@ -884,10 +1137,10 @@ public class ProAudioPlayer {
         }
 
         // Bass Boost
-        LinearLayout br = new LinearLayout(act); br.setOrientation(LinearLayout.HORIZONTAL); br.setGravity(Gravity.CENTER_VERTICAL); br.setPadding(0, dp(act, 8), 0, dp(act, 4));
-        TextView bl = new TextView(act); bl.setText("Bass"); bl.setTextColor(Color.WHITE); bl.setTextSize(12); bl.setWidth(dp(act, 48));
-        SeekBar bsb = new SeekBar(act); bsb.setMax(100); bsb.setProgress(bassPct); tintSeekBar(bsb);
-        final TextView bv = new TextView(act); bv.setText(bassPct + "%"); bv.setTextColor(ORANGE); bv.setTextSize(11); bv.setWidth(dp(act, 38));
+        LinearLayout br = new LinearLayout(act); br.setOrientation(LinearLayout.HORIZONTAL); br.setGravity(Gravity.CENTER_VERTICAL); br.setPadding(0, dp(act, 10), 0, dp(act, 5));
+        TextView bl = new TextView(act); bl.setText("Bass"); bl.setTextColor(Color.WHITE); bl.setTextSize(12); bl.setWidth(dp(act, 46));
+        SeekBar bsb = new SeekBar(act); bsb.setMax(100); bsb.setProgress(bassPct); styleSleekSeekBar(act, bsb);
+        final TextView bv = new TextView(act); bv.setText(bassPct + "%"); bv.setTextColor(ORANGE); bv.setTextSize(11); bv.setWidth(dp(act, 38)); bv.setGravity(Gravity.END);
         bsb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar s) {}
             @Override public void onStopTrackingTouch(SeekBar s) { savePrefs(); }
@@ -901,10 +1154,10 @@ public class ProAudioPlayer {
         content.addView(br);
 
         // Virtualizer
-        LinearLayout vr = new LinearLayout(act); vr.setOrientation(LinearLayout.HORIZONTAL); vr.setGravity(Gravity.CENTER_VERTICAL); vr.setPadding(0, dp(act, 4), 0, dp(act, 6));
-        TextView vl = new TextView(act); vl.setText("3D Virt"); vl.setTextColor(Color.WHITE); vl.setTextSize(12); vl.setWidth(dp(act, 48));
-        SeekBar vsb = new SeekBar(act); vsb.setMax(100); vsb.setProgress(virtPct); tintSeekBar(vsb);
-        final TextView vv = new TextView(act); vv.setText(virtPct + "%"); vv.setTextColor(ORANGE); vv.setTextSize(11); vv.setWidth(dp(act, 38));
+        LinearLayout vr = new LinearLayout(act); vr.setOrientation(LinearLayout.HORIZONTAL); vr.setGravity(Gravity.CENTER_VERTICAL); vr.setPadding(0, dp(act, 5), 0, dp(act, 6));
+        TextView vl = new TextView(act); vl.setText("3D Virt"); vl.setTextColor(Color.WHITE); vl.setTextSize(12); vl.setWidth(dp(act, 46));
+        SeekBar vsb = new SeekBar(act); vsb.setMax(100); vsb.setProgress(virtPct); styleSleekSeekBar(act, vsb);
+        final TextView vv = new TextView(act); vv.setText(virtPct + "%"); vv.setTextColor(ORANGE); vv.setTextSize(11); vv.setWidth(dp(act, 38)); vv.setGravity(Gravity.END);
         vsb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar s) {}
             @Override public void onStopTrackingTouch(SeekBar s) { savePrefs(); }
@@ -920,9 +1173,9 @@ public class ProAudioPlayer {
         sv.addView(content);
         box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinearLayout bot = new LinearLayout(act); bot.setOrientation(LinearLayout.HORIZONTAL); bot.setPadding(0, dp(act, 8), 0, 0);
-        Button bRes = new Button(act); bRes.setText("Reset"); bRes.setTextColor(Color.WHITE); bRes.setBackgroundColor(0xFF333333);
-        Button bOk = new Button(act); bOk.setText("Done"); bOk.setTextColor(Color.WHITE); bOk.setBackgroundColor(ORANGE);
+        LinearLayout bot = new LinearLayout(act); bot.setOrientation(LinearLayout.HORIZONTAL); bot.setGravity(Gravity.END); bot.setPadding(0, dp(act, 10), 0, 0);
+        TextView bRes = new TextView(act); bRes.setText("Reset"); bRes.setTextColor(0xFFB5B5B5); bRes.setTextSize(14); bRes.setPadding(dp(act, 14), dp(act, 8), dp(act, 14), dp(act, 8));
+        TextView bOk = new TextView(act); bOk.setText("Done"); bOk.setTextColor(ORANGE); bOk.setTextSize(14); bOk.setTypeface(null, Typeface.BOLD); bOk.setPadding(dp(act, 14), dp(act, 8), dp(act, 8), dp(act, 8));
         bRes.setOnClickListener(v -> {
             Arrays.fill(savedBands, 0); bassPct = 0; virtPct = 0;
             if (eq != null) { try { for (short b = 0; b < eq.getNumberOfBands(); b++) eq.setBandLevel(b, (short) 0); } catch (Throwable ignored) {} }
@@ -931,35 +1184,35 @@ public class ProAudioPlayer {
             savePrefs(); d.dismiss(); showEqDialog(act);
         });
         bOk.setOnClickListener(v -> d.dismiss());
-        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f); l1.rightMargin = dp(act, 8);
-        bot.addView(bRes, l1); bot.addView(bOk, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bot.addView(bRes); bot.addView(bOk);
         box.addView(bot);
 
         d.setContentView(box);
         if (d.getWindow() != null) {
             int sw = act.getResources().getDisplayMetrics().widthPixels;
             int sh = act.getResources().getDisplayMetrics().heightPixels;
-            d.getWindow().setLayout((int) (sw * 0.92), (int) (sh * 0.65));
+            d.getWindow().setLayout((int) (sw * 0.90), (int) (sh * 0.62));
             d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         }
         d.show();
     }
 
+    // === SLEEK SPEED & PITCH DIALOG ===
     private static void showSpeedPitchDialog(final Activity act) {
         final Dialog d = new Dialog(act);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(act, 18), dp(act, 18), dp(act, 18), dp(act, 16));
+        box.setPadding(dp(act, 20), dp(act, 18), dp(act, 20), dp(act, 14));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF1A1A1A); bg.setCornerRadius(dp(act, 16));
+        bg.setColor(BG_SURFACE); bg.setCornerRadius(dp(act, 16));
         box.setBackground(bg);
 
-        TextView hdr = new TextView(act); hdr.setText("Speed & Pitch"); hdr.setTextColor(Color.WHITE); hdr.setTextSize(16); hdr.setTypeface(null, Typeface.BOLD);
+        TextView hdr = new TextView(act); hdr.setText("Speed & pitch"); hdr.setTextColor(Color.WHITE); hdr.setTextSize(17); hdr.setTypeface(null, Typeface.BOLD);
         box.addView(hdr);
 
-        final TextView tSp = new TextView(act); tSp.setText(String.format(Locale.US, "Speed: %.2fx", speedVal)); tSp.setTextColor(0xFFD4D4D4); tSp.setPadding(0, dp(act, 14), 0, dp(act, 4));
-        final SeekBar sSp = new SeekBar(act); sSp.setMax(30); sSp.setProgress(Math.round((speedVal - 0.5f) / 0.05f)); tintSeekBar(sSp);
+        final TextView tSp = new TextView(act); tSp.setText(String.format(Locale.US, "Speed: %.2fx", speedVal)); tSp.setTextColor(0xFFD4D4D4); tSp.setTextSize(13); tSp.setPadding(0, dp(act, 14), 0, dp(act, 6));
+        final SeekBar sSp = new SeekBar(act); sSp.setMax(30); sSp.setProgress(Math.round((speedVal - 0.5f) / 0.05f)); styleSleekSeekBar(act, sSp);
         sSp.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar s) {}
             @Override public void onStopTrackingTouch(SeekBar s) { savePrefs(); }
@@ -970,8 +1223,8 @@ public class ProAudioPlayer {
         });
         box.addView(tSp); box.addView(sSp);
 
-        final TextView tPi = new TextView(act); tPi.setText(String.format(Locale.US, "Pitch: %.2fx", pitchVal)); tPi.setTextColor(0xFFD4D4D4); tPi.setPadding(0, dp(act, 12), 0, dp(act, 4));
-        final SeekBar sPi = new SeekBar(act); sPi.setMax(30); sPi.setProgress(Math.round((pitchVal - 0.5f) / 0.05f)); tintSeekBar(sPi);
+        final TextView tPi = new TextView(act); tPi.setText(String.format(Locale.US, "Pitch: %.2fx", pitchVal)); tPi.setTextColor(0xFFD4D4D4); tPi.setTextSize(13); tPi.setPadding(0, dp(act, 12), 0, dp(act, 6));
+        final SeekBar sPi = new SeekBar(act); sPi.setMax(30); sPi.setProgress(Math.round((pitchVal - 0.5f) / 0.05f)); styleSleekSeekBar(act, sPi);
         sPi.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar s) {}
             @Override public void onStopTrackingTouch(SeekBar s) { savePrefs(); }
@@ -982,43 +1235,159 @@ public class ProAudioPlayer {
         });
         box.addView(tPi); box.addView(sPi);
 
-        LinearLayout bot = new LinearLayout(act); bot.setOrientation(LinearLayout.HORIZONTAL); bot.setPadding(0, dp(act, 16), 0, 0);
-        Button bRes = new Button(act); bRes.setText("Reset 1.0x"); bRes.setTextColor(Color.WHITE); bRes.setBackgroundColor(0xFF333333);
-        Button bOk = new Button(act); bOk.setText("Done"); bOk.setTextColor(Color.WHITE); bOk.setBackgroundColor(ORANGE);
+        LinearLayout bot = new LinearLayout(act); bot.setOrientation(LinearLayout.HORIZONTAL); bot.setGravity(Gravity.END); bot.setPadding(0, dp(act, 16), 0, 0);
+        TextView bRes = new TextView(act); bRes.setText("Reset 1.0x"); bRes.setTextColor(0xFFB5B5B5); bRes.setTextSize(14); bRes.setPadding(dp(act, 14), dp(act, 8), dp(act, 14), dp(act, 8));
+        TextView bOk = new TextView(act); bOk.setText("Done"); bOk.setTextColor(ORANGE); bOk.setTextSize(14); bOk.setTypeface(null, Typeface.BOLD); bOk.setPadding(dp(act, 14), dp(act, 8), dp(act, 8), dp(act, 8));
         bRes.setOnClickListener(v -> { speedVal = 1.0f; pitchVal = 1.0f; sSp.setProgress(10); sPi.setProgress(10); tSp.setText("Speed: 1.00x"); tPi.setText("Pitch: 1.00x"); applySpeedPitch(); savePrefs(); });
         bOk.setOnClickListener(v -> d.dismiss());
-        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f); l1.rightMargin = dp(act, 8);
-        bot.addView(bRes, l1); bot.addView(bOk, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bot.addView(bRes); bot.addView(bOk);
         box.addView(bot);
 
         d.setContentView(box);
         if (d.getWindow() != null) {
-            d.getWindow().setLayout((int) (act.getResources().getDisplayMetrics().widthPixels * 0.90), ViewGroup.LayoutParams.WRAP_CONTENT);
+            d.getWindow().setLayout((int) (act.getResources().getDisplayMetrics().widthPixels * 0.88), ViewGroup.LayoutParams.WRAP_CONTENT);
             d.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         }
         d.show();
     }
 
-    private static void tintSeekBar(SeekBar sb) {
+    // === EXACT YMUSIC DARK ICON 3-DOT MENU ===
+    private static void showOverflowMenu(final Activity act, final Dialog playerDlg, final Runnable onShare) {
+        final Dialog mDlg = new Dialog(act);
+        mDlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout menu = new LinearLayout(act);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setPadding(0, dp(act, 6), 0, dp(act, 6));
+        GradientDrawable mbg = new GradientDrawable();
+        mbg.setColor(0xFF262626); mbg.setCornerRadius(dp(act, 12));
+        menu.setBackground(mbg);
+
+        java.util.function.BiConsumer<View, Runnable> addDiv = (parent, unused) -> {
+            View div = new View(act);
+            div.setBackgroundColor(0xFF3A3A3A);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 1));
+            dlp.topMargin = dp(act, 4); dlp.bottomMargin = dp(act, 4);
+            ((LinearLayout) parent).addView(div, dlp);
+        };
+
+        class MenuAdder {
+            void add(String glyph, String label, String rightTxt, int txtColor, Runnable action) {
+                LinearLayout row = new LinearLayout(act);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(act, 16), dp(act, 12), dp(act, 16), dp(act, 12));
+                GlyphBtn ic = new GlyphBtn(act, glyph, txtColor == Color.WHITE ? 0xFFD4D4D4 : txtColor);
+                row.addView(ic, new LinearLayout.LayoutParams(dp(act, 22), dp(act, 22)));
+                TextView tv = new TextView(act);
+                tv.setText(label); tv.setTextColor(txtColor); tv.setTextSize(14);
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                tlp.leftMargin = dp(act, 14);
+                row.addView(tv, tlp);
+                if (rightTxt != null && !rightTxt.isEmpty()) {
+                    TextView rt = new TextView(act);
+                    rt.setText(rightTxt); rt.setTextColor(0xFF9CA3AF); rt.setTextSize(13);
+                    row.addView(rt);
+                }
+                row.setOnClickListener(v -> { mDlg.dismiss(); action.run(); });
+                menu.addView(row);
+            }
+        }
+        MenuAdder ma = new MenuAdder();
+
+        if (!isPrivateMode) {
+            ma.add("share", "Share", "", Color.WHITE, () -> {
+                if (onShare != null) { try { onShare.run(); return; } catch (Throwable ignored) {} }
+                if (!queue.isEmpty() && curIdx < queue.size()) shareFileFallback(act, queue.get(curIdx));
+            });
+        }
+        ma.add("lyrics", "Search lyrics", "", Color.WHITE, () -> {
+            try {
+                String q = Uri.encode((curTitle.isEmpty() ? "song" : curTitle) + " lyrics");
+                act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + q)));
+            } catch (Throwable ignored) {}
+        });
+        addDiv.accept(menu, null);
+        ma.add("speed", "Speed & pitch", String.format(Locale.US, "%.2gx", speedVal), Color.WHITE, () -> showSpeedPitchDialog(act));
+        ma.add("eq", "Equalizer", eqEnabled ? "ON" : "OFF", Color.WHITE, () -> showEqDialog(act));
+        ma.add("focus", "Audio focus", focusEnabled ? "ON" : "OFF", Color.WHITE, () -> {
+            focusEnabled = !focusEnabled;
+            if (focusEnabled) requestFocus(); else abandonFocus();
+            savePrefs();
+            Toast.makeText(act, "Audio Focus: " + (focusEnabled ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
+        });
+        addDiv.accept(menu, null);
+        ma.add("reload", "Reload player", "", Color.WHITE, () -> playAt(curIdx, null));
+        ma.add("close", "Stop & close", "", 0xFFEF4444, () -> { stopEngine(); playerDlg.dismiss(); });
+
+        mDlg.setContentView(menu);
+        Window w = mDlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawableResource(android.R.color.transparent);
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.gravity = Gravity.TOP | Gravity.END;
+            lp.x = dp(act, 10);
+            lp.y = dp(act, 48);
+            lp.width = dp(act, 240);
+            lp.dimAmount = 0.25f;
+            w.setAttributes(lp);
+        }
+        mDlg.show();
+    }
+
+    private static void shareFileFallback(Activity act, File f) {
+        if (act == null || f == null || !f.exists()) return;
         try {
-            if (sb.getProgressDrawable() != null) sb.getProgressDrawable().setColorFilter(ORANGE, PorterDuff.Mode.SRC_IN);
-            if (sb.getThumb() != null) sb.getThumb().setColorFilter(ORANGE, PorterDuff.Mode.SRC_IN);
+            Intent it = new Intent(Intent.ACTION_SEND);
+            it.setType("audio/*");
+            Uri u = Uri.fromFile(f);
+            try {
+                Class<?> fp = Class.forName("com.clipflowapps.clipflowsaver.UpdateApkProvider");
+                Method m = fp.getMethod("getUriForFile", Context.class, String.class, File.class);
+                u = (Uri) m.invoke(null, act, act.getPackageName() + ".fileprovider", f);
+            } catch (Throwable ignored) {}
+            it.putExtra(Intent.EXTRA_STREAM, u);
+            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            act.startActivity(Intent.createChooser(it, "Share Audio"));
         } catch (Throwable ignored) {}
     }
 
     public static void show(final Activity act, final File file, final String titleText, final Runnable onShare) {
+        showInternal(act, file, titleText, onShare, null, false);
+    }
+
+    public static void showCurrent(final Activity act, final Runnable onMinimize) {
+        if (!hasActiveMedia() || act == null) return;
+        File curF = queue.get(Math.max(0, Math.min(curIdx, queue.size() - 1)));
+        showInternal(act, curF, curTitle, null, onMinimize, true);
+    }
+
+    private static void showInternal(final Activity act, final File file, final String titleText, final Runnable onShare, final Runnable onMinimize, final boolean reopenOnly) {
         if (act == null || file == null || !file.exists()) return;
         ensureInit(act);
 
-        boolean samePlaying = (mp != null && !queue.isEmpty() && curIdx < queue.size()
-            && queue.get(curIdx).getAbsolutePath().equals(file.getAbsolutePath()));
-        if (!samePlaying) {
-            buildQueue(file, onShare == null);
-            playAt(curIdx, titleText);
+        if (!reopenOnly) {
+            boolean samePlaying = (mp != null && !queue.isEmpty() && curIdx < queue.size()
+                && queue.get(curIdx).getAbsolutePath().equals(file.getAbsolutePath()));
+            if (!samePlaying) {
+                buildQueue(file, onShare == null);
+                playAt(curIdx, titleText);
+            }
+        }
+
+        // Dismiss any existing player dialog cleanly without closing host activity
+        if (activeDlgRef != null) {
+            Dialog old = activeDlgRef.get();
+            if (old != null && old.isShowing()) {
+                replacingDlg = true;
+                try { old.dismiss(); } catch (Throwable ignored) {}
+                replacingDlg = false;
+            }
         }
 
         final Dialog dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        activeDlgRef = new WeakReference<>(dlg);
+
         if (dlg.getWindow() != null && Build.VERSION.SDK_INT >= 21) {
             try {
                 dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
@@ -1041,38 +1410,23 @@ public class ProAudioPlayer {
         top.addView(btnDown, new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40)));
         top.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        if (onShare != null) {
-            GlyphBtn btnShare = new GlyphBtn(act, "share", 0xFFE5E5E5);
-            btnShare.setOnClickListener(v -> { try { onShare.run(); } catch (Throwable ignored) {} });
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
-            slp.rightMargin = dp(act, 6);
-            top.addView(btnShare, slp);
-        }
+        final GlyphBtn btnStable = new GlyphBtn(act, "stable", stableVol ? ORANGE : 0xFFB5B5B5);
+        LinearLayout.LayoutParams sbl = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
+        sbl.rightMargin = dp(act, 6);
+        top.addView(btnStable, sbl);
 
-        final GlyphBtn btnTimer = new GlyphBtn(act, "timer", sleepMinsActive > 0 ? ORANGE : 0xFFE5E5E5);
+        final GlyphBtn btnTimer = new GlyphBtn(act, "timer", (sleepMinsActive > 0 || sleepEndOfTrack) ? ORANGE : 0xFFE5E5E5);
         LinearLayout.LayoutParams tml = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
-        tml.rightMargin = dp(act, 8);
+        tml.rightMargin = dp(act, 4);
         top.addView(btnTimer, tml);
 
-        TextView badge = new TextView(act);
-        badge.setText("Audio-only");
-        badge.setTextColor(0xFFD4D4D4);
-        badge.setTextSize(12);
-        badge.setPadding(dp(act, 10), dp(act, 4), dp(act, 10), dp(act, 4));
-        GradientDrawable bdg = new GradientDrawable();
-        bdg.setColor(0xFF202020); bdg.setCornerRadius(dp(act, 6)); bdg.setStroke(dp(act, 1), 0xFF525252);
-        badge.setBackground(bdg);
-        top.addView(badge);
-
         GlyphBtn btnMore = new GlyphBtn(act, "more", Color.WHITE);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
-        mlp.leftMargin = dp(act, 4);
-        top.addView(btnMore, mlp);
+        top.addView(btnMore, new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38)));
         root.addView(top);
 
         // === 2. HERO BLURRED COVER ART + LIVE WAVEFORM ===
         FrameLayout hero = new FrameLayout(act);
-        hero.setBackgroundColor(0xFF1F1A17);
+        hero.setBackgroundColor(0xFF1C1917);
         final ImageView ivBlur = new ImageView(act);
         ivBlur.setScaleType(ImageView.ScaleType.CENTER_CROP);
         hero.addView(ivBlur, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1087,12 +1441,12 @@ public class ProAudioPlayer {
         heroIn.addView(ivArt, new LinearLayout.LayoutParams(dp(act, 118), dp(act, 118)));
 
         final WaveformView wave = new WaveformView(act);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, dp(act, 88), 1f);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, dp(act, 84), 1f);
         wlp.leftMargin = dp(act, 16);
         heroIn.addView(wave, wlp);
 
         hero.addView(heroIn, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 190)));
+        root.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 192)));
 
         // === 3. TITLE + ARTIST ===
         final TextView tvTitle = new TextView(act);
@@ -1114,9 +1468,9 @@ public class ProAudioPlayer {
         tvArtist.setPadding(dp(act, 18), 0, dp(act, 18), dp(act, 10));
         root.addView(tvArtist);
 
-        // === 4. ORANGE SEEKBAR + TIMESTAMPS ===
+        // === 4. SLEEK 3dp ORANGE SEEKBAR + TIMESTAMPS ===
         final SeekBar seek = new SeekBar(act);
-        tintSeekBar(seek);
+        styleSleekSeekBar(act, seek);
         LinearLayout.LayoutParams sklp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sklp.leftMargin = dp(act, 8); sklp.rightMargin = dp(act, 8);
         root.addView(seek, sklp);
@@ -1139,7 +1493,7 @@ public class ProAudioPlayer {
 
         GlyphBtn bRew = new GlyphBtn(act, "rew", Color.WHITE);
         GlyphBtn bPrev = new GlyphBtn(act, "prev", Color.WHITE);
-        final GlyphBtn bPlay = new GlyphBtn(act, "pause", 0xFF161616);
+        final GlyphBtn bPlay = new GlyphBtn(act, "pause", 0xFF141414);
         bPlay.circleBg = true; bPlay.bgColor = Color.WHITE;
         GlyphBtn bNext = new GlyphBtn(act, "next", Color.WHITE);
         GlyphBtn bFwd = new GlyphBtn(act, "fwd", Color.WHITE);
@@ -1176,18 +1530,18 @@ public class ProAudioPlayer {
             @Override public int getCount() { return queue.size(); }
             @Override public Object getItem(int i) { return queue.get(i); }
             @Override public long getItemId(int i) { return i; }
-            @Override public View getView(int i, View cv, ViewGroup parent) {
+            @Override public View getView(final int i, View cv, ViewGroup parent) {
                 final File f = queue.get(i);
                 boolean active = (i == curIdx);
                 LinearLayout row = new LinearLayout(act);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(act, 14), dp(act, 8), dp(act, 14), dp(act, 8));
-                row.setBackgroundColor(active ? 0xFF2A1C12 : BG_DARK);
+                row.setPadding(dp(act, 14), dp(act, 8), dp(act, 8), dp(act, 8));
+                row.setBackgroundColor(active ? 0xFF281B12 : BG_DARK);
 
                 TextView eqBars = new TextView(act);
-                eqBars.setText(active ? "=" : "=");
-                eqBars.setTextColor(active ? ORANGE : 0xFF666666);
+                eqBars.setText("=");
+                eqBars.setTextColor(active ? ORANGE : 0xFF5A5A5A);
                 eqBars.setTextSize(15);
                 eqBars.setWidth(dp(act, 20));
                 row.addView(eqBars);
@@ -1216,6 +1570,21 @@ public class ProAudioPlayer {
                 sub.setMaxLines(1);
                 info.addView(sub);
                 row.addView(info, ilp);
+
+                GlyphBtn rowMore = new GlyphBtn(act, "more", 0xFF9CA3AF);
+                rowMore.setOnClickListener(v -> {
+                    String[] opts = queue.size() > 1 ? new String[]{"Play now", "Remove from queue"} : new String[]{"Play now"};
+                    new AlertDialog.Builder(act).setItems(opts, (di, w) -> {
+                        if (w == 0) playAt(i, null);
+                        else if (w == 1 && queue.size() > 1) {
+                            queue.remove(i);
+                            if (i < curIdx) curIdx--;
+                            else if (i == curIdx) playAt(Math.min(curIdx, queue.size() - 1), null);
+                            notifyUi();
+                        }
+                    }).show();
+                });
+                row.addView(rowMore, new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34)));
 
                 String key = (isPrivateMode ? "P:" : "N:") + pth;
                 TrackMeta tm = META_CACHE.get(key);
@@ -1247,10 +1616,17 @@ public class ProAudioPlayer {
         root.addView(lvQ, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // === ACTIONS ===
-        btnDown.setOnClickListener(v -> {
-            dlg.dismiss();
-            Toast.makeText(act, "Background & Dynamic Island mein chal raha hai", Toast.LENGTH_SHORT).show();
+        btnDown.setOnClickListener(v -> dlg.dismiss());
+        btnStable.setOnClickListener(v -> {
+            stableVol = !stableVol;
+            if (loud != null) { try { loud.setEnabled(stableVol); } catch (Throwable ignored) {} }
+            btnStable.setState("stable", stableVol ? ORANGE : 0xFFB5B5B5);
+            savePrefs();
+            Toast.makeText(act, "Stable Volume: " + (stableVol ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
         });
+        btnTimer.setOnClickListener(v -> showSleepTimerDialog(act));
+        btnMore.setOnClickListener(v -> showOverflowMenu(act, dlg, onShare));
+
         bRew.setOnClickListener(v -> seekDelta(-10000));
         bFwd.setOnClickListener(v -> seekDelta(10000));
         bPlay.setOnClickListener(v -> togglePlay());
@@ -1266,65 +1642,6 @@ public class ProAudioPlayer {
             if (mp != null && prepared) { try { mp.setLooping(repeatMode == 2); } catch (Throwable ignored) {} }
             bRep.setState(repeatMode == 2 ? "repeat1" : "repeat", repeatMode > 0 ? ORANGE : 0xFFB5B5B5);
             savePrefs();
-        });
-        final int[] sleepOpts = {0, 10, 20, 30, 60};
-        btnTimer.setOnClickListener(v -> {
-            MAIN.removeCallbacks(sleepStopper);
-            int idx = 0;
-            for (int i = 0; i < sleepOpts.length; i++) if (sleepOpts[i] == sleepMinsActive) { idx = i; break; }
-            sleepMinsActive = sleepOpts[(idx + 1) % sleepOpts.length];
-            btnTimer.setState("timer", sleepMinsActive > 0 ? ORANGE : 0xFFE5E5E5);
-            if (sleepMinsActive == 0) {
-                Toast.makeText(act, "Sleep Timer band kar diya", Toast.LENGTH_SHORT).show();
-            } else {
-                MAIN.postDelayed(sleepStopper, sleepMinsActive * 60000L);
-                Toast.makeText(act, sleepMinsActive + " min baad audio pause ho jayega", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        // 3-Dot YMusic Overflow Menu
-        btnMore.setOnClickListener(v -> {
-            final List<String> opts = new ArrayList<>();
-            if (onShare != null) opts.add("Share");
-            opts.add("Search lyrics");
-            opts.add(String.format(Locale.US, "Speed & pitch (%.2fx)", speedVal));
-            opts.add("Equalizer & Bass");
-            opts.add("Stable volume: " + (stableVol ? "ON" : "OFF"));
-            opts.add("Audio focus: " + (focusEnabled ? "ON" : "OFF"));
-            opts.add("Reload player");
-            opts.add("Stop & Close");
-
-            new AlertDialog.Builder(act)
-                .setItems(opts.toArray(new String[0]), (di, which) -> {
-                    String sel = opts.get(which);
-                    if ("Share".equals(sel) && onShare != null) {
-                        try { onShare.run(); } catch (Throwable ignored) {}
-                    } else if ("Search lyrics".equals(sel)) {
-                        try {
-                            String q = Uri.encode((curTitle.isEmpty() ? file.getName() : curTitle) + " lyrics");
-                            act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + q)));
-                        } catch (Throwable ignored) {}
-                    } else if (sel.startsWith("Speed")) {
-                        showSpeedPitchDialog(act);
-                    } else if (sel.startsWith("Equalizer")) {
-                        showEqDialog(act);
-                    } else if (sel.startsWith("Stable")) {
-                        stableVol = !stableVol;
-                        if (loud != null) { try { loud.setEnabled(stableVol); } catch (Throwable ignored) {} }
-                        savePrefs();
-                        Toast.makeText(act, "Stable Volume: " + (stableVol ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
-                    } else if (sel.startsWith("Audio focus")) {
-                        focusEnabled = !focusEnabled;
-                        if (focusEnabled) requestFocus(); else abandonFocus();
-                        savePrefs();
-                        Toast.makeText(act, "Audio Focus: " + (focusEnabled ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
-                    } else if ("Reload player".equals(sel)) {
-                        playAt(curIdx, null);
-                    } else if ("Stop & Close".equals(sel)) {
-                        stopEngine();
-                        dlg.dismiss();
-                    }
-                }).show();
         });
 
         final boolean[] dragging = {false};
@@ -1343,8 +1660,9 @@ public class ProAudioPlayer {
             tvArtist.setText(curArtist);
             tvUpNext.setText("Up next  " + (curIdx + 1) + " / " + Math.max(1, queue.size()));
             boolean playing = (mp != null && prepared && mp.isPlaying());
-            bPlay.setState(playing ? "pause" : "play", 0xFF161616);
-            btnTimer.setState("timer", sleepMinsActive > 0 ? ORANGE : 0xFFE5E5E5);
+            bPlay.setState(playing ? "pause" : "play", 0xFF141414);
+            btnTimer.setState("timer", (sleepMinsActive > 0 || sleepEndOfTrack) ? ORANGE : 0xFFE5E5E5);
+            btnStable.setState("stable", stableVol ? ORANGE : 0xFFB5B5B5);
             if (curArt != null) ivArt.setImageBitmap(makeRoundedBmp(curArt, dp(act, 118), dp(act, 14)));
             if (curBlurArt != null) ivBlur.setImageBitmap(curBlurArt);
             qAdapter.notifyDataSetChanged();
@@ -1361,7 +1679,7 @@ public class ProAudioPlayer {
                     try {
                         int pos = mp.getCurrentPosition(), dur = mp.getDuration();
                         if (dur > 0) { seek.setMax(dur); seek.setProgress(pos); tvCur.setText(fmt(pos)); tvDur.setText(fmt(dur)); }
-                        bPlay.setState(playing ? "pause" : "play", 0xFF161616);
+                        bPlay.setState(playing ? "pause" : "play", 0xFF141414);
                     } catch (Throwable ignored) {}
                 }
                 MAIN.postDelayed(this, 140);
@@ -1373,6 +1691,9 @@ public class ProAudioPlayer {
             dlgClosed[0] = true;
             if (uiRefreshCb == refreshUi) uiRefreshCb = null;
             MAIN.removeCallbacks(ticker);
+            if (!replacingDlg && onMinimize != null) {
+                try { onMinimize.run(); } catch (Throwable ignored) {}
+            }
         });
 
         dlg.setContentView(root);
