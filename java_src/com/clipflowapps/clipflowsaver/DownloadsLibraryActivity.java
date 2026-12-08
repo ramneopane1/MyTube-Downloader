@@ -572,14 +572,17 @@ public class DownloadsLibraryActivity extends Activity {
                 else if (which == 2) shareItem(it);
                 else if (which == 3) renameItem(it);
                 else if (which == 4) {
+                PrivateLockerActivity.verifyPinAndRun(this, "Locker Mein Move Karne Ke Liye PIN Dalein", () -> {
                     if (PrivateLockerActivity.moveFileToLocker(this, it.file, it.name, it.origPath, it.type, it.mime)) {
                         Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
                         scanAndRender();
                     } else {
                         Toast.makeText(this, "Locker mein move nahi ho paya", Toast.LENGTH_SHORT).show();
                     }
-                }
+                });
+            }
                 else if (which == 5) confirmDelete(it);
+            else if (which == 6) confirmPermanentDeleteItemV91(it);
             })
             .show();
     }
@@ -712,108 +715,7 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private void showVideoPlayer(final MediaItem it) {
-        final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
-        root.setPadding(dp(10), dp(16), dp(10), dp(12));
-
-        TextView title = new TextView(this);
-        title.setText(it.name);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(14);
-        title.setMaxLines(1);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setPadding(dp(4), 0, dp(4), dp(8));
-        root.addView(title);
-
-        FrameLayout stage = new FrameLayout(this);
-        final VideoView vv = new VideoView(this);
-        FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        vlp.gravity = Gravity.CENTER;
-        stage.addView(vv, vlp);
-        root.addView(stage, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        final SeekBar seek = new SeekBar(this);
-        root.addView(seek, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        final TextView timeTv = new TextView(this);
-        timeTv.setText("00:00 / 00:00");
-        timeTv.setTextColor(Color.parseColor("#B0BEC5"));
-        timeTv.setTextSize(11);
-        timeTv.setGravity(Gravity.CENTER);
-        root.addView(timeTv);
-
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(0, dp(8), 0, 0);
-
-        final Button playPause = makeBtn("Pause", "#1976D2");
-        playPause.setOnClickListener(v -> {
-            if (vv.isPlaying()) { vv.pause(); playPause.setText("Play"); }
-            else { vv.start(); playPause.setText("Pause"); }
-        });
-        bar.addView(playPause, new LinearLayout.LayoutParams(0, dp(42), 1f));
-
-        Button shareBtn = makeBtn("Share", "#2E7D32");
-        shareBtn.setOnClickListener(v -> shareItem(it));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        slp.setMargins(dp(8), 0, 0, 0);
-        bar.addView(shareBtn, slp);
-
-        Button closeBtn = makeBtn("Band", "#37474F");
-        closeBtn.setOnClickListener(v -> dlg.dismiss());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        clp.setMargins(dp(8), 0, 0, 0);
-        bar.addView(closeBtn, clp);
-        root.addView(bar);
-
-        final boolean[] alive = new boolean[]{true};
-        final Runnable tick = new Runnable() {
-            @Override public void run() {
-                if (!alive[0]) return;
-                try {
-                    int dur = vv.getDuration();
-                    int pos = vv.getCurrentPosition();
-                    if (dur > 0) {
-                        seek.setMax(dur);
-                        seek.setProgress(pos);
-                        timeTv.setText(formatTime(pos) + " / " + formatTime(dur));
-                    }
-                } catch (Throwable ignored) {}
-                mainHandler.postDelayed(this, 500L);
-            }
-        };
-
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser) { try { vv.seekTo(progress); } catch (Throwable ignored) {} }
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override public void onStopTrackingTouch(SeekBar sb) {}
-        });
-
-        vv.setVideoPath(it.file.getAbsolutePath());
-        vv.setOnPreparedListener(mp -> {
-            mp.setLooping(true);
-            mp.start();
-            mainHandler.post(tick);
-        });
-        vv.setOnErrorListener((mp, what, extra) -> {
-            Toast.makeText(this, "External player mein khol rahe hain...", Toast.LENGTH_SHORT).show();
-            dlg.dismiss();
-            openExternal(it);
-            return true;
-        });
-
-        dlg.setOnDismissListener(d -> {
-            alive[0] = false;
-            mainHandler.removeCallbacks(tick);
-            try { vv.stopPlayback(); } catch (Throwable ignored) {}
-        });
-        dlg.setContentView(root);
-        dlg.show();
+        ProVideoPlayer.show(this, it.file, it.name, () -> shareItem(it));
     }
 
     private void showAudioPlayer(final MediaItem it) {
@@ -1100,4 +1002,30 @@ public class DownloadsLibraryActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .show();
     }
+
+    private void confirmPermanentDeleteItemV91(final MediaItem it) {
+        if (it == null || it.file == null) return;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Permanent Delete?")
+            .setMessage("Kya aap \"" + it.name + "\" ko hamesha ke liye delete karna chahte hain?\n\nYeh Recycle Bin mein nahi jayega aur wapas nahi aayega.")
+            .setPositiveButton("Confirm Delete", (d, w) -> {
+                try {
+                    boolean ok = it.file.delete();
+                    if (ok) {
+                        try {
+                            android.media.MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null);
+                        } catch (Throwable ignored) {}
+                        android.widget.Toast.makeText(this, "File permanent delete ho gayi!", android.widget.Toast.LENGTH_SHORT).show();
+                        scanAndRender();
+                    } else {
+                        android.widget.Toast.makeText(this, "File delete nahi ho payi", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Throwable t) {
+                    android.widget.Toast.makeText(this, "Delete error: " + t.getMessage(), android.widget.Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
 }
