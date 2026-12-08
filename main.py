@@ -2131,9 +2131,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v9.6"
+        self.title = "MyTube Downloader v9.7"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v9.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v9.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2206,7 +2206,196 @@ class MyTubeApp(App):
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
         root.add_widget(self.status_lbl)
         root.add_widget(BoxLayout())
+        self._apply_ymusic_home_theme(root, paste_btn, clear_btn)
         return root
+
+    def _ym_paint_box(self, w, bg_rgba, border_rgba=None, radius_dp=12):
+        try:
+            from kivy.graphics import Color, RoundedRectangle, Line
+            rad = dp(radius_dp)
+            w.canvas.before.clear()
+            with w.canvas.before:
+                c_bg = Color(*bg_rgba)
+                rr = RoundedRectangle(pos=w.pos, size=w.size, radius=[rad])
+                c_bd = Color(*(border_rgba if border_rgba else (0, 0, 0, 0)))
+                ln = Line(rounded_rectangle=(w.x, w.y, max(1, w.width), max(1, w.height), rad), width=1.1)
+            def _upd(*_):
+                rr.pos = w.pos
+                rr.size = w.size
+                ln.rounded_rectangle = (w.x, w.y, max(1, w.width), max(1, w.height), rad)
+            w.bind(pos=_upd, size=_upd)
+        except Exception:
+            pass
+
+    def _ym_style_btn(self, btn, bg_rgba, border_rgba=None, txt_rgba=(0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=12, f_sp=13.5):
+        if btn is None:
+            return
+        try:
+            btn.background_normal = ''
+            btn.background_down = ''
+            btn.background_disabled_normal = ''
+            btn.background_color = (0, 0, 0, 0)
+            btn.color = txt_rgba
+            btn.bold = True
+            btn.font_size = sp(f_sp)
+            if h_dp is not None:
+                btn.size_hint_y = None
+                btn.height = dp(h_dp)
+            self._ym_paint_box(btn, bg_rgba, border_rgba, radius_dp)
+        except Exception:
+            pass
+
+    def _apply_ymusic_home_theme(self, root, paste_btn, clear_btn):
+        try:
+            from kivy.core.window import Window
+            from kivy.uix.textinput import TextInput
+            Window.clearcolor = (0.078, 0.078, 0.078, 1)  # #141414 YMusic Charcoal
+
+            # Locate existing TextInput inside root
+            url_inp = None
+            for child in list(root.children):
+                if isinstance(child, TextInput):
+                    url_inp = child
+                    break
+                for sub in getattr(child, 'children', []):
+                    if isinstance(sub, TextInput):
+                        url_inp = sub
+                        break
+
+            # Detach existing widgets cleanly before re-arranging into YMusic cards
+            managed = [
+                url_inp, paste_btn, clear_btn,
+                getattr(self, 'clip_banner', None),
+                getattr(self, 'fetch_btn', None),
+                getattr(self, 'browser_btn', None),
+                getattr(self, 'wa_btn', None),
+                getattr(self, 'downloads_btn', None),
+                getattr(self, 'locker_btn', None),
+                getattr(self, 'studio_btn', None),
+                getattr(self, 'update_btn', None),
+                getattr(self, 'reopen_btn', None),
+                getattr(self, 'play_btn', None),
+                getattr(self, 'stop_btn', None),
+                getattr(self, 'status_lbl', None),
+            ]
+            for w in managed:
+                if w is not None and getattr(w, 'parent', None) is not None:
+                    w.parent.remove_widget(w)
+
+            root.clear_widgets()
+            root.padding = [dp(14), dp(12), dp(14), dp(12)]
+            root.spacing = dp(10)
+
+            # 1. YMusic Top Header Bar
+            hdr = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(42), spacing=dp(10))
+            badge_ic = Button(text='>', size_hint=(None, None), size=(dp(34), dp(34)))
+            self._ym_style_btn(badge_ic, (0.976, 0.451, 0.086, 1), None, (1, 1, 1, 1), h_dp=34, radius_dp=10, f_sp=16)
+            hdr_title = Label(
+                text='MyTube', font_size=sp(20), bold=True,
+                color=(0.98, 0.98, 0.98, 1), halign='left', valign='middle'
+            )
+            hdr_title.bind(size=lambda w, s: setattr(w, 'text_size', s))
+            ver_pill = Button(text='v9.7', size_hint=(None, None), size=(dp(56), dp(28)))
+            self._ym_style_btn(ver_pill, (0.16, 0.12, 0.09, 1), (0.976, 0.451, 0.086, 0.65), (0.976, 0.451, 0.086, 1), h_dp=28, radius_dp=14, f_sp=11.5)
+            hdr.add_widget(badge_ic)
+            hdr.add_widget(hdr_title)
+            hdr.add_widget(ver_pill)
+            root.add_widget(hdr)
+
+            # 2. Dark Rounded Input + Paste/Clear Card
+            inp_card = BoxLayout(orientation='vertical', size_hint_y=None, height=dp(128), padding=[dp(10), dp(10), dp(10), dp(10)], spacing=dp(8))
+            self._ym_paint_box(inp_card, (0.125, 0.125, 0.125, 1), (0.22, 0.22, 0.22, 1), radius_dp=14)
+            if url_inp is not None:
+                url_inp.background_normal = ''
+                url_inp.background_active = ''
+                url_inp.background_color = (0.095, 0.095, 0.095, 1)
+                url_inp.foreground_color = (0.96, 0.96, 0.96, 1)
+                url_inp.hint_text_color = (0.55, 0.55, 0.58, 1)
+                url_inp.cursor_color = (0.976, 0.451, 0.086, 1)
+                url_inp.font_size = sp(14)
+                url_inp.padding = [dp(10), dp(8), dp(10), dp(8)]
+                inp_card.add_widget(url_inp)
+
+            act_row = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(36), spacing=dp(8))
+            self._ym_style_btn(paste_btn, (0.18, 0.18, 0.18, 1), (0.28, 0.28, 0.28, 1), (0.95, 0.95, 0.95, 1), h_dp=36, radius_dp=18, f_sp=12.5)
+            self._ym_style_btn(clear_btn, (0.19, 0.13, 0.13, 1), (0.42, 0.20, 0.20, 1), (0.96, 0.65, 0.65, 1), h_dp=36, radius_dp=18, f_sp=12.5)
+            if paste_btn is not None:
+                act_row.add_widget(paste_btn)
+            if clear_btn is not None:
+                act_row.add_widget(clear_btn)
+            inp_card.add_widget(act_row)
+            root.add_widget(inp_card)
+
+            # 3. Clipboard Banner (if present)
+            if getattr(self, 'clip_banner', None) is not None:
+                self._ym_paint_box(self.clip_banner, (0.16, 0.13, 0.10, 1), (0.976, 0.451, 0.086, 0.5), radius_dp=10)
+                if getattr(self, 'clip_go_btn', None) is not None:
+                    self._ym_style_btn(self.clip_go_btn, (0.976, 0.451, 0.086, 1), None, (1, 1, 1, 1), h_dp=32, radius_dp=14, f_sp=12)
+                if getattr(self, 'clip_x_btn', None) is not None:
+                    self._ym_style_btn(self.clip_x_btn, (0.22, 0.22, 0.22, 1), None, (0.85, 0.85, 0.85, 1), h_dp=32, radius_dp=14, f_sp=12)
+                root.add_widget(self.clip_banner)
+
+            # 4. Primary Signature YMusic Orange CTA
+            if getattr(self, 'fetch_btn', None) is not None:
+                self._ym_style_btn(self.fetch_btn, (0.976, 0.451, 0.086, 1), None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
+                root.add_widget(self.fetch_btn)
+
+            # 5. Sleek 2-Column YMusic Tool Cards
+            card_bg = (0.125, 0.125, 0.125, 1)
+            card_bd = (0.21, 0.21, 0.21, 1)
+            orange_bd = (0.976, 0.451, 0.086, 0.45)
+
+            r1 = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(46), spacing=dp(9))
+            self._ym_style_btn(getattr(self, 'browser_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=46, radius_dp=13, f_sp=13.5)
+            self._ym_style_btn(getattr(self, 'wa_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=46, radius_dp=13, f_sp=13.5)
+            if getattr(self, 'browser_btn', None) is not None:
+                r1.add_widget(self.browser_btn)
+            if getattr(self, 'wa_btn', None) is not None:
+                r1.add_widget(self.wa_btn)
+            root.add_widget(r1)
+
+            r2 = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(46), spacing=dp(9))
+            self._ym_style_btn(getattr(self, 'downloads_btn', None), (0.15, 0.125, 0.105, 1), orange_bd, (0.99, 0.86, 0.74, 1), h_dp=46, radius_dp=13, f_sp=13.5)
+            self._ym_style_btn(getattr(self, 'locker_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=46, radius_dp=13, f_sp=13.5)
+            if getattr(self, 'downloads_btn', None) is not None:
+                r2.add_widget(self.downloads_btn)
+            if getattr(self, 'locker_btn', None) is not None:
+                r2.add_widget(self.locker_btn)
+            root.add_widget(r2)
+
+            r3 = BoxLayout(orientation='horizontal', size_hint_y=None, height=dp(44), spacing=dp(9))
+            self._ym_style_btn(getattr(self, 'studio_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=44, radius_dp=13, f_sp=13)
+            self._ym_style_btn(getattr(self, 'update_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=44, radius_dp=13, f_sp=13)
+            if getattr(self, 'studio_btn', None) is not None:
+                r3.add_widget(self.studio_btn)
+            if getattr(self, 'update_btn', None) is not None:
+                r3.add_widget(self.update_btn)
+            root.add_widget(r3)
+
+            # Dynamic action buttons (reopen / play / stop)
+            if getattr(self, 'reopen_btn', None) is not None:
+                self._ym_style_btn(self.reopen_btn, (0.16, 0.14, 0.12, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=None, radius_dp=12, f_sp=13)
+                root.add_widget(self.reopen_btn)
+            if getattr(self, 'play_btn', None) is not None:
+                self._ym_style_btn(self.play_btn, (0.16, 0.14, 0.12, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=None, radius_dp=12, f_sp=13)
+                root.add_widget(self.play_btn)
+            if getattr(self, 'stop_btn', None) is not None:
+                self._ym_style_btn(self.stop_btn, (0.25, 0.11, 0.11, 1), (0.65, 0.20, 0.20, 1), (0.98, 0.72, 0.72, 1), h_dp=None, radius_dp=12, f_sp=13)
+                root.add_widget(self.stop_btn)
+
+            # 6. Sleek Status Pill
+            st = getattr(self, 'status_lbl', None)
+            if st is not None:
+                st.color = (0.72, 0.72, 0.74, 1)
+                st.font_size = sp(12.5)
+                st.padding = [dp(12), dp(8)]
+                self._ym_paint_box(st, (0.11, 0.11, 0.11, 1), (0.19, 0.19, 0.19, 1), radius_dp=12)
+                root.add_widget(st)
+
+            root.add_widget(BoxLayout())
+        except Exception as _ym_e:
+            print("YMusic theme fallback:", _ym_e)
+
 
     def on_url_text_change(self, val): self.last_url = val.strip(); self.save_app_state()
 
