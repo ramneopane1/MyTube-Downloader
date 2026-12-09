@@ -490,7 +490,6 @@ public class AutoUpdateManager {
                 try { total = Long.parseLong(info[1]); } catch (Throwable ignored) {}
                 boolean supportsRange = false;
 
-                // Probe byte-range support & exact total size from CDN
                 HttpURLConnection pConn = null;
                 try {
                     pConn = (HttpURLConnection) new URL(cdnUrl).openConnection();
@@ -519,7 +518,6 @@ public class AutoUpdateManager {
                 final long startMs = System.currentTimeMillis();
 
                 if (supportsRange && total > 2097152L) {
-                    // Pre-allocate file & download across 12 parallel HTTP Range connections
                     java.io.RandomAccessFile preRaf = new java.io.RandomAccessFile(tmpApk, "rw");
                     preRaf.setLength(total);
                     preRaf.close();
@@ -612,7 +610,6 @@ public class AutoUpdateManager {
                         f.get();
                     }
                 } else {
-                    // Fallback single-stream download with live speed meter
                     HttpURLConnection conn = null;
                     try {
                         conn = openWithRedirects(apkUrl);
