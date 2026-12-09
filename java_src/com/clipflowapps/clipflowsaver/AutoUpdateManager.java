@@ -70,7 +70,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "11.3";
+        return "11.4";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -276,7 +276,7 @@ public class AutoUpdateManager {
         box.addView(titleTv);
 
         TextView msgTv = new TextView(act);
-        msgTv.setText("MyTube ka naya version " + tag + " aa gaya hai.\n\nApp aage chalane ke liye update karna zaroori hai. Aapki download files aur settings 100% safe rahengi.");
+        msgTv.setText("Version " + tag + "  ·  Ready to install\n\n• Audio-only / Video live switcher (1440p–240p)\n• Fast M4A / Opus / MP3 & Video download sheet\n• Smoother playback & faster track switching\n\nApp aage chalane ke liye update karna zaroori hai. Aapki download files aur settings 100% safe rahengi.");
         msgTv.setTextColor(Color.parseColor("#B0BEC5"));
         msgTv.setTextSize(13);
         msgTv.setGravity(Gravity.CENTER);
@@ -343,6 +343,18 @@ public class AutoUpdateManager {
 
         try {
             dlg.show();
+            try {
+                if (dlg.getWindow() != null) {
+                    android.graphics.drawable.GradientDrawable _ubg = new android.graphics.drawable.GradientDrawable();
+                    _ubg.setColor(0xFF1E1E1E);
+                    _ubg.setCornerRadius(36f);
+                    dlg.getWindow().setBackgroundDrawable(_ubg);
+                }
+                android.widget.Button _bp = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (_bp != null) { _bp.setText("Install now"); _bp.setTextColor(0xFFE07B39); }
+                android.widget.Button _bn = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
+                if (_bn != null) { _bn.setText("Ask later"); _bn.setTextColor(0xFF9E9E9E); }
+            } catch (Throwable ignored) {}
         } catch (Throwable ignored) {}
     }
 

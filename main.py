@@ -2051,13 +2051,15 @@ def probe_photo_or_pdf(url, custom_headers=None):
 _YTM_SOCK_PORT = 0
 _YTM_URL_CACHE = {}
 _YTM_INFLIGHT = {}
+_YTM_FMT_CACHE = {}
+_YTM_DL_JOBS = {}
 
 def _start_ytm_socket_bridge():
     global _YTM_SOCK_PORT
     if _YTM_SOCK_PORT:
         return _YTM_SOCK_PORT
     try:
-        import os, ssl, socket, threading, json, time, tempfile, urllib.parse, urllib.request
+        import os, re as _re, ssl, socket, threading, json, time, uuid, shutil, tempfile, urllib.parse, urllib.request
         _SSL_CTX = ssl._create_unverified_context()
         _YTDLP_CDIR = os.path.join(tempfile.gettempdir(), "ytdlp_cache")
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
@@ -2082,6 +2084,11 @@ def _start_ytm_socket_bridge():
             except Exception:
                 return ""
 
+        def _safe_fname(name, fallback):
+            s = _re.sub(r'[\\/:*?"<>|\r\n]+', " ", str(name or "")).strip()
+            s = _re.sub(r"\s+", " ", s)[:90].strip(" .")
+            return s or str(fallback)
+
         def _probe_stream_url(u, hdrs):
             try:
                 ph = dict(hdrs or {})
@@ -2093,6 +2100,122 @@ def _start_ytm_socket_bridge():
                     return getattr(r, "status", 200) in (200, 206) and len(r.read(64)) > 0
             except Exception:
                 return False
+
+        def _extract_formats_info(vid, force=False):
+            now = time.time()
+            if not force and vid in _YTM_FMT_CACHE:
+                data, exp = _YTM_FMT_CACHE[vid]
+                if data and now < exp:
+                    return data, ""
+
+            import yt_dlp
+            opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "nocheckcertificate": True,
+                "geo_bypass": True,
+                "cachedir": _YTDLP_CDIR,
+                "noplaylist": True,
+                "ignore_no_formats_error": True,
+                "skip_download": True,
+                "socket_timeout": 12,
+            }
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+                if not info:
+                    return None, "empty_info"
+                dur_sec = float(info.get("duration") or 0)
+                dur_str = str(info.get("duration_string") or _fmt_dur(dur_sec))
+                base_hdrs = dict(info.get("http_headers") or {})
+                fmts = info.get("formats") or []
+
+                best_m4a = None
+                best_opus = None
+                for f in fmts:
+                    u = str(f.get("url") or "")
+                    if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
+                        continue
+                    ac = str(f.get("acodec") or "none")
+                    vc = str(f.get("vcodec") or "none")
+                    ext = str(f.get("ext") or "")
+                    abr = float(f.get("abr") or f.get("tbr") or 0)
+                    sz = int(f.get("filesize") or f.get("filesize_approx") or (abr * dur_sec * 125 if dur_sec > 0 and abr > 0 else 0))
+                    if ac != "none" and vc == "none":
+                        if ext == "m4a" or "mp4a" in ac:
+                            if best_m4a is None or str(f.get("format_id")) == "140" or (str(best_m4a.get("format_id")) != "140" and abr > float(best_m4a.get("abr") or 0)):
+                                best_m4a = {"url": u, "size": sz, "abr": abr, "format_id": str(f.get("format_id") or ""), "headers": dict(f.get("http_headers") or base_hdrs)}
+                        if ext == "webm" or "opus" in ac:
+                            if best_opus is None or abr > float(best_opus.get("abr") or 0):
+                                best_opus = {"url": u, "size": sz, "abr": abr, "format_id": str(f.get("format_id") or ""), "headers": dict(f.get("http_headers") or base_hdrs)}
+
+                if best_m4a:
+                    _YTM_URL_CACHE[vid] = (best_m4a["url"], best_m4a["headers"], now + 1800)
+
+                m4a_url = best_m4a["url"] if best_m4a else (best_opus["url"] if best_opus else "")
+                m4a_sz = best_m4a["size"] if best_m4a else 0
+                opus_sz = best_opus["size"] if best_opus else 0
+                mp3_sz = int(320 * dur_sec * 125) if dur_sec > 0 else (int(m4a_sz * 2.2) if m4a_sz > 0 else 0)
+
+                # Group video streams by standard heights (prefer H.264 avc1 for hardware playback)
+                by_h = {}
+                for f in fmts:
+                    u = str(f.get("url") or "")
+                    if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
+                        continue
+                    vc = str(f.get("vcodec") or "none")
+                    ac = str(f.get("acodec") or "none")
+                    if vc == "none":
+                        continue
+                    h = int(f.get("height") or 0)
+                    if h < 144 or h > 2160:
+                        continue
+                    ext = str(f.get("ext") or "")
+                    fps = int(round(float(f.get("fps") or 30)))
+                    tbr = float(f.get("tbr") or f.get("vbr") or 0)
+                    sz = int(f.get("filesize") or f.get("filesize_approx") or (tbr * dur_sec * 125 if dur_sec > 0 and tbr > 0 else 0))
+                    is_prog = (ac != "none")
+                    is_avc = vc.startswith("avc1") or vc.startswith("h264")
+                    is_mp4 = (ext == "mp4")
+                    # Snap to closest standard tier
+                    tier = 1440 if h >= 1300 else (1080 if h >= 950 else (720 if h >= 650 else (480 if h >= 420 else (360 if h >= 300 else 240))))
+                    score = (4000 if is_avc else (2500 if is_mp4 else 1000)) + (1200 if (is_prog and tier <= 360) else 0) + (fps * 3) + (tbr / 100.0)
+                    cand_v = {
+                        "key": str(tier),
+                        "height": tier,
+                        "fps": fps,
+                        "label": f"{tier}p60" if (tier >= 720 and fps >= 48) else f"{tier}p",
+                        "progressive": is_prog,
+                        "video_url": u,
+                        "audio_url": "" if is_prog else m4a_url,
+                        "size": sz if is_prog else (sz + m4a_sz),
+                        "headers": dict(f.get("http_headers") or base_hdrs),
+                        "_score": score,
+                    }
+                    prev = by_h.get(tier)
+                    if prev is None or cand_v["_score"] > prev["_score"]:
+                        by_h[tier] = cand_v
+
+                videos_list = [by_h[k] for k in sorted(by_h.keys(), reverse=True)]
+                for v in videos_list:
+                    v.pop("_score", None)
+
+                res = {
+                    "ok": True,
+                    "title": str(info.get("title") or vid),
+                    "duration": dur_str,
+                    "audio": {
+                        "m4a_size": m4a_sz,
+                        "opus_size": opus_sz,
+                        "mp3_size": mp3_sz,
+                        "m4a_url": m4a_url,
+                    },
+                    "videos": videos_list,
+                }
+                _YTM_FMT_CACHE[vid] = (res, now + 1800)
+                return res, ""
+            except Exception as ex:
+                return None, str(ex)[:110]
 
         def _resolve_stream_info(vid, force=False):
             now = time.time()
@@ -2131,7 +2254,6 @@ def _start_ytm_socket_bridge():
 
                     base_hdrs = dict(info.get("http_headers") or {})
                     u0 = str(info.get("url") or "")
-                    # Fast path: default yt-dlp itag=140/m4a returns immediately (no extra probe latency)
                     if clients is None and not force and u0.startswith("http") and ".m3u8" not in u0 and "manifest.googlevideo.com" not in u0:
                         _YTM_URL_CACHE[vid] = (u0, base_hdrs, now + 1800)
                         return u0, base_hdrs, ""
@@ -2211,6 +2333,141 @@ def _start_ytm_socket_bridge():
                 return "", "cache_empty"
             except Exception as ex:
                 return "", str(ex)[:110]
+
+        def _run_dl_job(job_id, vid, mode, fmt, q, folder, name):
+            st = _YTM_DL_JOBS[job_id]
+            tmp_dir = os.path.join(tempfile.gettempdir(), f"ymdl_{job_id}")
+            os.makedirs(tmp_dir, exist_ok=True)
+            try:
+                import yt_dlp
+                if folder == "video" or mode == "video":
+                    out_dir = "/sdcard/Download/MyTube/Video"
+                elif folder == "music":
+                    out_dir = "/sdcard/Download/MyTube/Music"
+                else:
+                    out_dir = "/sdcard/Download/MyTube/MP3"
+                os.makedirs(out_dir, exist_ok=True)
+                safe = _safe_fname(name, vid)
+                ff_fn = globals().get("run_ffmpeg_cmd")
+
+                def _phook(d):
+                    if d.get("status") == "downloading":
+                        tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                        dlb = d.get("downloaded_bytes") or 0
+                        if tot > 0:
+                            st["pct"] = min(92, max(1, int(dlb * 92 / tot)))
+
+                base_opts = {
+                    "quiet": True,
+                    "no_warnings": True,
+                    "nocheckcertificate": True,
+                    "geo_bypass": True,
+                    "cachedir": _YTDLP_CDIR,
+                    "noplaylist": True,
+                    "progress_hooks": [_phook],
+                    "socket_timeout": 20,
+                }
+                yt_url = f"https://www.youtube.com/watch?v={vid}"
+
+                if mode == "audio":
+                    if fmt == "m4a":
+                        st["stage"] = "Downloading M4A..."
+                        o = dict(base_opts, format="140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/bestaudio", outtmpl=os.path.join(tmp_dir, "src.%(ext)s"))
+                        with yt_dlp.YoutubeDL(o) as ydl:
+                            ydl.download([yt_url])
+                        src = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("src.")][0]
+                        dest = os.path.join(out_dir, f"{safe}.m4a")
+                        if src.lower().endswith(".m4a") or ff_fn is None:
+                            shutil.move(src, dest)
+                        else:
+                            st["stage"] = "Packaging M4A..."
+                            st["pct"] = 96
+                            ok, _ = ff_fn(["-y", "-i", src, "-vn", "-c:a", "copy", dest])
+                            if not ok or not os.path.exists(dest):
+                                shutil.move(src, dest)
+                        st.update({"pct": 100, "file": dest, "done": True})
+                        return
+
+                    elif fmt == "opus":
+                        st["stage"] = "Downloading Opus..."
+                        o = dict(base_opts, format="251/bestaudio[ext=webm]/bestaudio[acodec*=opus]/bestaudio", outtmpl=os.path.join(tmp_dir, "src.%(ext)s"))
+                        with yt_dlp.YoutubeDL(o) as ydl:
+                            ydl.download([yt_url])
+                        src = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("src.")][0]
+                        dest = os.path.join(out_dir, f"{safe}.opus")
+                        if ff_fn is not None:
+                            st["stage"] = "Packaging Opus..."
+                            st["pct"] = 96
+                            ok, _ = ff_fn(["-y", "-i", src, "-vn", "-c:a", "copy", dest])
+                            if not ok or not os.path.exists(dest):
+                                dest = os.path.join(out_dir, f"{safe}.webm")
+                                shutil.move(src, dest)
+                        else:
+                            shutil.move(src, dest)
+                        st.update({"pct": 100, "file": dest, "done": True})
+                        return
+
+                    else:
+                        br = str(q) if str(q) in ("128", "192", "256", "320") else "320"
+                        st["stage"] = f"Downloading audio..."
+                        o = dict(base_opts, format="140/bestaudio[ext=m4a]/bestaudio", outtmpl=os.path.join(tmp_dir, "src.%(ext)s"))
+                        with yt_dlp.YoutubeDL(o) as ydl:
+                            ydl.download([yt_url])
+                        src = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("src.")][0]
+                        dest = os.path.join(out_dir, f"{safe}_{br}k.mp3")
+                        if ff_fn is None:
+                            raise RuntimeError("FFmpeg unavailable")
+                        st["stage"] = f"Fast MP3 {br}k..."
+                        st["pct"] = 96
+                        ok, err = ff_fn(["-y", "-threads", "0", "-i", src, "-vn", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", f"{br}k", dest])
+                        if not ok or not os.path.exists(dest):
+                            raise RuntimeError(f"MP3 fail: {err}")
+                        st.update({"pct": 100, "file": dest, "done": True})
+                        return
+
+                else:
+                    h_lim = int(q) if str(q).isdigit() else 720
+                    dest = os.path.join(out_dir, f"{safe}_{h_lim}p.mp4")
+                    if h_lim <= 360:
+                        st["stage"] = f"Downloading {h_lim}p MP4..."
+                        o = dict(base_opts, format=f"18/best[height<={h_lim}][ext=mp4]/best[height<={h_lim}]", outtmpl=os.path.join(tmp_dir, "vid.%(ext)s"))
+                        with yt_dlp.YoutubeDL(o) as ydl:
+                            ydl.download([yt_url])
+                        src = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("vid.")][0]
+                        shutil.move(src, dest)
+                        st.update({"pct": 100, "file": dest, "done": True})
+                        return
+
+                    st["stage"] = f"Downloading {h_lim}p video..."
+                    ov = dict(base_opts, format=f"bestvideo[height<={h_lim}][vcodec^=avc1]/bestvideo[height<={h_lim}][ext=mp4]/bestvideo[height<={h_lim}]", outtmpl=os.path.join(tmp_dir, "v.%(ext)s"))
+                    with yt_dlp.YoutubeDL(ov) as ydl:
+                        ydl.download([yt_url])
+                    v_f = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("v.")][0]
+
+                    st["stage"] = "Downloading audio track..."
+                    st["pct"] = 86
+                    oa = dict(base_opts, progress_hooks=[], format="140/bestaudio[ext=m4a]/bestaudio", outtmpl=os.path.join(tmp_dir, "a.%(ext)s"))
+                    with yt_dlp.YoutubeDL(oa) as ydl:
+                        ydl.download([yt_url])
+                    a_f = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("a.")][0]
+
+                    if ff_fn is None:
+                        raise RuntimeError("FFmpeg unavailable")
+                    st["stage"] = "Fast muxing MP4..."
+                    st["pct"] = 96
+                    ok, err = ff_fn(["-y", "-i", v_f, "-i", a_f, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", dest])
+                    if not ok or not os.path.exists(dest):
+                        ok, err = ff_fn(["-y", "-i", v_f, "-i", a_f, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", dest])
+                    if not ok or not os.path.exists(dest):
+                        raise RuntimeError(f"Mux fail: {err}")
+                    st.update({"pct": 100, "file": dest, "done": True})
+            except Exception as ex:
+                st.update({"err": str(ex)[:140], "done": True})
+            finally:
+                try:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                except Exception:
+                    pass
 
         def _reply_json(conn, code, obj):
             try:
@@ -2330,6 +2587,70 @@ def _start_ytm_socket_bridge():
                         "cache_url": cache_u,
                         "headers": best_h,
                     })
+
+                elif parsed.path == "/formats":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    data, err = _extract_formats_info(vid, force=False)
+                    if not data:
+                        return _reply_json(conn, 404, {"ok": False, "err": err or "no_formats"})
+                    return _reply_json(conn, 200, data)
+
+                elif parsed.path == "/video_stream":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    q_req = (qs.get("q", ["Auto"])[0] or "Auto").strip()
+                    if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    data, err = _extract_formats_info(vid, force=False)
+                    if not data or not data.get("videos"):
+                        return _reply_json(conn, 404, {"ok": False, "err": err or "no_video"})
+                    vids = data["videos"]
+                    chosen = None
+                    if q_req.lower() == "auto":
+                        for cand in vids:
+                            if cand.get("height", 0) in (480, 360):
+                                chosen = cand
+                                break
+                        if chosen is None:
+                            chosen = vids[-1]
+                    else:
+                        m_num = _re.search(r"(\d+)", q_req)
+                        target_h = int(m_num.group(1)) if m_num else 720
+                        for cand in vids:
+                            if cand.get("height", 0) <= target_h:
+                                chosen = cand
+                                break
+                        if chosen is None:
+                            chosen = vids[-1]
+                    return _reply_json(conn, 200, {
+                        "ok": True,
+                        "video_url": chosen.get("video_url", ""),
+                        "audio_url": chosen.get("audio_url", ""),
+                        "headers": chosen.get("headers", {}),
+                        "label": chosen.get("label", q_req),
+                    })
+
+                elif parsed.path == "/dl_start":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    mode = (qs.get("mode", ["audio"])[0] or "audio").strip().lower()
+                    fmt = (qs.get("fmt", ["m4a"])[0] or "m4a").strip().lower()
+                    q = (qs.get("q", ["320"])[0] or "320").strip()
+                    folder = (qs.get("folder", ["music"])[0] or "music").strip().lower()
+                    name = (qs.get("name", [vid])[0] or vid).strip()
+                    if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    jid = uuid.uuid4().hex[:10]
+                    _YTM_DL_JOBS[jid] = {"pct": 0, "stage": "Starting...", "done": False, "err": "", "file": ""}
+                    threading.Thread(target=_run_dl_job, args=(jid, vid, mode, fmt, q, folder, name), daemon=True).start()
+                    return _reply_json(conn, 200, {"ok": True, "job": jid})
+
+                elif parsed.path == "/dl_status":
+                    jid = (qs.get("job", [""])[0] or "").strip()
+                    st = _YTM_DL_JOBS.get(jid)
+                    if not st:
+                        return _reply_json(conn, 404, {"ok": False, "err": "unknown_job"})
+                    return _reply_json(conn, 200, st)
 
                 elif parsed.path == "/cache":
                     vid = (qs.get("id", [""])[0] or "").strip()
@@ -2533,9 +2854,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v11.3"
+        self.title = "MyTube Downloader v11.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v11.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v11.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2739,7 +3060,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.3[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.4[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -3658,7 +3979,7 @@ class MyTubeApp(App):
                 if kind == "audio":
                     opts["format"] = "bestaudio/best"
                     opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}]
-                    opts["postprocessor_args"] = ["-threads", "0", "-compression_level", "7"]
+                    opts["postprocessor_args"] = ["-threads", "0", "-compression_level", "9"]
                 else:
                     h_lim = int(mode) if mode.isdigit() else 720
                     opts["format"] = f"bestvideo[height<={h_lim}]+bestaudio/best[height<={h_lim}]/best"
@@ -4105,9 +4426,9 @@ class MyTubeApp(App):
                     src_audio = dl_f[0]
                 check_cancelled(); final_filename = f"{base_name}_{bitrate}k.mp3"; local_out = os.path.join(wdir, f"out_{uid}.mp3")
                 set_job_stage(f"MP3 {bitrate}k...", f"Converting MP3 {bitrate}k...", -1)
-                ok, err = run_ffmpeg_cmd(["-y", "-threads", "0", "-i", src_audio, "-vn", "-c:a", "libmp3lame", "-compression_level", "7", "-b:a", f"{bitrate}k", "-id3v2_version", "3", local_out], is_cancelled_bool, ff_log)
+                ok, err = run_ffmpeg_cmd(["-y", "-threads", "0", "-i", src_audio, "-vn", "-c:a", "libmp3lame", "-compression_level", "9", "-b:a", f"{bitrate}k", "-id3v2_version", "3", local_out], is_cancelled_bool, ff_log)
                 if not ok or not os.path.exists(local_out) or os.path.getsize(local_out) < 1000:
-                    ok, err = run_ffmpeg_cmd(["-y", "-threads", "0", "-i", src_audio, "-vn", "-compression_level", "7", "-b:a", f"{bitrate}k", local_out], is_cancelled_bool, ff_log)
+                    ok, err = run_ffmpeg_cmd(["-y", "-threads", "0", "-i", src_audio, "-vn", "-compression_level", "9", "-b:a", f"{bitrate}k", local_out], is_cancelled_bool, ff_log)
                 if ok and os.path.exists(local_out) and os.path.getsize(local_out) >= 1000:
                     try: os.remove(src_audio)
                     except Exception: pass

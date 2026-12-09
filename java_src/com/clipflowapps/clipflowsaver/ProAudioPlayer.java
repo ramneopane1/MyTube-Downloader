@@ -1,5 +1,10 @@
 package com.clipflowapps.clipflowsaver;
 
+import android.view.TextureView;
+import android.widget.PopupWindow;
+import android.graphics.drawable.ColorDrawable;
+import android.content.pm.ActivityInfo;
+import java.util.concurrent.ConcurrentHashMap;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
@@ -45,6 +50,267 @@ public class ProAudioPlayer {
     private static final ExecutorService STREAM_POOL = Executors.newCachedThreadPool();
     private static volatile int playGeneration = 0;
     private static volatile int onlineStage = 0;
+    private static volatile String activeVideoQuality = "Audio-only";
+    private static final ConcurrentHashMap<String, Bitmap> THUMB_MEM_CACHE = new ConcurrentHashMap<>();
+    private static WeakReference<TextView> sQualityPillRef = new WeakReference<>(null);
+    private static WeakReference<View> sDlTopBtnRef = new WeakReference<>(null);
+    private static WeakReference<View> sStableBtnRef = new WeakReference<>(null);
+    private static WeakReference<FrameLayout> sHeroRef = new WeakReference<>(null);
+    private static WeakReference<View> sHeroInRef = new WeakReference<>(null);
+    private static WeakReference<FrameLayout> sVideoBoxRef = new WeakReference<>(null);
+    private static WeakReference<TextureView> sVideoTvRef = new WeakReference<>(null);
+    private static int sAudioHeroHeightPx = 0;
+
+    public static int getYtmBridgePort() {
+        if (appCtx == null) return 0;
+        return appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
+    }
+
+    private static String getCurrentOnlineVid() {
+        try {
+            if (curIdx >= 0 && curIdx < queue.size()) {
+                File cf = queue.get(curIdx);
+                if (isOnlineFile(cf)) return extractOnlineVid(cf);
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static void syncYMusicTopControls() {
+        MAIN.post(() -> {
+            boolean online = isCurrentOnline();
+            View dlBtn = sDlTopBtnRef.get();
+            TextView pill = sQualityPillRef.get();
+            View stab = sStableBtnRef.get();
+            FrameLayout heroF = sHeroRef.get();
+            View heroInV = sHeroInRef.get();
+            FrameLayout vBox = sVideoBoxRef.get();
+            if (dlBtn != null) dlBtn.setVisibility(online ? View.VISIBLE : View.GONE);
+            if (pill != null) {
+                pill.setVisibility(online ? View.VISIBLE : View.GONE);
+                pill.setText(activeVideoQuality);
+            }
+            if (stab != null) stab.setVisibility(online ? View.GONE : View.VISIBLE);
+            boolean showVid = online && !"Audio-only".equals(activeVideoQuality);
+            if (vBox != null) vBox.setVisibility(showVid ? View.VISIBLE : View.GONE);
+            if (heroInV != null) heroInV.setVisibility(showVid ? View.GONE : View.VISIBLE);
+            if (heroF != null && heroF.getLayoutParams() != null) {
+                if (sAudioHeroHeightPx <= 0 && heroF.getLayoutParams().height > 0) {
+                    sAudioHeroHeightPx = heroF.getLayoutParams().height;
+                }
+                int targetH = showVid ? dp(heroF.getContext(), 215) : (sAudioHeroHeightPx > 0 ? sAudioHeroHeightPx : heroF.getLayoutParams().height);
+                if (targetH > 0 && heroF.getLayoutParams().height != targetH) {
+                    heroF.getLayoutParams().height = targetH;
+                    heroF.requestLayout();
+                }
+            }
+        });
+    }
+
+    private static void switchOnlineQuality(final Activity act, final String newQual) {
+        final String vid = getCurrentOnlineVid();
+        if (vid.isEmpty() || mp == null) return;
+        activeVideoQuality = newQual;
+        syncYMusicTopControls();
+        final int resumePos = prepared ? Math.max(0, mp.getCurrentPosition()) : 0;
+        final int myGen = ++playGeneration;
+        final File f = (curIdx >= 0 && curIdx < queue.size()) ? queue.get(curIdx) : null;
+        if (f == null) return;
+
+        if ("Audio-only".equals(newQual)) {
+            TextureView tv = sVideoTvRef.get();
+            if (tv != null) mp.clearVideoTextureView(tv);
+            STREAM_POOL.submit(() -> {
+                final String[] pair = resolveYouTubeAudioStream(vid);
+                MAIN.post(() -> {
+                    if (myGen != playGeneration || mp == null || pair == null || pair[0] == null || pair[0].isEmpty()) return;
+                    try {
+                        mp.reset();
+                        attachMediaPlayerListeners(mp, f);
+                        Map<String, String> hdrs = new HashMap<>();
+                        hdrs.put("User-Agent", (pair.length >= 2 && !pair[1].isEmpty()) ? pair[1] : "Mozilla/5.0");
+                        hdrs.put("Accept", "*/*");
+                        prepared = false;
+                        mp.setDataSourceWithStart(appCtx, Uri.parse(pair[0]), hdrs, resumePos);
+                        mp.prepareAsync();
+                    } catch (Throwable ignored) {}
+                });
+            });
+            return;
+        }
+
+        final int port = getYtmBridgePort();
+        if (port <= 0) return;
+        STREAM_POOL.submit(() -> {
+            HttpURLConnection c = null;
+            String vUrl = "", aUrl = "", ua = "Mozilla/5.0";
+            try {
+                URL u = new URL("http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=" + java.net.URLEncoder.encode(newQual, "UTF-8"));
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(18000);
+                if (c.getResponseCode() == 200) {
+                    JSONObject obj = new JSONObject(readStreamAutoGzip(c));
+                    vUrl = obj.optString("video_url", "");
+                    aUrl = obj.optString("audio_url", "");
+                    JSONObject hj = obj.optJSONObject("headers");
+                    if (hj != null && !hj.optString("User-Agent", "").isEmpty()) ua = hj.optString("User-Agent");
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            final String fv = vUrl, fa = aUrl, fua = ua;
+            MAIN.post(() -> {
+                if (myGen != playGeneration || mp == null) return;
+                if (fv.isEmpty()) {
+                    activeVideoQuality = "Audio-only";
+                    syncYMusicTopControls();
+                    Toast.makeText(act, "Video stream nahi mila — Audio-only chalu hai", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    mp.reset();
+                    attachMediaPlayerListeners(mp, f);
+                    TextureView tv = sVideoTvRef.get();
+                    if (tv != null) mp.setVideoTextureView(tv);
+                    Map<String, String> hdrs = new HashMap<>();
+                    hdrs.put("User-Agent", fua);
+                    hdrs.put("Accept", "*/*");
+                    prepared = false;
+                    mp.setVideoDataSource(appCtx, Uri.parse(fv), fa.isEmpty() ? null : Uri.parse(fa), hdrs, resumePos);
+                    mp.prepareAsync();
+                } catch (Throwable t) {
+                    activeVideoQuality = "Audio-only";
+                    syncYMusicTopControls();
+                }
+            });
+        });
+    }
+
+    private static void showQualityDropdown(final Activity act, final View anchor) {
+        if (act == null || anchor == null) return;
+        final String[] opts = {"Audio-only", "Auto", "1440p60", "1080p60", "720p60", "480p", "360p", "240p"};
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF242424);
+        bg.setCornerRadius(dp(act, 10));
+        bg.setStroke(dp(act, 1), 0xFF3A3A3A);
+        box.setBackground(bg);
+        box.setPadding(0, dp(act, 6), 0, dp(act, 6));
+
+        final PopupWindow pw = new PopupWindow(box, dp(act, 165), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        pw.setElevation(dp(act, 12));
+
+        for (final String opt : opts) {
+            boolean sel = opt.equals(activeVideoQuality);
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(act, 16), dp(act, 11), dp(act, 14), dp(act, 11));
+
+            TextView tv = new TextView(act);
+            tv.setText(opt);
+            tv.setTextSize(14.5f);
+            tv.setTextColor(sel ? 0xFFD97226 : 0xFFEAEAEA);
+            if (sel) tv.setTypeface(null, Typeface.BOLD);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (sel) {
+                TextView chk = new TextView(act);
+                chk.setText("\u2713");
+                chk.setTextColor(0xFFD97226);
+                chk.setTextSize(15f);
+                chk.setTypeface(null, Typeface.BOLD);
+                row.addView(chk);
+            }
+            row.setOnClickListener(v -> {
+                pw.dismiss();
+                if (!opt.equals(activeVideoQuality)) {
+                    switchOnlineQuality(act, opt);
+                }
+            });
+            box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        pw.showAsDropDown(anchor, -dp(act, 60), dp(act, 6));
+    }
+
+    private static void showFullscreenVideoDialog(final Activity act) {
+        if (act == null || mp == null) return;
+        final Dialog fs = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        FrameLayout rootF = new FrameLayout(act);
+        rootF.setBackgroundColor(Color.BLACK);
+
+        final TextureView fsTv = new TextureView(act);
+        rootF.addView(fsTv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+
+        TextView btnExit = new TextView(act);
+        btnExit.setText("\u2715  Exit Fullscreen");
+        btnExit.setTextColor(Color.WHITE);
+        btnExit.setTextSize(13f);
+        GradientDrawable ebg = new GradientDrawable();
+        ebg.setColor(0x99000000);
+        ebg.setCornerRadius(dp(act, 16));
+        btnExit.setBackground(ebg);
+        btnExit.setPadding(dp(act, 12), dp(act, 6), dp(act, 12), dp(act, 6));
+        FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        elp.setMargins(0, dp(act, 18), dp(act, 18), 0);
+        rootF.addView(btnExit, elp);
+
+        btnExit.setOnClickListener(v -> fs.dismiss());
+        fs.setOnDismissListener(d -> {
+            try { act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); } catch (Throwable ignored) {}
+            TextureView orig = sVideoTvRef.get();
+            if (mp != null && orig != null && !"Audio-only".equals(activeVideoQuality)) {
+                mp.setVideoTextureView(orig);
+            }
+        });
+        fs.setContentView(rootF);
+        try { act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); } catch (Throwable ignored) {}
+        fs.show();
+        mp.setVideoTextureView(fsTv);
+    }
+
+    private static View makeTopDownloadIcon(Context c) {
+        return new View(c) {
+            private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override
+            protected void onDraw(Canvas canvas) {
+                p.setColor(0xFFDDDDDD);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(c, 2));
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                float cx = getWidth() / 2f;
+                float cy = getHeight() / 2f;
+                float s = dp(c, 7);
+                canvas.drawLine(cx, cy - s, cx, cy + s * 0.45f, p);
+                canvas.drawLine(cx - s * 0.65f, cy - s * 0.1f, cx, cy + s * 0.5f, p);
+                canvas.drawLine(cx + s * 0.65f, cy - s * 0.1f, cx, cy + s * 0.5f, p);
+                canvas.drawLine(cx - s * 0.9f, cy + s * 0.95f, cx + s * 0.9f, cy + s * 0.95f, p);
+            }
+        };
+    }
+
+    private static View makeFullscreenIcon(Context c) {
+        return new View(c) {
+            private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override
+            protected void onDraw(Canvas canvas) {
+                p.setColor(Color.WHITE);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(c, 2));
+                p.setStrokeCap(Paint.Cap.ROUND);
+                float w = getWidth(), h = getHeight(), m = dp(c, 9), l = dp(c, 5);
+                canvas.drawLine(m, m, m + l, m, p); canvas.drawLine(m, m, m, m + l, p);
+                canvas.drawLine(w - m, m, w - m - l, m, p); canvas.drawLine(w - m, m, w - m, m + l, p);
+                canvas.drawLine(m, h - m, m + l, h - m, p); canvas.drawLine(m, h - m, m, h - m - l, p);
+                canvas.drawLine(w - m, h - m, w - m - l, h - m, p); canvas.drawLine(w - m, h - m, w - m, h - m - l, p);
+            }
+        };
+    }
 
     private static Context appCtx;
     private static FastMediaPlayer mp;
@@ -1054,18 +1320,32 @@ public class ProAudioPlayer {
             ? cleanFileName(overrideTitle)
             : tm.title;
         curArtist = tm.artist;
-        curArt = tm.art;
-        curBlurArt = tm.blur;
+        if (isOnlineFile(f)) {
+            String _ov = extractOnlineVid(f);
+            Bitmap _ct = (tm.art != null) ? tm.art : THUMB_MEM_CACHE.get(_ov);
+            if (_ct != null) {
+                curArt = _ct;
+                curBlurArt = (tm.blur != null) ? tm.blur : makeBlurBackdrop(_ct);
+            }
+        } else {
+            activeVideoQuality = "Audio-only";
+            curArt = tm.art;
+            curBlurArt = tm.blur;
+        }
 
         prepared = false;
         pausedByFocus = false;
         releaseEffects();
-        if (mp != null) {
-            try { if (mp.isPlaying()) mp.stop(); } catch (Throwable ignored) {}
-            try { mp.release(); } catch (Throwable ignored) {}
-            mp = null;
+        if (mp != null && isOnlineFile(f)) {
+            try { mp.reset(); } catch (Throwable ignored) {}
+        } else {
+            if (mp != null) {
+                try { if (mp.isPlaying()) mp.stop(); } catch (Throwable ignored) {}
+                try { mp.release(); } catch (Throwable ignored) {}
+                mp = null;
+            }
+            mp = new FastMediaPlayer(appCtx);
         }
-        mp = new FastMediaPlayer(appCtx);
         try { if (appCtx != null) mp.setWakeMode(appCtx, PowerManager.PARTIAL_WAKE_LOCK); } catch (Throwable ignored) {}
         try {
             if (Build.VERSION.SDK_INT >= 21) {
@@ -1081,6 +1361,7 @@ public class ProAudioPlayer {
                 STREAM_POOL.submit(() -> {
                     final Bitmap artBmp = fetchOnlineArtSync(vid);
                     if (artBmp != null) {
+                        THUMB_MEM_CACHE.put(vid, artBmp);
                         MAIN.post(() -> {
                             if (myGen != playGeneration) return;
                             curArt = artBmp;
@@ -1094,6 +1375,48 @@ public class ProAudioPlayer {
                     }
                 });
                 STREAM_POOL.submit(() -> {
+                    if (!"Audio-only".equals(activeVideoQuality)) {
+                        int _vp = getYtmBridgePort();
+                        if (_vp > 0) {
+                            HttpURLConnection _vc = null;
+                            String _vu = "", _au = "", _vua = "Mozilla/5.0";
+                            try {
+                                URL _u = new URL("http://127.0.0.1:" + _vp + "/video_stream?id=" + vid + "&q=" + java.net.URLEncoder.encode(activeVideoQuality, "UTF-8"));
+                                _vc = (HttpURLConnection) _u.openConnection();
+                                _vc.setConnectTimeout(5000);
+                                _vc.setReadTimeout(16000);
+                                if (_vc.getResponseCode() == 200) {
+                                    JSONObject _vo = new JSONObject(readStreamAutoGzip(_vc));
+                                    _vu = _vo.optString("video_url", "");
+                                    _au = _vo.optString("audio_url", "");
+                                    JSONObject _hj = _vo.optJSONObject("headers");
+                                    if (_hj != null && !_hj.optString("User-Agent", "").isEmpty()) _vua = _hj.optString("User-Agent");
+                                }
+                            } catch (Throwable ignored) {
+                            } finally {
+                                if (_vc != null) _vc.disconnect();
+                            }
+                            if (!_vu.isEmpty()) {
+                                final String _fvu = _vu, _fau = _au, _fvua = _vua;
+                                MAIN.post(() -> {
+                                    if (myGen != playGeneration || mp == null) return;
+                                    try {
+                                        attachMediaPlayerListeners(mp, f);
+                                        TextureView _tv = sVideoTvRef.get();
+                                        if (_tv != null) mp.setVideoTextureView(_tv);
+                                        Map<String, String> _vh = new HashMap<>();
+                                        _vh.put("User-Agent", _fvua);
+                                        _vh.put("Accept", "*/*");
+                                        prepared = false;
+                                        mp.setVideoDataSource(appCtx, Uri.parse(_fvu), _fau.isEmpty() ? null : Uri.parse(_fau), _vh, 0L);
+                                        mp.prepareAsync();
+                                        notifyUi();
+                                    } catch (Throwable ignored) {}
+                                });
+                                return;
+                            }
+                        }
+                    }
                     final String[] streamPair = resolveYouTubeAudioStream(vid);
                     MAIN.post(() -> {
                         if (myGen != playGeneration || mp == null) return;
@@ -1310,6 +1633,7 @@ public class ProAudioPlayer {
     }
 
     private static void notifyUi() {
+        syncYMusicTopControls();
         Runnable r = uiRefreshCb;
         if (r != null) MAIN.post(r);
     }
@@ -1855,11 +2179,42 @@ public class ProAudioPlayer {
         LinearLayout.LayoutParams sbl = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
         sbl.rightMargin = dp(act, 6);
         top.addView(btnStable, sbl);
+        sStableBtnRef = new WeakReference<>(btnStable);
 
         final GlyphBtn btnTimer = new GlyphBtn(act, "timer", (sleepMinsActive > 0 || sleepEndOfTrack) ? ORANGE : 0xFFE5E5E5);
         LinearLayout.LayoutParams tml = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
         tml.rightMargin = dp(act, 4);
+        View btnDlTop = makeTopDownloadIcon(act);
+        LinearLayout.LayoutParams dllp = new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36));
+        dllp.rightMargin = dp(act, 6);
+        btnDlTop.setOnClickListener(v -> {
+            String cv = getCurrentOnlineVid();
+            if (!cv.isEmpty()) {
+                YMusicDownloadSheet.show(act, cv, curTitle, curArtist, curArt, getYtmBridgePort());
+            }
+        });
+        top.addView(btnDlTop, dllp);
+        sDlTopBtnRef = new WeakReference<>(btnDlTop);
+
         top.addView(btnTimer, tml);
+
+        TextView btnQualityPill = new TextView(act);
+        btnQualityPill.setText(activeVideoQuality);
+        btnQualityPill.setTextColor(0xFFEAEAEA);
+        btnQualityPill.setTextSize(12f);
+        btnQualityPill.setGravity(Gravity.CENTER);
+        btnQualityPill.setPadding(dp(act, 10), dp(act, 4), dp(act, 10), dp(act, 4));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(0xFF232323);
+        pillBg.setCornerRadius(dp(act, 8));
+        pillBg.setStroke(dp(act, 1), 0xFF5A5A5A);
+        btnQualityPill.setBackground(pillBg);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 28));
+        plp.leftMargin = dp(act, 6);
+        plp.rightMargin = dp(act, 4);
+        btnQualityPill.setOnClickListener(v -> showQualityDropdown(act, btnQualityPill));
+        top.addView(btnQualityPill, plp);
+        sQualityPillRef = new WeakReference<>(btnQualityPill);
 
         GlyphBtn btnMore = new GlyphBtn(act, "more", Color.WHITE);
         top.addView(btnMore, new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38)));
@@ -1887,6 +2242,29 @@ public class ProAudioPlayer {
         heroIn.addView(wave, wlp);
 
         hero.addView(heroIn, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        FrameLayout videoBox = new FrameLayout(act);
+        videoBox.setBackgroundColor(Color.BLACK);
+        videoBox.setVisibility(View.GONE);
+        TextureView videoTv = new TextureView(act);
+        videoBox.addView(videoTv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        View btnFs = makeFullscreenIcon(act);
+        GradientDrawable fsBg = new GradientDrawable();
+        fsBg.setColor(0x88000000);
+        fsBg.setCornerRadius(dp(act, 8));
+        btnFs.setBackground(fsBg);
+        FrameLayout.LayoutParams fslp = new FrameLayout.LayoutParams(dp(act, 34), dp(act, 34), Gravity.BOTTOM | Gravity.END);
+        fslp.setMargins(0, 0, dp(act, 10), dp(act, 10));
+        btnFs.setOnClickListener(v -> showFullscreenVideoDialog(act));
+        videoBox.addView(btnFs, fslp);
+        hero.addView(videoBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        sHeroRef = new WeakReference<>(hero);
+        sHeroInRef = new WeakReference<>(heroIn);
+        sVideoBoxRef = new WeakReference<>(videoBox);
+        sVideoTvRef = new WeakReference<>(videoTv);
+        if (mp != null && !"Audio-only".equals(activeVideoQuality)) {
+            mp.setVideoTextureView(videoTv);
+        }
+        syncYMusicTopControls();
         root.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 192)));
 
         // === 3. TITLE + ARTIST ===

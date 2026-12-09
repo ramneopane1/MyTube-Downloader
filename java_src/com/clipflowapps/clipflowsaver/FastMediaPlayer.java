@@ -8,16 +8,20 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.TextureView;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.SeekParameters;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.MergingMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 
 import java.io.FileDescriptor;
@@ -39,6 +43,10 @@ public class FastMediaPlayer {
         boolean onError(FastMediaPlayer mp, int what, int extra);
     }
 
+    public interface OnVideoSizeListener {
+        void onVideoSize(int width, int height);
+    }
+
     private static ExoPlayer sharedExo;
     private static Player.Listener sharedExoListener;
 
@@ -50,8 +58,12 @@ public class FastMediaPlayer {
     private boolean useExo = false;
 
     private Uri pendingUri;
+    private Uri pendingAudioUri;
     private Map<String, String> pendingHeaders;
+    private long pendingStartPosMs = 0L;
     private boolean exoPreparedFired = false;
+    private boolean videoMode = false;
+    private TextureView activeTextureView;
 
     private boolean looping = false;
     private float volLeft = 1.0f;
@@ -63,10 +75,13 @@ public class FastMediaPlayer {
     private volatile int cachedDur = 0;
     private volatile int cachedSessionId = 0;
     private volatile boolean cachedPlaying = false;
+    private volatile int videoW = 16;
+    private volatile int videoH = 9;
 
     private OnPreparedListener preparedListener;
     private OnCompletionListener completionListener;
     private OnErrorListener errorListener;
+    private OnVideoSizeListener videoSizeListener;
 
     public FastMediaPlayer() {
         this(null);
@@ -162,6 +177,16 @@ public class FastMediaPlayer {
                 }
 
                 @Override
+                public void onVideoSizeChanged(VideoSize vs) {
+                    if (vs != null && vs.width > 0 && vs.height > 0) {
+                        videoW = vs.width;
+                        videoH = vs.height;
+                        OnVideoSizeListener l = videoSizeListener;
+                        if (l != null) l.onVideoSize(vs.width, vs.height);
+                    }
+                }
+
+                @Override
                 public void onPlayerError(PlaybackException error) {
                     if (!useExo) return;
                     cachedPlaying = false;
@@ -191,6 +216,62 @@ public class FastMediaPlayer {
     public void setOnErrorListener(OnErrorListener l) {
         this.errorListener = l;
         if (nativeMp != null) wireNativeListeners();
+    }
+
+    public void setOnVideoSizeListener(OnVideoSizeListener l) {
+        this.videoSizeListener = l;
+    }
+
+    public boolean isVideoMode() {
+        return videoMode;
+    }
+
+    public int getVideoWidth() {
+        return videoW;
+    }
+
+    public int getVideoHeight() {
+        return videoH;
+    }
+
+    public void setVideoTextureView(final TextureView tv) {
+        this.activeTextureView = tv;
+        runOnMain(() -> {
+            ensureExo();
+            if (exo != null) {
+                try {
+                    if (tv != null) exo.setVideoTextureView(tv);
+                    else exo.clearVideoSurface();
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    public void clearVideoTextureView(final TextureView tv) {
+        if (activeTextureView == tv) activeTextureView = null;
+        runOnMain(() -> {
+            if (exo != null) {
+                try {
+                    if (tv != null) exo.clearVideoTextureView(tv);
+                    else exo.clearVideoSurface();
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    public void setVideoDataSource(Context ctx, Uri videoUri, Uri audioUri, Map<String, String> headers, long startPosMs) throws IOException {
+        if (ctx != null) this.appCtx = ctx.getApplicationContext();
+        useExo = true;
+        videoMode = true;
+        pendingUri = videoUri;
+        pendingAudioUri = audioUri;
+        pendingHeaders = (headers != null) ? new HashMap<>(headers) : null;
+        pendingStartPosMs = Math.max(0L, startPosMs);
+    }
+
+    public void setDataSourceWithStart(Context ctx, Uri uri, Map<String, String> headers, long startPosMs) throws IOException {
+        setDataSource(ctx, uri, headers);
+        pendingStartPosMs = Math.max(0L, startPosMs);
     }
 
     public void setAudioAttributes(AudioAttributes attrs) {
@@ -224,33 +305,48 @@ public class FastMediaPlayer {
         String scheme = (uri != null && uri.getScheme() != null) ? uri.getScheme().toLowerCase() : "";
         if ((scheme.equals("http") || scheme.equals("https")) && this.appCtx != null) {
             useExo = true;
+            videoMode = false;
             pendingUri = uri;
+            pendingAudioUri = null;
             pendingHeaders = (headers != null) ? new HashMap<>(headers) : null;
+            pendingStartPosMs = 0L;
             return;
         }
         useExo = false;
+        videoMode = false;
         pendingUri = null;
+        pendingAudioUri = null;
         pendingHeaders = null;
+        pendingStartPosMs = 0L;
         ensureNative().setDataSource(ctx, uri, headers);
     }
 
     public void setDataSource(String path) throws IOException {
         if (path != null && (path.startsWith("http://") || path.startsWith("https://")) && this.appCtx != null) {
             useExo = true;
+            videoMode = false;
             pendingUri = Uri.parse(path);
+            pendingAudioUri = null;
             pendingHeaders = null;
+            pendingStartPosMs = 0L;
             return;
         }
         useExo = false;
+        videoMode = false;
         pendingUri = null;
+        pendingAudioUri = null;
         pendingHeaders = null;
+        pendingStartPosMs = 0L;
         ensureNative().setDataSource(path);
     }
 
     public void setDataSource(FileDescriptor fd) throws IOException {
         useExo = false;
+        videoMode = false;
         pendingUri = null;
+        pendingAudioUri = null;
         pendingHeaders = null;
+        pendingStartPosMs = 0L;
         ensureNative().setDataSource(fd);
     }
 
@@ -259,7 +355,7 @@ public class FastMediaPlayer {
             runOnMain(() -> {
                 if (pendingUri == null || appCtx == null) return;
                 exoPreparedFired = false;
-                cachedPos = 0;
+                cachedPos = (int) pendingStartPosMs;
                 cachedDur = 0;
                 cachedPlaying = true;
                 ensureExo();
@@ -280,11 +376,29 @@ public class FastMediaPlayer {
                     .setUserAgent(ua)
                     .setAllowCrossProtocolRedirects(true)
                     .setConnectTimeoutMs(6000)
-                    .setReadTimeoutMs(10000);
+                    .setReadTimeoutMs(12000);
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
-                ProgressiveMediaSource src = new ProgressiveMediaSource.Factory(hf)
+
+                MediaSource primary = new ProgressiveMediaSource.Factory(hf)
                     .createMediaSource(MediaItem.fromUri(pendingUri));
-                exo.setMediaSource(src, true);
+                MediaSource finalSrc = primary;
+                if (pendingAudioUri != null) {
+                    MediaSource aSrc = new ProgressiveMediaSource.Factory(hf)
+                        .createMediaSource(MediaItem.fromUri(pendingAudioUri));
+                    finalSrc = new MergingMediaSource(primary, aSrc);
+                }
+
+                if (videoMode && activeTextureView != null) {
+                    try { exo.setVideoTextureView(activeTextureView); } catch (Throwable ignored) {}
+                } else if (!videoMode) {
+                    try { exo.clearVideoSurface(); } catch (Throwable ignored) {}
+                }
+
+                if (pendingStartPosMs > 0L) {
+                    exo.setMediaSource(finalSrc, pendingStartPosMs);
+                } else {
+                    exo.setMediaSource(finalSrc, true);
+                }
                 exo.setRepeatMode(looping ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
                 exo.setVolume((volLeft + volRight) * 0.5f);
                 exo.setPlaybackParameters(new PlaybackParameters(curSpeed, curPitch));
@@ -334,8 +448,11 @@ public class FastMediaPlayer {
         completionListener = null;
         errorListener = null;
         pendingUri = null;
+        pendingAudioUri = null;
         pendingHeaders = null;
+        pendingStartPosMs = 0L;
         exoPreparedFired = false;
+        videoMode = false;
         cachedPos = 0;
         cachedDur = 0;
         cachedPlaying = false;
@@ -357,6 +474,7 @@ public class FastMediaPlayer {
         preparedListener = null;
         completionListener = null;
         errorListener = null;
+        videoMode = false;
         cachedPlaying = false;
         if (exo != null) {
             final ExoPlayer eRef = exo;
