@@ -1588,21 +1588,52 @@ public class YMusicOnlineActivity extends Activity {
     // =========================================================
     // Local Library Scanner (Tab 1 — MediaStore + Folders + Pagination)
     // =========================================================
-    private void scanDirForAudio(File dir, int depth, List<File> out, Map<String, Boolean> seen) {
+    private String canonicalAudioPath(File f) {
+        if (f == null) return "";
+        String p;
+        try {
+            p = f.getCanonicalPath();
+        } catch (Throwable ignored) {
+            p = f.getAbsolutePath();
+        }
+        if (p.startsWith("/sdcard/")) {
+            p = "/storage/emulated/0/" + p.substring(8);
+        }
+        return p;
+    }
+
+    private String localDedupeSig(File f) {
+        String nm = f.getName().toLowerCase();
+        int dot = nm.lastIndexOf('.');
+        String base = dot > 0 ? nm.substring(0, dot) : nm;
+        String ext = dot > 0 ? nm.substring(dot + 1) : "";
+        base = base.replaceAll("\\s*\\(\\d+\\)$", "").replaceAll("_\\d+$", "").trim();
+        long kb = f.length() / 1024L;
+        return base + "|" + ext + "|" + kb;
+    }
+
+    private void addUniqueAudioFile(File f, List<File> out, HashSet<String> seenPaths, HashSet<String> seenSigs) {
+        if (f == null || !f.isFile() || f.length() < 4096) return;
+        String low = f.getName().toLowerCase();
+        if (!(low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".aac") || low.endsWith(".ogg") || low.endsWith(".flac") || low.endsWith(".wav"))) {
+            return;
+        }
+        String cp = canonicalAudioPath(f);
+        if (!seenPaths.add(cp)) return;
+        String sig = localDedupeSig(f);
+        if (!seenSigs.add(sig)) return;
+        out.add(f);
+    }
+
+    private void scanDirForAudio(File dir, int depth, List<File> out, HashSet<String> seenPaths, HashSet<String> seenSigs) {
         if (depth > 2 || dir == null || !dir.exists() || !dir.isDirectory()) return;
         File[] arr = dir.listFiles();
         if (arr == null) return;
         for (File f : arr) {
             if (f.isDirectory() && !f.getName().startsWith(".")) {
-                scanDirForAudio(f, depth + 1, out, seen);
-            } else if (f.isFile() && f.length() >= 4096) {
-                String low = f.getName().toLowerCase();
-                if (low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".aac") || low.endsWith(".ogg") || low.endsWith(".flac") || low.endsWith(".wav")) {
-                    if (!seen.containsKey(f.getAbsolutePath())) {
-                        seen.put(f.getAbsolutePath(), true);
-                        out.add(f);
-                    }
-                }
+                scanDirForAudio(f, depth + 1, out, seenPaths, seenSigs);
+            } else if (f.isFile()) {
+                addUniqueAudioFile(f, out, seenPaths, seenSigs);
             }
         }
     }
@@ -1628,17 +1659,17 @@ public class YMusicOnlineActivity extends Activity {
 
         NET_POOL.submit(() -> {
             List<File> found = new ArrayList<>();
-            Map<String, Boolean> seen = new HashMap<>();
+            HashSet<String> seenPaths = new HashSet<>();
+            HashSet<String> seenSigs = new HashSet<>();
             if (activeLibChip == 1) {
-                scanDirForAudio(new File("/sdcard/Download/MyTube/Music"), 0, found, seen);
+                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/Music"), 0, found, seenPaths, seenSigs);
             } else if (activeLibChip == 2) {
-                scanDirForAudio(new File("/sdcard/Download/MyTube/MP3"), 0, found, seen);
+                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/MP3"), 0, found, seenPaths, seenSigs);
             } else {
-                scanDirForAudio(new File("/sdcard/Download/MyTube/Music"), 0, found, seen);
-                scanDirForAudio(new File("/sdcard/Download/MyTube/MP3"), 0, found, seen);
-                scanDirForAudio(new File("/sdcard/Music"), 0, found, seen);
-                scanDirForAudio(new File("/sdcard/Download"), 0, found, seen);
-                // Also pull any other device audio via MediaStore
+                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/Music"), 0, found, seenPaths, seenSigs);
+                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/MP3"), 0, found, seenPaths, seenSigs);
+                scanDirForAudio(new File("/storage/emulated/0/Music"), 0, found, seenPaths, seenSigs);
+                scanDirForAudio(new File("/storage/emulated/0/Download"), 0, found, seenPaths, seenSigs);
                 Cursor cur = null;
                 try {
                     cur = getContentResolver().query(
@@ -1652,11 +1683,10 @@ public class YMusicOnlineActivity extends Activity {
                         while (cur.moveToNext() && found.size() < 400) {
                             if (dIdx < 0) break;
                             String pth = cur.getString(dIdx);
-                            if (pth == null || seen.containsKey(pth)) continue;
+                            if (pth == null) continue;
                             File mf = new File(pth);
-                            if (mf.isFile() && mf.length() >= 8192) {
-                                seen.put(pth, true);
-                                found.add(mf);
+                            if (mf.length() >= 8192) {
+                                addUniqueAudioFile(mf, found, seenPaths, seenSigs);
                             }
                         }
                     }
@@ -1667,7 +1697,11 @@ public class YMusicOnlineActivity extends Activity {
                     }
                 }
             }
-            Collections.sort(found, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            if (fromPull && found.size() > 1) {
+                Collections.shuffle(found);
+            } else {
+                Collections.sort(found, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            }
             List<TrackItem> rows = new ArrayList<>();
             for (File f : found) {
                 TrackItem t = new TrackItem();
@@ -1693,6 +1727,9 @@ public class YMusicOnlineActivity extends Activity {
                 int end = Math.min(allLocalRows.size(), localPageLimit);
                 List<TrackItem> firstPage = new ArrayList<>(allLocalRows.subList(0, end));
                 showFeedItems(firstPage, "Abhi koi local audio nahi mila — kisi song ko download karein", false);
+                if (fromPull && !firstPage.isEmpty()) {
+                    Toast.makeText(YMusicOnlineActivity.this, "Shuffled " + allLocalRows.size() + " songs", Toast.LENGTH_SHORT).show();
+                }
             });
         });
     }
@@ -1814,7 +1851,25 @@ public class YMusicOnlineActivity extends Activity {
             }));
         }
 
-        dlg.setContentView(sheet);
+        if (item.localFile != null) {
+            sheet.addView(makeSheetAction("\uD83D\uDDD1   Delete from Device", () -> {
+                dlg.dismiss();
+                try {
+                    if (item.localFile.delete()) {
+                        displayList.remove(item);
+                        allLocalRows.remove(item);
+                        localFilesCache.remove(item.localFile);
+                        updateShowMoreFooter();
+                        feedAdapter.notifyDataSetChanged();
+                        Toast.makeText(YMusicOnlineActivity.this, "File delete ho gayi", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(YMusicOnlineActivity.this, "File delete nahi ho payi", Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Throwable ignored) {}
+            }));
+        }
+
+                dlg.setContentView(sheet);
         if (dlg.getWindow() != null) {
             dlg.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
         }
@@ -2552,7 +2607,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v12.6");
+        dSub.setText("Audio & Video Hub  ·  v12.7");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
