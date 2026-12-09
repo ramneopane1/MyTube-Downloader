@@ -70,7 +70,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "12.5";
+        return "12.6";
     }
 
     private static List<Integer> parseNums(String s) {

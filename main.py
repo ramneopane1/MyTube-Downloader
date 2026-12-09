@@ -2847,6 +2847,32 @@ def _start_ytm_socket_bridge():
                 _raw_ff = globals().get("run_ffmpeg_cmd")
                 ff_fn = (lambda args: _raw_ff(args, lambda: False, os.path.join(tmp_dir, "ff.log"))) if _raw_ff is not None else None
 
+                def _embed_cover_art(dest_p):
+                    if ff_fn is None or not os.path.exists(dest_p):
+                        return
+                    try:
+                        cov_p = os.path.join(tmp_dir, "cover.jpg")
+                        if not os.path.exists(cov_p):
+                            req_t = urllib.request.Request(f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg", headers={"User-Agent": _WEB_UA})
+                            with urllib.request.urlopen(req_t, timeout=4, context=_SSL_CTX) as rt:
+                                raw_img = rt.read()
+                            if len(raw_img) > 1024:
+                                open(cov_p, "wb").write(raw_img)
+                        if not os.path.exists(cov_p):
+                            return
+                        ext_l = os.path.splitext(dest_p)[1].lower()
+                        tmp_out = os.path.join(tmp_dir, "tagged" + ext_l)
+                        if ext_l == ".mp3":
+                            ok_t, _ = ff_fn(["-y", "-i", dest_p, "-i", cov_p, "-map", "0:a", "-map", "1:v", "-c", "copy", "-id3v2_version", "3", "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)", tmp_out])
+                        elif ext_l == ".m4a":
+                            ok_t, _ = ff_fn(["-y", "-i", dest_p, "-i", cov_p, "-map", "0:a", "-map", "1:v", "-c", "copy", "-disposition:v:0", "attached_pic", tmp_out])
+                        else:
+                            return
+                        if ok_t and os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 4096:
+                            shutil.move(tmp_out, dest_p)
+                    except Exception:
+                        pass
+
                 dl_max_pct = 50 if (mode == "audio" and fmt == "mp3") else (76 if mode == "video" else 95)
 
                 def _phook(d):
@@ -2884,6 +2910,7 @@ def _start_ytm_socket_bridge():
                             ok, _ = ff_fn(["-y", "-i", src, "-vn", "-c:a", "copy", dest])
                             if not ok or not os.path.exists(dest):
                                 shutil.move(src, dest)
+                        _embed_cover_art(dest)
                         st.update({"pct": 100, "file": dest, "done": True})
                         return
 
@@ -2972,6 +2999,7 @@ def _start_ytm_socket_bridge():
                             if not ok or not os.path.exists(dest):
                                 raise RuntimeError(f"MP3 fail: {err}")
 
+                        _embed_cover_art(dest)
                         st.update({"pct": 100, "file": dest, "done": True})
                         return
 
@@ -3546,9 +3574,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v12.5"
+        self.title = "MyTube Downloader v12.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v12.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v12.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3759,7 +3787,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.5[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.6[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
