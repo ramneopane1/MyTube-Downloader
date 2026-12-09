@@ -58,6 +58,28 @@ public class AutoUpdateManager {
     private static volatile String sDownloadedTag = "";
 
     private static WeakReference<AlertDialog> sDialogRef = new WeakReference<>(null);
+    private static WeakReference<Activity> sActiveActRef = new WeakReference<>(null);
+    private static WeakReference<Activity> sDialogOwnerRef = new WeakReference<>(null);
+
+    public static void onActivityResumed(final Activity act) {
+        if (act == null || act.isFinishing()) return;
+        sActiveActRef = new WeakReference<>(act);
+        if (!sPendingTag.isEmpty() && !sPendingUrl.isEmpty()) {
+            AlertDialog cur = sDialogRef.get();
+            Activity owner = sDialogOwnerRef.get();
+            if (cur == null || !cur.isShowing() || owner != act) {
+                final String t = sPendingTag;
+                final String u = sPendingUrl;
+                final String b = sPendingNotes.isEmpty() ? "MyTube ka naya update available hai." : sPendingNotes;
+                act.runOnUiThread(() -> showForceUpdatePopup(act, t, u, b));
+            }
+        }
+    }
+
+    public static boolean hasUpdateActive() {
+        AlertDialog cur = sDialogRef.get();
+        return sDownloading || (!sPendingTag.isEmpty() && !sPendingUrl.isEmpty()) || (cur != null && cur.isShowing());
+    }
     private static WeakReference<TextView> sStatusTvRef = new WeakReference<>(null);
     private static WeakReference<ProgressBar> sSpinRef = new WeakReference<>(null);
     private static WeakReference<ProgressBar> sBarRef = new WeakReference<>(null);
@@ -70,7 +92,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "13.2";
+        return "13.3";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -113,6 +135,7 @@ public class AutoUpdateManager {
     }
 
     public static void initAndCheck(final Activity act) {
+        if (act != null) sActiveActRef = new WeakReference<>(act);
         if (act == null || act.isFinishing()) return;
         cancelOldBackgroundJob(act.getApplicationContext());
 
@@ -128,6 +151,7 @@ public class AutoUpdateManager {
     }
 
     public static void checkManual(final Activity act) {
+        if (act != null) sActiveActRef = new WeakReference<>(act);
         if (act == null || act.isFinishing()) return;
         cancelOldBackgroundJob(act.getApplicationContext());
         act.runOnUiThread(() -> Toast.makeText(act, "Update check ho raha hai...", Toast.LENGTH_SHORT).show());
@@ -257,9 +281,12 @@ public class AutoUpdateManager {
     }
 
     private static void showForceUpdatePopup(final Activity act, final String tag, final String apkUrl, final String notes) {
+        Activity fg = sActiveActRef.get();
+        final Activity targetAct = (fg != null && !fg.isFinishing() && !fg.isDestroyed()) ? fg : act;
+        if (targetAct == null || targetAct.isFinishing()) return;
         if (act == null || act.isFinishing()) return;
         AlertDialog existing = sDialogRef.get();
-        if (existing != null && existing.isShowing()) {
+        if (existing != null && existing.isShowing() && sDialogOwnerRef.get() == targetAct) {
             return;
         }
 
@@ -318,7 +345,7 @@ public class AutoUpdateManager {
         updBtn.setBackground(gd);
         box.addView(updBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 46)));
 
-        final AlertDialog dlg = new AlertDialog.Builder(act)
+        final AlertDialog dlg = new AlertDialog.Builder(targetAct)
             .setView(box)
             .setCancelable(false)
             .create();
@@ -342,7 +369,8 @@ public class AutoUpdateManager {
         });
 
         try {
-            dlg.show();
+            sDialogOwnerRef = new WeakReference<>(targetAct);
+        dlg.show();
             try {
                 if (dlg.getWindow() != null) {
                     android.graphics.drawable.GradientDrawable _ubg = new android.graphics.drawable.GradientDrawable();

@@ -475,10 +475,18 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     private void hydrateTrendingHubCoversAsync(final TabPage page) {
+        if (page == null) return;
         final int port = resolveLiveBridgePort();
-        if (port <= 0) return;
+        if (port <= 0) {
+            mainHandler.postDelayed(() -> {
+                if (!isFinishing() && page.pageIdx == 1 && !page.inPlaylistDrilldown) {
+                    hydrateTrendingHubCoversAsync(page);
+                }
+            }, 500);
+            return;
+        }
+        final List<TrackItem> snapshot = new ArrayList<>(page.items);
         NET_POOL.submit(() -> {
-            // 1. Fetch real "New Music Videos" items for section 7
             try {
                 String enc = URLEncoder.encode("New Music Videos official Bollywood 2026", "UTF-8");
                 HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/search?q=" + enc).openConnection();
@@ -506,50 +514,67 @@ public class YMusicOnlineActivity extends Activity {
                 c.disconnect();
             } catch (Throwable ignored) {}
 
-            // 2. Resolve real YouTube playlist thumbnails & IDs for visible playlist cards
-            List<TrackItem> snapshot = new ArrayList<>(page.items);
-            int resolvedCount = 0;
+            List<TrackItem> unresolved = new ArrayList<>();
             for (TrackItem it : snapshot) {
-                if (!it.isPlaylistCard || (it.thumb != null && !it.thumb.isEmpty())) continue;
-                if (resolvedCount >= 24) break;
-                HttpURLConnection c = null;
-                try {
-                    String enc = URLEncoder.encode(it.sectionQuery, "UTF-8");
-                    c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/playlist_search?q=" + enc).openConnection();
-                    c.setConnectTimeout(4500);
-                    c.setReadTimeout(9000);
-                    if (c.getResponseCode() == 200) {
-                        BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
-                        StringBuilder sb = new StringBuilder();
-                        String ln;
-                        while ((ln = br.readLine()) != null) sb.append(ln);
-                        br.close();
-                        JSONObject obj = new JSONObject(sb.toString());
-                        String pid = obj.optString("playlistId", "");
-                        String th = obj.optString("thumb", "");
-                        if (!pid.isEmpty()) {
-                            it.playlistId = pid;
-                            RESOLVED_PL_IDS.put(it.title, pid);
-                        }
-                        if (!th.isEmpty()) {
-                            it.thumb = th;
-                            RESOLVED_PL_THUMBS.put(it.title, th);
-                            resolvedCount++;
-                            if (resolvedCount % 4 == 0) {
-                                mainHandler.post(() -> {
-                                    if (!page.inPlaylistDrilldown && !isFinishing()) page.adapter.notifyDataSetChanged();
-                                });
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {
-                } finally {
-                    if (c != null) c.disconnect();
+                if (it.isPlaylistCard && (it.thumb == null || it.thumb.isEmpty())) {
+                    unresolved.add(it);
                 }
             }
-            mainHandler.post(() -> {
-                if (!page.inPlaylistDrilldown && !isFinishing()) page.adapter.notifyDataSetChanged();
-            });
+            for (int start = 0; start < unresolved.size(); start += 24) {
+                int end = Math.min(unresolved.size(), start + 24);
+                try {
+                    JSONArray reqArr = new JSONArray();
+                    for (int i = start; i < end; i++) {
+                        TrackItem pl = unresolved.get(i);
+                        JSONObject row = new JSONObject();
+                        row.put("title", pl.title);
+                        row.put("q", pl.sectionQuery);
+                        reqArr.put(row);
+                    }
+                    JSONObject bodyObj = new JSONObject();
+                    bodyObj.put("items", reqArr);
+                    String resp = httpPostJson("http://127.0.0.1:" + port + "/playlist_thumbs", bodyObj.toString(), 15000);
+                    if (resp != null && !resp.isEmpty()) {
+                        JSONObject rObj = new JSONObject(resp);
+                        JSONObject thumbsMap = rObj.optJSONObject("thumbs");
+                        JSONObject pidsMap = rObj.optJSONObject("pids");
+                        if (thumbsMap != null) {
+                            java.util.Iterator<String> itKeys = thumbsMap.keys();
+                            while (itKeys.hasNext()) {
+                                String k = itKeys.next();
+                                String u = thumbsMap.optString(k, "");
+                                if (!u.isEmpty()) RESOLVED_PL_THUMBS.put(k, u);
+                            }
+                        }
+                        if (pidsMap != null) {
+                            java.util.Iterator<String> pKeys = pidsMap.keys();
+                            while (pKeys.hasNext()) {
+                                String k = pKeys.next();
+                                String pid = pidsMap.optString(k, "");
+                                if (!pid.isEmpty()) RESOLVED_PL_IDS.put(k, pid);
+                            }
+                        }
+                        try {
+                            JSONObject saveObj = new JSONObject(RESOLVED_PL_THUMBS);
+                            prefs.edit().putString("pl_thumbs_v133", saveObj.toString()).apply();
+                        } catch (Throwable ignored) {}
+
+                        mainHandler.post(() -> {
+                            if (page.pageIdx == 1 && !page.inPlaylistDrilldown && !isFinishing()) {
+                                for (TrackItem curItem : page.items) {
+                                    if (curItem.isPlaylistCard) {
+                                        String th = RESOLVED_PL_THUMBS.get(curItem.title);
+                                        if (th != null && !th.isEmpty()) curItem.thumb = th;
+                                        String pid = RESOLVED_PL_IDS.get(curItem.title);
+                                        if (pid != null && !pid.isEmpty()) curItem.playlistId = pid;
+                                    }
+                                }
+                                page.adapter.notifyDataSetChanged();
+                            }
+                        });
+                    }
+                } catch (Throwable ignored) {}
+            }
         });
     }
 
@@ -3379,6 +3404,18 @@ public class YMusicOnlineActivity extends Activity {
         ytCookie = prefs.getString("yt_cookie", "");
         ytAccountName = prefs.getString("yt_account_name", "");
         bridgePort = resolveLiveBridgePort();
+        try {
+            String savedPl = prefs.getString("pl_thumbs_v133", "");
+            if (savedPl != null && !savedPl.isEmpty()) {
+                JSONObject pj = new JSONObject(savedPl);
+                java.util.Iterator<String> keys = pj.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    String u = pj.optString(k, "");
+                    if (!u.isEmpty()) RESOLVED_PL_THUMBS.put(k, u);
+                }
+            }
+        } catch (Throwable ignored) {}
         NET_POOL.submit(this::rebuildKnownTitleMapFromPrefs);
         if (isSignedIn()) syncCookieToBridge(ytCookie, () -> updateAccountBarUi(pages[4]));
 
@@ -3583,7 +3620,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v13.2");
+        dSub.setText("Audio & Video Hub  ·  v13.3");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3661,6 +3698,7 @@ public class YMusicOnlineActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        try { AutoUpdateManager.onActivityResumed(this); } catch (Throwable ignored) {}
         tickerRunning = true;
         syncMiniPlayer();
         mainHandler.removeCallbacks(miniTicker);
