@@ -2271,8 +2271,6 @@ public class YMusicOnlineActivity extends Activity {
                     }
                 } else if (fallbackQuery != null) {
                     fetchOnlineFeed(page, fallbackQuery, true, forceRefresh, fromPull);
-                } else if (fromPull) {
-                    Toast.makeText(YMusicOnlineActivity.this, "Network slow hai — dubara refresh karein", Toast.LENGTH_SHORT).show();
                 } else if (!hasInstant) {
                     showPageItems(page, finalRes, "Is YouTube section mein abhi koi video nahi mila — tap to retry", true);
                 }
@@ -2392,8 +2390,6 @@ public class YMusicOnlineActivity extends Activity {
                     } else {
                         showPageItems(page, finalRes, "", true);
                     }
-                } else if (fromPull) {
-                    Toast.makeText(YMusicOnlineActivity.this, finalErr.isEmpty() ? "Network slow hai — dubara refresh karein" : finalErr, Toast.LENGTH_SHORT).show();
                 } else if (!hasInstantUi) {
                     showPageItems(page, finalRes, finalErr.isEmpty() ? "Koi result nahi mila — tap to retry" : finalErr, true);
                 }
@@ -2417,17 +2413,14 @@ public class YMusicOnlineActivity extends Activity {
         if (!brandNew.isEmpty()) {
             List<TrackItem> merged = new ArrayList<>(brandNew);
             merged.addAll(page.items);
-            if (merged.size() > 140) {
-                merged = new ArrayList<>(merged.subList(0, 140));
+            if (merged.size() > 220) {
+                merged = new ArrayList<>(merged.subList(0, 220));
             }
             showPageItems(page, merged, emptyMsg, true);
             if (page.listView != null) {
                 page.listView.post(() -> {
                     try { page.listView.setSelection(0); } catch (Throwable ignored) {}
                 });
-            }
-            if (page.pageIdx == activeTab) {
-                Toast.makeText(YMusicOnlineActivity.this, brandNew.size() + " naye videos add hue!", Toast.LENGTH_SHORT).show();
             }
         } else if (incoming != null && !incoming.isEmpty()) {
             List<TrackItem> shuf = new ArrayList<>(incoming);
@@ -2437,9 +2430,6 @@ public class YMusicOnlineActivity extends Activity {
                 page.listView.post(() -> {
                     try { page.listView.setSelection(0); } catch (Throwable ignored) {}
                 });
-            }
-            if (page.pageIdx == activeTab) {
-                Toast.makeText(YMusicOnlineActivity.this, "Feed refreshed!", Toast.LENGTH_SHORT).show();
             }
         }
     }
@@ -2606,9 +2596,6 @@ public class YMusicOnlineActivity extends Activity {
                 int end = Math.min(page.allLocal.size(), page.localLimit);
                 List<TrackItem> firstPage = new ArrayList<>(page.allLocal.subList(0, end));
                 showPageItems(page, firstPage, "Abhi koi local audio nahi mila — kisi song ko download karein", false);
-                if (fromPull && !firstPage.isEmpty() && page.pageIdx == activeTab) {
-                    Toast.makeText(YMusicOnlineActivity.this, "Shuffled " + page.allLocal.size() + " songs", Toast.LENGTH_SHORT).show();
-                }
             });
         });
     }
@@ -3194,9 +3181,6 @@ public class YMusicOnlineActivity extends Activity {
             showPageItems(page, buildTrendingMusicCatalog(), "", false);
             if (page.pullLayout != null) page.pullLayout.finishRefreshing();
             hydrateTrendingHubCoversAsync(page);
-            if (fromPull) {
-                Toast.makeText(YMusicOnlineActivity.this, "Trending music updated!", Toast.LENGTH_SHORT).show();
-            }
         } else if (page.pageIdx == 2) {
             renderPageChips(page, REC_CHIPS, page.selectedChip);
             if (page.selectedChip == 1) {
@@ -3645,7 +3629,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v13.7");
+        dSub.setText("Audio & Video Hub  ·  v13.8");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

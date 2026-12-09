@@ -2427,61 +2427,67 @@ def _start_ytm_socket_bridge():
             try:
                 items = []
                 tok = ""
-                # On pull-to-refresh (rev > 0), advance the saved continuation token directly for endless new batches!
-                saved_tok = _YTM_BROWSE_CONT.get(ck, "") if (force or rev > 0) else ""
-                if saved_tok:
-                    try:
-                        d_cont = _it_post("browse", {"context": web_ctx, "continuation": saved_tok}, timeout=9, use_auth=True)
-                        items = _extract_videos_from_tree(d_cont, limit=25, skip_ids=seen_set)
-                        tok = _extract_cont_token(d_cont)
-                        if tok:
-                            _YTM_BROWSE_CONT[ck] = tok
-                        else:
-                            _YTM_BROWSE_CONT.pop(ck, None)
-                    except Exception:
-                        _YTM_BROWSE_CONT.pop(ck, None)
-                        items = []
+                if not (force or rev > 0):
+                    data = _it_post("browse", {"context": web_ctx, "browseId": bid}, timeout=7, use_auth=True)
+                    items = _extract_videos_from_tree(data, limit=30)
+                    tok = _extract_cont_token(data)
+                    if tok:
+                        _YTM_BROWSE_CONT[ck] = tok
+                else:
+                    local_seen = set(seen_set)
+                    saved_tok = _YTM_BROWSE_CONT.get(ck, "")
 
-                # If initial load OR continuation exhausted after 4-5 refreshes, fetch fresh browse + pivot to related seeds
-                if len(items) < 6:
-                    data = _it_post("browse", {"context": web_ctx, "browseId": bid}, timeout=8, use_auth=True)
-                    fresh_b = _extract_videos_from_tree(data, limit=25, skip_ids=seen_set if (force or rev > 0) else None)
-                    tok_b = _extract_cont_token(data)
-                    if tok_b:
-                        _YTM_BROWSE_CONT[ck] = tok_b
-                        if not tok:
-                            tok = tok_b
-                    for it in fresh_b:
-                        if it["id"] not in seen_set or not (force or rev > 0):
-                            items.append(it)
-
-                # If user refreshed many times and browse is mostly seen, pivot via related videos of already-seen tracks!
-                if (force or rev > 0) and len(items) < 10:
-                    local_seen = set(seen_set) | {x["id"] for x in items}
-                    for svid in _pick_seed_vids(ck, count=3):
-                        if len(items) >= 20:
-                            break
+                    def _job_cont():
+                        if not saved_tok:
+                            return [], ""
                         try:
-                            rel_more = _innertube_related(svid, limit=18, skip_ids=local_seen)
-                            for r_it in rel_more:
-                                if r_it["id"] not in local_seen:
-                                    local_seen.add(r_it["id"])
-                                    items.append(r_it)
+                            dc = _it_post("browse", {"context": web_ctx, "continuation": saved_tok}, timeout=7, use_auth=True)
+                            return _extract_videos_from_tree(dc, limit=32, skip_ids=local_seen), _extract_cont_token(dc)
                         except Exception:
-                            pass
+                            return [], ""
 
-                if (force or rev > 0) and len(items) < 5:
-                    try:
-                        recent_skip = set(_get_seen_pool(ck)["order"][-20:])
-                        data_fb = _it_post("browse", {"context": web_ctx, "browseId": bid}, timeout=9, use_auth=True)
-                        fb_b = _extract_videos_from_tree(data_fb, limit=25, skip_ids=recent_skip)
-                        local_seen = {x["id"] for x in items}
-                        for bit in fb_b:
-                            if bit["id"] not in local_seen:
-                                local_seen.add(bit["id"])
-                                items.append(bit)
-                    except Exception:
-                        pass
+                    def _job_fresh():
+                        try:
+                            df = _it_post("browse", {"context": web_ctx, "browseId": bid}, timeout=7, use_auth=True)
+                            return _extract_videos_from_tree(df, limit=32, skip_ids=local_seen), _extract_cont_token(df)
+                        except Exception:
+                            return [], ""
+
+                    def _job_rel(svid):
+                        try:
+                            return _innertube_related(svid, limit=24, skip_ids=local_seen), ""
+                        except Exception:
+                            return [], ""
+
+                    seeds = _pick_seed_vids(ck, count=2)
+                    with _cf.ThreadPoolExecutor(max_workers=4) as bex:
+                        futs = [bex.submit(_job_cont), bex.submit(_job_fresh)]
+                        for sv in seeds:
+                            futs.append(bex.submit(_job_rel, sv))
+                        for idx_f, fut in enumerate(futs):
+                            got, ntok = fut.result()
+                            if idx_f == 0:
+                                if ntok:
+                                    _YTM_BROWSE_CONT[ck] = ntok
+                                    tok = ntok
+                                elif saved_tok:
+                                    _YTM_BROWSE_CONT.pop(ck, None)
+                            elif idx_f == 1 and ntok and not tok:
+                                _YTM_BROWSE_CONT[ck] = ntok
+                                tok = ntok
+                            for it in got:
+                                if it["id"] not in local_seen:
+                                    local_seen.add(it["id"])
+                                    items.append(it)
+
+                    if len(items) < 24:
+                        extra_seeds = _pick_seed_vids(ck, count=3)
+                        with _cf.ThreadPoolExecutor(max_workers=3) as bex2:
+                            for got, _ in bex2.map(_job_rel, extra_seeds):
+                                for it in got:
+                                    if it["id"] not in local_seen:
+                                        local_seen.add(it["id"])
+                                        items.append(it)
 
                 _record_seen_items(ck, items)
                 cid = _store_cont("browse", tok, True, "", seen_set)
@@ -2710,7 +2716,9 @@ def _start_ytm_socket_bridge():
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
             ]
-            for idx, (cl_ctx, ua) in enumerate(clients):
+
+            def _try_client(idx_pair):
+                idx, (cl_ctx, ua) = idx_pair
                 try:
                     payload = {
                         "context": {"client": cl_ctx},
@@ -2718,15 +2726,15 @@ def _start_ytm_socket_bridge():
                         "contentCheckOk": True,
                         "racyCheckOk": True,
                     }
-                    data = _it_post("player", payload, ua=ua, timeout=4.5, use_auth=False)
+                    data = _it_post("player", payload, ua=ua, timeout=4.0, use_auth=False)
                     ps = (data.get("playabilityStatus") or {}).get("status")
                     if ps != "OK":
-                        continue
+                        return None
                     sd = data.get("streamingData") or {}
                     fmts = (sd.get("adaptiveFormats") or []) + (sd.get("formats") or [])
                     direct_fmts = [f for f in fmts if isinstance(f, dict) and str(f.get("url") or "").startswith("http")]
                     if not direct_fmts:
-                        continue
+                        return None
                     vd = data.get("videoDetails") or {}
                     dur_sec = float(vd.get("lengthSeconds") or 0)
                     title = str(vd.get("title") or vid)
@@ -2734,13 +2742,24 @@ def _start_ytm_socket_bridge():
                     res = _build_formats_result(vid, title, dur_sec, _fmt_dur(dur_sec), direct_fmts, base_hdrs)
                     a_u = (res.get("audio") or {}).get("m4a_url") or ""
                     if not a_u:
-                        continue
+                        return None
                     if idx == 0 and not verify_probe:
                         return res
                     if _probe_stream_url(a_u, base_hdrs):
                         return res
                 except Exception:
-                    continue
+                    pass
+                return None
+
+            try:
+                with _cf.ThreadPoolExecutor(max_workers=2) as pex:
+                    futs = [pex.submit(_try_client, ip) for ip in enumerate(clients)]
+                    for fut in _cf.as_completed(futs, timeout=5.0):
+                        r_val = fut.result()
+                        if r_val:
+                            return r_val
+            except Exception:
+                pass
             return None
 
         def _extract_formats_info(vid, force=False):
@@ -3146,72 +3165,77 @@ def _start_ytm_socket_bridge():
                 }
             }
 
-            # 1. On refresh, try advancing saved search continuation token first!
-            if refresh or rev > 0:
-                saved_stok = _YTM_SEARCH_CONT.get(sk, "")
-                if saved_stok:
-                    try:
-                        d_sc = _it_post("search", {"context": web_ctx, "continuation": saved_stok}, timeout=9, use_auth=bool(_YTM_AUTH_COOKIE))
-                        items = _extract_videos_from_tree(d_sc, limit=25, skip_ids=seen_set)
-                        tok = _extract_cont_token(d_sc)
-                        if tok:
-                            _YTM_SEARCH_CONT[sk] = tok
-                        else:
-                            _YTM_SEARCH_CONT.pop(sk, None)
-                    except Exception:
-                        _YTM_SEARCH_CONT.pop(sk, None)
-                        items = []
-
-            # 2. Query variation search skipping ALL cumulative seen IDs (so 4th, 5th, 10th refresh always brings new tracks)
-            if len(items) < 10:
-                eff_q = q
-                if refresh or rev > 0:
-                    mod = _REFRESH_MODS[rev % len(_REFRESH_MODS)]
-                    if mod:
-                        eff_q = f"{q} {mod}".strip()
+            if not (refresh or rev > 0):
                 try:
-                    more_s, tok_s = _innertube_search_ex(eff_q, limit=25, skip_ids=seen_set if (refresh or rev > 0) else None)
-                    local_seen = set(seen_set) | {x["id"] for x in items}
-                    for s_it in more_s:
-                        if s_it["id"] not in local_seen or not (refresh or rev > 0):
-                            local_seen.add(s_it["id"])
-                            items.append(s_it)
-                    if tok_s:
-                        _YTM_SEARCH_CONT[sk] = tok_s
-                        if not tok:
-                            tok = tok_s
+                    items, tok = _innertube_search_ex(q, limit=28)
+                    if tok:
+                        _YTM_SEARCH_CONT[sk] = tok
                 except Exception:
-                    pass
+                    items = []
+            else:
+                local_seen = set(seen_set)
+                saved_stok = _YTM_SEARCH_CONT.get(sk, "")
+                m1 = _REFRESH_MODS[rev % len(_REFRESH_MODS)]
+                m2 = _REFRESH_MODS[(rev + 5) % len(_REFRESH_MODS)]
+                q1 = f"{q} {m1}".strip() if m1 else q
+                q2 = f"{q} {m2}".strip() if m2 else f"{q} latest mix"
 
-            # 3. After 4-5 refreshes if search results overlap, pivot via Related Videos of previously seen tracks!
-            if (refresh or rev > 0) and len(items) < 10:
-                local_seen = set(seen_set) | {x["id"] for x in items}
-                for svid in _pick_seed_vids(sk, count=3):
-                    if len(items) >= 20:
-                        break
+                def _s_cont():
+                    if not saved_stok:
+                        return [], ""
                     try:
-                        rel_more = _innertube_related(svid, limit=18, skip_ids=local_seen)
-                        for r_it in rel_more:
-                            if r_it["id"] not in local_seen:
-                                local_seen.add(r_it["id"])
-                                items.append(r_it)
+                        d_sc = _it_post("search", {"context": web_ctx, "continuation": saved_stok}, timeout=7, use_auth=bool(_YTM_AUTH_COOKIE))
+                        return _extract_videos_from_tree(d_sc, limit=30, skip_ids=local_seen), _extract_cont_token(d_sc)
+                    except Exception:
+                        return [], ""
+
+                def _s_var(qv):
+                    try:
+                        return _innertube_search_ex(qv, limit=30, skip_ids=local_seen)
+                    except Exception:
+                        return [], ""
+
+                def _s_rel(svid):
+                    try:
+                        return _innertube_related(svid, limit=24, skip_ids=local_seen), ""
+                    except Exception:
+                        return [], ""
+
+                seeds = _pick_seed_vids(sk, count=2)
+                with _cf.ThreadPoolExecutor(max_workers=4) as sex:
+                    futs = [sex.submit(_s_cont), sex.submit(_s_var, q1), sex.submit(_s_var, q2)]
+                    for sv in seeds:
+                        futs.append(sex.submit(_s_rel, sv))
+                    for idx_f, fut in enumerate(futs):
+                        got, ntok = fut.result()
+                        if idx_f == 0:
+                            if ntok:
+                                _YTM_SEARCH_CONT[sk] = ntok
+                                tok = ntok
+                            elif saved_stok:
+                                _YTM_SEARCH_CONT.pop(sk, None)
+                        elif ntok and not tok:
+                            _YTM_SEARCH_CONT[sk] = ntok
+                            tok = ntok
+                        for it in got:
+                            if it["id"] not in local_seen:
+                                local_seen.add(it["id"])
+                                items.append(it)
+
+                # Guarantee at least 24 brand-new unseen videos
+                if len(items) < 24:
+                    m3 = _REFRESH_MODS[(rev + 11) % len(_REFRESH_MODS)] or "superhit jukebox"
+                    recent_skip = set(_get_seen_pool(sk)["order"][-35:]) | {x["id"] for x in items}
+                    try:
+                        extra_s, extra_tok = _innertube_search_ex(f"{q} {m3}".strip(), limit=32, skip_ids=recent_skip)
+                        for it in extra_s:
+                            if it["id"] not in recent_skip:
+                                recent_skip.add(it["id"])
+                                items.append(it)
+                        if extra_tok and not tok:
+                            tok = extra_tok
                     except Exception:
                         pass
-
-            if (refresh or rev > 0) and len(items) < 5:
-                try:
-                    mod2 = random.choice(_REFRESH_MODS[1:])
-                    recent_skip = set(_get_seen_pool(sk)["order"][-20:])
-                    fb_items, fb_tok = _innertube_search_ex(f"{q} {mod2}".strip(), limit=25, skip_ids=recent_skip)
-                    local_seen = {x["id"] for x in items}
-                    for fit in fb_items:
-                        if fit["id"] not in local_seen:
-                            local_seen.add(fit["id"])
-                            items.append(fit)
-                    if fb_tok and not tok:
-                        tok = fb_tok
-                except Exception:
-                    pass
 
             if len(items) < 3 and not (refresh or rev > 0):
                 try:
@@ -3972,9 +3996,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v13.7"
+        self.title = "MyTube Downloader v13.8"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v13.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v13.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4185,7 +4209,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.7[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.8[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

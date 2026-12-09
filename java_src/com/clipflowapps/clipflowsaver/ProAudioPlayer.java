@@ -1035,15 +1035,15 @@ public class ProAudioPlayer {
 
         String bridgeErr = "";
         if (appCtx != null) {
-            int port = appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
+            int port = getYtmBridgePort();
             if (port > 0) {
                 HttpURLConnection bConn = null;
                 try {
                     URL bu = new URL("http://127.0.0.1:" + port + "/stream?id=" + vid);
                     bConn = (HttpURLConnection) bu.openConnection();
                     bConn.setRequestMethod("GET");
-                    bConn.setConnectTimeout(4000);
-                    bConn.setReadTimeout(22000);
+                    bConn.setConnectTimeout(2500);
+                    bConn.setReadTimeout(6500);
                     int code = bConn.getResponseCode();
                     String body = readStreamAutoGzip(bConn);
                     if (code == 200 && !body.isEmpty()) {
@@ -1813,6 +1813,19 @@ public class ProAudioPlayer {
                         }
                     }
                     final String[] streamPair = resolveYouTubeAudioStream(vid);
+            if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) {
+                for (int _nk = idx + 1; _nk <= idx + 2 && _nk < queue.size(); _nk++) {
+                    File _nf = queue.get(_nk);
+                    if (isOnlineFile(_nf)) {
+                        final String _nvid = extractOnlineVid(_nf);
+                        if (_nvid.length() == 11 && !ONLINE_STREAM_CACHE.containsKey(_nvid)) {
+                            STREAM_POOL.submit(() -> {
+                                try { resolveYouTubeAudioStream(_nvid); } catch (Throwable ignored) {}
+                            });
+                        }
+                    }
+                }
+            }
                     MAIN.post(() -> {
                         if (myGen != playGeneration || mp == null) return;
                         TrackMeta om = ONLINE_META.get(vid);
