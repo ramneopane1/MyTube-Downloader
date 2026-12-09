@@ -95,7 +95,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "13.8";
+        return "13.9";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -443,40 +443,209 @@ public class AutoUpdateManager {
         throw new Exception("Too many redirects");
     }
 
+    private static String[] resolveDirectAssetInfo(String urlStr) throws Exception {
+        String cur = urlStr;
+        for (int hop = 0; hop < 8; hop++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(20000);
+            c.setRequestProperty("User-Agent", "MyTube-Updater");
+            int code = c.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String loc = c.getHeaderField("Location");
+                c.disconnect();
+                if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                cur = loc;
+                continue;
+            }
+            if (code != 200) {
+                c.disconnect();
+                throw new Exception("HTTP " + code);
+            }
+            long len = Build.VERSION.SDK_INT >= 24 ? c.getContentLengthLong() : c.getContentLength();
+            c.disconnect();
+            return new String[]{cur, String.valueOf(len)};
+        }
+        throw new Exception("Too many redirects");
+    }
+
     private static void startInPopupDownload(final Activity act, final String tag, final String apkUrl) {
         sDownloading = true;
-        setUiState(true, true, 0, "Update " + tag + " download shuru ho raha hai...", "Downloading...", false);
+        setUIState(true, true, 0, "Update " + tag + " turbo download shuru ho raha hai...", "Connecting...", false);
         final Context appCtx = act.getApplicationContext();
 
         new Thread(() -> {
             final File finalApk = UpdateApkProvider.getUpdateApkFile(appCtx);
-            File tmpApk = new File(finalApk.getParentFile(), "mytube_update.apk.part");
-            HttpURLConnection conn = null;
+            final File tmpApk = new File(finalApk.getParentFile(), "mytube_update.apk");
+            java.util.concurrent.ExecutorService pool = null;
             try {
-                conn = openWithRedirects(apkUrl);
-                long total = Build.VERSION.SDK_INT >= 24 ? conn.getContentLengthLong() : (long) conn.getContentLength();
-                long got = 0L;
-                long lastTick = 0L;
+                if (tmpApk.exists()) {
+                    try { tmpApk.delete(); } catch (Throwable ignored) {}
+                }
 
-                try (InputStream in = conn.getInputStream();
-                     FileOutputStream out = new FileOutputStream(tmpApk)) {
-                    byte[] buf = new byte[32768];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                        got += n;
-                        long now = System.currentTimeMillis();
-                        if ((now - lastTick) >= 250L) {
-                            lastTick = now;
-                            if (total > 0) {
-                                int pct = (int) Math.min(99L, (got * 100L) / total);
-                                String mb = String.format(Locale.US, "Downloading %d%% (%.1f / %.1f MB)", pct, got / 1048576.0, total / 1048576.0);
-                                setUiState(true, true, pct, mb, "Downloading " + pct + "%", false);
-                            } else {
-                                String mb = String.format(Locale.US, "Downloading %.1f MB...", got / 1048576.0);
-                                setUiState(true, false, 0, mb, "Downloading...", false);
+                String[] info = resolveDirectAssetInfo(apkUrl);
+                final String cdnUrl = info[0];
+                long total = 0L;
+                try { total = Long.parseLong(info[1]); } catch (Throwable ignored) {}
+                boolean supportsRange = false;
+
+                // Probe byte-range support & exact total size from CDN
+                HttpURLConnection pConn = null;
+                try {
+                    pConn = (HttpURLConnection) new URL(cdnUrl).openConnection();
+                    pConn.setInstanceFollowRedirects(true);
+                    pConn.setConnectTimeout(10000);
+                    pConn.setReadTimeout(15000);
+                    pConn.setRequestProperty("User-Agent", "MyTube-Updater");
+                    pConn.setRequestProperty("Range", "bytes=0-0");
+                    int pCode = pConn.getResponseCode();
+                    if (pCode == 206) {
+                        supportsRange = true;
+                        String cr = pConn.getHeaderField("Content-Range");
+                        if (cr != null && cr.contains("/")) {
+                            String totStr = cr.substring(cr.lastIndexOf('/') + 1).trim();
+                            long parsedTot = Long.parseLong(totStr);
+                            if (parsedTot > 0L) total = parsedTot;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (pConn != null) {
+                        try { pConn.disconnect(); } catch (Throwable ignored) {}
+                    }
+                }
+
+                final long startMs = System.currentTimeMillis();
+
+                if (supportsRange && total > 2097152L) {
+                    // Pre-allocate file & download across 12 parallel HTTP Range connections
+                    java.io.RandomAccessFile preRaf = new java.io.RandomAccessFile(tmpApk, "rw");
+                    preRaf.setLength(total);
+                    preRaf.close();
+
+                    final int nThreads = 12;
+                    final long chunkSz = (total + nThreads - 1L) / nThreads;
+                    final java.util.concurrent.atomic.AtomicLong gotBytes = new java.util.concurrent.atomic.AtomicLong(0L);
+                    final java.util.concurrent.atomic.AtomicBoolean aborted = new java.util.concurrent.atomic.AtomicBoolean(false);
+                    pool = java.util.concurrent.Executors.newFixedThreadPool(nThreads);
+                    java.util.List<java.util.concurrent.Future<?>> futs = new java.util.ArrayList<>();
+
+                    for (int t = 0; t < nThreads; t++) {
+                        final int partIdx = t;
+                        final long sByte = partIdx * chunkSz;
+                        final long eByte = Math.min(total - 1L, sByte + chunkSz - 1L);
+                        if (sByte > eByte) continue;
+
+                        futs.add(pool.submit(() -> {
+                            long expectedLen = eByte - sByte + 1L;
+                            for (int attempt = 0; attempt < 5; attempt++) {
+                                if (aborted.get()) throw new Exception("Aborted");
+                                long chunkGot = 0L;
+                                HttpURLConnection c = null;
+                                java.io.RandomAccessFile raf = null;
+                                try {
+                                    c = (HttpURLConnection) new URL(cdnUrl).openConnection();
+                                    c.setInstanceFollowRedirects(true);
+                                    c.setConnectTimeout(12000);
+                                    c.setReadTimeout(25000);
+                                    c.setRequestProperty("User-Agent", "MyTube-Updater");
+                                    c.setRequestProperty("Range", "bytes=" + sByte + "-" + eByte);
+                                    int rc = c.getResponseCode();
+                                    if (rc != 206 && !(rc == 200 && sByte == 0L)) {
+                                        throw new Exception("HTTP " + rc);
+                                    }
+                                    raf = new java.io.RandomAccessFile(tmpApk, "rw");
+                                    raf.seek(sByte);
+                                    try (InputStream in = c.getInputStream()) {
+                                        byte[] buf = new byte[65536];
+                                        int n;
+                                        while ((n = in.read(buf)) > 0) {
+                                            if (aborted.get()) throw new Exception("Aborted");
+                                            long rem = expectedLen - chunkGot;
+                                            if (rem <= 0L) break;
+                                            int toWrite = (int) Math.min((long) n, rem);
+                                            raf.write(buf, 0, toWrite);
+                                            chunkGot += toWrite;
+                                            gotBytes.addAndGet(toWrite);
+                                        }
+                                    }
+                                    if (chunkGot == expectedLen) {
+                                        return null;
+                                    }
+                                } catch (Throwable ex) {
+                                    if (chunkGot > 0L) gotBytes.addAndGet(-chunkGot);
+                                    if (attempt == 4) {
+                                        aborted.set(true);
+                                        throw new Exception("Part " + partIdx + " failed: " + ex.getMessage());
+                                    }
+                                    try { Thread.sleep(400L * (attempt + 1)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                                } finally {
+                                    if (raf != null) { try { raf.close(); } catch (Throwable ignored) {} }
+                                    if (c != null) { try { c.disconnect(); } catch (Throwable ignored) {} }
+                                }
+                            }
+                            aborted.set(true);
+                            throw new Exception("Part " + partIdx + " incomplete");
+                        }));
+                    }
+
+                    while (true) {
+                        boolean allDone = true;
+                        for (java.util.concurrent.Future<?> f : futs) {
+                            if (!f.isDone()) {
+                                allDone = false;
+                                break;
                             }
                         }
+                        long got = gotBytes.get();
+                        int pct = (int) Math.min(99L, (got * 100L) / total);
+                        double sec = Math.max(0.25, (System.currentTimeMillis() - startMs) / 1000.0);
+                        double mbps = (got / 1048576.0) / sec;
+                        String st = String.format(Locale.US, "Downloading %d%% (%.1f / %.1f MB · %.1f MB/s)", pct, got / 1048576.0, total / 1048576.0, mbps);
+                        setUIState(true, true, pct, st, "Downloading " + pct + "%", false);
+                        if (allDone || aborted.get()) break;
+                        Thread.sleep(220L);
+                    }
+
+                    for (java.util.concurrent.Future<?> f : futs) {
+                        f.get();
+                    }
+                } else {
+                    // Fallback single-stream download with live speed meter
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = openWithRedirects(apkUrl);
+                        if (total <= 0L) {
+                            total = Build.VERSION.SDK_INT >= 24 ? conn.getContentLengthLong() : conn.getContentLength();
+                        }
+                        long got = 0L;
+                        long lastTick = 0L;
+                        try (InputStream in = conn.getInputStream();
+                             FileOutputStream out = new FileOutputStream(tmpApk)) {
+                            byte[] buf = new byte[65536];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                out.write(buf, 0, n);
+                                got += n;
+                                long now = System.currentTimeMillis();
+                                if ((now - lastTick) >= 220L) {
+                                    lastTick = now;
+                                    double sec = Math.max(0.25, (now - startMs) / 1000.0);
+                                    double mbps = (got / 1048576.0) / sec;
+                                    if (total > 0L) {
+                                        int pct = (int) Math.min(99L, (got * 100L) / total);
+                                        String mb = String.format(Locale.US, "Downloading %d%% (%.1f / %.1f MB · %.1f MB/s)", pct, got / 1048576.0, total / 1048576.0, mbps);
+                                        setUIState(true, true, pct, mb, "Downloading " + pct + "%", false);
+                                    } else {
+                                        String mb = String.format(Locale.US, "Downloaded %.1f MB (%.1f MB/s)...", got / 1048576.0, mbps);
+                                        setUIState(true, false, 0, mb, "Downloading...", false);
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        if (conn != null) { try { conn.disconnect(); } catch (Throwable ignored) {} }
                     }
                 }
 
@@ -490,10 +659,10 @@ public class AutoUpdateManager {
             } catch (Throwable t) {
                 try { if (tmpApk.exists()) tmpApk.delete(); } catch (Throwable ignored) {}
                 sDownloading = false;
-                setUiState(false, false, 0, "Download fail: " + t.getMessage() + "\nInternet check karke dubara try karein.", "Retry Update", true);
+                setUIState(false, false, 0, "Download fail: " + t.getMessage(), "Retry Update", true);
             } finally {
-                if (conn != null) {
-                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                if (pool != null) {
+                    try { pool.shutdownNow(); } catch (Throwable ignored) {}
                 }
             }
         }).start();
