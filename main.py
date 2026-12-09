@@ -2050,6 +2050,7 @@ def probe_photo_or_pdf(url, custom_headers=None):
 
 _YTM_SOCK_PORT = 0
 _YTM_URL_CACHE = {}
+_YTM_INFLIGHT = {}
 
 def _start_ytm_socket_bridge():
     global _YTM_SOCK_PORT
@@ -2299,6 +2300,18 @@ def _start_ytm_socket_bridge():
                                 "views": views,
                                 "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                             })
+                    def _prewarm_top_vids(vlist):
+                        for _pv in vlist:
+                            if _pv in _YTM_URL_CACHE or _pv in _YTM_INFLIGHT:
+                                continue
+                            _YTM_INFLIGHT[_pv] = True
+                            try:
+                                _resolve_stream_info(_pv, force=False)
+                            except Exception:
+                                pass
+                            finally:
+                                _YTM_INFLIGHT.pop(_pv, None)
+                    threading.Thread(target=_prewarm_top_vids, args=([it["id"] for it in items[:2]],), daemon=True).start()
                     return _reply_json(conn, 200, {"ok": True, "items": items})
 
                 elif parsed.path == "/stream":
@@ -2520,9 +2533,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v11.2"
+        self.title = "MyTube Downloader v11.3"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v11.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v11.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2726,7 +2739,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.2[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.3[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -3645,6 +3658,7 @@ class MyTubeApp(App):
                 if kind == "audio":
                     opts["format"] = "bestaudio/best"
                     opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}]
+                    opts["postprocessor_args"] = ["-threads", "0", "-compression_level", "7"]
                 else:
                     h_lim = int(mode) if mode.isdigit() else 720
                     opts["format"] = f"bestvideo[height<={h_lim}]+bestaudio/best[height<={h_lim}]/best"
@@ -4091,9 +4105,9 @@ class MyTubeApp(App):
                     src_audio = dl_f[0]
                 check_cancelled(); final_filename = f"{base_name}_{bitrate}k.mp3"; local_out = os.path.join(wdir, f"out_{uid}.mp3")
                 set_job_stage(f"MP3 {bitrate}k...", f"Converting MP3 {bitrate}k...", -1)
-                ok, err = run_ffmpeg_cmd(["-y", "-i", src_audio, "-vn", "-c:a", "libmp3lame", "-b:a", f"{bitrate}k", "-id3v2_version", "3", local_out], is_cancelled_bool, ff_log)
+                ok, err = run_ffmpeg_cmd(["-y", "-threads", "0", "-i", src_audio, "-vn", "-c:a", "libmp3lame", "-compression_level", "7", "-b:a", f"{bitrate}k", "-id3v2_version", "3", local_out], is_cancelled_bool, ff_log)
                 if not ok or not os.path.exists(local_out) or os.path.getsize(local_out) < 1000:
-                    ok, err = run_ffmpeg_cmd(["-y", "-i", src_audio, "-vn", "-b:a", f"{bitrate}k", local_out], is_cancelled_bool, ff_log)
+                    ok, err = run_ffmpeg_cmd(["-y", "-threads", "0", "-i", src_audio, "-vn", "-compression_level", "7", "-b:a", f"{bitrate}k", local_out], is_cancelled_bool, ff_log)
                 if ok and os.path.exists(local_out) and os.path.getsize(local_out) >= 1000:
                     try: os.remove(src_audio)
                     except Exception: pass

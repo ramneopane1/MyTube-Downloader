@@ -39,10 +39,14 @@ public class FastMediaPlayer {
         boolean onError(FastMediaPlayer mp, int what, int extra);
     }
 
+    private static ExoPlayer sharedExo;
+    private static Player.Listener sharedExoListener;
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Context appCtx;
     private MediaPlayer nativeMp;
     private ExoPlayer exo;
+    private Player.Listener myExoListener;
     private boolean useExo = false;
 
     private Uri pendingUri;
@@ -112,51 +116,66 @@ public class FastMediaPlayer {
     }
 
     private void ensureExo() {
-        if (exo != null || appCtx == null) return;
-        DefaultLoadControl lc = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15000, 50000, 350, 800)
-            .build();
-        exo = new ExoPlayer.Builder(appCtx)
-            .setLoadControl(lc)
-            .build();
-        androidx.media3.common.AudioAttributes aa = new androidx.media3.common.AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build();
-        exo.setAudioAttributes(aa, false);
-        exo.setWakeMode(C.WAKE_MODE_NETWORK);
-        exo.setSeekParameters(SeekParameters.CLOSEST_SYNC);
-        exo.addListener(new Player.Listener() {
-            @Override
-            public void onPlaybackStateChanged(int state) {
-                if (exo == null || !useExo) return;
-                if (state == Player.STATE_READY) {
-                    try {
-                        long d = exo.getDuration();
-                        if (d != C.TIME_UNSET && d >= 0) cachedDur = (int) d;
-                        cachedSessionId = exo.getAudioSessionId();
-                    } catch (Throwable ignored) {}
-                    if (!exoPreparedFired) {
-                        exoPreparedFired = true;
-                        OnPreparedListener l = preparedListener;
-                        if (l != null) l.onPrepared(FastMediaPlayer.this);
+        if (appCtx == null) return;
+        if (sharedExo == null) {
+            DefaultLoadControl lc = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(10000, 30000, 100, 250)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+            sharedExo = new ExoPlayer.Builder(appCtx)
+                .setLoadControl(lc)
+                .build();
+            androidx.media3.common.AudioAttributes aa = new androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build();
+            sharedExo.setAudioAttributes(aa, false);
+            sharedExo.setWakeMode(C.WAKE_MODE_NETWORK);
+            sharedExo.setSeekParameters(SeekParameters.CLOSEST_SYNC);
+        }
+        if (sharedExoListener != null && sharedExoListener != myExoListener) {
+            try { sharedExo.removeListener(sharedExoListener); } catch (Throwable ignored) {}
+            sharedExoListener = null;
+        }
+        if (myExoListener == null) {
+            myExoListener = new Player.Listener() {
+                @Override
+                public void onPlaybackStateChanged(int state) {
+                    if (exo == null || !useExo) return;
+                    if (state == Player.STATE_READY) {
+                        try {
+                            long d = exo.getDuration();
+                            if (d != C.TIME_UNSET && d >= 0) cachedDur = (int) d;
+                            cachedSessionId = exo.getAudioSessionId();
+                        } catch (Throwable ignored) {}
+                        if (!exoPreparedFired) {
+                            exoPreparedFired = true;
+                            cachedPlaying = exo.getPlayWhenReady();
+                            OnPreparedListener l = preparedListener;
+                            if (l != null) l.onPrepared(FastMediaPlayer.this);
+                        }
+                    } else if (state == Player.STATE_ENDED) {
+                        cachedPlaying = false;
+                        OnCompletionListener l = completionListener;
+                        if (l != null) l.onCompletion(FastMediaPlayer.this);
                     }
-                } else if (state == Player.STATE_ENDED) {
-                    cachedPlaying = false;
-                    OnCompletionListener l = completionListener;
-                    if (l != null) l.onCompletion(FastMediaPlayer.this);
                 }
-            }
 
-            @Override
-            public void onPlayerError(PlaybackException error) {
-                if (!useExo) return;
-                cachedPlaying = false;
-                OnErrorListener l = errorListener;
-                int code = (error != null) ? error.errorCode : -1;
-                if (l != null) l.onError(FastMediaPlayer.this, 1, code);
-            }
-        });
+                @Override
+                public void onPlayerError(PlaybackException error) {
+                    if (!useExo) return;
+                    cachedPlaying = false;
+                    OnErrorListener l = errorListener;
+                    int code = (error != null) ? error.errorCode : -1;
+                    if (l != null) l.onError(FastMediaPlayer.this, 1, code);
+                }
+            };
+        }
+        if (sharedExoListener != myExoListener) {
+            sharedExo.addListener(myExoListener);
+            sharedExoListener = myExoListener;
+        }
+        exo = sharedExo;
     }
 
     public void setOnPreparedListener(OnPreparedListener l) {
@@ -242,7 +261,7 @@ public class FastMediaPlayer {
                 exoPreparedFired = false;
                 cachedPos = 0;
                 cachedDur = 0;
-                cachedPlaying = false;
+                cachedPlaying = true;
                 ensureExo();
                 if (exo == null) return;
                 String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36";
@@ -260,16 +279,16 @@ public class FastMediaPlayer {
                 DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory()
                     .setUserAgent(ua)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(8000)
-                    .setReadTimeoutMs(12000);
+                    .setConnectTimeoutMs(6000)
+                    .setReadTimeoutMs(10000);
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
                 ProgressiveMediaSource src = new ProgressiveMediaSource.Factory(hf)
                     .createMediaSource(MediaItem.fromUri(pendingUri));
-                exo.setMediaSource(src);
+                exo.setMediaSource(src, true);
                 exo.setRepeatMode(looping ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
                 exo.setVolume((volLeft + volRight) * 0.5f);
                 exo.setPlaybackParameters(new PlaybackParameters(curSpeed, curPitch));
-                exo.setPlayWhenReady(false);
+                exo.setPlayWhenReady(true);
                 exo.prepare();
             });
             return;
@@ -321,12 +340,11 @@ public class FastMediaPlayer {
         cachedDur = 0;
         cachedPlaying = false;
         if (exo != null) {
+            final ExoPlayer eRef = exo;
+            final Player.Listener lRef = myExoListener;
             runOnMain(() -> {
-                if (exo != null) {
-                    try {
-                        exo.stop();
-                        exo.clearMediaItems();
-                    } catch (Throwable ignored) {}
+                if (eRef != null && sharedExoListener == lRef) {
+                    try { eRef.stop(); } catch (Throwable ignored) {}
                 }
             });
         }
@@ -341,10 +359,15 @@ public class FastMediaPlayer {
         errorListener = null;
         cachedPlaying = false;
         if (exo != null) {
-            final ExoPlayer toRelease = exo;
+            final ExoPlayer eRef = exo;
+            final Player.Listener lRef = myExoListener;
             exo = null;
             runOnMain(() -> {
-                try { toRelease.release(); } catch (Throwable ignored) {}
+                if (lRef != null && sharedExoListener == lRef) {
+                    try { eRef.removeListener(lRef); } catch (Throwable ignored) {}
+                    sharedExoListener = null;
+                    try { eRef.stop(); } catch (Throwable ignored) {}
+                }
             });
         }
         if (nativeMp != null) {

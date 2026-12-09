@@ -336,14 +336,16 @@ public class ProAudioPlayer {
                 TrackMeta om = ONLINE_META.get(extractOnlineVid(f));
                 if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
                 if (queue.size() > 1) {
-                    final int nextI = (curIdx + 1) % queue.size();
-                    final File nf = queue.get(nextI);
-                    if (isOnlineFile(nf)) {
-                        final String nVid = extractOnlineVid(nf);
-                        if (!ONLINE_STREAM_CACHE.containsKey(nVid)) {
-                            STREAM_POOL.submit(() -> {
-                                try { resolveYouTubeAudioStream(nVid); } catch (Throwable ignored) {}
-                            });
+                    final int maxPref = Math.min(2, queue.size() - 1);
+                    for (int step = 1; step <= maxPref; step++) {
+                        final File nf = queue.get((curIdx + step) % queue.size());
+                        if (isOnlineFile(nf)) {
+                            final String nVid = extractOnlineVid(nf);
+                            if (!ONLINE_STREAM_CACHE.containsKey(nVid)) {
+                                STREAM_POOL.submit(() -> {
+                                    try { resolveYouTubeAudioStream(nVid); } catch (Throwable ignored) {}
+                                });
+                            }
                         }
                     }
                 }
