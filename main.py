@@ -2050,6 +2050,7 @@ def probe_photo_or_pdf(url, custom_headers=None):
 
 _YTM_SOCK_PORT = 0
 _YTM_URL_CACHE = {}
+_YTM_SEARCH_CACHE = {}
 _YTM_INFLIGHT = {}
 _YTM_FMT_CACHE = {}
 _YTM_DL_JOBS = {}
@@ -2615,6 +2616,10 @@ def _start_ytm_socket_bridge():
                     q = (qs.get("q", [""])[0] or "").strip()
                     if not q:
                         return _reply_json(conn, 400, {"ok": False, "err": "empty_query"})
+                    _sk = q.lower()
+                    _sc = _YTM_SEARCH_CACHE.get(_sk)
+                    if _sc and time.time() < _sc[1]:
+                        return _reply_json(conn, 200, {"ok": True, "items": _sc[0]})
                     import yt_dlp
                     opts = {
                         "quiet": True,
@@ -2661,6 +2666,8 @@ def _start_ytm_socket_bridge():
                             finally:
                                 _YTM_INFLIGHT.pop(_pv, None)
                     threading.Thread(target=_prewarm_top_vids, args=([it["id"] for it in items[:3]],), daemon=True).start()
+                    if items:
+                        _YTM_SEARCH_CACHE[_sk] = (items, time.time() + 600)
                     return _reply_json(conn, 200, {"ok": True, "items": items})
 
                 elif parsed.path == "/stream":
@@ -2946,9 +2953,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v12.0"
+        self.title = "MyTube Downloader v12.1"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v12.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v12.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3152,7 +3159,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.0[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.1[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

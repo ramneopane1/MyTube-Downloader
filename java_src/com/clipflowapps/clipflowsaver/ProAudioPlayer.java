@@ -86,6 +86,18 @@ public class ProAudioPlayer {
         }
     }
 
+    public static void playLocalQueue(final Activity act, final java.util.List<File> files, final int idx) {
+        if (act == null || files == null || files.isEmpty()) return;
+        appCtx = act.getApplicationContext();
+        isPrivateMode = false;
+        activeVideoQuality = "Audio-only";
+        queue.clear();
+        queue.addAll(files);
+        int start = Math.max(0, Math.min(idx, queue.size() - 1));
+        playAt(start, null);
+        showCurrent(act, null);
+    }
+
     public static boolean hasActiveTrack() {
         return !queue.isEmpty() && curIdx >= 0 && curIdx < queue.size();
     }
