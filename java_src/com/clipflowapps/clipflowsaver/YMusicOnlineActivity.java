@@ -460,6 +460,51 @@ public class YMusicOnlineActivity extends Activity {
     // =========================================================
     // Network Feed Loader (/search bridge)
     // =========================================================
+    private int resolveLiveBridgePort() {
+        int live = ProAudioPlayer.getLiveStaticBridgePort();
+        if (live > 1024 && live < 65535) {
+            bridgePort = live;
+            ProAudioPlayer.setYtmBridgePort(this, live);
+            return live;
+        }
+        try {
+            if (getIntent() != null && getIntent().getExtras() != null) {
+                Bundle ex = getIntent().getExtras();
+                int fallback = 0;
+                for (String k : ex.keySet()) {
+                    Object val = ex.get(k);
+                    int cand = 0;
+                    if (val instanceof Integer) cand = (Integer) val;
+                    else if (val instanceof Long) cand = ((Long) val).intValue();
+                    else if (val instanceof String) {
+                        try { cand = Integer.parseInt(((String) val).trim()); } catch (Throwable ignored) {}
+                    }
+                    if (cand > 1024 && cand < 65535) {
+                        String lk = k != null ? k.toLowerCase() : "";
+                        if (lk.contains("port") || lk.contains("ytm") || lk.contains("sock") || lk.contains("bridge")) {
+                            bridgePort = cand;
+                            ProAudioPlayer.setYtmBridgePort(this, cand);
+                            return cand;
+                        }
+                        if (fallback == 0) fallback = cand;
+                    }
+                }
+                if (fallback > 0) {
+                    bridgePort = fallback;
+                    ProAudioPlayer.setYtmBridgePort(this, fallback);
+                    return fallback;
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (bridgePort > 1024 && bridgePort < 65535) return bridgePort;
+        int pref = ProAudioPlayer.getYtmBridgePort(this);
+        if (pref > 1024 && pref < 65535) {
+            bridgePort = pref;
+            return pref;
+        }
+        return 0;
+    }
+
     private void fetchOnlineFeed(final String query, final boolean markMix, final boolean forceRefresh) {
         final String key = query.toLowerCase().trim();
         if (!forceRefresh && FEED_MEM_CACHE.containsKey(key)) {
@@ -473,14 +518,33 @@ public class YMusicOnlineActivity extends Activity {
         final int seq = ++loadSeq;
         feedSpinner.setVisibility(View.VISIBLE);
         tvEmptyState.setVisibility(View.GONE);
+        tvEmptyState.setOnClickListener(v -> loadCurrentTab(true));
         displayList.clear();
         feedAdapter.notifyDataSetChanged();
 
-        final int port = bridgePort > 0 ? bridgePort : ProAudioPlayer.getYtmBridgePort();
+        final int port = resolveLiveBridgePort();
         if (port <= 0) {
-            feedSpinner.setVisibility(View.GONE);
-            tvEmptyState.setText("YouTube bridge start ho raha hai — 2 second baad retry karein");
-            tvEmptyState.setVisibility(View.VISIBLE);
+            final int[] tries = {0};
+            final Runnable retryTask = new Runnable() {
+                @Override
+                public void run() {
+                    if (seq != loadSeq || isFinishing()) return;
+                    int p = resolveLiveBridgePort();
+                    if (p > 0) {
+                        fetchOnlineFeed(query, markMix, forceRefresh);
+                        return;
+                    }
+                    tries[0]++;
+                    if (tries[0] < 10) {
+                        mainHandler.postDelayed(this, 500);
+                    } else {
+                        feedSpinner.setVisibility(View.GONE);
+                        tvEmptyState.setText("Bridge connect nahi ho paya — yahan tap karke retry karein");
+                        tvEmptyState.setVisibility(View.VISIBLE);
+                    }
+                }
+            };
+            mainHandler.postDelayed(retryTask, 450);
             return;
         }
 
@@ -701,7 +765,7 @@ public class YMusicOnlineActivity extends Activity {
         if (item.localFile == null && item.id.length() == 11) {
             sheet.addView(makeSheetAction("\u2193   Download (Audio / Video)", () -> {
                 dlg.dismiss();
-                int p = bridgePort > 0 ? bridgePort : ProAudioPlayer.getYtmBridgePort();
+                int p = resolveLiveBridgePort();
                 YMusicDownloadSheet.show(YMusicOnlineActivity.this, item.id, item.title, item.artist, THUMB_CACHE.get(item.id), p);
             }));
 
@@ -1002,13 +1066,7 @@ public class YMusicOnlineActivity extends Activity {
         }
         prefs = getSharedPreferences(PREF_YM, MODE_PRIVATE);
 
-        if (getIntent() != null) {
-            bridgePort = getIntent().getIntExtra("ytm_bridge_port", 0);
-            if (bridgePort <= 0) bridgePort = getIntent().getIntExtra("ytm_bridge_port", 0);
-            if (bridgePort <= 0) bridgePort = getIntent().getIntExtra("ytm_port", 0);
-        }
-        if (bridgePort <= 0) bridgePort = ProAudioPlayer.getYtmBridgePort();
-        if (bridgePort > 0) ProAudioPlayer.setYtmBridgePort(this, bridgePort);
+        bridgePort = resolveLiveBridgePort();
 
         FrameLayout rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(BG_MAIN);
@@ -1100,7 +1158,7 @@ public class YMusicOnlineActivity extends Activity {
             View line = new View(this);
             line.setBackgroundColor(i == 0 ? ORANGE : Color.TRANSPARENT);
             tabLines[i] = line;
-            cell.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2.5f < 3 ? 3 : 3)));
+            cell.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
             cell.setOnClickListener(v -> selectTab(idx));
             tabBar.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1236,7 +1294,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v12.1");
+        dSub.setText("Audio & Video Hub  ·  v12.2");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

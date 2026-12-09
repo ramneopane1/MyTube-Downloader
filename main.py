@@ -2846,7 +2846,11 @@ def _start_ytm_socket_bridge():
         srv.bind(("127.0.0.1", 0))
         srv.listen(24)
         _YTM_SOCK_PORT = srv.getsockname()[1]
-
+        try:
+            from jnius import autoclass as _ytm_ac
+            _ytm_ac('com.clipflowapps.clipflowsaver.ProAudioPlayer').setYtmBridgePort(None, int(_YTM_SOCK_PORT))
+        except Exception:
+            pass
         def _accept_loop():
             while True:
                 try:
@@ -2953,9 +2957,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v12.1"
+        self.title = "MyTube Downloader v12.2"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v12.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v12.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3082,6 +3086,13 @@ class MyTubeApp(App):
 
     def open_ymusic_online_hub(self):
         try:
+            _bp = _start_ytm_socket_bridge()
+            if _bp:
+                from jnius import autoclass as _h_ac
+                _h_ac('com.clipflowapps.clipflowsaver.ProAudioPlayer').setYtmBridgePort(None, int(_bp))
+        except Exception:
+            pass
+        try:
             port = _start_ytm_socket_bridge()
             from jnius import autoclass
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
@@ -3159,7 +3170,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.1[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.2[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

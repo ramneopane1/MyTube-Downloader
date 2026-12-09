@@ -78,12 +78,29 @@ public class ProAudioPlayer {
     private static WeakReference<TextureView> sVideoTvRef = new WeakReference<>(null);
     private static int sAudioHeroHeightPx = 0;
 
-        public static void setYtmBridgePort(Context ctx, int port) {
-        if (ctx != null && port > 0) {
-            ctx.getApplicationContext()
-                .getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE)
-                .edit().putInt("ytm_bridge_port", port).apply();
+    private static volatile int sStaticBridgePort = 0;
+
+    public static void setYtmBridgePort(Context ctx, int port) {
+        if (port > 1024 && port < 65535) sStaticBridgePort = port;
+        if (ctx != null) {
+            if (appCtx == null) appCtx = ctx.getApplicationContext();
+            if (port > 1024 && port < 65535 && appCtx != null) {
+                appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE)
+                    .edit().putInt("ytm_bridge_port", port).apply();
+            }
         }
+    }
+
+    public static int getLiveStaticBridgePort() {
+        return sStaticBridgePort;
+    }
+
+    public static int getYtmBridgePort(Context ctx) {
+        if (sStaticBridgePort > 1024 && sStaticBridgePort < 65535) return sStaticBridgePort;
+        Context c = (ctx != null) ? ctx.getApplicationContext() : appCtx;
+        if (c == null) return 0;
+        if (appCtx == null) appCtx = c;
+        return c.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
     }
 
     public static void playLocalQueue(final Activity act, final java.util.List<File> files, final int idx) {
@@ -162,6 +179,7 @@ public class ProAudioPlayer {
     }
 
     public static int getYtmBridgePort() {
+        if (sStaticBridgePort > 1024 && sStaticBridgePort < 65535) return sStaticBridgePort;
         if (appCtx == null) return 0;
         return appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
     }
