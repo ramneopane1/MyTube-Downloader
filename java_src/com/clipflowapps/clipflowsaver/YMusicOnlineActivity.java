@@ -3629,7 +3629,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v13.9");
+        dSub.setText("Audio & Video Hub  ·  v14.0");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3741,10 +3741,8 @@ public class YMusicOnlineActivity extends Activity {
             selectTab(0);
             return;
         }
-        saveUiState("ymusic");
-        if (!moveTaskToBack(true)) {
-            super.onBackPressed();
-        }
+        saveUiState("main");
+        super.onBackPressed();
     }
 
     @Override

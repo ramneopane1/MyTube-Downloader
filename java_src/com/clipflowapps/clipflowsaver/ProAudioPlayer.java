@@ -1058,8 +1058,8 @@ public class ProAudioPlayer {
                     URL bu = new URL("http://127.0.0.1:" + port + "/stream?id=" + vid);
                     bConn = (HttpURLConnection) bu.openConnection();
                     bConn.setRequestMethod("GET");
-                    bConn.setConnectTimeout(2500);
-                    bConn.setReadTimeout(6500);
+                    bConn.setConnectTimeout(1800);
+                    bConn.setReadTimeout(5000);
                     int code = bConn.getResponseCode();
                     String body = readStreamAutoGzip(bConn);
                     if (code == 200 && !body.isEmpty()) {

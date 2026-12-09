@@ -2715,6 +2715,10 @@ def _start_ytm_socket_bridge():
                     {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
+                (
+                    {"clientName": "ANDROID_MUSIC", "clientVersion": "7.29.52", "androidSdkVersion": 34, "osName": "Android", "osVersion": "14", "hl": "en", "gl": "IN"},
+                    "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14; en_IN) gzip",
+                ),
             ]
 
             def _try_client(idx_pair):
@@ -2726,7 +2730,7 @@ def _start_ytm_socket_bridge():
                         "contentCheckOk": True,
                         "racyCheckOk": True,
                     }
-                    data = _it_post("player", payload, ua=ua, timeout=4.0, use_auth=False)
+                    data = _it_post("player", payload, ua=ua, timeout=3.5, use_auth=False)
                     ps = (data.get("playabilityStatus") or {}).get("status")
                     if ps != "OK":
                         return None
@@ -2743,7 +2747,7 @@ def _start_ytm_socket_bridge():
                     a_u = (res.get("audio") or {}).get("m4a_url") or ""
                     if not a_u:
                         return None
-                    if idx == 0 and not verify_probe:
+                    if not verify_probe:
                         return res
                     if _probe_stream_url(a_u, base_hdrs):
                         return res
@@ -2752,9 +2756,9 @@ def _start_ytm_socket_bridge():
                 return None
 
             try:
-                with _cf.ThreadPoolExecutor(max_workers=2) as pex:
+                with _cf.ThreadPoolExecutor(max_workers=3) as pex:
                     futs = [pex.submit(_try_client, ip) for ip in enumerate(clients)]
-                    for fut in _cf.as_completed(futs, timeout=5.0):
+                    for fut in _cf.as_completed(futs, timeout=4.2):
                         r_val = fut.result()
                         if r_val:
                             return r_val
@@ -3996,9 +4000,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v13.9"
+        self.title = "MyTube Downloader v14.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v13.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v14.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4209,7 +4213,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.9[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v14.0[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

@@ -457,7 +457,8 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     @Override protected void onResume() { super.onResume(); sActiveInstance = this; }
-    @Override protected void onPause() { super.onPause(); }
+    @Override protected void onPause() {
+        clearBrowserSessionOnly(); super.onPause(); }
     @Override protected void onStop() { super.onStop(); wipeBrowserDataSilently(); if (!isFinishing()) { finish(); } }
 
     private void setupWebView() {
@@ -843,6 +844,7 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        clearBrowserSessionOnly();
         wipeBrowserDataSilently();
         if (sActiveInstance == this) sActiveInstance = null;
         try { if (probePool != null) probePool.shutdownNow(); } catch (Exception ignored) {}
@@ -913,6 +915,29 @@ public class BrowserSnifferActivity extends Activity {
             } catch (Throwable ignored) {}
         }
         return "";
+    }
+
+
+    private void clearBrowserSessionOnly() {
+        try {
+            if (webView != null) {
+                webView.stopLoading();
+                webView.clearCache(true);
+                webView.clearHistory();
+                webView.clearFormData();
+                webView.loadUrl("about:blank");
+            }
+        } catch (Throwable ignored) {}
+        try {
+            android.webkit.WebStorage.getInstance().deleteAllData();
+        } catch (Throwable ignored) {}
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                cm.removeAllCookies(null);
+                cm.flush();
+            }
+        } catch (Throwable ignored) {}
     }
 
 }
