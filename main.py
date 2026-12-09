@@ -2056,7 +2056,7 @@ def _start_ytm_socket_bridge():
     if _YTM_SOCK_PORT:
         return _YTM_SOCK_PORT
     try:
-        import os, ssl, socket, threading, json, time, tempfile, urllib.parse, urllib.request, urllib.error
+        import os, ssl, socket, threading, json, time, tempfile, urllib.parse, urllib.request
         _SSL_CTX = ssl._create_unverified_context()
         _STATUS_TXT = {
             200: "OK",
@@ -2086,10 +2086,8 @@ def _start_ytm_socket_bridge():
                 ph["Accept"] = "*/*"
                 ph["Range"] = "bytes=0-1023"
                 req = urllib.request.Request(u, headers=ph)
-                with urllib.request.urlopen(req, timeout=7, context=_SSL_CTX) as r:
-                    st = getattr(r, "status", 200)
-                    chunk = r.read(64)
-                    return st in (200, 206) and len(chunk) > 0
+                with urllib.request.urlopen(req, timeout=6, context=_SSL_CTX) as r:
+                    return getattr(r, "status", 200) in (200, 206) and len(r.read(64)) > 0
             except Exception:
                 return False
 
@@ -2101,7 +2099,6 @@ def _start_ytm_socket_bridge():
                     return u, hdrs, ""
 
             import yt_dlp
-            # Default yt-dlp client FIRST (verified 2.2s + HTTP 206 audio/mp4)
             client_configs = [
                 None,
                 ["android_vr", "tv_embedded", "ios"],
@@ -2116,10 +2113,11 @@ def _start_ytm_socket_bridge():
                         "nocheckcertificate": True,
                         "geo_bypass": True,
                         "cachedir": False,
+                        "noplaylist": True,
                         "ignore_no_formats_error": True,
                         "skip_download": True,
-                        "socket_timeout": 12,
-                        "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
+                        "socket_timeout": 10,
+                        "format": "140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
                     }
                     if clients:
                         opts["extractor_args"] = {"youtube": {"player_client": clients}}
@@ -2129,8 +2127,13 @@ def _start_ytm_socket_bridge():
                         continue
 
                     base_hdrs = dict(info.get("http_headers") or {})
-                    cand = []
                     u0 = str(info.get("url") or "")
+                    # Fast path: default yt-dlp itag=140/m4a returns immediately (no extra probe latency)
+                    if clients is None and not force and u0.startswith("http") and ".m3u8" not in u0 and "manifest.googlevideo.com" not in u0:
+                        _YTM_URL_CACHE[vid] = (u0, base_hdrs, now + 1800)
+                        return u0, base_hdrs, ""
+
+                    cand = []
                     if u0.startswith("http") and ".m3u8" not in u0 and "manifest.googlevideo.com" not in u0:
                         cand.append((2000.0, u0, base_hdrs))
 
@@ -2151,7 +2154,7 @@ def _start_ytm_socket_bridge():
 
                     cand.sort(key=lambda x: x[0], reverse=True)
                     seen_u = set()
-                    for _, cu, ch in cand[:4]:
+                    for _, cu, ch in cand[:3]:
                         if cu in seen_u:
                             continue
                         seen_u.add(cu)
@@ -2190,7 +2193,8 @@ def _start_ytm_socket_bridge():
                 "nocheckcertificate": True,
                 "geo_bypass": True,
                 "cachedir": False,
-                "format": "bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
+                "noplaylist": True,
+                "format": "140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
                 "outtmpl": out_tpl,
                 "socket_timeout": 15,
             }
@@ -2380,7 +2384,7 @@ def _start_ytm_socket_bridge():
 
                         if method != "HEAD":
                             while True:
-                                chunk = resp.read(32768)
+                                chunk = resp.read(65536)
                                 if not chunk:
                                     break
                                 conn.sendall(chunk)
@@ -2513,9 +2517,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v11.0"
+        self.title = "MyTube Downloader v11.1"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v11.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v11.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2719,7 +2723,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.0[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.1[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

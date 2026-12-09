@@ -305,6 +305,14 @@ public class ProAudioPlayer {
         return sb.toString();
     }
 
+    private static boolean isCurrentOnline() {
+        try {
+            return curIdx >= 0 && curIdx < queue.size() && isOnlineFile(queue.get(curIdx));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static void setupAudioAttributes(MediaPlayer player) {
         if (player == null) return;
         try {
@@ -327,6 +335,18 @@ public class ProAudioPlayer {
             if (isOnlineFile(f)) {
                 TrackMeta om = ONLINE_META.get(extractOnlineVid(f));
                 if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
+                if (queue.size() > 1) {
+                    final int nextI = (curIdx + 1) % queue.size();
+                    final File nf = queue.get(nextI);
+                    if (isOnlineFile(nf)) {
+                        final String nVid = extractOnlineVid(nf);
+                        if (!ONLINE_STREAM_CACHE.containsKey(nVid)) {
+                            STREAM_POOL.submit(() -> {
+                                try { resolveYouTubeAudioStream(nVid); } catch (Throwable ignored) {}
+                            });
+                        }
+                    }
+                }
             }
             requestFocus();
             try { p.setLooping(repeatMode == 2); } catch (Throwable ignored) {}
@@ -362,8 +382,6 @@ public class ProAudioPlayer {
                 if (onlineStage < 2 && !proxyU.isEmpty()) {
                     onlineStage = 2;
                     prepared = false;
-                    curArtist = "[S2] Proxy stream (" + w + "/" + e + ")...";
-                    notifyUi();
                     try {
                         player.reset();
                         attachMediaPlayerListeners(player, f);
@@ -375,16 +393,12 @@ public class ProAudioPlayer {
                 if (onlineStage < 3 && !cacheU.isEmpty()) {
                     onlineStage = 3;
                     prepared = false;
-                    curArtist = "[S3] Caching M4A (" + w + "/" + e + ")...";
-                    notifyUi();
                     triggerBufferedCachePlay(errVid, cacheU, playGeneration, f);
                     return true;
                 }
                 ONLINE_STREAM_CACHE.remove(errVid);
-                curArtist = "Err S" + onlineStage + " (" + w + "/" + e + ") — Download karein";
-                notifyUi();
             }
-            if (appCtx != null) Toast.makeText(appCtx, "Player err S" + onlineStage + " (" + w + "/" + e + ")", Toast.LENGTH_LONG).show();
+            if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
             return true;
         });
     }
@@ -530,46 +544,31 @@ public class ProAudioPlayer {
     }
 
     private static void triggerBufferedCachePlay(final String vid, final String cacheUrl, final int gen, final File f) {
-        if (cacheUrl == null || cacheUrl.isEmpty()) {
-            curArtist = "[S3] Empty cacheUrl";
-            notifyUi();
-            return;
-        }
-        curArtist = "[S3] Buffering M4A audio...";
-        notifyUi();
+        if (cacheUrl == null || cacheUrl.isEmpty()) return;
         new Thread(() -> {
             HttpURLConnection cConn = null;
             String filePath = "";
-            String errDetail = "";
             try {
                 URL cu = new URL(cacheUrl);
                 cConn = (HttpURLConnection) cu.openConnection();
                 cConn.setRequestMethod("GET");
                 cConn.setConnectTimeout(5000);
-                cConn.setReadTimeout(30000);
+                cConn.setReadTimeout(25000);
                 int code = cConn.getResponseCode();
                 String body = readStreamAutoGzip(cConn);
                 if (code == 200 && !body.isEmpty()) {
-                    JSONObject obj = new JSONObject(body);
-                    filePath = obj.optString("file", "");
-                    if (filePath.isEmpty()) errDetail = obj.optString("err", "no_file");
-                } else {
-                    String srvErr = "";
-                    try { if (!body.isEmpty()) srvErr = new JSONObject(body).optString("err", ""); } catch (Throwable ignored) {}
-                    errDetail = "HTTP_" + code + (srvErr.isEmpty() ? "" : (":" + srvErr));
+                    filePath = new JSONObject(body).optString("file", "");
                 }
-            } catch (Throwable t) {
-                errDetail = t.getClass().getSimpleName() + ":" + t.getMessage();
+            } catch (Throwable ignored) {
             } finally {
                 if (cConn != null) cConn.disconnect();
             }
             final String finalPath = filePath;
-            final String finalErr = errDetail;
             MAIN.post(() -> {
                 if (gen != playGeneration || mp == null) return;
                 TrackMeta om = ONLINE_META.get(vid);
+                if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
                 if (!finalPath.isEmpty() && new File(finalPath).exists()) {
-                    if (om != null) curArtist = om.artist;
                     java.io.FileInputStream fis = null;
                     try {
                         mp.reset();
@@ -579,15 +578,12 @@ public class ProAudioPlayer {
                         mp.prepareAsync();
                         notifyUi();
                         return;
-                    } catch (Throwable t) {
-                        curArtist = "[S3] Play err: " + t.getMessage();
-                        notifyUi();
-                        return;
+                    } catch (Throwable ignored) {
                     } finally {
                         if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
                     }
                 }
-                curArtist = "[S3] Fail: " + (finalErr.isEmpty() ? "missing_file" : finalErr);
+                if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
                 notifyUi();
             });
         }, "ytm-cache-loader").start();
@@ -1078,60 +1074,37 @@ public class ProAudioPlayer {
             if (isOnlineFile(f)) {
                 final int myGen = ++playGeneration;
                 final String vid = extractOnlineVid(f);
-                curArtist = "Connecting stream...";
+                TrackMeta _initOm = ONLINE_META.get(vid); curArtist = (_initOm != null && _initOm.artist != null && !_initOm.artist.isEmpty()) ? _initOm.artist : "YouTube Music";
                 notifyUi();
                 STREAM_POOL.submit(() -> {
-                    MAIN.post(() -> {
-                        if (myGen == playGeneration) {
-                            curArtist = "[S1] Resolving stream...";
-                            notifyUi();
-                        }
-                    });
-                    final String[] streamPair = resolveYouTubeAudioStream(vid);
                     final Bitmap artBmp = fetchOnlineArtSync(vid);
-                    MAIN.post(() -> {
-                        if (myGen != playGeneration || mp == null) return;
-                        if (artBmp != null) {
+                    if (artBmp != null) {
+                        MAIN.post(() -> {
+                            if (myGen != playGeneration) return;
                             curArt = artBmp;
                             curBlurArt = makeBlurBackdrop(artBmp);
                             TrackMeta om = ONLINE_META.get(vid);
-                            if (om != null) { om.art = artBmp; om.blur = curBlurArt; curArtist = om.artist; }
-                        } else {
-                            TrackMeta om = ONLINE_META.get(vid);
-                            if (om != null) curArtist = om.artist;
-                        }
+                            if (om != null) { om.art = artBmp; om.blur = curBlurArt; }
+                            syncSessionMetadata();
+                            updateNotif();
+                            notifyUi();
+                        });
+                    }
+                });
+                STREAM_POOL.submit(() -> {
+                    final String[] streamPair = resolveYouTubeAudioStream(vid);
+                    MAIN.post(() -> {
+                        if (myGen != playGeneration || mp == null) return;
+                        TrackMeta om = ONLINE_META.get(vid);
+                        if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
                         if (streamPair == null || streamPair.length < 1 || streamPair[0] == null || streamPair[0].isEmpty()) {
-                            String reason = (streamPair != null && streamPair.length >= 5 && !streamPair[4].isEmpty()) ? (" (" + streamPair[4] + ")") : "";
-                            curArtist = "[S1] Unavailable" + reason;
-                            if (appCtx != null) Toast.makeText(appCtx, "Stream unavailable" + reason, Toast.LENGTH_LONG).show();
+                            if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
                             notifyUi();
                             return;
                         }
                         attachMediaPlayerListeners(mp, f);
                         final String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
                         final String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
-                        if (!proxyU.isEmpty()) {
-                            onlineStage = 2;
-                            prepared = false;
-                            curArtist = "[S2] Loading proxy audio...";
-                            notifyUi();
-                            try {
-                                mp.setDataSource(proxyU);
-                                mp.prepareAsync();
-                                MAIN.postDelayed(() -> {
-                                    if (myGen == playGeneration && !prepared && mp != null && onlineStage == 2 && !cacheU.isEmpty()) {
-                                        onlineStage = 3;
-                                        curArtist = "[S3] Proxy timeout -> Buffering M4A...";
-                                        notifyUi();
-                                        triggerBufferedCachePlay(vid, cacheU, myGen, f);
-                                    }
-                                }, 12000);
-                                return;
-                            } catch (Throwable t) {
-                                curArtist = "[S2] Ex: " + t.getClass().getSimpleName();
-                                notifyUi();
-                            }
-                        }
                         onlineStage = 1;
                         prepared = false;
                         try {
@@ -1144,17 +1117,48 @@ public class ProAudioPlayer {
                                 mp.setDataSource(streamPair[0]);
                             }
                             mp.prepareAsync();
+                            MAIN.postDelayed(() -> {
+                                if (myGen == playGeneration && !prepared && mp != null && onlineStage == 1 && !proxyU.isEmpty()) {
+                                    onlineStage = 2;
+                                    try {
+                                        mp.reset();
+                                        attachMediaPlayerListeners(mp, f);
+                                        mp.setDataSource(proxyU);
+                                        mp.prepareAsync();
+                                    } catch (Throwable ignored) {}
+                                    MAIN.postDelayed(() -> {
+                                        if (myGen == playGeneration && !prepared && mp != null && onlineStage == 2 && !cacheU.isEmpty()) {
+                                            onlineStage = 3;
+                                            triggerBufferedCachePlay(vid, cacheU, myGen, f);
+                                        }
+                                    }, 8000);
+                                }
+                            }, 8000);
                             notifyUi();
-                        } catch (Throwable t) {
-                            if (!cacheU.isEmpty()) {
-                                onlineStage = 3;
-                                triggerBufferedCachePlay(vid, cacheU, myGen, f);
+                            return;
+                        } catch (Throwable ignored) {}
+
+                        if (!proxyU.isEmpty()) {
+                            onlineStage = 2;
+                            prepared = false;
+                            try {
+                                mp.reset();
+                                attachMediaPlayerListeners(mp, f);
+                                mp.setDataSource(proxyU);
+                                mp.prepareAsync();
+                                notifyUi();
                                 return;
-                            }
-                            ONLINE_STREAM_CACHE.remove(vid);
-                            curArtist = "[S1] Ex: " + t.getMessage();
-                            notifyUi();
+                            } catch (Throwable ignored) {}
                         }
+                        if (!cacheU.isEmpty()) {
+                            onlineStage = 3;
+                            prepared = false;
+                            triggerBufferedCachePlay(vid, cacheU, myGen, f);
+                            return;
+                        }
+                        ONLINE_STREAM_CACHE.remove(vid);
+                        if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
+                        notifyUi();
                     });
                 });
                 return;
@@ -2083,9 +2087,9 @@ public class ProAudioPlayer {
         final boolean[] dlgClosed = {false};
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar s) { dragging[0] = true; }
-            @Override public void onStopTrackingTouch(SeekBar s) { dragging[0] = false; syncSessionState(); }
+            @Override public void onStopTrackingTouch(SeekBar s) { dragging[0] = false; if (mp != null && prepared && isCurrentOnline()) { try { mp.seekTo(s.getProgress()); } catch (Throwable ignored) {} } syncSessionState(); }
             @Override public void onProgressChanged(SeekBar s, int pr, boolean u) {
-                if (u && mp != null && prepared) { tvCur.setText(fmt(pr)); try { mp.seekTo(pr); } catch (Throwable ignored) {} }
+                if (u && mp != null && prepared) { tvCur.setText(fmt(pr)); try { if (!isCurrentOnline()) mp.seekTo(pr); } catch (Throwable ignored) {} }
             }
         });
 
