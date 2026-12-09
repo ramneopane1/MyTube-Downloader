@@ -1,5 +1,6 @@
 package com.clipflowapps.clipflowsaver;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -33,6 +34,11 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -41,6 +47,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -51,12 +58,12 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -75,6 +82,7 @@ public class YMusicOnlineActivity extends Activity {
     private static final int TXT_SEC = 0xFF9B9B9B;
     private static final int CHIP_BORDER = 0xFF474747;
     private static final String PREF_YM = "mytube_ym_ui_v121";
+    private static final String CHROME_LOGIN_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36";
 
     private static final ExecutorService NET_POOL = Executors.newFixedThreadPool(4);
     private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(4);
@@ -97,13 +105,17 @@ public class YMusicOnlineActivity extends Activity {
     private SharedPreferences prefs;
     private int bridgePort = 0;
 
-    private int activeTab = 0; // 0=Home, 1=Library, 2=Favorites, 3=Trending, 4=History
+    private int activeTab = 0; // 0=Home, 1=Local, 2=Favorites, 3=Trending, 4=YouTube Library/Account
     private int activeHomeChip = 0;
     private int activeTrendChip = 0;
     private int activeLibChip = 0;
+    private int activeYtChip = 0;
     private boolean searchMode = false;
     private int loadSeq = 0;
     private boolean tickerRunning = false;
+
+    private String ytCookie = "";
+    private String ytAccountName = "";
 
     private final List<TrackItem> displayList = new ArrayList<>();
     private final List<File> localFilesCache = new ArrayList<>();
@@ -118,9 +130,12 @@ public class YMusicOnlineActivity extends Activity {
     private final NavIconView[] tabIcons = new NavIconView[5];
     private final View[] tabLines = new View[5];
 
-    // Chips & Feed Views
+    // Account Bar, Sign-In Pane, Chips & Feed Views
+    private LinearLayout accountBar;
+    private TextView tvAccountStatus;
     private HorizontalScrollView chipScroll;
     private LinearLayout chipRow;
+    private ScrollView signInPane;
     private ProgressBar feedSpinner;
     private TextView tvEmptyState;
     private ListView feedList;
@@ -170,6 +185,13 @@ public class YMusicOnlineActivity extends Activity {
         "All Local", "MyTube Music", "MyTube MP3", "Full Library"
     };
 
+    private static final String[] YT_ACC_CHIPS = {
+        "Subscriptions", "History", "Liked Videos", "Watch Later", "Playlists", "Recent Local"
+    };
+    private static final String[] YT_ACC_TYPES = {
+        "subs", "history", "liked", "watchlater", "playlists", "local"
+    };
+
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
@@ -182,9 +204,35 @@ public class YMusicOnlineActivity extends Activity {
         return g;
     }
 
+    private boolean isSignedIn() {
+        return ytCookie != null && !ytCookie.isEmpty() && (ytCookie.contains("SAPISID=") || ytCookie.contains("__Secure-3PAPISID="));
+    }
+
     // =========================================================
     // Crisp Custom Vector Icons (Exact YMusic Look)
     // =========================================================
+    private class YouTubeLogoView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path tri = new Path();
+        YouTubeLogoView(Context c) { super(c); }
+        @Override
+        protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFFE50914);
+            cv.drawRoundRect(new RectF(0, 0, w, h), dp(12), dp(12), p);
+            p.setColor(Color.WHITE);
+            float cx = w * 0.52f, cy = h * 0.5f;
+            float rx = w * 0.16f, ry = h * 0.23f;
+            tri.reset();
+            tri.moveTo(cx - rx * 0.85f, cy - ry);
+            tri.lineTo(cx + rx * 1.05f, cy);
+            tri.lineTo(cx - rx * 0.85f, cy + ry);
+            tri.close();
+            cv.drawPath(tri, p);
+        }
+    }
+
     private class NavIconView extends View {
         private final int type; // 0=home,1=music,2=star,3=trend,4=person,5=menu,6=search,7=more,8=back
         private boolean active = false;
@@ -216,7 +264,7 @@ public class YMusicOnlineActivity extends Activity {
             p.setStrokeJoin(Paint.Join.ROUND);
             path.reset();
 
-            if (type == 0) { // Home house
+            if (type == 0) {
                 path.moveTo(cx - 9 * u, cy - 1 * u);
                 path.lineTo(cx, cy - 9 * u);
                 path.lineTo(cx + 9 * u, cy - 1 * u);
@@ -226,11 +274,11 @@ public class YMusicOnlineActivity extends Activity {
                 path.lineTo(cx + 6.8f * u, cy - 2.5f * u);
                 cv.drawPath(path, p);
                 cv.drawRect(cx - 2.3f * u, cy + 2 * u, cx + 2.3f * u, cy + 8 * u, p);
-            } else if (type == 1) { // Music note
+            } else if (type == 1) {
                 cv.drawLine(cx + 2 * u, cy - 8 * u, cx + 2 * u, cy + 5.5f * u, p);
                 cv.drawLine(cx + 2 * u, cy - 8 * u, cx + 7.5f * u, cy - 6.2f * u, p);
                 cv.drawCircle(cx - 1.5f * u, cy + 5.5f * u, 3.3f * u, p);
-            } else if (type == 2) { // Star
+            } else if (type == 2) {
                 float rOut = 9 * u, rIn = 3.8f * u;
                 for (int i = 0; i < 10; i++) {
                     double ang = Math.toRadians(-90 + i * 36);
@@ -241,7 +289,7 @@ public class YMusicOnlineActivity extends Activity {
                 }
                 path.close();
                 cv.drawPath(path, p);
-            } else if (type == 3) { // Trending chart arrow
+            } else if (type == 3) {
                 path.moveTo(cx - 9 * u, cy + 5 * u);
                 path.lineTo(cx - 2.5f * u, cy - 1.5f * u);
                 path.lineTo(cx + 2 * u, cy + 2.5f * u);
@@ -249,25 +297,25 @@ public class YMusicOnlineActivity extends Activity {
                 cv.drawPath(path, p);
                 cv.drawLine(cx + 4 * u, cy - 5 * u, cx + 9 * u, cy - 5 * u, p);
                 cv.drawLine(cx + 9 * u, cy - 5 * u, cx + 9 * u, cy, p);
-            } else if (type == 4) { // Person profile
+            } else if (type == 4) {
                 cv.drawCircle(cx, cy - 4 * u, 3.6f * u, p);
                 RectF arc = new RectF(cx - 7.5f * u, cy + 1.5f * u, cx + 7.5f * u, cy + 12 * u);
                 cv.drawArc(arc, 185, 170, false, p);
-            } else if (type == 5) { // Hamburger menu
+            } else if (type == 5) {
                 cv.drawLine(cx - 9 * u, cy - 6 * u, cx + 9 * u, cy - 6 * u, p);
                 cv.drawLine(cx - 9 * u, cy, cx + 9 * u, cy, p);
                 cv.drawLine(cx - 9 * u, cy + 6 * u, cx + 9 * u, cy + 6 * u, p);
-            } else if (type == 6) { // Search glass
+            } else if (type == 6) {
                 cv.drawCircle(cx - 2 * u, cy - 2 * u, 6.2f * u, p);
                 cv.drawLine(cx + 2.6f * u, cy + 2.6f * u, cx + 8.5f * u, cy + 8.5f * u, p);
-            } else if (type == 7) { // 3 vertical dots
+            } else if (type == 7) {
                 p.setStyle(Paint.Style.FILL);
                 p.setColor(0xFF9E9E9E);
                 float r = 1.65f * u;
                 cv.drawCircle(cx, cy - 5.5f * u, r, p);
                 cv.drawCircle(cx, cy, r, p);
                 cv.drawCircle(cx, cy + 5.5f * u, r, p);
-            } else if (type == 8) { // Back arrow
+            } else if (type == 8) {
                 cv.drawLine(cx + 7 * u, cy, cx - 7 * u, cy, p);
                 cv.drawLine(cx - 1 * u, cy - 6 * u, cx - 7 * u, cy, p);
                 cv.drawLine(cx - 1 * u, cy + 6 * u, cx - 7 * u, cy, p);
@@ -276,7 +324,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     private class MiniIconView extends View {
-        private int mode; // 0=play, 1=pause, 2=next
+        private int mode;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
 
@@ -299,16 +347,16 @@ public class YMusicOnlineActivity extends Activity {
             p.setColor(0xFFEAEAEA);
             p.setStyle(Paint.Style.FILL);
             path.reset();
-            if (mode == 0) { // Play triangle
+            if (mode == 0) {
                 path.moveTo(cx - 5 * u, cy - 7.5f * u);
                 path.lineTo(cx + 7.5f * u, cy);
                 path.lineTo(cx - 5 * u, cy + 7.5f * u);
                 path.close();
                 cv.drawPath(path, p);
-            } else if (mode == 1) { // Pause bars
+            } else if (mode == 1) {
                 cv.drawRoundRect(new RectF(cx - 6 * u, cy - 7 * u, cx - 2 * u, cy + 7 * u), u, u, p);
                 cv.drawRoundRect(new RectF(cx + 2 * u, cy - 7 * u, cx + 6 * u, cy + 7 * u), u, u, p);
-            } else { // Next track
+            } else {
                 path.moveTo(cx - 6.5f * u, cy - 6.5f * u);
                 path.lineTo(cx + 3 * u, cy);
                 path.lineTo(cx - 6.5f * u, cy + 6.5f * u);
@@ -316,6 +364,244 @@ public class YMusicOnlineActivity extends Activity {
                 cv.drawPath(path, p);
                 cv.drawRect(cx + 4 * u, cy - 6.5f * u, cx + 6.8f * u, cy + 6.5f * u, p);
             }
+        }
+    }
+
+    // =========================================================
+    // YouTube Sign-In Dialog & Bridge Sync
+    // =========================================================
+    private String httpPostJson(String urlStr, String jsonBody, int readMs) throws Exception {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(readMs);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            byte[] raw = jsonBody.getBytes(StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(raw.length);
+            OutputStream os = c.getOutputStream();
+            os.write(raw);
+            os.flush();
+            os.close();
+            InputStream in = c.getResponseCode() < 400 ? c.getInputStream() : c.getErrorStream();
+            if (in == null) return "";
+            BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String ln;
+            while ((ln = br.readLine()) != null) sb.append(ln);
+            br.close();
+            return sb.toString();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private void syncCookieToBridge(final String cookieStr, final Runnable onDone) {
+        final int port = resolveLiveBridgePort();
+        if (port <= 0) {
+            if (onDone != null) mainHandler.post(onDone);
+            return;
+        }
+        NET_POOL.submit(() -> {
+            try {
+                JSONObject req = new JSONObject();
+                req.put("cookie", cookieStr != null ? cookieStr : "");
+                String resp = httpPostJson("http://127.0.0.1:" + port + "/yt_auth", req.toString(), 10000);
+                if (resp != null && !resp.isEmpty()) {
+                    JSONObject obj = new JSONObject(resp);
+                    String nm = obj.optString("name", "");
+                    if (!nm.isEmpty()) {
+                        ytAccountName = nm;
+                        prefs.edit().putString("yt_account_name", nm).apply();
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (onDone != null) mainHandler.post(onDone);
+        });
+    }
+
+    private void performYtAction(final String action, final String vid, final String successMsg) {
+        final int port = resolveLiveBridgePort();
+        if (port <= 0 || !isSignedIn()) {
+            Toast.makeText(this, "Pehle YouTube Sign in karein", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        NET_POOL.submit(() -> {
+            boolean ok = false;
+            try {
+                JSONObject req = new JSONObject();
+                req.put("action", action);
+                req.put("id", vid);
+                String resp = httpPostJson("http://127.0.0.1:" + port + "/yt_action", req.toString(), 9000);
+                if (resp != null && !resp.isEmpty()) {
+                    ok = new JSONObject(resp).optBoolean("ok", false);
+                }
+            } catch (Throwable ignored) {}
+            final boolean fok = ok;
+            mainHandler.post(() -> Toast.makeText(YMusicOnlineActivity.this, fok ? successMsg : "Action fail hua — dobara try karein", Toast.LENGTH_SHORT).show());
+        });
+    }
+
+    private String readBestYouTubeCookie() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            String c1 = cm.getCookie("https://www.youtube.com");
+            String c2 = cm.getCookie("https://m.youtube.com");
+            if (c1 != null && (c1.contains("SAPISID=") || c1.contains("__Secure-3PAPISID="))) return c1;
+            if (c2 != null && (c2.contains("SAPISID=") || c2.contains("__Secure-3PAPISID="))) return c2;
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void showYouTubeSignInDialog() {
+        final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG_MAIN);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(BG_BAR);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        TextView btnClose = new TextView(this);
+        btnClose.setText("\u2715");
+        btnClose.setTextColor(TXT_PRI);
+        btnClose.setTextSize(18f);
+        btnClose.setGravity(Gravity.CENTER);
+        btnClose.setOnClickListener(v -> dlg.dismiss());
+        bar.addView(btnClose, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        TextView tvT = new TextView(this);
+        tvT.setText("Sign in with YouTube");
+        tvT.setTextColor(TXT_PRI);
+        tvT.setTextSize(16f);
+        tvT.setTypeface(null, Typeface.BOLD);
+        tvT.setPadding(dp(8), 0, dp(8), 0);
+        bar.addView(tvT, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnDone = new TextView(this);
+        btnDone.setText("Done");
+        btnDone.setTextColor(ORANGE);
+        btnDone.setTextSize(14.5f);
+        btnDone.setTypeface(null, Typeface.BOLD);
+        btnDone.setPadding(dp(10), dp(6), dp(10), dp(6));
+        bar.addView(btnDone);
+        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+
+        final ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        if (Build.VERSION.SDK_INT >= 21) {
+            pb.setProgressTintList(ColorStateList.valueOf(ORANGE));
+            pb.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF282828));
+        }
+        root.addView(pb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+
+        final WebView wv = new WebView(this);
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setUserAgentString(CHROME_LOGIN_UA);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(wv, true);
+
+        final boolean[] captured = {false};
+        final Runnable tryCapture = () -> {
+            if (captured[0]) return;
+            String ck = readBestYouTubeCookie();
+            if (!ck.isEmpty()) {
+                captured[0] = true;
+                ytCookie = ck;
+                ytAccountName = "YouTube Account";
+                prefs.edit().putString("yt_cookie", ck).putString("yt_account_name", ytAccountName).apply();
+                FEED_MEM_CACHE.clear();
+                Toast.makeText(YMusicOnlineActivity.this, "YouTube Sign-In successful!", Toast.LENGTH_SHORT).show();
+                dlg.dismiss();
+                syncCookieToBridge(ck, () -> {
+                    updateAccountBarUi();
+                    loadCurrentTab(true);
+                });
+            }
+        };
+
+        btnDone.setOnClickListener(v -> {
+            tryCapture.run();
+            if (!captured[0]) {
+                Toast.makeText(YMusicOnlineActivity.this, "Pehle Google login complete karein", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                pb.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+                pb.setProgress(newProgress);
+            }
+        });
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && url.contains("youtube.com") && !url.contains("accounts.google.com")) {
+                    tryCapture.run();
+                }
+            }
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                if (url != null && url.contains("youtube.com") && !url.contains("accounts.google.com")) {
+                    tryCapture.run();
+                }
+            }
+        });
+
+        root.addView(wv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        dlg.setContentView(root);
+        dlg.setOnDismissListener(d -> {
+            try { wv.stopLoading(); wv.destroy(); } catch (Throwable ignored) {}
+        });
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            dlg.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+        }
+        dlg.show();
+        wv.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F");
+    }
+
+    private void signOutYouTube() {
+        ytCookie = "";
+        ytAccountName = "";
+        prefs.edit().remove("yt_cookie").remove("yt_account_name").apply();
+        FEED_MEM_CACHE.clear();
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if (Build.VERSION.SDK_INT >= 21) {
+                cm.removeAllCookies(null);
+                cm.flush();
+            }
+        } catch (Throwable ignored) {}
+        syncCookieToBridge("", () -> {
+            updateAccountBarUi();
+            loadCurrentTab(true);
+            Toast.makeText(YMusicOnlineActivity.this, "YouTube se Sign out ho gaya", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void updateAccountBarUi() {
+        if (accountBar == null || tvAccountStatus == null) return;
+        if (activeTab == 4 && isSignedIn() && !searchMode) {
+            accountBar.setVisibility(View.VISIBLE);
+            String nm = (ytAccountName != null && !ytAccountName.isEmpty()) ? ytAccountName : "YouTube Account";
+            tvAccountStatus.setText("Signed in  ·  " + nm);
+        } else {
+            accountBar.setVisibility(View.GONE);
         }
     }
 
@@ -459,7 +745,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // Network Feed Loader (/search bridge)
+    // Bridge Port Resolver + Fast Feeds (/search & /yt_browse)
     // =========================================================
     private int resolveLiveBridgePort() {
         int live = ProAudioPlayer.getLiveStaticBridgePort();
@@ -506,35 +792,109 @@ public class YMusicOnlineActivity extends Activity {
         return 0;
     }
 
-    private List<TrackItem> loadFeedDiskCache(String key, boolean markMix) {
+    private List<TrackItem> parseItemsArray(JSONArray arr, boolean markMix) {
         List<TrackItem> out = new ArrayList<>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject it = arr.optJSONObject(i);
+            if (it == null) continue;
+            TrackItem t = new TrackItem();
+            t.id = it.optString("id", "");
+            t.title = it.optString("title", "");
+            t.artist = it.optString("artist", "YouTube Music");
+            t.duration = it.optString("duration", "");
+            t.views = it.optString("views", "");
+            t.thumb = it.optString("thumb", "https://i.ytimg.com/vi/" + t.id + "/mqdefault.jpg");
+            String lowT = t.title.toLowerCase();
+            t.isMix = it.optBoolean("isMix", false) || markMix || lowT.contains("mix") || lowT.contains("mashup") || lowT.contains("jukebox");
+            if (t.id.length() == 11 && !t.title.isEmpty()) out.add(t);
+        }
+        return out;
+    }
+
+    private List<TrackItem> loadFeedDiskCache(String key, boolean markMix) {
         try {
             String raw = prefs.getString("dc_" + Math.abs(key.hashCode()), "");
-            if (raw == null || raw.isEmpty()) return out;
-            JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject it = arr.optJSONObject(i);
-                if (it == null) continue;
-                TrackItem t = new TrackItem();
-                t.id = it.optString("id", "");
-                t.title = it.optString("title", "");
-                t.artist = it.optString("artist", "YouTube Music");
-                t.duration = it.optString("duration", "");
-                t.views = it.optString("views", "");
-                t.thumb = it.optString("thumb", "https://i.ytimg.com/vi/" + t.id + "/mqdefault.jpg");
-                String lowT = t.title.toLowerCase();
-                t.isMix = markMix || lowT.contains("mix") || lowT.contains("mashup") || lowT.contains("jukebox");
-                if (t.id.length() == 11 && !t.title.isEmpty()) out.add(t);
-            }
-        } catch (Throwable ignored) {}
-        return out;
+            if (raw == null || raw.isEmpty()) return new ArrayList<>();
+            return parseItemsArray(new JSONArray(raw), markMix);
+        } catch (Throwable ignored) {
+            return new ArrayList<>();
+        }
     }
 
     private void saveFeedDiskCache(String key, JSONArray arr) {
         if (arr == null || arr.length() == 0) return;
-        try {
-            prefs.edit().putString("dc_" + Math.abs(key.hashCode()), arr.toString()).apply();
-        } catch (Throwable ignored) {}
+        try { prefs.edit().putString("dc_" + Math.abs(key.hashCode()), arr.toString()).apply(); } catch (Throwable ignored) {}
+    }
+
+    private void fetchAuthenticatedBrowse(final String btype, final boolean forceRefresh, final String fallbackQuery) {
+        final String key = "ytb_" + btype;
+        if (!forceRefresh && FEED_MEM_CACHE.containsKey(key)) {
+            List<TrackItem> cached = FEED_MEM_CACHE.get(key);
+            if (cached != null && !cached.isEmpty()) {
+                showFeedItems(cached, "");
+                return;
+            }
+        }
+        final int seq = ++loadSeq;
+        boolean showedDisk = false;
+        if (!forceRefresh) {
+            List<TrackItem> dk = loadFeedDiskCache(key, "home".equals(btype));
+            if (!dk.isEmpty()) {
+                showedDisk = true;
+                showFeedItems(dk, "");
+            }
+        }
+        if (!showedDisk) {
+            feedSpinner.setVisibility(View.VISIBLE);
+            tvEmptyState.setVisibility(View.GONE);
+            displayList.clear();
+            feedAdapter.notifyDataSetChanged();
+        }
+        final boolean hasInstant = showedDisk;
+        final int port = resolveLiveBridgePort();
+        if (port <= 0) {
+            if (fallbackQuery != null) fetchOnlineFeed(fallbackQuery, true, forceRefresh);
+            return;
+        }
+        NET_POOL.submit(() -> {
+            List<TrackItem> res = new ArrayList<>();
+            JSONArray rawArr = null;
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL("http://127.0.0.1:" + port + "/yt_browse?type=" + btype + (forceRefresh ? "&force=1" : ""));
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(14000);
+                if (c.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                    br.close();
+                    JSONObject obj = new JSONObject(sb.toString());
+                    rawArr = obj.optJSONArray("items");
+                    res = parseItemsArray(rawArr, "home".equals(btype));
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            final List<TrackItem> finalRes = res;
+            final JSONArray finalRaw = rawArr;
+            mainHandler.post(() -> {
+                if (seq != loadSeq || isFinishing()) return;
+                if (!finalRes.isEmpty()) {
+                    FEED_MEM_CACHE.put(key, new ArrayList<>(finalRes));
+                    saveFeedDiskCache(key, finalRaw);
+                    showFeedItems(finalRes, "");
+                } else if (fallbackQuery != null && !hasInstant) {
+                    fetchOnlineFeed(fallbackQuery, true, forceRefresh);
+                } else if (!hasInstant) {
+                    showFeedItems(finalRes, "Is YouTube section mein abhi koi video nahi mila — tap to retry");
+                }
+            });
+        });
     }
 
     private void fetchOnlineFeed(final String query, final boolean markMix, final boolean forceRefresh) {
@@ -609,22 +969,7 @@ public class YMusicOnlineActivity extends Activity {
                     br.close();
                     JSONObject obj = new JSONObject(sb.toString());
                     rawArr = obj.optJSONArray("items");
-                    if (rawArr != null) {
-                        for (int i = 0; i < rawArr.length(); i++) {
-                            JSONObject it = rawArr.optJSONObject(i);
-                            if (it == null) continue;
-                            TrackItem t = new TrackItem();
-                            t.id = it.optString("id", "");
-                            t.title = it.optString("title", "");
-                            t.artist = it.optString("artist", "YouTube Music");
-                            t.duration = it.optString("duration", "");
-                            t.views = it.optString("views", "");
-                            t.thumb = it.optString("thumb", "https://i.ytimg.com/vi/" + t.id + "/mqdefault.jpg");
-                            String lowT = t.title.toLowerCase();
-                            t.isMix = markMix || lowT.contains("mix") || lowT.contains("mashup") || lowT.contains("jukebox");
-                            if (t.id.length() == 11 && !t.title.isEmpty()) res.add(t);
-                        }
-                    }
+                    res = parseItemsArray(rawArr, markMix);
                 } else {
                     err = "Server error " + c.getResponseCode();
                 }
@@ -650,6 +995,8 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     private void showFeedItems(List<TrackItem> items, String emptyMsg) {
+        signInPane.setVisibility(View.GONE);
+        feedList.setVisibility(View.VISIBLE);
         feedSpinner.setVisibility(View.GONE);
         displayList.clear();
         if (items != null) displayList.addAll(items);
@@ -660,6 +1007,16 @@ public class YMusicOnlineActivity extends Activity {
         } else {
             tvEmptyState.setVisibility(View.GONE);
         }
+    }
+
+    private void showSignInScreen() {
+        loadSeq++;
+        feedSpinner.setVisibility(View.GONE);
+        tvEmptyState.setVisibility(View.GONE);
+        feedList.setVisibility(View.GONE);
+        chipScroll.setVisibility(View.GONE);
+        accountBar.setVisibility(View.GONE);
+        signInPane.setVisibility(View.VISIBLE);
     }
 
     // =========================================================
@@ -676,6 +1033,8 @@ public class YMusicOnlineActivity extends Activity {
             renderChips(LIB_CHIPS, 0);
         }
         final int seq = ++loadSeq;
+        signInPane.setVisibility(View.GONE);
+        feedList.setVisibility(View.VISIBLE);
         feedSpinner.setVisibility(View.VISIBLE);
         tvEmptyState.setVisibility(View.GONE);
 
@@ -819,7 +1178,7 @@ public class YMusicOnlineActivity extends Activity {
             sheet.addView(makeSheetAction("\u2193   Download (Audio / Video)", () -> {
                 dlg.dismiss();
                 int p = resolveLiveBridgePort();
-                YMusicDownloadSheet.show(YMusicOnlineActivity.this, item.id, item.title, item.artist, THUMB_CACHE.get(item.id), p);
+                YMusicDownloadSheet.show(YMusicOnlineActivity.this, item.id, item.title, item.artist, RAW_THUMB_CACHE.get(item.id), p);
             }));
 
             boolean fav = isFavorite(item.id);
@@ -827,6 +1186,17 @@ public class YMusicOnlineActivity extends Activity {
                 dlg.dismiss();
                 toggleFavorite(item);
             }));
+
+            if (isSignedIn()) {
+                sheet.addView(makeSheetAction("\uD83D\uDC4D   Like Video on YouTube", () -> {
+                    dlg.dismiss();
+                    performYtAction("like", item.id, "YouTube par Like ho gaya!");
+                }));
+                sheet.addView(makeSheetAction("\u23F1   Add to Watch Later", () -> {
+                    dlg.dismiss();
+                    performYtAction("watchlater", item.id, "Watch Later mein add ho gaya!");
+                }));
+            }
 
             sheet.addView(makeSheetAction("\u2197   Share YouTube Link", () -> {
                 dlg.dismiss();
@@ -995,7 +1365,11 @@ public class YMusicOnlineActivity extends Activity {
                 if (activeTab == 0) {
                     activeHomeChip = idx;
                     renderChips(HOME_CHIPS, idx);
-                    fetchOnlineFeed(HOME_QUERIES[idx], idx == 0 || idx == 2, false);
+                    if (idx == 0 && isSignedIn()) {
+                        fetchAuthenticatedBrowse("home", false, HOME_QUERIES[0]);
+                    } else {
+                        fetchOnlineFeed(HOME_QUERIES[idx], idx == 0 || idx == 2, false);
+                    }
                 } else if (activeTab == 3) {
                     activeTrendChip = idx;
                     renderChips(TREND_CHIPS, idx);
@@ -1005,12 +1379,12 @@ public class YMusicOnlineActivity extends Activity {
                     renderChips(LIB_CHIPS, idx);
                     loadLocalLibrary(idx);
                 } else if (activeTab == 4) {
-                    if (idx == 1) {
-                        try { startActivity(new Intent(YMusicOnlineActivity.this, DownloadsLibraryActivity.class)); } catch (Throwable ignored) {}
-                    } else if (idx == 2) {
-                        writeStoredList("history", new ArrayList<>(), 0);
-                        loadCurrentTab(false);
-                        Toast.makeText(this, "History clear ho gaya", Toast.LENGTH_SHORT).show();
+                    activeYtChip = idx;
+                    renderChips(YT_ACC_CHIPS, idx);
+                    if ("local".equals(YT_ACC_TYPES[idx])) {
+                        showFeedItems(readStoredList("history"), "Recently played gaane yahan dikhenge");
+                    } else {
+                        fetchAuthenticatedBrowse(YT_ACC_TYPES[idx], false, null);
                     }
                 }
             });
@@ -1026,15 +1400,21 @@ public class YMusicOnlineActivity extends Activity {
             tabIcons[i].setActive(i == tabIdx);
             tabLines[i].setBackgroundColor(i == tabIdx ? ORANGE : Color.TRANSPARENT);
         }
-        String[] titles = {"Home", "Library", "Favorites", "Trending", "History"};
+        String[] titles = {"Home", "My Music", "Favorites", "Trending", "Library"};
         tvHeaderTitle.setText(titles[tabIdx]);
+        updateAccountBarUi();
         loadCurrentTab(false);
     }
 
     private void loadCurrentTab(boolean force) {
+        updateAccountBarUi();
         if (activeTab == 0) {
             renderChips(HOME_CHIPS, activeHomeChip);
-            fetchOnlineFeed(HOME_QUERIES[activeHomeChip], activeHomeChip == 0 || activeHomeChip == 2, force);
+            if (activeHomeChip == 0 && isSignedIn()) {
+                fetchAuthenticatedBrowse("home", force, HOME_QUERIES[0]);
+            } else {
+                fetchOnlineFeed(HOME_QUERIES[activeHomeChip], activeHomeChip == 0 || activeHomeChip == 2, force);
+            }
         } else if (activeTab == 1) {
             renderChips(LIB_CHIPS, activeLibChip);
             loadLocalLibrary(activeLibChip);
@@ -1045,8 +1425,16 @@ public class YMusicOnlineActivity extends Activity {
             renderChips(TREND_CHIPS, activeTrendChip);
             fetchOnlineFeed(TREND_QUERIES[activeTrendChip], false, force);
         } else {
-            renderChips(new String[]{"Recently Played", "Downloads Folder", "Clear History"}, 0);
-            showFeedItems(readStoredList("history"), "Recently played gaane yahan dikhenge");
+            if (!isSignedIn()) {
+                showSignInScreen();
+            } else {
+                renderChips(YT_ACC_CHIPS, activeYtChip);
+                if ("local".equals(YT_ACC_TYPES[activeYtChip])) {
+                    showFeedItems(readStoredList("history"), "Recently played gaane yahan dikhenge");
+                } else {
+                    fetchAuthenticatedBrowse(YT_ACC_TYPES[activeYtChip], force, null);
+                }
+            }
         }
     }
 
@@ -1054,6 +1442,9 @@ public class YMusicOnlineActivity extends Activity {
         normalHeader.setVisibility(searchMode ? View.GONE : View.VISIBLE);
         searchHeader.setVisibility(searchMode ? View.VISIBLE : View.GONE);
         if (searchMode) {
+            accountBar.setVisibility(View.GONE);
+            signInPane.setVisibility(View.GONE);
+            feedList.setVisibility(View.VISIBLE);
             chipScroll.setVisibility(View.GONE);
             etSearch.requestFocus();
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -1107,6 +1498,102 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
+    // Build Exact "Sign in with YouTube" Pane
+    // =========================================================
+    private ScrollView buildSignInPane() {
+        ScrollView sv = new ScrollView(this);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        sv.setVisibility(View.GONE);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(28), dp(22), dp(28));
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        YouTubeLogoView ytIcon = new YouTubeLogoView(this);
+        LinearLayout.LayoutParams ylp = new LinearLayout.LayoutParams(dp(58), dp(42));
+        ylp.rightMargin = dp(16);
+        topRow.addView(ytIcon, ylp);
+
+        LinearLayout tCol = new LinearLayout(this);
+        tCol.setOrientation(LinearLayout.VERTICAL);
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("Sign in with YouTube");
+        tvTitle.setTextColor(TXT_PRI);
+        tvTitle.setTextSize(21f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setText("and get all YouTube features inside MyTube");
+        tvSub.setTextColor(TXT_SEC);
+        tvSub.setTextSize(13.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(3);
+        tCol.addView(tvTitle);
+        tCol.addView(tvSub, slp);
+        topRow.addView(tCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(topRow);
+
+        TextView tvEn = new TextView(this);
+        tvEn.setText("Signing in enables:");
+        tvEn.setTextColor(0xFFCCCCCC);
+        tvEn.setTextSize(15f);
+        tvEn.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.topMargin = dp(34);
+        elp.bottomMargin = dp(18);
+        box.addView(tvEn, elp);
+
+        String[] perks = {
+            "Personalized YouTube home feed",
+            "Subscriptions feed",
+            "Create or subscribe to playlists",
+            "Watch history, add videos to watch later",
+            "Subscribe to new channels",
+            "Like or dislike videos",
+            "Numerous other features"
+        };
+        for (String pk : perks) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            View dot = new View(this);
+            dot.setBackground(roundBg(ORANGE, 6, 0, 0));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(9), dp(9));
+            dlp.rightMargin = dp(14);
+            row.addView(dot, dlp);
+
+            TextView pt = new TextView(this);
+            pt.setText(pk);
+            pt.setTextColor(0xFFE4E4E4);
+            pt.setTextSize(14.5f);
+            row.addView(pt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(16);
+            box.addView(row, rlp);
+        }
+
+        TextView btnSignIn = new TextView(this);
+        btnSignIn.setText("SIGN IN");
+        btnSignIn.setTextColor(Color.WHITE);
+        btnSignIn.setTextSize(15f);
+        btnSignIn.setTypeface(null, Typeface.BOLD);
+        btnSignIn.setGravity(Gravity.CENTER);
+        btnSignIn.setBackground(roundBg(ORANGE, 10, 0, 0));
+        btnSignIn.setOnClickListener(v -> showYouTubeSignInDialog());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        blp.topMargin = dp(24);
+        box.addView(btnSignIn, blp);
+
+        sv.addView(box, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
+    // =========================================================
     // Activity Creation (Exact YMusic Dark Layout)
     // =========================================================
     @Override
@@ -1118,8 +1605,10 @@ public class YMusicOnlineActivity extends Activity {
             getWindow().setNavigationBarColor(BG_MINI);
         }
         prefs = getSharedPreferences(PREF_YM, MODE_PRIVATE);
-
+        ytCookie = prefs.getString("yt_cookie", "");
+        ytAccountName = prefs.getString("yt_account_name", "");
         bridgePort = resolveLiveBridgePort();
+        if (isSignedIn()) syncCookieToBridge(ytCookie, this::updateAccountBarUi);
 
         FrameLayout rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(BG_MAIN);
@@ -1222,6 +1711,39 @@ public class YMusicOnlineActivity extends Activity {
         tabSep.setBackgroundColor(0xFF262626);
         mainCol.addView(tabSep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
+        // 2b. Compact Signed-In Account Bar (visible on Tab 4 when signed in)
+        accountBar = new LinearLayout(this);
+        accountBar.setOrientation(LinearLayout.HORIZONTAL);
+        accountBar.setGravity(Gravity.CENTER_VERTICAL);
+        accountBar.setBackgroundColor(0xFF1D1D1D);
+        accountBar.setPadding(dp(14), dp(8), dp(14), dp(8));
+        accountBar.setVisibility(View.GONE);
+
+        YouTubeLogoView miniYt = new YouTubeLogoView(this);
+        LinearLayout.LayoutParams mylp = new LinearLayout.LayoutParams(dp(24), dp(18));
+        mylp.rightMargin = dp(10);
+        accountBar.addView(miniYt, mylp);
+
+        tvAccountStatus = new TextView(this);
+        tvAccountStatus.setText("Signed in");
+        tvAccountStatus.setTextColor(TXT_PRI);
+        tvAccountStatus.setTextSize(13.5f);
+        tvAccountStatus.setTypeface(null, Typeface.BOLD);
+        tvAccountStatus.setSingleLine(true);
+        tvAccountStatus.setEllipsize(TextUtils.TruncateAt.END);
+        accountBar.addView(tvAccountStatus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btnSignOut = new TextView(this);
+        btnSignOut.setText("Sign out");
+        btnSignOut.setTextColor(ORANGE);
+        btnSignOut.setTextSize(12.5f);
+        btnSignOut.setTypeface(null, Typeface.BOLD);
+        btnSignOut.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnSignOut.setBackground(roundBg(0xFF262626, 12, ORANGE, 1));
+        btnSignOut.setOnClickListener(v -> signOutYouTube());
+        accountBar.addView(btnSignOut);
+        mainCol.addView(accountBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         // 3. Horizontal Filter Chips Row
         chipScroll = new HorizontalScrollView(this);
         chipScroll.setHorizontalScrollBarEnabled(false);
@@ -1232,7 +1754,7 @@ public class YMusicOnlineActivity extends Activity {
         chipScroll.addView(chipRow);
         mainCol.addView(chipScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 4. Main Feed Area
+        // 4. Main Content Area (Feed List + Sign-In Screen)
         FrameLayout contentBox = new FrameLayout(this);
         feedList = new ListView(this);
         feedList.setDivider(null);
@@ -1242,6 +1764,9 @@ public class YMusicOnlineActivity extends Activity {
         feedAdapter = new FeedAdapter();
         feedList.setAdapter(feedAdapter);
         contentBox.addView(feedList, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        signInPane = buildSignInPane();
+        contentBox.addView(signInPane, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         feedSpinner = new ProgressBar(this);
         if (Build.VERSION.SDK_INT >= 21) {
@@ -1256,6 +1781,7 @@ public class YMusicOnlineActivity extends Activity {
         tvEmptyState.setGravity(Gravity.CENTER);
         tvEmptyState.setPadding(dp(28), dp(20), dp(28), dp(20));
         tvEmptyState.setVisibility(View.GONE);
+        tvEmptyState.setOnClickListener(v -> loadCurrentTab(true));
         contentBox.addView(tvEmptyState, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         mainCol.addView(contentBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -1347,7 +1873,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v12.3");
+        dSub.setText("Audio & Video Hub  ·  v12.4");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1362,7 +1888,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(makeDrawerRow("Offline Audio Library", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(1); }));
         drawerPanel.addView(makeDrawerRow("Favorites", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(2); }));
         drawerPanel.addView(makeDrawerRow("Trending India", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(3); }));
-        drawerPanel.addView(makeDrawerRow("Recently Played", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(4); }));
+        drawerPanel.addView(makeDrawerRow("YouTube Account / Library", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(4); }));
         drawerPanel.addView(makeDrawerRow("Downloads Manager", () -> {
             drawerOverlay.setVisibility(View.GONE);
             try { startActivity(new Intent(YMusicOnlineActivity.this, DownloadsLibraryActivity.class)); } catch (Throwable ignored) {}
