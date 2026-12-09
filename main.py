@@ -2574,7 +2574,7 @@ def _start_ytm_socket_bridge():
                 is_vp9 = ("vp9" in vc) or ("vp09" in vc)
                 is_av1 = ("av01" in vc)
                 tier = 1440 if h >= 1300 else (1080 if h >= 950 else (720 if h >= 650 else (480 if h >= 420 else (360 if h >= 300 else 240))))
-                codec_score = 5000 if is_avc else (4200 if is_vp9 else (1000 if is_av1 else 2500))
+                codec_score = (6200 if tier <= 1080 else 4200) if is_avc else (4800 if is_vp9 else (1000 if is_av1 else 2500))
                 score = codec_score + (1200 if (is_prog and tier <= 360) else 0) + (fps * 3) + (tbr / 100.0)
                 cand_v = {
                     "key": str(tier),
@@ -3568,15 +3568,24 @@ class MyTubeApp(App):
 
     def build(self):
         _install_safe_click_patch()
+        self._clip_state_file = os.path.join(os.path.expanduser("~"), ".mytube_clip_once.json")
         self._last_popup_clip_url = ''
+        self._dismissed_clip_url = ''
+        try:
+            if os.path.exists(self._clip_state_file):
+                _csd = json.loads(open(self._clip_state_file, "r", encoding="utf-8").read())
+                self._last_popup_clip_url = str(_csd.get("last_popup") or "")
+                self._dismissed_clip_url = str(_csd.get("dismissed") or "")
+        except Exception:
+            pass
         self._clip_detect_popup = None
         self._url_thumbs = {}
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v12.7"
+        self.title = "MyTube Downloader v12.8"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v12.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v12.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3787,7 +3796,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.7[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.8[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -4184,6 +4193,30 @@ class MyTubeApp(App):
             pass
         Clock.schedule_once(lambda *_: self.init_auto_updater(), 2.0)
         Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
+        def _maybe_resume_last_screen(*_):
+            try:
+                from jnius import autoclass as _rs_ac
+                _PA = _rs_ac('org.kivy.android.PythonActivity').mActivity
+                _sp = _PA.getSharedPreferences('mytube_ym_ui_v121', 0)
+                if _sp.getString('last_screen', 'main') == 'ymusic':
+                    self.open_ymusic_online_hub()
+            except Exception:
+                pass
+        Clock.schedule_once(_maybe_resume_last_screen, 0.35)
+        try:
+            from kivy.core.window import Window as _KWin
+            def _on_key_bg(win, key, *args):
+                if key == 27:
+                    try:
+                        from jnius import autoclass as _bg_ac
+                        _bg_ac('org.kivy.android.PythonActivity').mActivity.moveTaskToBack(True)
+                        return True
+                    except Exception:
+                        pass
+                return False
+            _KWin.bind(on_keyboard=_on_key_bg)
+        except Exception:
+            pass
         self.check_easy_setup()
         self.get_safe_data_dir(); self.update_overlay_button()
         if BRIDGE_READY and ShareBridge is not None:
@@ -4320,6 +4353,11 @@ class MyTubeApp(App):
             self.clip_banner.disabled = False
             if u != getattr(self, "_last_popup_clip_url", ""):
                 self._last_popup_clip_url = u
+                self._dismissed_clip_url = u
+                try:
+                    open(self._clip_state_file, "w", encoding="utf-8").write(json.dumps({"last_popup": u, "dismissed": u}))
+                except Exception:
+                    pass
                 self._show_clipboard_detect_popup(u, platform)
         except Exception:
             pass
@@ -4338,6 +4376,10 @@ class MyTubeApp(App):
         try:
             if getattr(self, "_clip_detected_url", ""):
                 self._dismissed_clip_url = self._clip_detected_url
+            try:
+                open(self._clip_state_file, "w", encoding="utf-8").write(json.dumps({"last_popup": getattr(self, "_last_popup_clip_url", ""), "dismissed": self._dismissed_clip_url}))
+            except Exception:
+                pass
             if getattr(self, "clip_banner", None):
                 self.clip_banner.height = 0
                 self.clip_banner.opacity = 0

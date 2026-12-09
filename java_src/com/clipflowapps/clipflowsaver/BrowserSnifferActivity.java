@@ -289,6 +289,7 @@ public class BrowserSnifferActivity extends Activity {
         try {
             if (webView != null) {
                 webView.stopLoading();
+                currentPageUrl = "about:blank";
                 webView.loadUrl("about:blank");
                 webView.clearCache(true);
                 webView.clearHistory();

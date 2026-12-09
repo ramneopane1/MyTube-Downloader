@@ -122,6 +122,9 @@ public class YMusicOnlineActivity extends Activity {
     private int activeYtChip = 0;
     private boolean searchMode = false;
     private int loadSeq = 0;
+    private int pendingRestorePos = -1;
+    private int pendingRestoreTop = 0;
+    private int lastSwipeDir = 0;
     private boolean tickerRunning = false;
 
     private String ytCookie = "";
@@ -280,10 +283,12 @@ public class YMusicOnlineActivity extends Activity {
         private final FrameLayout badge;
         private final RefreshIconView icon;
         private boolean dragging = false;
+        private boolean horizDragging = false;
         private boolean refreshing = false;
         private float downY = 0f;
         private float downX = 0f;
         private float curPull = 0f;
+        private float curSwipeX = 0f;
         private Runnable onRefreshCb;
 
         private final Runnable spinTask = new Runnable() {
@@ -322,40 +327,75 @@ public class YMusicOnlineActivity extends Activity {
                 && feedList.getChildAt(0).getTop() >= feedList.getListPaddingTop();
         }
 
+        private View activeSwipeTarget() {
+            if (signInPane != null && signInPane.getVisibility() == View.VISIBLE) return signInPane;
+            return feedList;
+        }
+
         @Override
         public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
-            // Prevent ListView/overscroll on Android 12-16 from blocking downward pull at top
-            if (disallowIntercept && isAtTop()) return;
+            if (disallowIntercept && (isAtTop() || horizDragging)) return;
             super.requestDisallowInterceptTouchEvent(disallowIntercept);
         }
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent ev) {
-            if (refreshing || !isAtTop()) return false;
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_DOWN) {
                 downY = ev.getY();
                 downX = ev.getX();
                 dragging = false;
+                horizDragging = false;
                 curPull = 0f;
+                curSwipeX = 0f;
                 return false;
             } else if (act == MotionEvent.ACTION_MOVE) {
                 float dy = ev.getY() - downY;
-                float dx = Math.abs(ev.getX() - downX);
-                if (dy > dp(8) && dy > dx * 1.15f && isAtTop()) {
+                float dx = ev.getX() - downX;
+                if (!searchMode && Math.abs(dx) > dp(14) && Math.abs(dx) > Math.abs(dy) * 1.35f) {
+                    horizDragging = true;
+                    return true;
+                }
+                if (!refreshing && dy > dp(8) && dy > Math.abs(dx) * 1.15f && isAtTop()) {
                     dragging = true;
                     return true;
                 }
             } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                 dragging = false;
+                horizDragging = false;
             }
             return false;
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
-            if (!dragging || refreshing) return super.onTouchEvent(ev);
             int act = ev.getActionMasked();
+            if (horizDragging) {
+                View target = activeSwipeTarget();
+                if (act == MotionEvent.ACTION_MOVE) {
+                    float dx = ev.getX() - downX;
+                    curSwipeX = Math.max(-dp(54), Math.min(dp(54), dx * 0.30f));
+                    if (target != null) target.setTranslationX(curSwipeX);
+                    return true;
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    horizDragging = false;
+                    float totalDx = ev.getX() - downX;
+                    if (target != null) target.animate().translationX(0f).setDuration(130).start();
+                    if (Math.abs(totalDx) >= dp(46)) {
+                        if (totalDx < 0) {
+                            lastSwipeDir = 1;
+                            selectTab((activeTab + 1) % 5);
+                        } else {
+                            lastSwipeDir = -1;
+                            selectTab((activeTab + 4) % 5);
+                        }
+                    }
+                    return true;
+                }
+                return true;
+            }
+
+            if (!dragging || refreshing) return super.onTouchEvent(ev);
             if (act == MotionEvent.ACTION_MOVE) {
                 float dy = Math.max(0f, ev.getY() - downY);
                 curPull = Math.min(dp(120), dy * 0.55f);
@@ -1569,6 +1609,14 @@ public class YMusicOnlineActivity extends Activity {
         } else {
             tvEmptyState.setVisibility(View.GONE);
             if (isOnline) prewarmVisibleTracks(0, 5);
+            if (pendingRestorePos >= 0) {
+                final int rPos = Math.min(pendingRestorePos, Math.max(0, displayList.size() - 1));
+                final int rTop = pendingRestoreTop;
+                pendingRestorePos = -1;
+                feedList.post(() -> {
+                    try { feedList.setSelectionFromTop(rPos, rTop); } catch (Throwable ignored) {}
+                });
+            }
         }
     }
 
@@ -2061,6 +2109,26 @@ public class YMusicOnlineActivity extends Activity {
         }
     }
 
+        private void saveUiState(String screenName) {
+        if (prefs == null) return;
+        int pos = 0, top = 0;
+        if (feedList != null && feedList.getVisibility() == View.VISIBLE && feedList.getChildCount() > 0) {
+            pos = feedList.getFirstVisiblePosition();
+            top = feedList.getChildAt(0).getTop();
+        }
+        prefs.edit()
+            .putString("last_screen", screenName)
+            .putInt("saved_tab", activeTab)
+            .putInt("saved_home_chip", activeHomeChip)
+            .putInt("saved_rec_chip", activeRecChip)
+            .putInt("saved_trend_chip", activeTrendChip)
+            .putInt("saved_lib_chip", activeLibChip)
+            .putInt("saved_yt_chip", activeYtChip)
+            .putInt("saved_scroll_pos", pos)
+            .putInt("saved_scroll_top", top)
+            .apply();
+    }
+
     private void selectTab(int tabIdx) {
         searchMode = false;
         updateHeaderMode();
@@ -2072,6 +2140,16 @@ public class YMusicOnlineActivity extends Activity {
         String[] titles = {"Home", "My Music", "Recommended", "Trending", "Library"};
         tvHeaderTitle.setText(titles[tabIdx]);
         updateAccountBarUi();
+        saveUiState("ymusic");
+        if (lastSwipeDir != 0 && pullLayout != null) {
+            float startX = lastSwipeDir > 0 ? dp(34) : -dp(34);
+            lastSwipeDir = 0;
+            View vAnim = (activeTab == 4 && !isSignedIn() && signInPane != null) ? signInPane : feedList;
+            if (vAnim != null) {
+                vAnim.setTranslationX(startX);
+                vAnim.animate().translationX(0f).setDuration(170).start();
+            }
+        }
         loadCurrentTab(false, false);
     }
 
@@ -2607,7 +2685,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v12.7");
+        dSub.setText("Audio & Video Hub  ·  v12.8");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2633,6 +2711,7 @@ public class YMusicOnlineActivity extends Activity {
         }));
         drawerPanel.addView(makeDrawerRow("Back to Main Downloader", () -> {
             drawerOverlay.setVisibility(View.GONE);
+            saveUiState("main");
             finish();
         }));
 
@@ -2640,7 +2719,15 @@ public class YMusicOnlineActivity extends Activity {
         rootFrame.addView(drawerOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(rootFrame);
-        selectTab(0);
+        int savedTab = Math.max(0, Math.min(4, prefs.getInt("saved_tab", 0)));
+        activeHomeChip = Math.max(0, Math.min(HOME_CHIPS.length - 1, prefs.getInt("saved_home_chip", 0)));
+        activeRecChip = Math.max(0, Math.min(REC_CHIPS.length - 1, prefs.getInt("saved_rec_chip", 0)));
+        activeTrendChip = Math.max(0, Math.min(TREND_CHIPS.length - 1, prefs.getInt("saved_trend_chip", 0)));
+        activeLibChip = Math.max(0, Math.min(LIB_CHIPS.length - 1, prefs.getInt("saved_lib_chip", 0)));
+        activeYtChip = Math.max(0, Math.min(YT_ACC_CHIPS.length - 1, prefs.getInt("saved_yt_chip", 0)));
+        pendingRestorePos = prefs.getInt("saved_scroll_pos", -1);
+        pendingRestoreTop = prefs.getInt("saved_scroll_top", 0);
+        selectTab(savedTab);
     }
 
     private TextView makeDrawerRow(String label, Runnable action) {
@@ -2666,6 +2753,7 @@ public class YMusicOnlineActivity extends Activity {
     protected void onPause() {
         tickerRunning = false;
         mainHandler.removeCallbacks(miniTicker);
+        saveUiState("ymusic");
         super.onPause();
     }
 
@@ -2685,6 +2773,7 @@ public class YMusicOnlineActivity extends Activity {
             selectTab(0);
             return;
         }
+        saveUiState("main");
         super.onBackPressed();
     }
 

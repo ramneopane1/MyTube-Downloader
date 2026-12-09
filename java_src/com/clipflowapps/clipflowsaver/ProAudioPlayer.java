@@ -55,6 +55,103 @@ public class ProAudioPlayer {
     private static volatile int onlineStage = 0;
     private static volatile String activeVideoQuality = "Audio-only";
     private static volatile boolean videoFirstFrameReady = false;
+    private static final Map<String, JSONObject> VIDEO_FMT_CACHE = java.util.Collections.synchronizedMap(new HashMap<String, JSONObject>());
+
+    private static JSONObject fetchAndCacheFormatsSync(final String vid) {
+        if (vid == null || vid.length() != 11) return null;
+        JSONObject cached = VIDEO_FMT_CACHE.get(vid);
+        if (cached != null) return cached;
+        final int port = getYtmBridgePort();
+        if (port <= 0) return null;
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL("http://127.0.0.1:" + port + "/formats?id=" + vid);
+            c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(4500);
+            c.setReadTimeout(12000);
+            if (c.getResponseCode() == 200) {
+                JSONObject obj = new JSONObject(readStreamAutoGzip(c));
+                if (obj.optBoolean("ok", false)) {
+                    VIDEO_FMT_CACHE.put(vid, obj);
+                    return obj;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return null;
+    }
+
+    private static String[] pickVideoFromFormatsObj(JSONObject fmtObj, String qReq) {
+        if (fmtObj == null) return null;
+        org.json.JSONArray vids = fmtObj.optJSONArray("videos");
+        if (vids == null || vids.length() == 0) return null;
+        JSONObject chosen = null;
+        String ql = (qReq != null ? qReq.trim().toLowerCase() : "auto");
+        if ("auto".equals(ql)) {
+            for (int i = 0; i < vids.length(); i++) {
+                JSONObject cand = vids.optJSONObject(i);
+                if (cand == null) continue;
+                int h = cand.optInt("height", 0);
+                if (h == 720 || h == 480) { chosen = cand; break; }
+            }
+            if (chosen == null) chosen = vids.optJSONObject(vids.length() - 1);
+        } else {
+            int targetH = 720;
+            try {
+                String digits = ql.replaceAll("[^0-9]", "");
+                if (!digits.isEmpty()) targetH = Integer.parseInt(digits);
+            } catch (Throwable ignored) {}
+            for (int i = 0; i < vids.length(); i++) {
+                JSONObject cand = vids.optJSONObject(i);
+                if (cand == null) continue;
+                if (cand.optInt("height", 0) <= targetH) { chosen = cand; break; }
+            }
+            if (chosen == null) chosen = vids.optJSONObject(vids.length() - 1);
+        }
+        if (chosen == null) return null;
+        String vu = chosen.optString("video_url", "");
+        String au = chosen.optString("audio_url", "");
+        String ua = "Mozilla/5.0";
+        JSONObject hj = chosen.optJSONObject("headers");
+        if (hj != null && !hj.optString("User-Agent", "").isEmpty()) ua = hj.optString("User-Agent");
+        if (vu.isEmpty()) return null;
+        return new String[]{vu, au, ua};
+    }
+
+    private static void prewarmQueueNeighbors(final int idx) {
+        final int port = getYtmBridgePort();
+        if (port <= 0 || queue.isEmpty()) return;
+        final String curVid = (idx >= 0 && idx < queue.size() && isOnlineFile(queue.get(idx))) ? extractOnlineVid(queue.get(idx)) : "";
+        final StringBuilder sb = new StringBuilder();
+        for (int k = idx; k <= idx + 2 && k < queue.size(); k++) {
+            if (k < 0) continue;
+            File qf = queue.get(k);
+            if (isOnlineFile(qf)) {
+                String v = extractOnlineVid(qf);
+                if (v.length() == 11) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(v);
+                }
+            }
+        }
+        STREAM_POOL.submit(() -> {
+            if (curVid.length() == 11) fetchAndCacheFormatsSync(curVid);
+            if (sb.length() > 0) {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/prewarm?ids=" + sb.toString()).openConnection();
+                    c.setConnectTimeout(3000);
+                    c.setReadTimeout(4000);
+                    c.getResponseCode();
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        });
+    }
     private static volatile boolean endlessLoading = false;
     private static volatile int artSyncVer = 0;
 
@@ -341,29 +438,10 @@ public class ProAudioPlayer {
             return;
         }
 
-        final int port = getYtmBridgePort();
-        if (port <= 0) return;
-        STREAM_POOL.submit(() -> {
-            HttpURLConnection c = null;
-            String vUrl = "", aUrl = "", ua = "Mozilla/5.0";
-            try {
-                URL u = new URL("http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=" + java.net.URLEncoder.encode(newQual, "UTF-8"));
-                c = (HttpURLConnection) u.openConnection();
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(16000);
-                if (c.getResponseCode() == 200) {
-                    JSONObject obj = new JSONObject(readStreamAutoGzip(c));
-                    vUrl = obj.optString("video_url", "");
-                    aUrl = obj.optString("audio_url", "");
-                    JSONObject hj = obj.optJSONObject("headers");
-                    if (hj != null && !hj.optString("User-Agent", "").isEmpty()) ua = hj.optString("User-Agent");
-                }
-            } catch (Throwable ignored) {
-            } finally {
-                if (c != null) c.disconnect();
-            }
-            final String fv = vUrl, fa = aUrl, fua = ua;
-            MAIN.post(() -> {
+        final Runnable launchVideoPair = new Runnable() {
+            String fv = "", fa = "", fua = "Mozilla/5.0";
+            @Override
+            public void run() {
                 if (myGen != playGeneration || mp == null) return;
                 if (fv.isEmpty()) {
                     activeVideoQuality = "Audio-only";
@@ -394,7 +472,67 @@ public class ProAudioPlayer {
                             videoFirstFrameReady = true;
                             syncYMusicTopControls();
                         }
-                    }, 1400);
+                    }, 900);
+                } catch (Throwable t) {
+                    activeVideoQuality = "Audio-only";
+                    videoFirstFrameReady = false;
+                    syncYMusicTopControls();
+                }
+            }
+        };
+
+        // 0ms Instant path if formats already prefetched in Java RAM
+        String[] fastPick = pickVideoFromFormatsObj(VIDEO_FMT_CACHE.get(vid), newQual);
+        if (fastPick != null) {
+            try {
+                java.lang.reflect.Field f1 = launchVideoPair.getClass().getDeclaredField("fv");
+                java.lang.reflect.Field f2 = launchVideoPair.getClass().getDeclaredField("fa");
+                java.lang.reflect.Field f3 = launchVideoPair.getClass().getDeclaredField("fua");
+                f1.set(launchVideoPair, fastPick[0]);
+                f2.set(launchVideoPair, fastPick[1]);
+                f3.set(launchVideoPair, fastPick[2]);
+                launchVideoPair.run();
+                return;
+            } catch (Throwable ignored) {}
+        }
+
+        STREAM_POOL.submit(() -> {
+            String[] picked = pickVideoFromFormatsObj(fetchAndCacheFormatsSync(vid), newQual);
+            final String vUrl = picked != null ? picked[0] : "";
+            final String aUrl = picked != null ? picked[1] : "";
+            final String ua = picked != null ? picked[2] : "Mozilla/5.0";
+            MAIN.post(() -> {
+                if (myGen != playGeneration || mp == null) return;
+                if (vUrl.isEmpty()) {
+                    activeVideoQuality = "Audio-only";
+                    videoFirstFrameReady = false;
+                    syncYMusicTopControls();
+                    Toast.makeText(act, "Video stream nahi mila — Audio-only chalu hai", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                try {
+                    mp.reset();
+                    attachMediaPlayerListeners(mp, f);
+                    mp.setOnFirstFrameListener(() -> MAIN.post(() -> {
+                        if (myGen == playGeneration) {
+                            videoFirstFrameReady = true;
+                            syncYMusicTopControls();
+                        }
+                    }));
+                    TextureView tv = sVideoTvRef.get();
+                    if (tv != null) mp.setVideoTextureView(tv);
+                    Map<String, String> hdrs = new HashMap<>();
+                    hdrs.put("User-Agent", ua);
+                    hdrs.put("Accept", "*/*");
+                    prepared = false;
+                    mp.setVideoDataSource(appCtx, Uri.parse(vUrl), aUrl.isEmpty() ? null : Uri.parse(aUrl), hdrs, resumePos);
+                    mp.prepareAsync();
+                    MAIN.postDelayed(() -> {
+                        if (myGen == playGeneration && !videoFirstFrameReady && !"Audio-only".equals(activeVideoQuality) && prepared) {
+                            videoFirstFrameReady = true;
+                            syncYMusicTopControls();
+                        }
+                    }, 900);
                 } catch (Throwable t) {
                     activeVideoQuality = "Audio-only";
                     videoFirstFrameReady = false;
@@ -1540,6 +1678,7 @@ public class ProAudioPlayer {
         final File f = queue.get(curIdx);
         videoFirstFrameReady = false;
         if (isOnlineFile(f)) maybeExtendEndlessQueue(curIdx);
+        if (isOnlineFile(f)) prewarmQueueNeighbors(curIdx);
         ensureMediaSession();
 
         TrackMeta tm = loadMetaSync(f, isPrivateMode);
