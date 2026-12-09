@@ -979,16 +979,17 @@ public class YMusicOnlineActivity extends Activity {
                 if (c != null) c.disconnect();
             }
 
+            final List<TrackItem> finalRes = res;
             final JSONArray finalRawArr = rawArr;
             final String finalErr = err;
             mainHandler.post(() -> {
                 if (seq != loadSeq || isFinishing()) return;
-                if (!res.isEmpty()) {
-                    FEED_MEM_CACHE.put(key, new ArrayList<>(res));
+                if (!finalRes.isEmpty()) {
+                    FEED_MEM_CACHE.put(key, new ArrayList<>(finalRes));
                     saveFeedDiskCache(key, finalRawArr);
-                    showFeedItems(res, "");
+                    showFeedItems(finalRes, "");
                 } else if (!hasInstantUi) {
-                    showFeedItems(res, finalErr.isEmpty() ? "Koi result nahi mila — tap to retry" : finalErr);
+                    showFeedItems(finalRes, finalErr.isEmpty() ? "Koi result nahi mila — tap to retry" : finalErr);
                 }
             });
         });
