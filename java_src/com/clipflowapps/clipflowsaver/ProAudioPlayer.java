@@ -1,5 +1,7 @@
 package com.clipflowapps.clipflowsaver;
 
+import java.util.Set;
+import java.util.Collections;
 import android.view.TextureView;
 import android.widget.PopupWindow;
 import android.graphics.drawable.ColorDrawable;
@@ -52,6 +54,21 @@ public class ProAudioPlayer {
     private static volatile int onlineStage = 0;
     private static volatile String activeVideoQuality = "Audio-only";
     private static final ConcurrentHashMap<String, Bitmap> THUMB_MEM_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Bitmap> ROUND_THUMB_CACHE = new ConcurrentHashMap<>();
+    private static final Set<String> THUMB_INFLIGHT = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+
+    private static Bitmap getCachedRowThumb(Context c, String key, Bitmap src, String fallbackName, boolean priv) {
+        if (key != null) {
+            Bitmap cached = ROUND_THUMB_CACHE.get(key);
+            if (cached != null && !cached.isRecycled()) return cached;
+        }
+        if (src != null && !src.isRecycled()) {
+            Bitmap rb = makeRoundedBmp(src, dp(c, 46), dp(c, 7));
+            if (rb != null && key != null) ROUND_THUMB_CACHE.put(key, rb);
+            if (rb != null) return rb;
+        }
+        return makeRoundedBmp(makeDefaultArt(fallbackName, priv), dp(c, 46), dp(c, 7));
+    }
     private static WeakReference<TextView> sQualityPillRef = new WeakReference<>(null);
     private static WeakReference<View> sDlTopBtnRef = new WeakReference<>(null);
     private static WeakReference<View> sStableBtnRef = new WeakReference<>(null);
@@ -602,9 +619,10 @@ public class ProAudioPlayer {
                 TrackMeta om = ONLINE_META.get(extractOnlineVid(f));
                 if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
                 if (queue.size() > 1) {
-                    final int maxPref = Math.min(2, queue.size() - 1);
-                    for (int step = 1; step <= maxPref; step++) {
-                        final File nf = queue.get((curIdx + step) % queue.size());
+                    int[] _steps = {1, 2, 3, -1};
+                    for (int step : _steps) {
+                        if (Math.abs(step) >= queue.size()) continue;
+                        final File nf = queue.get((curIdx + step + queue.size()) % queue.size());
                         if (isOnlineFile(nf)) {
                             final String nVid = extractOnlineVid(nf);
                             if (!ONLINE_STREAM_CACHE.containsKey(nVid)) {
@@ -1374,6 +1392,22 @@ public class ProAudioPlayer {
                         });
                     }
                 });
+                String[] _fastPair = ONLINE_STREAM_CACHE.get(vid);
+                if ("Audio-only".equals(activeVideoQuality) && _fastPair != null && _fastPair.length >= 1 && _fastPair[0] != null && !_fastPair[0].isEmpty()) {
+                    attachMediaPlayerListeners(mp, f);
+                    onlineStage = 1;
+                    prepared = false;
+                    try {
+                        Map<String, String> _fh = new HashMap<>();
+                        _fh.put("User-Agent", (_fastPair.length >= 2 && !_fastPair[1].isEmpty()) ? _fastPair[1] : "Mozilla/5.0");
+                        _fh.put("Accept", "*/*");
+                        if (appCtx != null) mp.setDataSource(appCtx, Uri.parse(_fastPair[0]), _fh);
+                        else mp.setDataSource(_fastPair[0]);
+                        mp.prepareAsync();
+                        notifyUi();
+                        return;
+                    } catch (Throwable ignored) {}
+                }
                 STREAM_POOL.submit(() -> {
                     if (!"Audio-only".equals(activeVideoQuality)) {
                         int _vp = getYtmBridgePort();
@@ -2406,11 +2440,34 @@ public class ProAudioPlayer {
                 row.addView(rowMore, new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34)));
 
                 String key = (isPrivateMode ? "P:" : "N:") + pth;
-                TrackMeta tm = META_CACHE.get(key);
+                final TrackMeta _rawTm = META_CACHE.get(key);
+                final TrackMeta tm = (_rawTm != null) ? _rawTm : (isOnlineFile(f) ? ONLINE_META.get(extractOnlineVid(f)) : null);
+                if (tm != null && tm.art == null && isOnlineFile(f)) { Bitmap _cm = THUMB_MEM_CACHE.get(extractOnlineVid(f)); if (_cm != null) tm.art = _cm; }
                 if (tm != null) {
                     nm.setText(tm.title);
                     sub.setText((tm.durMs > 0 ? (fmt(tm.durMs) + " • ") : "") + tm.artist);
-                    th.setImageBitmap(makeRoundedBmp(tm.art, dp(act, 46), dp(act, 7)));
+                    th.setImageBitmap(getCachedRowThumb(act, pth, tm.art, f.getName(), isPrivateMode));
+                    if (tm.art == null && isOnlineFile(f)) {
+                        final String _rv = extractOnlineVid(f);
+                        if (THUMB_INFLIGHT.add(_rv)) {
+                            STREAM_POOL.submit(() -> {
+                                try {
+                                    final Bitmap _ab = fetchOnlineArtSync(_rv);
+                                    if (_ab != null) {
+                                        THUMB_MEM_CACHE.put(_rv, _ab);
+                                        tm.art = _ab;
+                                        final Bitmap _rb = makeRoundedBmp(_ab, dp(act, 46), dp(act, 7));
+                                        if (_rb != null) ROUND_THUMB_CACHE.put(pth, _rb);
+                                        MAIN.post(() -> {
+                                            if (pth.equals(th.getTag()) && _rb != null) th.setImageBitmap(_rb);
+                                        });
+                                    }
+                                } finally {
+                                    THUMB_INFLIGHT.remove(_rv);
+                                }
+                            });
+                        }
+                    }
                 } else {
                     nm.setText(isPrivateMode ? "Private Audio" : cleanFileName(f.getName()));
                     sub.setText(isPrivateMode ? "MyTube Locker" : "MyTube Music");
@@ -2473,6 +2530,11 @@ public class ProAudioPlayer {
             }
         });
 
+        final Bitmap[] lastHeroArt = {null};
+        final Bitmap[] lastHeroBlur = {null};
+        final int[] lastQIdx = {-1};
+        final int[] lastQSize = {-1};
+        final File[] lastQFile = {null};
         final Runnable refreshUi = () -> {
             if (dlgClosed[0]) return;
             tvTitle.setText(curTitle.isEmpty() ? cleanFileName(file.getName()) : curTitle);
@@ -2482,9 +2544,9 @@ public class ProAudioPlayer {
             bPlay.setState(playing ? "pause" : "play", 0xFF141414);
             btnTimer.setState("timer", (sleepMinsActive > 0 || sleepEndOfTrack) ? ORANGE : 0xFFE5E5E5);
             btnStable.setState("stable", stableVol ? ORANGE : 0xFFB5B5B5);
-            if (curArt != null) ivArt.setImageBitmap(makeRoundedBmp(curArt, dp(act, 118), dp(act, 14)));
-            if (curBlurArt != null) ivBlur.setImageBitmap(curBlurArt);
-            qAdapter.notifyDataSetChanged();
+            if (curArt != null && curArt != lastHeroArt[0]) { lastHeroArt[0] = curArt; ivArt.setImageBitmap(makeRoundedBmp(curArt, dp(act, 118), dp(act, 14))); }
+            if (curBlurArt != null && curBlurArt != lastHeroBlur[0]) { lastHeroBlur[0] = curBlurArt; ivBlur.setImageBitmap(curBlurArt); }
+            File _curQf = (curIdx >= 0 && curIdx < queue.size()) ? queue.get(curIdx) : null; if (curIdx != lastQIdx[0] || queue.size() != lastQSize[0] || _curQf != lastQFile[0]) { lastQIdx[0] = curIdx; lastQSize[0] = queue.size(); lastQFile[0] = _curQf; qAdapter.notifyDataSetChanged(); }
         };
         uiRefreshCb = refreshUi;
         refreshUi.run();

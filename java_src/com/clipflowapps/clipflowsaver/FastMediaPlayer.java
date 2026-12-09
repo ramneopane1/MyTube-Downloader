@@ -134,7 +134,7 @@ public class FastMediaPlayer {
         if (appCtx == null) return;
         if (sharedExo == null) {
             DefaultLoadControl lc = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(10000, 30000, 100, 250)
+                .setBufferDurationsMs(15000, 45000, 50, 120)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
             sharedExo = new ExoPlayer.Builder(appCtx)
@@ -318,6 +318,7 @@ public class FastMediaPlayer {
         pendingAudioUri = null;
         pendingHeaders = null;
         pendingStartPosMs = 0L;
+        if (exo != null) { final ExoPlayer _ex = exo; runOnMain(() -> { try { _ex.stop(); } catch (Throwable ignored) {} }); }
         ensureNative().setDataSource(ctx, uri, headers);
     }
 
@@ -337,6 +338,7 @@ public class FastMediaPlayer {
         pendingAudioUri = null;
         pendingHeaders = null;
         pendingStartPosMs = 0L;
+        if (exo != null) { final ExoPlayer _ex = exo; runOnMain(() -> { try { _ex.stop(); } catch (Throwable ignored) {} }); }
         ensureNative().setDataSource(path);
     }
 
@@ -347,6 +349,7 @@ public class FastMediaPlayer {
         pendingAudioUri = null;
         pendingHeaders = null;
         pendingStartPosMs = 0L;
+        if (exo != null) { final ExoPlayer _ex = exo; runOnMain(() -> { try { _ex.stop(); } catch (Throwable ignored) {} }); }
         ensureNative().setDataSource(fd);
     }
 
@@ -461,7 +464,7 @@ public class FastMediaPlayer {
             final Player.Listener lRef = myExoListener;
             runOnMain(() -> {
                 if (eRef != null && sharedExoListener == lRef) {
-                    try { eRef.stop(); } catch (Throwable ignored) {}
+                    try { eRef.pause(); } catch (Throwable ignored) {}
                 }
             });
         }
