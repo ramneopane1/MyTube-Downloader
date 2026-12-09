@@ -142,11 +142,11 @@ public class FastMediaPlayer {
     private ExoPlayer buildSharedExo(boolean forVideo) {
         DefaultLoadControl lc = forVideo
             ? new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(20000, 60000, 500, 1200)
+                .setBufferDurationsMs(20000, 60000, 350, 900)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             : new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15000, 45000, 200, 500)
+                .setBufferDurationsMs(15000, 45000, 120, 350)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         ExoPlayer p = new ExoPlayer.Builder(appCtx)
@@ -445,7 +445,7 @@ public class FastMediaPlayer {
                 DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory()
                     .setUserAgent(ua)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(8000)
+                    .setConnectTimeoutMs(5000)
                     .setReadTimeoutMs(15000);
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
 

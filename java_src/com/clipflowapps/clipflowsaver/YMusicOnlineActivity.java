@@ -28,6 +28,7 @@ import android.text.TextUtils;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -39,6 +40,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -66,6 +68,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -89,6 +92,7 @@ public class YMusicOnlineActivity extends Activity {
     private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(80);
     private static final LruCache<String, Bitmap> RAW_THUMB_CACHE = new LruCache<String, Bitmap>(50);
     private static final Map<String, List<TrackItem>> FEED_MEM_CACHE = new HashMap<>();
+    private static final Map<String, String> FEED_CID_CACHE = new HashMap<>();
 
     private static class TrackItem {
         String id = "";
@@ -105,8 +109,9 @@ public class YMusicOnlineActivity extends Activity {
     private SharedPreferences prefs;
     private int bridgePort = 0;
 
-    private int activeTab = 0; // 0=Home, 1=Local, 2=Favorites, 3=Trending, 4=YouTube Library/Account
+    private int activeTab = 0; // 0=Home, 1=My Music, 2=Recommended/Favorites, 3=Trending, 4=Library/YouTube
     private int activeHomeChip = 0;
+    private int activeRecChip = 0;
     private int activeTrendChip = 0;
     private int activeLibChip = 0;
     private int activeYtChip = 0;
@@ -116,6 +121,13 @@ public class YMusicOnlineActivity extends Activity {
 
     private String ytCookie = "";
     private String ytAccountName = "";
+
+    private String currentFeedCid = "";
+    private String currentSeedQuery = "";
+    private boolean currentFeedOnline = true;
+    private boolean loadingMore = false;
+    private final Map<String, Integer> refreshRevMap = new HashMap<>();
+    private final HashSet<String> prewarmedIds = new HashSet<>();
 
     private final List<TrackItem> displayList = new ArrayList<>();
     private final List<File> localFilesCache = new ArrayList<>();
@@ -130,16 +142,20 @@ public class YMusicOnlineActivity extends Activity {
     private final NavIconView[] tabIcons = new NavIconView[5];
     private final View[] tabLines = new View[5];
 
-    // Account Bar, Sign-In Pane, Chips & Feed Views
+    // Account Bar, Sign-In Pane, Pull-to-Refresh, Show-More Footer & Feed Views
     private LinearLayout accountBar;
     private TextView tvAccountStatus;
     private HorizontalScrollView chipScroll;
     private LinearLayout chipRow;
+    private PullRefreshLayout pullLayout;
     private ScrollView signInPane;
     private ProgressBar feedSpinner;
     private TextView tvEmptyState;
     private ListView feedList;
     private FeedAdapter feedAdapter;
+    private LinearLayout showMoreBtn;
+    private TextView tvShowMore;
+    private ProgressBar pbShowMore;
 
     // Drawer Overlay Views
     private FrameLayout drawerOverlay;
@@ -168,6 +184,16 @@ public class YMusicOnlineActivity extends Activity {
         "Hindi lofi slowed reverb songs mix",
         "Morning Hindi bhajan peaceful devotional",
         "NCS gaming music copyright free mix"
+    };
+
+    private static final String[] REC_CHIPS = {
+        "Recommended", "My Favorites", "Soulful Mix", "2010s Bollywood"
+    };
+    private static final String[] REC_QUERIES = {
+        "Hindi soulful lofi romantic mashup songs mix",
+        "",
+        "Indian film music romantic lyrical songs mix",
+        "2010s Bollywood nostalgic romantic songs jukebox"
     };
 
     private static final String[] TREND_CHIPS = {
@@ -208,8 +234,155 @@ public class YMusicOnlineActivity extends Activity {
         return ytCookie != null && !ytCookie.isEmpty() && (ytCookie.contains("SAPISID=") || ytCookie.contains("__Secure-3PAPISID="));
     }
 
+    private int nextRefreshRev(String key) {
+        Integer cur = refreshRevMap.get(key);
+        int nxt = (cur == null ? 0 : cur) + 1;
+        refreshRevMap.put(key, nxt);
+        return nxt;
+    }
+
     // =========================================================
-    // Crisp Custom Vector Icons (Exact YMusic Look)
+    // Pure-SDK Pull-to-Refresh Container (Zero External Dependencies)
+    // =========================================================
+    private class RefreshIconView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path arrow = new Path();
+        RefreshIconView(Context c) { super(c); }
+        @Override
+        protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f;
+            float r = dp(10);
+            p.setColor(0xFFDFDFDF);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(2));
+            p.setStrokeCap(Paint.Cap.ROUND);
+            cv.drawArc(new RectF(cx - r, cy - r, cx + r, cy + r), 35, 285, false, p);
+            p.setStyle(Paint.Style.FILL);
+            arrow.reset();
+            arrow.moveTo(cx + r - dp(2), cy - dp(5));
+            arrow.lineTo(cx + r + dp(4), cy - dp(1));
+            arrow.lineTo(cx + r - dp(3), cy + dp(2));
+            arrow.close();
+            cv.drawPath(arrow, p);
+        }
+    }
+
+    private class PullRefreshLayout extends FrameLayout {
+        private final FrameLayout badge;
+        private final RefreshIconView icon;
+        private boolean dragging = false;
+        private boolean refreshing = false;
+        private float downY = 0f;
+        private float downX = 0f;
+        private float curPull = 0f;
+        private Runnable onRefreshCb;
+
+        private final Runnable spinTask = new Runnable() {
+            @Override
+            public void run() {
+                if (!refreshing) return;
+                icon.setRotation((icon.getRotation() + 18f) % 360f);
+                mainHandler.postDelayed(this, 24);
+            }
+        };
+
+        PullRefreshLayout(Context c) {
+            super(c);
+            badge = new FrameLayout(c);
+            badge.setBackground(roundBg(0xFF282828, 22, 0xFF444444, 1));
+            if (Build.VERSION.SDK_INT >= 21) badge.setElevation(dp(8));
+            icon = new RefreshIconView(c);
+            badge.addView(icon, new LayoutParams(dp(36), dp(36), Gravity.CENTER));
+            badge.setTranslationY(-dp(58));
+            badge.setVisibility(View.INVISIBLE);
+        }
+
+        void attachIndicatorOnTop() {
+            LayoutParams lp = new LayoutParams(dp(42), dp(42), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            addView(badge, lp);
+        }
+
+        void setOnRefreshListener(Runnable cb) {
+            this.onRefreshCb = cb;
+        }
+
+        private boolean canChildScrollUp() {
+            if (feedList == null || feedList.getVisibility() != View.VISIBLE) return true;
+            return feedList.canScrollVertically(-1);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (refreshing || canChildScrollUp()) return false;
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                downY = ev.getY();
+                downX = ev.getX();
+                dragging = false;
+                return false;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                float dy = ev.getY() - downY;
+                float dx = Math.abs(ev.getX() - downX);
+                if (dy > dp(16) && dy > dx * 1.4f && !canChildScrollUp()) {
+                    dragging = true;
+                    return true;
+                }
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+            }
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!dragging || refreshing) return super.onTouchEvent(ev);
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_MOVE) {
+                float dy = Math.max(0f, ev.getY() - downY);
+                curPull = Math.min(dp(110), dy * 0.52f);
+                badge.setVisibility(View.VISIBLE);
+                badge.setTranslationY(curPull - dp(44));
+                icon.setRotation(curPull * 3.2f);
+                return true;
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+                if (curPull >= dp(60)) {
+                    startRefreshing();
+                } else {
+                    hideBadge();
+                }
+                return true;
+            }
+            return true;
+        }
+
+        private void startRefreshing() {
+            refreshing = true;
+            badge.setVisibility(View.VISIBLE);
+            badge.animate().translationY(dp(18)).setDuration(140).start();
+            mainHandler.removeCallbacks(spinTask);
+            mainHandler.post(spinTask);
+            if (onRefreshCb != null) onRefreshCb.run();
+        }
+
+        private void hideBadge() {
+            curPull = 0f;
+            badge.animate().translationY(-dp(58)).setDuration(160).withEndAction(() -> {
+                if (!refreshing) badge.setVisibility(View.INVISIBLE);
+            }).start();
+        }
+
+        void finishRefreshing() {
+            if (!refreshing) return;
+            refreshing = false;
+            mainHandler.removeCallbacks(spinTask);
+            hideBadge();
+        }
+    }
+
+    // =========================================================
+    // Crisp Custom Vector Icons
     // =========================================================
     private class YouTubeLogoView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -234,7 +407,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     private class NavIconView extends View {
-        private final int type; // 0=home,1=music,2=star,3=trend,4=person,5=menu,6=search,7=more,8=back
+        private final int type;
         private boolean active = false;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
@@ -368,7 +541,42 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // YouTube Sign-In Dialog & Bridge Sync
+    // Prewarm Visible Streams (Instant Playback on Tap)
+    // =========================================================
+    private void prewarmVisibleTracks(int firstPos, int count) {
+        if (!currentFeedOnline || displayList.isEmpty()) return;
+        final int port = resolveLiveBridgePort();
+        if (port <= 0) return;
+        StringBuilder sb = new StringBuilder();
+        int end = Math.min(displayList.size(), Math.max(0, firstPos) + Math.min(5, Math.max(3, count)));
+        int added = 0;
+        for (int i = Math.max(0, firstPos); i < end && added < 5; i++) {
+            TrackItem t = displayList.get(i);
+            if (t.localFile != null || t.id == null || t.id.length() != 11) continue;
+            if (prewarmedIds.add(t.id)) {
+                if (sb.length() > 0) sb.append(",");
+                sb.append(t.id);
+                added++;
+            }
+        }
+        if (sb.length() == 0) return;
+        final String idsCsv = sb.toString();
+        NET_POOL.submit(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/prewarm?ids=" + idsCsv).openConnection();
+                c.setConnectTimeout(3000);
+                c.setReadTimeout(4000);
+                c.getResponseCode();
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        });
+    }
+
+    // =========================================================
+    // YouTube Sign-In & Bridge Actions
     // =========================================================
     private String httpPostJson(String urlStr, String jsonBody, int readMs) throws Exception {
         HttpURLConnection c = null;
@@ -521,11 +729,12 @@ public class YMusicOnlineActivity extends Activity {
                 ytAccountName = "YouTube Account";
                 prefs.edit().putString("yt_cookie", ck).putString("yt_account_name", ytAccountName).apply();
                 FEED_MEM_CACHE.clear();
+                FEED_CID_CACHE.clear();
                 Toast.makeText(YMusicOnlineActivity.this, "YouTube Sign-In successful!", Toast.LENGTH_SHORT).show();
                 dlg.dismiss();
                 syncCookieToBridge(ck, () -> {
                     updateAccountBarUi();
-                    loadCurrentTab(true);
+                    loadCurrentTab(true, false);
                 });
             }
         };
@@ -580,6 +789,7 @@ public class YMusicOnlineActivity extends Activity {
         ytAccountName = "";
         prefs.edit().remove("yt_cookie").remove("yt_account_name").apply();
         FEED_MEM_CACHE.clear();
+        FEED_CID_CACHE.clear();
         try {
             CookieManager cm = CookieManager.getInstance();
             if (Build.VERSION.SDK_INT >= 21) {
@@ -589,7 +799,7 @@ public class YMusicOnlineActivity extends Activity {
         } catch (Throwable ignored) {}
         syncCookieToBridge("", () -> {
             updateAccountBarUi();
-            loadCurrentTab(true);
+            loadCurrentTab(true, false);
             Toast.makeText(YMusicOnlineActivity.this, "YouTube se Sign out ho gaya", Toast.LENGTH_SHORT).show();
         });
     }
@@ -669,7 +879,7 @@ public class YMusicOnlineActivity extends Activity {
         if (!removed) favs.add(0, item);
         writeStoredList("favorites", favs, 100);
         Toast.makeText(this, removed ? "Favorites se hataya gaya" : "Favorites mein save ho gaya", Toast.LENGTH_SHORT).show();
-        if (activeTab == 2 && !searchMode) loadCurrentTab(false);
+        if (activeTab == 2 && activeRecChip == 1 && !searchMode) loadCurrentTab(false, false);
     }
 
     private void recordHistory(TrackItem item) {
@@ -745,7 +955,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // Bridge Port Resolver + Fast Feeds (/search & /yt_browse)
+    // Bridge Port Resolver + Fast Feeds + Show More Pagination
     // =========================================================
     private int resolveLiveBridgePort() {
         int live = ProAudioPlayer.getLiveStaticBridgePort();
@@ -827,42 +1037,143 @@ public class YMusicOnlineActivity extends Activity {
         try { prefs.edit().putString("dc_" + Math.abs(key.hashCode()), arr.toString()).apply(); } catch (Throwable ignored) {}
     }
 
-    private void fetchAuthenticatedBrowse(final String btype, final boolean forceRefresh, final String fallbackQuery) {
+    private void updateShowMoreFooter() {
+        if (showMoreBtn == null) return;
+        boolean show = currentFeedOnline && !displayList.isEmpty();
+        showMoreBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (tvShowMore != null) {
+            tvShowMore.setText(loadingMore ? "Loading more videos..." : "Show more  \u2304");
+        }
+        if (pbShowMore != null) {
+            pbShowMore.setVisibility(loadingMore ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void loadMoreFeedItems() {
+        if (loadingMore || !currentFeedOnline || displayList.isEmpty()) return;
+        final int port = resolveLiveBridgePort();
+        if (port <= 0) return;
+
+        loadingMore = true;
+        updateShowMoreFooter();
+
+        final int seq = loadSeq;
+        final String cidSnapshot = currentFeedCid != null ? currentFeedCid : "";
+        final String seedQSnapshot = currentSeedQuery != null ? currentSeedQuery : "";
+        String lastVidTmp = "";
+        for (int i = displayList.size() - 1; i >= 0; i--) {
+            TrackItem t = displayList.get(i);
+            if (t.id != null && t.id.length() == 11) {
+                lastVidTmp = t.id;
+                break;
+            }
+        }
+        final String lastVid = lastVidTmp;
+
+        NET_POOL.submit(() -> {
+            List<TrackItem> moreItems = new ArrayList<>();
+            String nextCid = cidSnapshot;
+            HttpURLConnection c = null;
+            try {
+                String urlStr = "http://127.0.0.1:" + port + "/more?cid=" + URLEncoder.encode(cidSnapshot, "UTF-8")
+                    + "&last_id=" + lastVid + "&q=" + URLEncoder.encode(seedQSnapshot, "UTF-8");
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(14000);
+                if (c.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                    br.close();
+                    JSONObject obj = new JSONObject(sb.toString());
+                    nextCid = obj.optString("cid", cidSnapshot);
+                    moreItems = parseItemsArray(obj.optJSONArray("items"), false);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+
+            final List<TrackItem> finalMore = moreItems;
+            final String finalNextCid = nextCid;
+            mainHandler.post(() -> {
+                loadingMore = false;
+                if (seq != loadSeq || isFinishing()) {
+                    updateShowMoreFooter();
+                    return;
+                }
+                currentFeedCid = finalNextCid;
+                HashSet<String> seen = new HashSet<>();
+                for (TrackItem ex : displayList) {
+                    if (ex.id != null) seen.add(ex.id);
+                }
+                int startPos = displayList.size();
+                int added = 0;
+                for (TrackItem nt : finalMore) {
+                    if (nt.id != null && !seen.contains(nt.id)) {
+                        seen.add(nt.id);
+                        displayList.add(nt);
+                        added++;
+                    }
+                }
+                if (added > 0) {
+                    feedAdapter.notifyDataSetChanged();
+                    prewarmVisibleTracks(startPos, 4);
+                } else {
+                    Toast.makeText(YMusicOnlineActivity.this, "Abhi aur videos nahi mile — dubara try karein", Toast.LENGTH_SHORT).show();
+                }
+                updateShowMoreFooter();
+            });
+        });
+    }
+
+    private void fetchAuthenticatedBrowse(final String btype, final boolean forceRefresh, final boolean fromPull, final String fallbackQuery) {
         final String key = "ytb_" + btype;
+        currentFeedOnline = true;
+        currentSeedQuery = fallbackQuery != null ? fallbackQuery : "";
+        loadingMore = false;
+
         if (!forceRefresh && FEED_MEM_CACHE.containsKey(key)) {
             List<TrackItem> cached = FEED_MEM_CACHE.get(key);
             if (cached != null && !cached.isEmpty()) {
-                showFeedItems(cached, "");
+                currentFeedCid = FEED_CID_CACHE.containsKey(key) ? FEED_CID_CACHE.get(key) : "";
+                showFeedItems(cached, "", true);
+                if (pullLayout != null) pullLayout.finishRefreshing();
                 return;
             }
         }
         final int seq = ++loadSeq;
+        final int rev = forceRefresh ? nextRefreshRev(key) : 0;
         boolean showedDisk = false;
-        if (!forceRefresh) {
+        if (!forceRefresh && !fromPull) {
             List<TrackItem> dk = loadFeedDiskCache(key, "home".equals(btype));
             if (!dk.isEmpty()) {
                 showedDisk = true;
-                showFeedItems(dk, "");
+                showFeedItems(dk, "", true);
             }
         }
-        if (!showedDisk) {
+        if (!showedDisk && !fromPull) {
             feedSpinner.setVisibility(View.VISIBLE);
             tvEmptyState.setVisibility(View.GONE);
             displayList.clear();
             feedAdapter.notifyDataSetChanged();
+            updateShowMoreFooter();
         }
-        final boolean hasInstant = showedDisk;
+        final boolean hasInstant = showedDisk || fromPull;
         final int port = resolveLiveBridgePort();
         if (port <= 0) {
-            if (fallbackQuery != null) fetchOnlineFeed(fallbackQuery, true, forceRefresh);
+            if (pullLayout != null) pullLayout.finishRefreshing();
+            if (fallbackQuery != null) fetchOnlineFeed(fallbackQuery, true, forceRefresh, fromPull);
             return;
         }
         NET_POOL.submit(() -> {
             List<TrackItem> res = new ArrayList<>();
             JSONArray rawArr = null;
+            String respCid = "";
             HttpURLConnection c = null;
             try {
-                URL u = new URL("http://127.0.0.1:" + port + "/yt_browse?type=" + btype + (forceRefresh ? "&force=1" : ""));
+                URL u = new URL("http://127.0.0.1:" + port + "/yt_browse?type=" + btype + (forceRefresh ? ("&force=1&rev=" + rev) : ""));
                 c = (HttpURLConnection) u.openConnection();
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(14000);
@@ -873,6 +1184,7 @@ public class YMusicOnlineActivity extends Activity {
                     while ((ln = br.readLine()) != null) sb.append(ln);
                     br.close();
                     JSONObject obj = new JSONObject(sb.toString());
+                    respCid = obj.optString("cid", "");
                     rawArr = obj.optJSONArray("items");
                     res = parseItemsArray(rawArr, "home".equals(btype));
                 }
@@ -882,48 +1194,60 @@ public class YMusicOnlineActivity extends Activity {
             }
             final List<TrackItem> finalRes = res;
             final JSONArray finalRaw = rawArr;
+            final String finalCid = respCid;
             mainHandler.post(() -> {
+                if (pullLayout != null) pullLayout.finishRefreshing();
                 if (seq != loadSeq || isFinishing()) return;
                 if (!finalRes.isEmpty()) {
+                    currentFeedCid = finalCid;
                     FEED_MEM_CACHE.put(key, new ArrayList<>(finalRes));
+                    FEED_CID_CACHE.put(key, finalCid);
                     saveFeedDiskCache(key, finalRaw);
-                    showFeedItems(finalRes, "");
+                    showFeedItems(finalRes, "", true);
                 } else if (fallbackQuery != null && !hasInstant) {
-                    fetchOnlineFeed(fallbackQuery, true, forceRefresh);
+                    fetchOnlineFeed(fallbackQuery, true, forceRefresh, false);
                 } else if (!hasInstant) {
-                    showFeedItems(finalRes, "Is YouTube section mein abhi koi video nahi mila — tap to retry");
+                    showFeedItems(finalRes, "Is YouTube section mein abhi koi video nahi mila — tap to retry", true);
                 }
             });
         });
     }
 
-    private void fetchOnlineFeed(final String query, final boolean markMix, final boolean forceRefresh) {
+    private void fetchOnlineFeed(final String query, final boolean markMix, final boolean forceRefresh, final boolean fromPull) {
         final String key = query.toLowerCase().trim();
+        currentFeedOnline = true;
+        currentSeedQuery = query;
+        loadingMore = false;
+
         if (!forceRefresh && FEED_MEM_CACHE.containsKey(key)) {
             List<TrackItem> cached = FEED_MEM_CACHE.get(key);
             if (cached != null && !cached.isEmpty()) {
-                showFeedItems(cached, "");
+                currentFeedCid = FEED_CID_CACHE.containsKey(key) ? FEED_CID_CACHE.get(key) : "";
+                showFeedItems(cached, "", true);
+                if (pullLayout != null) pullLayout.finishRefreshing();
                 return;
             }
         }
 
         final int seq = ++loadSeq;
+        final int rev = forceRefresh ? nextRefreshRev(key) : 0;
         boolean showedDiskCache = false;
-        if (!forceRefresh) {
+        if (!forceRefresh && !fromPull) {
             List<TrackItem> diskItems = loadFeedDiskCache(key, markMix);
             if (!diskItems.isEmpty()) {
                 showedDiskCache = true;
-                showFeedItems(diskItems, "");
+                showFeedItems(diskItems, "", true);
             }
         }
-        if (!showedDiskCache) {
+        if (!showedDiskCache && !fromPull) {
             feedSpinner.setVisibility(View.VISIBLE);
             tvEmptyState.setVisibility(View.GONE);
             displayList.clear();
             feedAdapter.notifyDataSetChanged();
+            updateShowMoreFooter();
         }
 
-        final boolean hasInstantUi = showedDiskCache;
+        final boolean hasInstantUi = showedDiskCache || fromPull;
         final int port = resolveLiveBridgePort();
         if (port <= 0) {
             final int[] tries = {0};
@@ -933,16 +1257,19 @@ public class YMusicOnlineActivity extends Activity {
                     if (seq != loadSeq || isFinishing()) return;
                     int p = resolveLiveBridgePort();
                     if (p > 0) {
-                        fetchOnlineFeed(query, markMix, forceRefresh);
+                        fetchOnlineFeed(query, markMix, forceRefresh, fromPull);
                         return;
                     }
                     tries[0]++;
                     if (tries[0] < 12) {
                         mainHandler.postDelayed(this, 450);
-                    } else if (!hasInstantUi) {
-                        feedSpinner.setVisibility(View.GONE);
-                        tvEmptyState.setText("Bridge connect nahi ho paya — yahan tap karke retry karein");
-                        tvEmptyState.setVisibility(View.VISIBLE);
+                    } else {
+                        if (pullLayout != null) pullLayout.finishRefreshing();
+                        if (!hasInstantUi) {
+                            feedSpinner.setVisibility(View.GONE);
+                            tvEmptyState.setText("Bridge connect nahi ho paya — yahan tap karke retry karein");
+                            tvEmptyState.setVisibility(View.VISIBLE);
+                        }
                     }
                 }
             };
@@ -953,12 +1280,13 @@ public class YMusicOnlineActivity extends Activity {
         NET_POOL.submit(() -> {
             List<TrackItem> res = new ArrayList<>();
             JSONArray rawArr = null;
+            String respCid = "";
             String err = "";
             HttpURLConnection c = null;
             try {
                 String enc = URLEncoder.encode(query, "UTF-8");
-                URL u = new URL("http://127.0.0.1:" + port + "/search?q=" + enc);
-                c = (HttpURLConnection) u.openConnection();
+                String urlStr = "http://127.0.0.1:" + port + "/search?q=" + enc + (forceRefresh ? ("&refresh=1&rev=" + rev) : "");
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(16000);
                 if (c.getResponseCode() == 200) {
@@ -968,6 +1296,7 @@ public class YMusicOnlineActivity extends Activity {
                     while ((ln = br.readLine()) != null) sb.append(ln);
                     br.close();
                     JSONObject obj = new JSONObject(sb.toString());
+                    respCid = obj.optString("cid", "");
                     rawArr = obj.optJSONArray("items");
                     res = parseItemsArray(rawArr, markMix);
                 } else {
@@ -981,21 +1310,26 @@ public class YMusicOnlineActivity extends Activity {
 
             final List<TrackItem> finalRes = res;
             final JSONArray finalRawArr = rawArr;
+            final String finalCid = respCid;
             final String finalErr = err;
             mainHandler.post(() -> {
+                if (pullLayout != null) pullLayout.finishRefreshing();
                 if (seq != loadSeq || isFinishing()) return;
                 if (!finalRes.isEmpty()) {
+                    currentFeedCid = finalCid;
                     FEED_MEM_CACHE.put(key, new ArrayList<>(finalRes));
+                    FEED_CID_CACHE.put(key, finalCid);
                     saveFeedDiskCache(key, finalRawArr);
-                    showFeedItems(finalRes, "");
+                    showFeedItems(finalRes, "", true);
                 } else if (!hasInstantUi) {
-                    showFeedItems(finalRes, finalErr.isEmpty() ? "Koi result nahi mila — tap to retry" : finalErr);
+                    showFeedItems(finalRes, finalErr.isEmpty() ? "Koi result nahi mila — tap to retry" : finalErr, true);
                 }
             });
         });
     }
 
-    private void showFeedItems(List<TrackItem> items, String emptyMsg) {
+    private void showFeedItems(List<TrackItem> items, String emptyMsg, boolean isOnline) {
+        currentFeedOnline = isOnline;
         signInPane.setVisibility(View.GONE);
         feedList.setVisibility(View.VISIBLE);
         feedSpinner.setVisibility(View.GONE);
@@ -1007,23 +1341,28 @@ public class YMusicOnlineActivity extends Activity {
             tvEmptyState.setVisibility(View.VISIBLE);
         } else {
             tvEmptyState.setVisibility(View.GONE);
+            if (isOnline) prewarmVisibleTracks(0, 5);
         }
+        updateShowMoreFooter();
     }
 
     private void showSignInScreen() {
         loadSeq++;
+        currentFeedOnline = false;
+        if (pullLayout != null) pullLayout.finishRefreshing();
         feedSpinner.setVisibility(View.GONE);
         tvEmptyState.setVisibility(View.GONE);
         feedList.setVisibility(View.GONE);
         chipScroll.setVisibility(View.GONE);
         accountBar.setVisibility(View.GONE);
         signInPane.setVisibility(View.VISIBLE);
+        updateShowMoreFooter();
     }
 
     // =========================================================
     // Local Library Scanner (Tab 1)
     // =========================================================
-    private void loadLocalLibrary(final int chipIdx) {
+    private void loadLocalLibrary(final int chipIdx, final boolean fromPull) {
         if (chipIdx == 3) {
             try {
                 startActivity(new Intent(YMusicOnlineActivity.this, DeviceAudioLibraryActivity.class));
@@ -1034,10 +1373,12 @@ public class YMusicOnlineActivity extends Activity {
             renderChips(LIB_CHIPS, 0);
         }
         final int seq = ++loadSeq;
+        currentFeedOnline = false;
         signInPane.setVisibility(View.GONE);
         feedList.setVisibility(View.VISIBLE);
-        feedSpinner.setVisibility(View.VISIBLE);
+        if (!fromPull) feedSpinner.setVisibility(View.VISIBLE);
         tvEmptyState.setVisibility(View.GONE);
+        updateShowMoreFooter();
 
         NET_POOL.submit(() -> {
             List<File> dirs = new ArrayList<>();
@@ -1082,11 +1423,14 @@ public class YMusicOnlineActivity extends Activity {
                 t.duration = ext;
                 rows.add(t);
             }
+            final List<File> finalFound = found;
+            final List<TrackItem> finalRows = rows;
             mainHandler.post(() -> {
+                if (pullLayout != null) pullLayout.finishRefreshing();
                 if (seq != loadSeq || isFinishing()) return;
                 localFilesCache.clear();
-                localFilesCache.addAll(found);
-                showFeedItems(rows, "Abhi koi local audio nahi mila — kisi song ko download karein");
+                localFilesCache.addAll(finalFound);
+                showFeedItems(finalRows, "Abhi koi local audio nahi mila — kisi song ko download karein", false);
             });
         });
     }
@@ -1311,8 +1655,8 @@ public class YMusicOnlineActivity extends Activity {
 
             String sub = item.artist;
             if (item.localFile == null) {
-                if (item.isMix) sub = item.artist + " · Playlist";
-                else if (item.views != null && !item.views.isEmpty()) sub = item.artist + " · " + item.views;
+                if (item.views != null && !item.views.isEmpty()) sub = item.artist + " · " + item.views;
+                else if (item.isMix) sub = item.artist + " · Playlist";
             }
             tvSub.setText(sub);
 
@@ -1323,11 +1667,11 @@ public class YMusicOnlineActivity extends Activity {
                 tvBadge.setVisibility(View.VISIBLE);
             } else {
                 bindThumb(ivThumb, item.id, item.thumb);
-                if (item.isMix) {
-                    tvBadge.setText("\u221E Mix");
+                if (item.isMix && (item.duration == null || item.duration.isEmpty() || item.duration.contains("videos") || item.duration.equals("Mix"))) {
+                    tvBadge.setText("\u221E 50+ videos");
                     tvBadge.setVisibility(View.VISIBLE);
                 } else if (item.duration != null && !item.duration.isEmpty()) {
-                    tvBadge.setText(item.duration);
+                    tvBadge.setText("\u266A " + item.duration);
                     tvBadge.setVisibility(View.VISIBLE);
                 } else {
                     tvBadge.setVisibility(View.GONE);
@@ -1367,25 +1711,33 @@ public class YMusicOnlineActivity extends Activity {
                     activeHomeChip = idx;
                     renderChips(HOME_CHIPS, idx);
                     if (idx == 0 && isSignedIn()) {
-                        fetchAuthenticatedBrowse("home", false, HOME_QUERIES[0]);
+                        fetchAuthenticatedBrowse("home", false, false, HOME_QUERIES[0]);
                     } else {
-                        fetchOnlineFeed(HOME_QUERIES[idx], idx == 0 || idx == 2, false);
+                        fetchOnlineFeed(HOME_QUERIES[idx], idx == 0 || idx == 2, false, false);
+                    }
+                } else if (activeTab == 2) {
+                    activeRecChip = idx;
+                    renderChips(REC_CHIPS, idx);
+                    if (idx == 1) {
+                        showFeedItems(readStoredList("favorites"), "Abhi koi Favorite nahi hai — kisi song ke 3-dot se Add to Favorites karein", false);
+                    } else {
+                        fetchOnlineFeed(REC_QUERIES[idx], false, false, false);
                     }
                 } else if (activeTab == 3) {
                     activeTrendChip = idx;
                     renderChips(TREND_CHIPS, idx);
-                    fetchOnlineFeed(TREND_QUERIES[idx], false, false);
+                    fetchOnlineFeed(TREND_QUERIES[idx], false, false, false);
                 } else if (activeTab == 1) {
                     activeLibChip = idx;
                     renderChips(LIB_CHIPS, idx);
-                    loadLocalLibrary(idx);
+                    loadLocalLibrary(idx, false);
                 } else if (activeTab == 4) {
                     activeYtChip = idx;
                     renderChips(YT_ACC_CHIPS, idx);
                     if ("local".equals(YT_ACC_TYPES[idx])) {
-                        showFeedItems(readStoredList("history"), "Recently played gaane yahan dikhenge");
+                        showFeedItems(readStoredList("history"), "Recently played gaane yahan dikhenge", false);
                     } else {
-                        fetchAuthenticatedBrowse(YT_ACC_TYPES[idx], false, null);
+                        fetchAuthenticatedBrowse(YT_ACC_TYPES[idx], false, false, null);
                     }
                 }
             });
@@ -1401,39 +1753,54 @@ public class YMusicOnlineActivity extends Activity {
             tabIcons[i].setActive(i == tabIdx);
             tabLines[i].setBackgroundColor(i == tabIdx ? ORANGE : Color.TRANSPARENT);
         }
-        String[] titles = {"Home", "My Music", "Favorites", "Trending", "Library"};
+        String[] titles = {"Home", "My Music", "Recommended", "Trending", "Library"};
         tvHeaderTitle.setText(titles[tabIdx]);
         updateAccountBarUi();
-        loadCurrentTab(false);
+        loadCurrentTab(false, false);
     }
 
-    private void loadCurrentTab(boolean force) {
+    private void loadCurrentTab(boolean force, boolean fromPull) {
         updateAccountBarUi();
+        if (searchMode) {
+            String q = etSearch.getText().toString().trim();
+            if (!q.isEmpty()) {
+                fetchOnlineFeed(q, false, force, fromPull);
+            } else if (pullLayout != null) {
+                pullLayout.finishRefreshing();
+            }
+            return;
+        }
         if (activeTab == 0) {
             renderChips(HOME_CHIPS, activeHomeChip);
             if (activeHomeChip == 0 && isSignedIn()) {
-                fetchAuthenticatedBrowse("home", force, HOME_QUERIES[0]);
+                fetchAuthenticatedBrowse("home", force, fromPull, HOME_QUERIES[0]);
             } else {
-                fetchOnlineFeed(HOME_QUERIES[activeHomeChip], activeHomeChip == 0 || activeHomeChip == 2, force);
+                fetchOnlineFeed(HOME_QUERIES[activeHomeChip], activeHomeChip == 0 || activeHomeChip == 2, force, fromPull);
             }
         } else if (activeTab == 1) {
             renderChips(LIB_CHIPS, activeLibChip);
-            loadLocalLibrary(activeLibChip);
+            loadLocalLibrary(activeLibChip, fromPull);
         } else if (activeTab == 2) {
-            renderChips(null, 0);
-            showFeedItems(readStoredList("favorites"), "Abhi koi Favorite nahi hai — kisi song ke 3-dot se Add to Favorites karein");
+            renderChips(REC_CHIPS, activeRecChip);
+            if (activeRecChip == 1) {
+                showFeedItems(readStoredList("favorites"), "Abhi koi Favorite nahi hai — kisi song ke 3-dot se Add to Favorites karein", false);
+                if (pullLayout != null) pullLayout.finishRefreshing();
+            } else {
+                fetchOnlineFeed(REC_QUERIES[activeRecChip], false, force, fromPull);
+            }
         } else if (activeTab == 3) {
             renderChips(TREND_CHIPS, activeTrendChip);
-            fetchOnlineFeed(TREND_QUERIES[activeTrendChip], false, force);
+            fetchOnlineFeed(TREND_QUERIES[activeTrendChip], false, force, fromPull);
         } else {
             if (!isSignedIn()) {
                 showSignInScreen();
             } else {
                 renderChips(YT_ACC_CHIPS, activeYtChip);
                 if ("local".equals(YT_ACC_TYPES[activeYtChip])) {
-                    showFeedItems(readStoredList("history"), "Recently played gaane yahan dikhenge");
+                    showFeedItems(readStoredList("history"), "Recently played gaane yahan dikhenge", false);
+                    if (pullLayout != null) pullLayout.finishRefreshing();
                 } else {
-                    fetchAuthenticatedBrowse(YT_ACC_TYPES[activeYtChip], force, null);
+                    fetchAuthenticatedBrowse(YT_ACC_TYPES[activeYtChip], force, fromPull, null);
                 }
             }
         }
@@ -1461,7 +1828,7 @@ public class YMusicOnlineActivity extends Activity {
         if (q.isEmpty()) return;
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
-        fetchOnlineFeed(q, false, false);
+        fetchOnlineFeed(q, false, false, false);
     }
 
     // =========================================================
@@ -1595,7 +1962,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // Activity Creation (Exact YMusic Dark Layout)
+    // Activity Creation
     // =========================================================
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -1617,7 +1984,7 @@ public class YMusicOnlineActivity extends Activity {
         LinearLayout mainCol = new LinearLayout(this);
         mainCol.setOrientation(LinearLayout.VERTICAL);
 
-        // 1. Top Header Bar (Normal + Search Toggle)
+        // 1. Top Header Bar
         FrameLayout headerWrap = new FrameLayout(this);
         headerWrap.setBackgroundColor(BG_BAR);
 
@@ -1656,7 +2023,7 @@ public class YMusicOnlineActivity extends Activity {
         btnSearchBack.setOnClickListener(v -> {
             searchMode = false;
             updateHeaderMode();
-            loadCurrentTab(false);
+            loadCurrentTab(false, false);
         });
         searchHeader.addView(btnSearchBack, new LinearLayout.LayoutParams(dp(44), dp(48)));
 
@@ -1684,7 +2051,7 @@ public class YMusicOnlineActivity extends Activity {
 
         mainCol.addView(headerWrap, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
 
-        // 2. 5-Icon Tab Bar with Orange Indicator Line
+        // 2. 5-Icon Tab Bar
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         tabBar.setBackgroundColor(BG_BAR);
@@ -1712,7 +2079,7 @@ public class YMusicOnlineActivity extends Activity {
         tabSep.setBackgroundColor(0xFF262626);
         mainCol.addView(tabSep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
-        // 2b. Compact Signed-In Account Bar (visible on Tab 4 when signed in)
+        // 2b. Compact Signed-In Account Bar
         accountBar = new LinearLayout(this);
         accountBar.setOrientation(LinearLayout.HORIZONTAL);
         accountBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -1755,26 +2122,74 @@ public class YMusicOnlineActivity extends Activity {
         chipScroll.addView(chipRow);
         mainCol.addView(chipScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 4. Main Content Area (Feed List + Sign-In Screen)
-        FrameLayout contentBox = new FrameLayout(this);
+        // 4. Main Content Area wrapped in Pull-to-Refresh + Show More Footer
+        pullLayout = new PullRefreshLayout(this);
+        pullLayout.setOnRefreshListener(() -> loadCurrentTab(true, true));
+
         feedList = new ListView(this);
         feedList.setDivider(null);
         feedList.setDividerHeight(0);
         feedList.setSelector(new ColorDrawable(Color.TRANSPARENT));
         feedList.setCacheColorHint(Color.TRANSPARENT);
+
+        // "Show more v" Footer Bar (exact YMusic style)
+        LinearLayout footerHost = new LinearLayout(this);
+        footerHost.setOrientation(LinearLayout.VERTICAL);
+        showMoreBtn = new LinearLayout(this);
+        showMoreBtn.setOrientation(LinearLayout.HORIZONTAL);
+        showMoreBtn.setGravity(Gravity.CENTER);
+        showMoreBtn.setBackgroundColor(0xFF1D1D1D);
+        showMoreBtn.setPadding(dp(16), dp(15), dp(16), dp(15));
+        showMoreBtn.setVisibility(View.GONE);
+        showMoreBtn.setOnClickListener(v -> loadMoreFeedItems());
+
+        pbShowMore = new ProgressBar(this);
+        if (Build.VERSION.SDK_INT >= 21) {
+            pbShowMore.setIndeterminateTintList(ColorStateList.valueOf(ORANGE));
+        }
+        pbShowMore.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        pblp.rightMargin = dp(10);
+        showMoreBtn.addView(pbShowMore, pblp);
+
+        tvShowMore = new TextView(this);
+        tvShowMore.setText("Show more  \u2304");
+        tvShowMore.setTextColor(0xFFE8E8E8);
+        tvShowMore.setTextSize(15f);
+        tvShowMore.setTypeface(null, Typeface.BOLD);
+        showMoreBtn.addView(tvShowMore);
+
+        LinearLayout.LayoutParams smlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        smlp.topMargin = dp(6);
+        smlp.bottomMargin = dp(8);
+        footerHost.addView(showMoreBtn, smlp);
+        feedList.addFooterView(footerHost, null, false);
+
         feedAdapter = new FeedAdapter();
         feedList.setAdapter(feedAdapter);
-        contentBox.addView(feedList, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        feedList.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    int fv = view.getFirstVisiblePosition();
+                    int vc = Math.max(4, view.getLastVisiblePosition() - fv + 1);
+                    prewarmVisibleTracks(fv, vc);
+                }
+            }
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {}
+        });
+        pullLayout.addView(feedList, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         signInPane = buildSignInPane();
-        contentBox.addView(signInPane, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pullLayout.addView(signInPane, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         feedSpinner = new ProgressBar(this);
         if (Build.VERSION.SDK_INT >= 21) {
             feedSpinner.setIndeterminateTintList(ColorStateList.valueOf(ORANGE));
         }
         feedSpinner.setVisibility(View.GONE);
-        contentBox.addView(feedSpinner, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
+        pullLayout.addView(feedSpinner, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
 
         tvEmptyState = new TextView(this);
         tvEmptyState.setTextColor(TXT_SEC);
@@ -1782,10 +2197,11 @@ public class YMusicOnlineActivity extends Activity {
         tvEmptyState.setGravity(Gravity.CENTER);
         tvEmptyState.setPadding(dp(28), dp(20), dp(28), dp(20));
         tvEmptyState.setVisibility(View.GONE);
-        tvEmptyState.setOnClickListener(v -> loadCurrentTab(true));
-        contentBox.addView(tvEmptyState, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        tvEmptyState.setOnClickListener(v -> loadCurrentTab(true, false));
+        pullLayout.addView(tvEmptyState, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
-        mainCol.addView(contentBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        pullLayout.attachIndicatorOnTop();
+        mainCol.addView(pullLayout, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // 5. Persistent YMusic-Style Bottom Mini-Player
         miniWrap = new LinearLayout(this);
@@ -1874,7 +2290,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v12.4");
+        dSub.setText("Audio & Video Hub  ·  v12.5");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1887,7 +2303,7 @@ public class YMusicOnlineActivity extends Activity {
 
         drawerPanel.addView(makeDrawerRow("Home & Mixes", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(0); }));
         drawerPanel.addView(makeDrawerRow("Offline Audio Library", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(1); }));
-        drawerPanel.addView(makeDrawerRow("Favorites", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(2); }));
+        drawerPanel.addView(makeDrawerRow("Recommended & Favorites", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(2); }));
         drawerPanel.addView(makeDrawerRow("Trending India", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(3); }));
         drawerPanel.addView(makeDrawerRow("YouTube Account / Library", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(4); }));
         drawerPanel.addView(makeDrawerRow("Downloads Manager", () -> {
@@ -1896,7 +2312,7 @@ public class YMusicOnlineActivity extends Activity {
         }));
         drawerPanel.addView(makeDrawerRow("Refresh Current Feed", () -> {
             drawerOverlay.setVisibility(View.GONE);
-            loadCurrentTab(true);
+            loadCurrentTab(true, false);
         }));
         drawerPanel.addView(makeDrawerRow("Back to Main Downloader", () -> {
             drawerOverlay.setVisibility(View.GONE);
@@ -1945,7 +2361,7 @@ public class YMusicOnlineActivity extends Activity {
         if (searchMode) {
             searchMode = false;
             updateHeaderMode();
-            loadCurrentTab(false);
+            loadCurrentTab(false, false);
             return;
         }
         if (activeTab != 0) {

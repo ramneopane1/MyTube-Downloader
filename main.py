@@ -2052,6 +2052,7 @@ _YTM_SOCK_PORT = 0
 _YTM_URL_CACHE = {}
 _YTM_SEARCH_CACHE = {}
 _YTM_BROWSE_CACHE = {}
+_YTM_CONT_CACHE = {}
 _YTM_REL_CACHE = {}
 _YTM_INFLIGHT = {}
 _YTM_FMT_CACHE = {}
@@ -2064,7 +2065,7 @@ def _start_ytm_socket_bridge():
     if _YTM_SOCK_PORT:
         return _YTM_SOCK_PORT
     try:
-        import os, re as _re, ssl, socket, hashlib, threading, subprocess as _sp, concurrent.futures as _cf, json, time, uuid, shutil, tempfile, urllib.parse, urllib.request
+        import os, re as _re, ssl, socket, hashlib, random, threading, subprocess as _sp, concurrent.futures as _cf, json, time, uuid, shutil, tempfile, urllib.parse, urllib.request
         _SSL_CTX = ssl._create_unverified_context()
         _YTDLP_CDIR = os.path.join(tempfile.gettempdir(), "ytdlp_cache")
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
@@ -2077,6 +2078,7 @@ def _start_ytm_socket_bridge():
         except Exception:
             pass
 
+        _PREWARM_EXEC = _cf.ThreadPoolExecutor(max_workers=4)
         _STATUS_TXT = {
             200: "OK",
             206: "Partial Content",
@@ -2087,6 +2089,18 @@ def _start_ytm_socket_bridge():
             502: "Bad Gateway",
         }
         _WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        _REFRESH_MODS = [
+            "",
+            "latest new 2026",
+            "nonstop jukebox mix",
+            "trending viral hits",
+            "slowed reverb lofi",
+            "best romantic playlist",
+            "unplugged acoustic mix",
+            "top chartbusters mix",
+            "evergreen superhit songs",
+            "dj remix party mashup",
+        ]
 
         def _fmt_dur(sec):
             try:
@@ -2115,7 +2129,7 @@ def _start_ytm_socket_bridge():
             h = hashlib.sha1(f"{ts} {sid} {origin}".encode("utf-8")).hexdigest()
             return f"SAPISIDHASH {ts}_{h}"
 
-        def _it_post(endpoint, payload, ua=None, timeout=8, use_auth=False):
+        def _it_post(endpoint, payload, ua=None, timeout=7, use_auth=False):
             url = f"https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"
             body = json.dumps(payload).encode("utf-8")
             hdrs = {
@@ -2147,6 +2161,42 @@ def _start_ytm_socket_bridge():
                 return obj["content"].strip()
             return ""
 
+        def _extract_cont_token(data):
+            tok = [""]
+            def _walk(node):
+                if tok[0]:
+                    return
+                if isinstance(node, dict):
+                    cc = node.get("continuationCommand")
+                    if isinstance(cc, dict) and isinstance(cc.get("token"), str) and len(cc["token"]) > 15:
+                        tok[0] = cc["token"]
+                        return
+                    for v in node.values():
+                        if isinstance(v, (dict, list)):
+                            _walk(v)
+                elif isinstance(node, list):
+                    for x in node:
+                        if isinstance(x, (dict, list)):
+                            _walk(x)
+            _walk(data)
+            return tok[0]
+
+        def _store_cont(ep, token, use_auth, seed_q, seen_ids):
+            if len(_YTM_CONT_CACHE) > 80:
+                oldest = sorted(_YTM_CONT_CACHE.keys(), key=lambda k: _YTM_CONT_CACHE[k].get("ts", 0))[:30]
+                for ok in oldest:
+                    _YTM_CONT_CACHE.pop(ok, None)
+            cid = uuid.uuid4().hex[:10]
+            _YTM_CONT_CACHE[cid] = {
+                "ep": ep,
+                "token": token or "",
+                "auth": bool(use_auth),
+                "seed_q": seed_q or "",
+                "seen": set(seen_ids or []),
+                "ts": time.time(),
+            }
+            return cid
+
         def _fetch_account_name():
             if not _YTM_AUTH_COOKIE:
                 return ""
@@ -2161,7 +2211,7 @@ def _start_ytm_socket_bridge():
                         }
                     }
                 }
-                data = _it_post("account/account_menu", payload, timeout=7, use_auth=True)
+                data = _it_post("account/account_menu", payload, timeout=6, use_auth=True)
                 found = [""]
                 def _walk_acc(node):
                     if found[0]:
@@ -2184,9 +2234,9 @@ def _start_ytm_socket_bridge():
             except Exception:
                 return "YouTube Account"
 
-        def _extract_videos_from_tree(data, limit=30, skip_vid=""):
+        def _extract_videos_from_tree(data, limit=25, skip_ids=None):
             items = []
-            seen = {skip_vid} if skip_vid else set()
+            seen = set(skip_ids or [])
 
             def _add(vid, title, artist, dur, views, is_mix=False):
                 if len(vid) != 11 or vid in seen or not title:
@@ -2214,7 +2264,9 @@ def _start_ytm_socket_bridge():
                             artist = _it_txt(vr.get("ownerText")) or _it_txt(vr.get("shortBylineText")) or _it_txt(vr.get("longBylineText")) or "YouTube Music"
                             dur = _it_txt(vr.get("lengthText"))
                             views = _it_txt(vr.get("shortViewCountText")) or _it_txt(vr.get("viewCountText"))
-                            _add(vid, title, artist, dur, views)
+                            pub = _it_txt(vr.get("publishedTimeText"))
+                            meta_v = f"{views} · {pub}" if (views and pub) else (views or pub)
+                            _add(vid, title, artist, dur, meta_v)
                             return
                     lv = node.get("lockupViewModel")
                     if isinstance(lv, dict):
@@ -2236,7 +2288,8 @@ def _start_ytm_socket_bridge():
                                 if parts2 and isinstance(parts2[0], dict):
                                     views = _it_txt(parts2[0].get("text"))
                             ctype = str(lv.get("contentType") or "")
-                            _add(cid, title, artist, "Mix" if "MIX" in ctype or "PLAYLIST" in ctype else "3:30", views, is_mix=("MIX" in ctype or "PLAYLIST" in ctype))
+                            is_m = ("MIX" in ctype or "PLAYLIST" in ctype)
+                            _add(cid, title, artist, "50+ videos" if is_m else "3:30", views, is_mix=is_m)
                             return
                     for v in node.values():
                         if isinstance(v, (dict, list)):
@@ -2249,15 +2302,51 @@ def _start_ytm_socket_bridge():
             _walk(data)
             return items
 
-        def _innertube_browse(btype, force=False):
+        def _prewarm_vids(vlist):
+            if not vlist:
+                return
+            def _one(pv):
+                if not pv or len(pv) != 11 or pv in _YTM_FMT_CACHE or pv in _YTM_INFLIGHT:
+                    return
+                _YTM_INFLIGHT[pv] = True
+                try:
+                    _extract_formats_info(pv, force=False)
+                except Exception:
+                    pass
+                finally:
+                    _YTM_INFLIGHT.pop(pv, None)
+            for _pv in list(vlist)[:6]:
+                try:
+                    _PREWARM_EXEC.submit(_one, _pv)
+                except Exception:
+                    pass
+
+        def _innertube_search_ex(q, limit=24, skip_ids=None):
+            payload = {
+                "context": {
+                    "client": {
+                        "clientName": "WEB",
+                        "clientVersion": "2.20250115.01.00",
+                        "hl": "en",
+                        "gl": "IN",
+                    }
+                },
+                "query": q,
+            }
+            data = _it_post("search", payload, timeout=6, use_auth=bool(_YTM_AUTH_COOKIE))
+            items = _extract_videos_from_tree(data, limit=limit, skip_ids=skip_ids)
+            tok = _extract_cont_token(data)
+            return items, tok
+
+        def _innertube_browse_ex(btype, force=False, rev=0):
             if not _YTM_AUTH_COOKIE:
-                return [], "not_signed_in"
+                return [], "", "not_signed_in"
             now = time.time()
             ck = f"{btype}:{len(_YTM_AUTH_COOKIE)}"
-            if not force and ck in _YTM_BROWSE_CACHE:
-                cached, exp = _YTM_BROWSE_CACHE[ck]
+            if not force and rev == 0 and ck in _YTM_BROWSE_CACHE:
+                cached, cid, exp = _YTM_BROWSE_CACHE[ck]
                 if cached and now < exp:
-                    return cached, ""
+                    return cached, cid, ""
 
             bid_map = {
                 "home": "FEwhat_to_watch",
@@ -2280,14 +2369,106 @@ def _start_ytm_socket_bridge():
                     },
                     "browseId": bid,
                 }
-                data = _it_post("browse", payload, timeout=9, use_auth=True)
-                items = _extract_videos_from_tree(data, limit=30)
+                data = _it_post("browse", payload, timeout=8, use_auth=True)
+                items = _extract_videos_from_tree(data, limit=25)
+                tok = _extract_cont_token(data)
+                if force and rev > 0 and tok and btype == "home":
+                    # On pull-to-refresh, fetch continuation page too so fresh videos appear right on top
+                    try:
+                        d2 = _it_post("browse", {"context": payload["context"], "continuation": tok}, timeout=7, use_auth=True)
+                        more_i = _extract_videos_from_tree(d2, limit=25, skip_ids=[x["id"] for x in items])
+                        if more_i:
+                            items = more_i + items[:8]
+                            tok = _extract_cont_token(d2) or tok
+                    except Exception:
+                        pass
+                cid = _store_cont("browse", tok, True, "", [x["id"] for x in items])
                 if items:
-                    _YTM_BROWSE_CACHE[ck] = (items, now + 300)
-                    threading.Thread(target=_prewarm_vids, args=([it["id"] for it in items[:2]],), daemon=True).start()
-                return items, ""
+                    _YTM_BROWSE_CACHE[ck] = (items, cid, now + 240)
+                    _prewarm_vids([it["id"] for it in items[:4]])
+                return items, cid, ""
             except Exception as ex:
-                return [], str(ex)[:110]
+                return [], "", str(ex)[:110]
+
+        def _innertube_related(vid, limit=22, skip_ids=None):
+            sk = set(skip_ids or [])
+            sk.add(vid)
+            payload = {
+                "context": {
+                    "client": {
+                        "clientName": "WEB",
+                        "clientVersion": "2.20250115.01.00",
+                        "hl": "en",
+                        "gl": "IN",
+                    }
+                },
+                "videoId": vid,
+            }
+            data = _it_post("next", payload, timeout=6, use_auth=bool(_YTM_AUTH_COOKIE))
+            return _extract_videos_from_tree(data, limit=limit, skip_ids=sk)
+
+        def _load_more_items(cid, last_id, seed_q):
+            entry = _YTM_CONT_CACHE.get(cid) if cid else None
+            seen = set(entry["seen"]) if entry else set()
+            if last_id and len(last_id) == 11:
+                seen.add(last_id)
+            eff_q = (entry.get("seed_q") if entry else "") or seed_q or ""
+            items = []
+            new_tok = ""
+            ep = entry.get("ep", "search") if entry else "search"
+            use_auth = entry.get("auth", False) if entry else False
+
+            # 1. Real YouTube InnerTube continuation token
+            if entry and entry.get("token"):
+                try:
+                    payload = {
+                        "context": {
+                            "client": {
+                                "clientName": "WEB",
+                                "clientVersion": "2.20250115.01.00",
+                                "hl": "en",
+                                "gl": "IN",
+                            }
+                        },
+                        "continuation": entry["token"],
+                    }
+                    data = _it_post(ep, payload, timeout=7, use_auth=use_auth)
+                    items = _extract_videos_from_tree(data, limit=24, skip_ids=seen)
+                    new_tok = _extract_cont_token(data)
+                except Exception:
+                    items = []
+
+            # 2. Fallback: Related videos from last visible track (gives 15-20 fresh recommendations)
+            if len(items) < 6 and last_id and len(last_id) == 11:
+                try:
+                    rel = _innertube_related(last_id, limit=22, skip_ids=seen)
+                    for r_it in rel:
+                        if r_it["id"] not in seen:
+                            seen.add(r_it["id"])
+                            items.append(r_it)
+                except Exception:
+                    pass
+
+            # 3. Fallback: Varied search query so Show More never runs dry
+            if len(items) < 6 and eff_q:
+                try:
+                    mod = random.choice(_REFRESH_MODS[1:])
+                    more_s, tok_s = _innertube_search_ex(f"{eff_q} {mod}".strip(), limit=22, skip_ids=seen)
+                    for s_it in more_s:
+                        if s_it["id"] not in seen:
+                            seen.add(s_it["id"])
+                            items.append(s_it)
+                    if not new_tok:
+                        new_tok = tok_s
+                except Exception:
+                    pass
+
+            for it in items:
+                seen.add(it["id"])
+            new_cid = _store_cont(ep, new_tok, use_auth, eff_q, seen)
+            if items:
+                _prewarm_vids([it["id"] for it in items[:4]])
+            return items, new_cid
 
         def _innertube_action(action, vid):
             if not _YTM_AUTH_COOKIE:
@@ -2320,45 +2501,15 @@ def _start_ytm_socket_bridge():
             except Exception as ex:
                 return False, str(ex)[:110]
 
-        def _innertube_search(q, limit=25):
-            payload = {
-                "context": {
-                    "client": {
-                        "clientName": "WEB",
-                        "clientVersion": "2.20250115.01.00",
-                        "hl": "en",
-                        "gl": "IN",
-                    }
-                },
-                "query": q,
-            }
-            data = _it_post("search", payload, timeout=7, use_auth=bool(_YTM_AUTH_COOKIE))
-            return _extract_videos_from_tree(data, limit=limit)
-
-        def _innertube_related(vid, limit=20):
-            payload = {
-                "context": {
-                    "client": {
-                        "clientName": "WEB",
-                        "clientVersion": "2.20250115.01.00",
-                        "hl": "en",
-                        "gl": "IN",
-                    }
-                },
-                "videoId": vid,
-            }
-            data = _it_post("next", payload, timeout=7, use_auth=bool(_YTM_AUTH_COOKIE))
-            return _extract_videos_from_tree(data, limit=limit, skip_vid=vid)
-
         def _probe_stream_url(u, hdrs):
             try:
                 ph = dict(hdrs or {})
                 ph.setdefault("User-Agent", _WEB_UA)
                 ph["Accept"] = "*/*"
-                ph["Range"] = "bytes=0-1023"
+                ph["Range"] = "bytes=0-511"
                 req = urllib.request.Request(u, headers=ph)
-                with urllib.request.urlopen(req, timeout=5, context=_SSL_CTX) as r:
-                    return getattr(r, "status", 200) in (200, 206) and len(r.read(64)) > 0
+                with urllib.request.urlopen(req, timeout=3.5, context=_SSL_CTX) as r:
+                    return getattr(r, "status", 200) in (200, 206) and len(r.read(32)) > 0
             except Exception:
                 return False
 
@@ -2466,18 +2617,18 @@ def _start_ytm_socket_bridge():
                 "videos": videos_list,
             }
 
-        def _innertube_player_fast(vid):
+        def _innertube_player_fast(vid, verify_probe=False):
             clients = [
                 (
-                    {"clientName": "ANDROID_VR", "clientVersion": "1.60.19", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12", "hl": "en", "gl": "IN"},
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    {"clientName": "ANDROID_VR", "clientVersion": "1.61.48", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12", "hl": "en", "gl": "IN"},
+                    "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
                     {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
             ]
-            for cl_ctx, ua in clients:
+            for idx, (cl_ctx, ua) in enumerate(clients):
                 try:
                     payload = {
                         "context": {"client": cl_ctx},
@@ -2485,7 +2636,7 @@ def _start_ytm_socket_bridge():
                         "contentCheckOk": True,
                         "racyCheckOk": True,
                     }
-                    data = _it_post("player", payload, ua=ua, timeout=6, use_auth=False)
+                    data = _it_post("player", payload, ua=ua, timeout=4.5, use_auth=False)
                     ps = (data.get("playabilityStatus") or {}).get("status")
                     if ps != "OK":
                         continue
@@ -2500,7 +2651,12 @@ def _start_ytm_socket_bridge():
                     base_hdrs = {"User-Agent": ua}
                     res = _build_formats_result(vid, title, dur_sec, _fmt_dur(dur_sec), direct_fmts, base_hdrs)
                     a_u = (res.get("audio") or {}).get("m4a_url") or ""
-                    if a_u and _probe_stream_url(a_u, base_hdrs):
+                    if not a_u:
+                        continue
+                    # Skip extra round-trip probe on primary ANDROID_VR unless force-verifying
+                    if idx == 0 and not verify_probe:
+                        return res
+                    if _probe_stream_url(a_u, base_hdrs):
                         return res
                 except Exception:
                     continue
@@ -2513,7 +2669,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = _innertube_player_fast(vid)
+            it_res = _innertube_player_fast(vid, verify_probe=force)
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -2521,6 +2677,7 @@ def _start_ytm_socket_bridge():
                     _YTM_URL_CACHE[vid] = (a_obj["m4a_url"], a_obj.get("headers") or {}, now + 1800)
                 return it_res, ""
 
+            # Fast yt-dlp fallback using mobile clients (skips slow web JS n-sig decryption)
             import yt_dlp
             opts = {
                 "quiet": True,
@@ -2531,7 +2688,8 @@ def _start_ytm_socket_bridge():
                 "noplaylist": True,
                 "ignore_no_formats_error": True,
                 "skip_download": True,
-                "socket_timeout": 12,
+                "socket_timeout": 10,
+                "extractor_args": {"youtube": {"player_client": ["android_vr", "ios", "tv_embedded"], "skip": ["hls", "dash"]}},
             }
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
@@ -2564,7 +2722,7 @@ def _start_ytm_socket_bridge():
                     return a_obj["m4a_url"], a_obj.get("headers") or {}, ""
 
             import yt_dlp
-            for clients in (["android_vr", "tv_embedded", "ios"], ["ios", "mweb"]):
+            for clients in (["ios", "mweb"], ["web"]):
                 try:
                     opts = {
                         "quiet": True,
@@ -2861,29 +3019,37 @@ def _start_ytm_socket_bridge():
                 except Exception:
                     pass
 
-        def _prewarm_vids(vlist):
-            for _pv in vlist:
-                if _pv in _YTM_FMT_CACHE or _pv in _YTM_INFLIGHT:
-                    continue
-                _YTM_INFLIGHT[_pv] = True
-                try:
-                    _extract_formats_info(_pv, force=False)
-                except Exception:
-                    pass
-                finally:
-                    _YTM_INFLIGHT.pop(_pv, None)
-
-        def _do_fast_search(q):
+        def _do_fast_search(q, refresh=False, rev=0):
             sk = q.lower().strip()
-            sc = _YTM_SEARCH_CACHE.get(sk)
-            if sc and time.time() < sc[1]:
-                return sc[0]
+            if not refresh and rev == 0:
+                sc = _YTM_SEARCH_CACHE.get(sk)
+                if sc and time.time() < sc[2]:
+                    return sc[0], sc[1]
+
+            eff_q = q
+            prev_ids = set()
+            if refresh or rev > 0:
+                prev_sc = _YTM_SEARCH_CACHE.get(sk)
+                if prev_sc and prev_sc[0]:
+                    prev_ids = {x["id"] for x in prev_sc[0][:10]}
+                mod = _REFRESH_MODS[rev % len(_REFRESH_MODS)]
+                if mod:
+                    eff_q = f"{q} {mod}".strip()
 
             items = []
+            tok = ""
             try:
-                items = _innertube_search(q, limit=25)
+                items, tok = _innertube_search_ex(eff_q, limit=25, skip_ids=prev_ids if (refresh or rev > 0) else None)
             except Exception:
-                items = []
+                items, tok = [], ""
+
+            if len(items) < 5 and eff_q != q:
+                try:
+                    items, tok = _innertube_search_ex(q, limit=25)
+                    if refresh or rev > 0:
+                        random.shuffle(items)
+                except Exception:
+                    items, tok = [], ""
 
             if len(items) < 3:
                 try:
@@ -2899,7 +3065,7 @@ def _start_ytm_socket_bridge():
                         "socket_timeout": 12,
                     }
                     with yt_dlp.YoutubeDL(opts) as ydl:
-                        info = ydl.extract_info(f"ytsearch25:{q}", download=False)
+                        info = ydl.extract_info(f"ytsearch25:{eff_q}", download=False)
                     for ent in (info or {}).get("entries") or []:
                         if not ent:
                             continue
@@ -2923,10 +3089,11 @@ def _start_ytm_socket_bridge():
                 except Exception:
                     pass
 
+            cid = _store_cont("search", tok, bool(_YTM_AUTH_COOKIE), q, [x["id"] for x in items])
             if items:
-                _YTM_SEARCH_CACHE[sk] = (items, time.time() + 600)
-                threading.Thread(target=_prewarm_vids, args=([it["id"] for it in items[:3]],), daemon=True).start()
-            return items
+                _YTM_SEARCH_CACHE[sk] = (items, cid, time.time() + 600)
+                _prewarm_vids([it["id"] for it in items[:5]])
+            return items, cid
 
         def _reply_json(conn, code, obj):
             try:
@@ -2988,7 +3155,21 @@ def _start_ytm_socket_bridge():
                             break
                         body_bytes += chunk
 
-                if parsed.path == "/yt_auth":
+                if parsed.path == "/prewarm":
+                    raw_ids = (qs.get("ids", [""])[0] or "").strip()
+                    vlist = [v.strip() for v in raw_ids.split(",") if len(v.strip()) == 11]
+                    if vlist:
+                        _prewarm_vids(vlist[:6])
+                    return _reply_json(conn, 200, {"ok": True, "count": len(vlist[:6])})
+
+                elif parsed.path == "/more":
+                    cid = (qs.get("cid", [""])[0] or "").strip()
+                    last_id = (qs.get("last_id", [""])[0] or "").strip()
+                    seed_q = (qs.get("q", [""])[0] or "").strip()
+                    items, new_cid = _load_more_items(cid, last_id, seed_q)
+                    return _reply_json(conn, 200, {"ok": True, "items": items, "cid": new_cid})
+
+                elif parsed.path == "/yt_auth":
                     if method == "POST":
                         try:
                             jb = json.loads(body_bytes.decode("utf-8", "ignore") or "{}")
@@ -3018,8 +3199,10 @@ def _start_ytm_socket_bridge():
                 elif parsed.path == "/yt_browse":
                     btype = (qs.get("type", ["home"])[0] or "home").strip().lower()
                     force = (qs.get("force", ["0"])[0] == "1")
-                    items, err = _innertube_browse(btype, force=force)
-                    return _reply_json(conn, 200, {"ok": (err == ""), "items": items, "err": err, "signed_in": bool(_YTM_AUTH_COOKIE)})
+                    rev_s = (qs.get("rev", ["0"])[0] or "0").strip()
+                    rev = int(rev_s) if rev_s.isdigit() else 0
+                    items, cid, err = _innertube_browse_ex(btype, force=force, rev=rev)
+                    return _reply_json(conn, 200, {"ok": (err == ""), "items": items, "cid": cid, "err": err, "signed_in": bool(_YTM_AUTH_COOKIE)})
 
                 elif parsed.path == "/yt_action":
                     if method == "POST":
@@ -3041,8 +3224,11 @@ def _start_ytm_socket_bridge():
                     q = (qs.get("q", [""])[0] or "").strip()
                     if not q:
                         return _reply_json(conn, 400, {"ok": False, "err": "empty_query"})
-                    items = _do_fast_search(q)
-                    return _reply_json(conn, 200, {"ok": True, "items": items})
+                    ref = (qs.get("refresh", ["0"])[0] == "1")
+                    rev_s = (qs.get("rev", ["0"])[0] or "0").strip()
+                    rev = int(rev_s) if rev_s.isdigit() else 0
+                    items, cid = _do_fast_search(q, refresh=ref, rev=rev)
+                    return _reply_json(conn, 200, {"ok": True, "items": items, "cid": cid})
 
                 elif parsed.path == "/related":
                     vid = (qs.get("id", [""])[0] or "").strip()
@@ -3060,11 +3246,13 @@ def _start_ytm_socket_bridge():
                     if len(items) < 5:
                         fb_q = (hint + " songs mix").strip() if hint else "Bollywood romantic mashup songs mix"
                         try:
-                            items = _do_fast_search(fb_q)[:18]
+                            items, _ = _do_fast_search(fb_q)
+                            items = items[:18]
                         except Exception:
                             pass
                     if items:
                         _YTM_REL_CACHE[vid] = (items, time.time() + 900)
+                        _prewarm_vids([it["id"] for it in items[:3]])
                     return _reply_json(conn, 200, {"ok": True, "items": items})
 
                 elif parsed.path == "/stream":
@@ -3259,7 +3447,7 @@ def _start_ytm_socket_bridge():
 
         threading.Thread(target=_accept_loop, daemon=True).start()
         if _YTM_AUTH_COOKIE:
-            threading.Thread(target=lambda: _innertube_browse("home", force=False), daemon=True).start()
+            threading.Thread(target=lambda: _innertube_browse_ex("home", force=False), daemon=True).start()
         else:
             threading.Thread(target=lambda: _do_fast_search("Bollywood love mashup nonstop mix 2026"), daemon=True).start()
         return _YTM_SOCK_PORT
@@ -3358,9 +3546,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v12.4"
+        self.title = "MyTube Downloader v12.5"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v12.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v12.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3571,7 +3759,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.4[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.5[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
