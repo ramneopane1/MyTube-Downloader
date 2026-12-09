@@ -52,6 +52,7 @@ public class AutoUpdateManager {
     private static volatile long sLastAutoCheckMs = 0L;
     private static volatile boolean sChecking = false;
     private static volatile boolean sDownloading = false;
+    private static volatile long sLastCheckMs = 0L;
     private static volatile String sPendingTag = "";
     private static volatile String sPendingUrl = "";
     private static volatile String sPendingNotes = "";
@@ -73,6 +74,8 @@ public class AutoUpdateManager {
                 final String b = sPendingNotes.isEmpty() ? "MyTube ka naya update available hai." : sPendingNotes;
                 act.runOnUiThread(() -> showForceUpdatePopup(act, t, u, b));
             }
+        } else if (!sChecking && !sDownloading && (System.currentTimeMillis() - sLastCheckMs > 45000L)) {
+            initAndCheck(act);
         }
     }
 
@@ -135,6 +138,7 @@ public class AutoUpdateManager {
     }
 
     public static void initAndCheck(final Activity act) {
+        sLastCheckMs = System.currentTimeMillis();
         if (act != null) sActiveActRef = new WeakReference<>(act);
         if (act == null || act.isFinishing()) return;
         cancelOldBackgroundJob(act.getApplicationContext());

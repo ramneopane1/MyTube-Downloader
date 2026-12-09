@@ -1830,19 +1830,6 @@ public class ProAudioPlayer {
                     }
                     final String[] streamPair = resolveYouTubeAudioStream(vid);
             if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) { prewarmAudioStreamsAround(curIdx); }
-            if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) {
-                for (int _nk = idx + 1; _nk <= idx + 2 && _nk < queue.size(); _nk++) {
-                    File _nf = queue.get(_nk);
-                    if (isOnlineFile(_nf)) {
-                        final String _nvid = extractOnlineVid(_nf);
-                        if (_nvid.length() == 11 && !ONLINE_STREAM_CACHE.containsKey(_nvid)) {
-                            STREAM_POOL.submit(() -> {
-                                try { resolveYouTubeAudioStream(_nvid); } catch (Throwable ignored) {}
-                            });
-                        }
-                    }
-                }
-            }
                     MAIN.post(() -> {
                         if (myGen != playGeneration || mp == null) return;
                         TrackMeta om = ONLINE_META.get(vid);
