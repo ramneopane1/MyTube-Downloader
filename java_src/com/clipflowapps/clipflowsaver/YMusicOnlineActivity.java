@@ -1737,9 +1737,10 @@ public class YMusicOnlineActivity extends Activity {
                     FEED_MEM_CACHE.put(key, new ArrayList<>(finalRes));
                     FEED_CID_CACHE.put(key, finalCid);
                     saveFeedDiskCache(key, finalRaw);
-                    showPageItems(page, finalRes, "", true);
-                    if (fromPull && page.pageIdx == activeTab) {
-                        Toast.makeText(YMusicOnlineActivity.this, "Feed refreshed!", Toast.LENGTH_SHORT).show();
+                    if (fromPull && !page.items.isEmpty()) {
+                        applyPullRefreshItems(page, finalRes, "");
+                    } else {
+                        showPageItems(page, finalRes, "", true);
                     }
                 } else if (fallbackQuery != null && !hasInstant) {
                     fetchOnlineFeed(page, fallbackQuery, true, forceRefresh, false);
@@ -1857,15 +1858,52 @@ public class YMusicOnlineActivity extends Activity {
                     FEED_MEM_CACHE.put(key, new ArrayList<>(finalRes));
                     FEED_CID_CACHE.put(key, finalCid);
                     saveFeedDiskCache(key, finalRawArr);
-                    showPageItems(page, finalRes, "", true);
-                    if (fromPull && page.pageIdx == activeTab) {
-                        Toast.makeText(YMusicOnlineActivity.this, "Feed refreshed!", Toast.LENGTH_SHORT).show();
+                    if (fromPull && !page.items.isEmpty()) {
+                        applyPullRefreshItems(page, finalRes, "");
+                    } else {
+                        showPageItems(page, finalRes, "", true);
                     }
                 } else if (!hasInstantUi) {
                     showPageItems(page, finalRes, finalErr.isEmpty() ? "Koi result nahi mila — tap to retry" : finalErr, true);
                 }
             });
         });
+    }
+
+    private void applyPullRefreshItems(final TabPage page, List<TrackItem> incoming, String emptyMsg) {
+        HashSet<String> existingIds = new HashSet<>();
+        for (TrackItem old : page.items) {
+            if (old.id != null && !old.id.isEmpty()) existingIds.add(old.id);
+        }
+        List<TrackItem> brandNew = new ArrayList<>();
+        if (incoming != null) {
+            for (TrackItem cand : incoming) {
+                if (cand.id != null && !cand.id.isEmpty() && existingIds.add(cand.id)) {
+                    brandNew.add(cand);
+                }
+            }
+        }
+        if (!brandNew.isEmpty()) {
+            List<TrackItem> merged = new ArrayList<>(brandNew);
+            merged.addAll(page.items);
+            if (merged.size() > 140) {
+                merged = new ArrayList<>(merged.subList(0, 140));
+            }
+            showPageItems(page, merged, emptyMsg, true);
+            if (page.listView != null) {
+                page.listView.post(() -> {
+                    try { page.listView.setSelection(0); } catch (Throwable ignored) {}
+                });
+            }
+            if (page.pageIdx == activeTab) {
+                Toast.makeText(YMusicOnlineActivity.this, brandNew.size() + " naye videos add hue!", Toast.LENGTH_SHORT).show();
+            }
+        } else if (incoming != null && !incoming.isEmpty()) {
+            showPageItems(page, incoming, emptyMsg, true);
+            if (page.pageIdx == activeTab) {
+                Toast.makeText(YMusicOnlineActivity.this, "Feed refreshed!", Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     private void showPageItems(final TabPage page, List<TrackItem> newItems, String emptyMsg, boolean isOnline) {
@@ -2951,7 +2989,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v13.0");
+        dSub.setText("Audio & Video Hub  ·  v13.1");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
