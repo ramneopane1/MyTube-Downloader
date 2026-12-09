@@ -556,7 +556,7 @@ public class YMusicOnlineActivity extends Activity {
                         }
                         try {
                             JSONObject saveObj = new JSONObject(RESOLVED_PL_THUMBS);
-                            prefs.edit().putString("pl_thumbs_v133", saveObj.toString()).apply();
+                            prefs.edit().putString("pl_thumbs_v134", saveObj.toString()).apply();
                         } catch (Throwable ignored) {}
 
                         mainHandler.post(() -> {
@@ -3405,7 +3405,7 @@ public class YMusicOnlineActivity extends Activity {
         ytAccountName = prefs.getString("yt_account_name", "");
         bridgePort = resolveLiveBridgePort();
         try {
-            String savedPl = prefs.getString("pl_thumbs_v133", "");
+            String savedPl = prefs.getString("pl_thumbs_v134", "");
             if (savedPl != null && !savedPl.isEmpty()) {
                 JSONObject pj = new JSONObject(savedPl);
                 java.util.Iterator<String> keys = pj.keys();
@@ -3620,7 +3620,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v13.3");
+        dSub.setText("Audio & Video Hub  ·  v13.4");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

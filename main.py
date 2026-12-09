@@ -3364,7 +3364,7 @@ def _start_ytm_socket_bridge():
                     except Exception:
                         jb = {}
                     req_items = jb.get("items") or []
-                    cache_file = os.path.join(_YTDLP_CDIR, "pl_thumbs_v133.json")
+                    cache_file = os.path.join(_YTDLP_CDIR, "pl_thumbs_v134.json")
                     disk_map = {}
                     try:
                         if os.path.exists(cache_file):
@@ -3374,6 +3374,7 @@ def _start_ytm_socket_bridge():
 
                     out_thumbs = {}
                     out_pids = {}
+                    used_urls = set()
                     todo = []
                     for row in req_items[:30]:
                         if not isinstance(row, dict):
@@ -3384,11 +3385,14 @@ def _start_ytm_socket_bridge():
                             continue
                         cached_ent = disk_map.get(t_key)
                         if isinstance(cached_ent, dict) and cached_ent.get("thumb"):
-                            out_thumbs[t_key] = cached_ent["thumb"]
-                            if cached_ent.get("pid"):
-                                out_pids[t_key] = cached_ent["pid"]
-                        else:
-                            todo.append((t_key, q_val))
+                            cu = str(cached_ent["thumb"])
+                            if cu not in used_urls:
+                                used_urls.add(cu)
+                                out_thumbs[t_key] = cu
+                                if cached_ent.get("pid"):
+                                    out_pids[t_key] = str(cached_ent["pid"])
+                                continue
+                        todo.append((t_key, q_val))
 
                     def _resolve_one_pl(pair):
                         tk_name, qv = pair
@@ -3404,7 +3408,7 @@ def _start_ytm_socket_bridge():
                                         "gl": "IN",
                                     }
                                 },
-                                "query": f"{qv} playlist",
+                                "query": f"{qv} official song playlist",
                                 "params": "EgIQAw==",
                             }
                             pdata = _it_post("search", payload, timeout=5, use_auth=False)
@@ -3446,9 +3450,10 @@ def _start_ytm_socket_bridge():
                             pass
                         if not th_found:
                             try:
-                                s_items, _ = _innertube_search_ex(qv, limit=3)
+                                s_items, _ = _innertube_search_ex(qv, limit=4)
                                 if s_items:
-                                    th_found = f"https://i.ytimg.com/vi/{s_items[0]['id']}/mqdefault.jpg"
+                                    pick_it = s_items[min(len(s_items) - 1, abs(hash(tk_name)) % len(s_items))]
+                                    th_found = f"https://i.ytimg.com/vi/{pick_it['id']}/mqdefault.jpg"
                             except Exception:
                                 pass
                         if th_found.startswith("//"):
@@ -3459,7 +3464,8 @@ def _start_ytm_socket_bridge():
                         try:
                             with _cf.ThreadPoolExecutor(max_workers=6) as pex:
                                 for tk_n, pid_f, th_f in pex.map(_resolve_one_pl, todo):
-                                    if th_f:
+                                    if th_f and th_f not in used_urls:
+                                        used_urls.add(th_f)
                                         out_thumbs[tk_n] = th_f
                                         if pid_f:
                                             out_pids[tk_n] = pid_f
@@ -3892,9 +3898,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v13.3"
+        self.title = "MyTube Downloader v13.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v13.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v13.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4105,7 +4111,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.3[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.4[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
