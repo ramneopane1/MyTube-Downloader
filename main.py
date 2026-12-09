@@ -2373,15 +2373,20 @@ def _start_ytm_socket_bridge():
                 items = _extract_videos_from_tree(data, limit=25)
                 tok = _extract_cont_token(data)
                 if force and rev > 0 and tok and btype == "home":
-                    # On pull-to-refresh, fetch continuation page too so fresh videos appear right on top
-                    try:
-                        d2 = _it_post("browse", {"context": payload["context"], "continuation": tok}, timeout=7, use_auth=True)
-                        more_i = _extract_videos_from_tree(d2, limit=25, skip_ids=[x["id"] for x in items])
-                        if more_i:
-                            items = more_i + items[:8]
-                            tok = _extract_cont_token(d2) or tok
-                    except Exception:
-                        pass
+                    cur_tok = tok
+                    for _step in range(min(rev, 3)):
+                        if not cur_tok:
+                            break
+                        try:
+                            d2 = _it_post("browse", {"context": payload["context"], "continuation": cur_tok}, timeout=7, use_auth=True)
+                            more_i = _extract_videos_from_tree(d2, limit=25, skip_ids=[x["id"] for x in items])
+                            if more_i:
+                                items = more_i
+                            cur_tok = _extract_cont_token(d2)
+                        except Exception:
+                            break
+                    if cur_tok:
+                        tok = cur_tok
                 cid = _store_cont("browse", tok, True, "", [x["id"] for x in items])
                 if items:
                     _YTM_BROWSE_CACHE[ck] = (items, cid, now + 240)
@@ -3583,9 +3588,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v12.8"
+        self.title = "MyTube Downloader v12.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v12.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v12.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3796,7 +3801,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.8[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.9[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
