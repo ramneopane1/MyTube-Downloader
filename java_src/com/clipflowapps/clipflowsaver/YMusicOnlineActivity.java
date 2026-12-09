@@ -520,8 +520,8 @@ public class YMusicOnlineActivity extends Activity {
                     unresolved.add(it);
                 }
             }
-            for (int start = 0; start < unresolved.size(); start += 24) {
-                int end = Math.min(unresolved.size(), start + 24);
+            for (int start = 0; start < unresolved.size(); start += 8) {
+                int end = Math.min(unresolved.size(), start + 8);
                 try {
                     JSONArray reqArr = new JSONArray();
                     for (int i = start; i < end; i++) {
@@ -533,7 +533,7 @@ public class YMusicOnlineActivity extends Activity {
                     }
                     JSONObject bodyObj = new JSONObject();
                     bodyObj.put("items", reqArr);
-                    String resp = httpPostJson("http://127.0.0.1:" + port + "/playlist_thumbs", bodyObj.toString(), 15000);
+                    String resp = httpPostJson("http://127.0.0.1:" + port + "/playlist_thumbs", bodyObj.toString(), 25000);
                     if (resp != null && !resp.isEmpty()) {
                         JSONObject rObj = new JSONObject(resp);
                         JSONObject thumbsMap = rObj.optJSONObject("thumbs");
@@ -556,7 +556,7 @@ public class YMusicOnlineActivity extends Activity {
                         }
                         try {
                             JSONObject saveObj = new JSONObject(RESOLVED_PL_THUMBS);
-                            prefs.edit().putString("pl_thumbs_v134", saveObj.toString()).apply();
+                            prefs.edit().putString("pl_thumbs_v135", saveObj.toString()).apply();
                         } catch (Throwable ignored) {}
 
                         mainHandler.post(() -> {
@@ -1808,8 +1808,10 @@ public class YMusicOnlineActivity extends Activity {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(urlStr).openConnection();
-                c.setConnectTimeout(4500);
-                c.setReadTimeout(6500);
+                c.setInstanceFollowRedirects(true);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)");
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(8000);
                 if (c.getResponseCode() == 200) {
                     InputStream is = c.getInputStream();
                     Bitmap raw = BitmapFactory.decodeStream(is);
@@ -3405,7 +3407,7 @@ public class YMusicOnlineActivity extends Activity {
         ytAccountName = prefs.getString("yt_account_name", "");
         bridgePort = resolveLiveBridgePort();
         try {
-            String savedPl = prefs.getString("pl_thumbs_v134", "");
+            String savedPl = prefs.getString("pl_thumbs_v135", "");
             if (savedPl != null && !savedPl.isEmpty()) {
                 JSONObject pj = new JSONObject(savedPl);
                 java.util.Iterator<String> keys = pj.keys();
@@ -3620,7 +3622,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v13.4");
+        dSub.setText("Audio & Video Hub  ·  v13.5");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

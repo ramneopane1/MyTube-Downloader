@@ -3364,7 +3364,7 @@ def _start_ytm_socket_bridge():
                     except Exception:
                         jb = {}
                     req_items = jb.get("items") or []
-                    cache_file = os.path.join(_YTDLP_CDIR, "pl_thumbs_v134.json")
+                    cache_file = os.path.join(_YTDLP_CDIR, "pl_thumbs_v135.json")
                     disk_map = {}
                     try:
                         if os.path.exists(cache_file):
@@ -3375,8 +3375,12 @@ def _start_ytm_socket_bridge():
                     out_thumbs = {}
                     out_pids = {}
                     used_urls = set()
+                    for _k, _v in disk_map.items():
+                        if isinstance(_v, dict) and _v.get("thumb"):
+                            used_urls.add(str(_v["thumb"]))
+
                     todo = []
-                    for row in req_items[:30]:
+                    for row in req_items[:16]:
                         if not isinstance(row, dict):
                             continue
                         t_key = str(row.get("title") or "").strip()
@@ -3385,91 +3389,133 @@ def _start_ytm_socket_bridge():
                             continue
                         cached_ent = disk_map.get(t_key)
                         if isinstance(cached_ent, dict) and cached_ent.get("thumb"):
-                            cu = str(cached_ent["thumb"])
-                            if cu not in used_urls:
-                                used_urls.add(cu)
-                                out_thumbs[t_key] = cu
-                                if cached_ent.get("pid"):
-                                    out_pids[t_key] = str(cached_ent["pid"])
-                                continue
-                        todo.append((t_key, q_val))
+                            out_thumbs[t_key] = str(cached_ent["thumb"])
+                            if cached_ent.get("pid"):
+                                out_pids[t_key] = str(cached_ent["pid"])
+                        else:
+                            todo.append((t_key, q_val))
+
+                    def _norm_thumb_url(u):
+                        u = str(u or "").strip()
+                        if not u:
+                            return ""
+                        if u.startswith("//"):
+                            u = "https:" + u
+                        if not u.startswith("http"):
+                            return ""
+                        if "s.ytimg.com" in u or "gstatic.com" in u:
+                            return ""
+                        if "googleusercontent.com" in u or "ggpht.com" in u:
+                            u = _re.sub(r"=w\d+-h\d+", "=w300-h300", u)
+                            u = _re.sub(r"=s\d+", "=s300", u)
+                        return u
 
                     def _resolve_one_pl(pair):
                         tk_name, qv = pair
                         pid_found = ""
-                        th_found = ""
+                        cands = []
+                        seen_c = set()
+
+                        def _add_c(url_s):
+                            nu = _norm_thumb_url(url_s)
+                            if nu and nu not in seen_c:
+                                seen_c.add(nu)
+                                cands.append(nu)
+
+                        # 1. Primary: Official YouTube Music WEB_REMIX search (gets exact official playlist covers!)
                         try:
-                            payload = {
+                            ym_payload = {
                                 "context": {
                                     "client": {
-                                        "clientName": "WEB",
-                                        "clientVersion": "2.20250115.01.00",
+                                        "clientName": "WEB_REMIX",
+                                        "clientVersion": "1.20250115.01.00",
                                         "hl": "en",
                                         "gl": "IN",
                                     }
                                 },
-                                "query": f"{qv} official song playlist",
-                                "params": "EgIQAw==",
+                                "query": tk_name,
                             }
-                            pdata = _it_post("search", payload, timeout=5, use_auth=False)
-                            res_pair = ["", ""]
-                            def _walk_p(node):
-                                if res_pair[0] and res_pair[1]:
+                            ym_req = urllib.request.Request(
+                                "https://music.youtube.com/youtubei/v1/search?prettyPrint=false",
+                                data=json.dumps(ym_payload).encode("utf-8"),
+                                headers={
+                                    "Content-Type": "application/json",
+                                    "User-Agent": _WEB_UA,
+                                    "Origin": "https://music.youtube.com",
+                                    "Referer": "https://music.youtube.com/",
+                                    "Accept-Language": "en-IN,en;q=0.9",
+                                },
+                                method="POST",
+                            )
+                            with urllib.request.urlopen(ym_req, timeout=5, context=_SSL_CTX) as ym_r:
+                                ymd = json.loads(ym_r.read().decode("utf-8", "ignore"))
+
+                            pid_box = [""]
+                            def _walk_ym(node):
+                                if len(cands) >= 8:
                                     return
                                 if isinstance(node, dict):
-                                    pr = node.get("playlistRenderer")
-                                    if isinstance(pr, dict) and pr.get("playlistId"):
-                                        if not res_pair[0]:
-                                            res_pair[0] = str(pr.get("playlistId") or "")
-                                        thumbs = ((pr.get("thumbnailRenderer") or {}).get("playlistVideoThumbnailRenderer") or {}).get("thumbnail", {}).get("thumbnails") or []
-                                        if not thumbs and isinstance(pr.get("thumbnails"), list) and pr["thumbnails"]:
-                                            thumbs = pr["thumbnails"][0].get("thumbnails") or []
-                                        if thumbs and isinstance(thumbs[-1], dict) and not res_pair[1]:
-                                            res_pair[1] = str(thumbs[-1].get("url") or "")
-                                        return
-                                    lv = node.get("lockupViewModel")
-                                    if isinstance(lv, dict) and "PLAYLIST" in str(lv.get("contentType") or ""):
-                                        cid = str(lv.get("contentId") or "")
-                                        if cid.startswith(("PL", "RDCLAK", "OLAK")) and not res_pair[0]:
-                                            res_pair[0] = cid
-                                        c_img = (((lv.get("contentImage") or {}).get("collectionThumbnailViewModel") or {}).get("primaryThumbnail") or {}).get("thumbnailViewModel") or {}
-                                        srcs = (c_img.get("image") or {}).get("sources") or []
-                                        if srcs and isinstance(srcs[-1], dict) and not res_pair[1]:
-                                            res_pair[1] = str(srcs[-1].get("url") or "")
-                                        return
+                                    if not pid_box[0]:
+                                        be = node.get("browseEndpoint")
+                                        if isinstance(be, dict):
+                                            bid = str(be.get("browseId") or "")
+                                            if bid.startswith(("VLRDCLAK", "VLPL", "VLOLAK")):
+                                                pid_box[0] = bid[2:]
+                                        wpe = node.get("watchPlaylistEndpoint")
+                                        if isinstance(wpe, dict):
+                                            plx = str(wpe.get("playlistId") or "")
+                                            if plx.startswith(("RDCLAK", "PL", "OLAK")):
+                                                pid_box[0] = plx
+                                    mtr = node.get("musicThumbnailRenderer")
+                                    if isinstance(mtr, dict):
+                                        ths = (mtr.get("thumbnail") or {}).get("thumbnails") or []
+                                        if ths and isinstance(ths[-1], dict):
+                                            _add_c(ths[-1].get("url"))
                                     for v in node.values():
                                         if isinstance(v, (dict, list)):
-                                            _walk_p(v)
+                                            _walk_ym(v)
                                 elif isinstance(node, list):
                                     for x in node:
                                         if isinstance(x, (dict, list)):
-                                            _walk_p(x)
-                            _walk_p(pdata)
-                            pid_found, th_found = res_pair[0], res_pair[1]
+                                            _walk_ym(x)
+                            _walk_ym(ymd)
+                            pid_found = pid_box[0]
                         except Exception:
                             pass
-                        if not th_found:
+
+                        # 2. Fallback: Clean language/category YouTube video search (avoids duplicate global chart cover)
+                        if len(cands) < 3:
                             try:
-                                s_items, _ = _innertube_search_ex(qv, limit=4)
-                                if s_items:
-                                    pick_it = s_items[min(len(s_items) - 1, abs(hash(tk_name)) % len(s_items))]
-                                    th_found = f"https://i.ytimg.com/vi/{pick_it['id']}/mqdefault.jpg"
+                                clean_q = _re.sub(r"(?i)\b(top\s*100|music\s*videos|youtube\s*music|charts|playlist)\b", " ", qv)
+                                clean_q = _re.sub(r"\s+", " ", clean_q).strip()
+                                if len(clean_q) < 4:
+                                    clean_q = tk_name
+                                s_items, _ = _innertube_search_ex(f"{clean_q} hit song video", limit=6)
+                                for sit in s_items:
+                                    if sit.get("id"):
+                                        _add_c(f"https://i.ytimg.com/vi/{sit['id']}/hqdefault.jpg")
                             except Exception:
                                 pass
-                        if th_found.startswith("//"):
-                            th_found = "https:" + th_found
-                        return tk_name, pid_found, th_found
+
+                        return tk_name, pid_found, cands
 
                     if todo:
                         try:
-                            with _cf.ThreadPoolExecutor(max_workers=6) as pex:
-                                for tk_n, pid_f, th_f in pex.map(_resolve_one_pl, todo):
-                                    if th_f and th_f not in used_urls:
-                                        used_urls.add(th_f)
-                                        out_thumbs[tk_n] = th_f
+                            with _cf.ThreadPoolExecutor(max_workers=8) as pex:
+                                for tk_n, pid_f, cand_list in pex.map(_resolve_one_pl, todo):
+                                    chosen = ""
+                                    for cu in cand_list:
+                                        if cu not in used_urls:
+                                            chosen = cu
+                                            break
+                                    if not chosen and cand_list:
+                                        chosen = cand_list[0]
+                                    if chosen:
+                                        used_urls.add(chosen)
+                                        out_thumbs[tk_n] = chosen
                                         if pid_f:
                                             out_pids[tk_n] = pid_f
-                                        disk_map[tk_n] = {"thumb": th_f, "pid": pid_f}
+                                        disk_map[tk_n] = {"thumb": chosen, "pid": pid_f}
                             open(cache_file, "w", encoding="utf-8").write(json.dumps(disk_map, ensure_ascii=False))
                         except Exception:
                             pass
@@ -3898,9 +3944,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v13.4"
+        self.title = "MyTube Downloader v13.5"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v13.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v13.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4111,7 +4157,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.4[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.5[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
