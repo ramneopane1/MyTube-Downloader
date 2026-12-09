@@ -472,7 +472,7 @@ public class AutoUpdateManager {
 
     private static void startInPopupDownload(final Activity act, final String tag, final String apkUrl) {
         sDownloading = true;
-        setUIState(true, true, 0, "Update " + tag + " turbo download shuru ho raha hai...", "Connecting...", false);
+        setUiState(true, true, 0, "Update " + tag + " turbo download shuru ho raha hai...", "Connecting...", false);
         final Context appCtx = act.getApplicationContext();
 
         new Thread(() -> {
@@ -601,7 +601,7 @@ public class AutoUpdateManager {
                         double sec = Math.max(0.25, (System.currentTimeMillis() - startMs) / 1000.0);
                         double mbps = (got / 1048576.0) / sec;
                         String st = String.format(Locale.US, "Downloading %d%% (%.1f / %.1f MB · %.1f MB/s)", pct, got / 1048576.0, total / 1048576.0, mbps);
-                        setUIState(true, true, pct, st, "Downloading " + pct + "%", false);
+                        setUiState(true, true, pct, st, "Downloading " + pct + "%", false);
                         if (allDone || aborted.get()) break;
                         Thread.sleep(220L);
                     }
@@ -633,10 +633,10 @@ public class AutoUpdateManager {
                                     if (total > 0L) {
                                         int pct = (int) Math.min(99L, (got * 100L) / total);
                                         String mb = String.format(Locale.US, "Downloading %d%% (%.1f / %.1f MB · %.1f MB/s)", pct, got / 1048576.0, total / 1048576.0, mbps);
-                                        setUIState(true, true, pct, mb, "Downloading " + pct + "%", false);
+                                        setUiState(true, true, pct, mb, "Downloading " + pct + "%", false);
                                     } else {
                                         String mb = String.format(Locale.US, "Downloaded %.1f MB (%.1f MB/s)...", got / 1048576.0, mbps);
-                                        setUIState(true, false, 0, mb, "Downloading...", false);
+                                        setUiState(true, false, 0, mb, "Downloading...", false);
                                     }
                                 }
                             }
@@ -656,7 +656,7 @@ public class AutoUpdateManager {
             } catch (Throwable t) {
                 try { if (tmpApk.exists()) tmpApk.delete(); } catch (Throwable ignored) {}
                 sDownloading = false;
-                setUIState(false, false, 0, "Download fail: " + t.getMessage(), "Retry Update", true);
+                setUiState(false, false, 0, "Download fail: " + t.getMessage(), "Retry Update", true);
             } finally {
                 if (pool != null) {
                     try { pool.shutdownNow(); } catch (Throwable ignored) {}
