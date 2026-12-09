@@ -100,13 +100,15 @@ public class YMusicOnlineActivity extends Activity {
 
     private static final ExecutorService NET_POOL = Executors.newFixedThreadPool(4);
     private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(4);
-    private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(110);
-    private static final LruCache<String, Bitmap> RAW_THUMB_CACHE = new LruCache<String, Bitmap>(55);
+    private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(140);
+    private static final LruCache<String, Bitmap> RAW_THUMB_CACHE = new LruCache<String, Bitmap>(65);
     private static final Map<String, List<TrackItem>> FEED_MEM_CACHE = new HashMap<>();
     private static final Map<String, String> FEED_CID_CACHE = new HashMap<>();
     private static final Map<String, String> KNOWN_TITLE_VID_MAP = new HashMap<>();
+    private static final Map<String, String> RESOLVED_PL_THUMBS = new HashMap<>();
+    private static final Map<String, String> RESOLVED_PL_IDS = new HashMap<>();
 
-    private static final String[] TAB_TITLES = {"Home", "My Music", "Recommended", "Trending", "Library"};
+    private static final String[] TAB_TITLES = {"Home", "Trending music", "Recommended", "Top Charts", "Library"};
 
     private static class TrackItem {
         String id = "";
@@ -117,15 +119,29 @@ public class YMusicOnlineActivity extends Activity {
         String thumb = "";
         boolean isMix = false;
         File localFile = null;
+
+        // Curated Trending Music Section / Playlist fields
+        boolean isSectionHeader = false;
+        boolean hasViewAll = false;
+        boolean isPlaylistCard = false;
+        String sectionQuery = "";
+        String playlistId = "";
+        String badgeText = "";
+        int coverGradStart = 0xFF2B2B2B;
+        int coverGradEnd = 0xFF181818;
+        String coverTag = "";
     }
 
     private class TabPage {
-        final int pageIdx; // 0..4 for tabs, -1 for search overlay
+        final int pageIdx; // 0=Home, 1=Trending music, 2=Recommended, 3=Top Charts, 4=Library, -1=Search
         LinearLayout root;
         LinearLayout accountBar;
         TextView tvAccountStatus;
         HorizontalScrollView chipScroll;
         LinearLayout chipRow;
+        LinearLayout playlistHeaderBar;
+        TextView tvPlTitle;
+        TextView tvPlSub;
         PullRefreshLayout pullLayout;
         ListView listView;
         FeedAdapter adapter;
@@ -139,6 +155,11 @@ public class YMusicOnlineActivity extends Activity {
 
         final List<TrackItem> items = new ArrayList<>();
         final List<TrackItem> allLocal = new ArrayList<>();
+        boolean inPlaylistDrilldown = false;
+        String activePlTitle = "";
+        int savedHubPos = 0;
+        int savedHubTop = 0;
+
         int localLimit = 20;
         int selectedChip = 0;
         int loadSeq = 0;
@@ -234,15 +255,12 @@ public class YMusicOnlineActivity extends Activity {
         "90s Bollywood evergreen romantic songs jukebox"
     };
 
-    private static final String[] LIB_CHIPS = {
-        "All Local", "MyTube Music", "MyTube MP3", "Full Library"
+    // Library Tab Chips (Offline My Music + YouTube Account Feeds)
+    private static final String[] LIB_ACCOUNT_CHIPS = {
+        "My Music (Offline)", "Subscriptions", "History", "Liked Videos", "Watch Later", "Playlists", "Recent Online"
     };
-
-    private static final String[] YT_ACC_CHIPS = {
-        "Subscriptions", "History", "Liked Videos", "Watch Later", "Playlists", "Recent Local"
-    };
-    private static final String[] YT_ACC_TYPES = {
-        "subs", "history", "liked", "watchlater", "playlists", "local"
+    private static final String[] LIB_ACCOUNT_TYPES = {
+        "offline", "subs", "history", "liked", "watchlater", "playlists", "recent_online"
     };
 
     private int dp(int v) {
@@ -279,7 +297,395 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // Real 5-Page Horizontal ViewPager (Zero Pop-In, 1:1 Finger Tracking)
+    // Exact YMusic "Trending music" 14 Curated Sections Builder
+    // =========================================================
+    private static void addSecHdr(List<TrackItem> list, String title, boolean viewAll, String viewAllQuery) {
+        TrackItem h = new TrackItem();
+        h.isSectionHeader = true;
+        h.title = title;
+        h.hasViewAll = viewAll;
+        h.sectionQuery = viewAllQuery;
+        list.add(h);
+    }
+
+    private static void addPlCard(List<TrackItem> list, String title, String sub, String badge, String query, String coverTag, int c1, int c2) {
+        TrackItem p = new TrackItem();
+        p.isPlaylistCard = true;
+        p.title = title;
+        p.artist = sub;
+        p.badgeText = badge;
+        p.sectionQuery = query;
+        p.coverTag = coverTag;
+        p.coverGradStart = c1;
+        p.coverGradEnd = c2;
+        String cachedThumb = RESOLVED_PL_THUMBS.get(title);
+        if (cachedThumb != null) p.thumb = cachedThumb;
+        String cachedPid = RESOLVED_PL_IDS.get(title);
+        if (cachedPid != null) p.playlistId = cachedPid;
+        list.add(p);
+    }
+
+    private List<TrackItem> buildTrendingMusicCatalog() {
+        List<TrackItem> out = new ArrayList<>();
+
+        // 1. New & Trending Songs
+        addSecHdr(out, "New & Trending Songs", false, "");
+        addPlCard(out, "RELEASED", "YouTube Music · Playlist · Updated today", "\u221E 55 songs", "RELEASED latest new songs 2026", "RELEASED", 0xFF8E1B24, 0xFF2B0A0E);
+        addPlCard(out, "New Music Hindi", "YouTube Music · Playlist · Updated today", "\u221E 101 songs", "New Music Hindi latest Bollywood songs 2026", "HINDI", 0xFF9C3E18, 0xFF2D140A);
+        addPlCard(out, "Pop Before It Breaks", "YouTube Music · Playlist · Updated today", "\u221E 69 songs", "Pop Before It Breaks indie pop hits 2026", "POP", 0xFF6B226E, 0xFF240D26);
+        addPlCard(out, "New Music Punjabi", "YouTube Music · Playlist · Updated today", "\u221E 102 songs", "New Music Punjabi latest songs 2026", "PUNJABI", 0xFF1F5D78, 0xFF0D232E);
+        addPlCard(out, "New Music Telugu", "YouTube Music · Playlist · Updated today", "\u221E 99 songs", "New Music Telugu latest Tollywood songs 2026", "TELUGU", 0xFF26664B, 0xFF0D241B);
+        addPlCard(out, "New Music Tamil", "YouTube Music · Playlist · Updated today", "\u221E 95 songs", "New Music Tamil latest Kollywood songs 2026", "TAMIL", 0xFF78511A, 0xFF291C09);
+        addPlCard(out, "New Indian Pop", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "New Indian Pop songs 2026", "I-POP", 0xFF8F3352, 0xFF2B0F19);
+        addPlCard(out, "Ekdum Fresh", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "Ekdum Fresh Hindi songs playlist", "FRESH", 0xFF226958, 0xFF0C2620);
+        addPlCard(out, "New Indian Indie", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "New Indian Indie acoustic songs 2026", "INDIE", 0xFF5A4380, 0xFF1E162B);
+        addPlCard(out, "New Music Haryanvi", "YouTube Music · Playlist · Updated today", "\u221E 74 songs", "New Music Haryanvi songs 2026", "HARYANVI", 0xFF7D491B, 0xFF2B1909);
+        addPlCard(out, "Clout Rising: New Hip-Hop", "YouTube Music · Playlist · Updated today", "\u221E 169 songs", "Indian Hip Hop Desi Rap new songs 2026", "HIP-HOP", 0xFF8C2A1C, 0xFF2B0D09);
+        addPlCard(out, "New R&B", "YouTube Music · Playlist · Updated today", "\u221E 121 songs", "New R&B soul songs 2026", "NEW R&B", 0xFF6B1E3E, 0xFF240A15);
+
+        // 2. Weekly Top Music Videos by Language
+        addSecHdr(out, "Weekly Top Music Videos by Language", false, "");
+        addPlCard(out, "Top Weekly Videos Hindi", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos Hindi India 2026", "TOP 100", 0xFF8F1D22, 0xFF29090B);
+        addPlCard(out, "Top Weekly Videos Punjabi", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos Punjabi 2026", "TOP 100", 0xFF1F547A, 0xFF0B1E2B);
+        addPlCard(out, "Top Weekly Videos Telugu", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos Telugu 2026", "TOP 100", 0xFF226B46, 0xFF0B2417);
+        addPlCard(out, "Top Weekly Videos Tamil", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos Tamil 2026", "TOP 100", 0xFF7A441D, 0xFF29170A);
+        addPlCard(out, "Top Weekly Videos Bhojpuri", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos Bhojpuri 2026", "TOP 100", 0xFF8A2838, 0xFF290C11);
+        addPlCard(out, "Top Weekly Videos Haryanvi", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos Haryanvi 2026", "TOP 100", 0xFF5C4B24, 0xFF211B0D);
+
+        // 3. Cosy season
+        addSecHdr(out, "Cosy season", false, "");
+        addPlCard(out, "Uncut Bollywood", "YouTube Music · Playlist · Updated today", "\u221E 103 songs", "Uncut Bollywood unplugged acoustic songs", "UNCUT", 0xFF785124, 0xFF291C0C);
+        addPlCard(out, "Uncut Indian Indie", "YouTube Music · Playlist · Updated today", "\u221E 103 songs", "Uncut Indian Indie chill songs", "INDIE", 0xFF47576B, 0xFF181E24);
+        addPlCard(out, "Bollywood Lo-Fi", "YouTube Music · Playlist · Updated today", "\u221E 101 songs", "Bollywood Lo-Fi slowed reverb romantic songs", "LO-FI", 0xFF3E3563, 0xFF161324);
+        addPlCard(out, "Ishq Sufiyana", "YouTube Music · Playlist · Updated today", "\u221E 67 songs", "Ishq Sufiyana Bollywood Sufi romantic songs", "SUFI", 0xFF73392A, 0xFF26130E);
+        addPlCard(out, "Malayalam Melodies", "YouTube Music · Playlist · Updated today", "\u221E 85 songs", "Malayalam romantic melodies songs", "MELODY", 0xFF265C4E, 0xFF0E211C);
+
+        // 4. Dance Dance Dance
+        addSecHdr(out, "Dance Dance Dance", false, "");
+        addPlCard(out, "Bollywood Party", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "Bollywood Party dance songs 2026", "PARTY", 0xFF7A2266, 0xFF290B22);
+        addPlCard(out, "Punjabi Party", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "Punjabi Party dance hits 2026", "BHANGRA", 0xFF24497A, 0xFF0C1829);
+        addPlCard(out, "Tollywood Party", "YouTube Music · Playlist · Updated today", "\u221E 60 songs", "Tollywood mass party dance songs", "MASS", 0xFF80431D, 0xFF2B170A);
+        addPlCard(out, "Desi Pop Party", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "Desi Pop Party club hits", "CLUB", 0xFF4D297A, 0xFF1A0E29);
+        addPlCard(out, "Bhojpuri Party", "YouTube Music · Playlist · Updated today", "\u221E 129 songs", "Bhojpuri DJ party dance hits", "DJ HITS", 0xFF852236, 0xFF2B0B12);
+        addPlCard(out, "Haryanvi Party", "YouTube Music · Playlist · Updated today", "\u221E 90 songs", "Haryanvi DJ party dance songs", "DESI DJ", 0xFF6B4C1E, 0xFF241A0A);
+
+        // 5. Romance
+        addSecHdr(out, "Romance", false, "");
+        addPlCard(out, "Bollywood Romance Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 69 songs", "Bollywood Romance Hitlist love songs", "ROMANCE", 0xFF8C2447, 0xFF2E0C17);
+        addPlCard(out, "Make Out Jams: Bollywood", "YouTube Music · Playlist · Updated today", "\u221E 94 songs", "Romantic sensual Bollywood love songs", "LOVE", 0xFF6E244D, 0xFF240C19);
+        addPlCard(out, "Tollywood Romance Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Telugu romantic love songs hitlist", "TELUGU", 0xFF7D3434, 0xFF291111);
+        addPlCard(out, "Punjabi Romance Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 60 songs", "Punjabi romantic love songs hitlist", "PUNJABI", 0xFF4F2B6B, 0xFF1B0F24);
+        addPlCard(out, "Kollywood Romance Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 53 songs", "Tamil romantic love songs hitlist", "TAMIL", 0xFF7A3A24, 0xFF29130C);
+        addPlCard(out, "Whispers In Bed", "YouTube Music · Playlist · Updated today", "\u221E 65 songs", "Late night soft romantic acoustic songs", "SOFT", 0xFF3E2A52, 0xFF150E1C);
+
+        // 6. All Time Hits
+        addSecHdr(out, "All Time Hits", false, "");
+        addPlCard(out, "Bollywood Retro Essentials", "YouTube Music · Playlist · Updated today", "\u221E 65 songs", "Bollywood Retro 70s 80s evergreen songs", "RETRO", 0xFF7A4D1E, 0xFF291A0A);
+        addPlCard(out, "All-Time Hip Hop Hits", "YouTube Music · Playlist · Updated today", "\u221E 202 songs", "All-Time Hip Hop rap classics", "HIP HOP", 0xFF364559, 0xFF12171E);
+        addPlCard(out, "Pop's Biggest Hits", "YouTube Music · Playlist · Updated today", "\u221E 134 songs", "Pop's Biggest Hits global classics", "POP HITS", 0xFF6B2963, 0xFF240E21);
+        addPlCard(out, "Iconic Kollywood Hits", "YouTube Music · Playlist · Updated today", "\u221E 103 songs", "Iconic Tamil Kollywood superhit songs", "ICONIC", 0xFF7A3522, 0xFF29120B);
+        addPlCard(out, "Telugu Retro Essentials", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "Telugu retro classic evergreen songs", "TELUGU", 0xFF265C4B, 0xFF0D1F19);
+        addPlCard(out, "Carnatic Essentials", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Carnatic classical vocal & instrumental", "CLASSICAL", 0xFF6E4B24, 0xFF24190C);
+
+        // 7. New Music Videos (with View all)
+        addSecHdr(out, "New Music Videos", true, "New Music Videos official Bollywood 2026");
+        List<TrackItem> cachedNewVids = FEED_MEM_CACHE.get("new music videos official bollywood 2026");
+        if (cachedNewVids != null && !cachedNewVids.isEmpty()) {
+            int lim = Math.min(6, cachedNewVids.size());
+            for (int i = 0; i < lim; i++) out.add(cachedNewVids.get(i));
+        } else {
+            addPlCard(out, "Latest Official Music Videos 2026", "T-Series · Sony Music India · Zee Music", "\u266A 50 videos", "New Music Videos official Bollywood 2026", "VIDEOS", 0xFF8C2424, 0xFF2E0C0C);
+        }
+
+        // 8. 90s Magic
+        addSecHdr(out, "90s Magic", false, "");
+        addPlCard(out, "90s Bollywood Dance", "YouTube Music · Playlist · Updated today", "\u221E 69 songs", "90s Bollywood Dance superhit songs", "90s DANCE", 0xFF85381E, 0xFF2B120A);
+        addPlCard(out, "90s Slow Jams", "YouTube Music · Playlist · Updated today", "\u221E 84 songs", "90s Bollywood romantic slow songs Kumar Sanu Udit", "90s LOVE", 0xFF6B244B, 0xFF240C19);
+        addPlCard(out, "90s Kollywood", "YouTube Music · Playlist · Updated today", "\u221E 52 songs", "90s Tamil AR Rahman Ilaiyaraaja hits", "90s TAMIL", 0xFF26526B, 0xFF0D1B24);
+        addPlCard(out, "90s Tollywood Romance", "YouTube Music · Playlist · Updated today", "\u221E 61 songs", "90s Telugu romantic melody songs", "90s TELUGU", 0xFF5E3A6B, 0xFF1F1324);
+        addPlCard(out, "'90s One-Hit Wonders", "YouTube Music · Playlist · Updated today", "\u221E 91 songs", "90s Indipop nostalgic songs", "90s POP", 0xFF7A4B22, 0xFF29190B);
+        addPlCard(out, "90s Kollywood Romance", "YouTube Music · Playlist · Updated today", "\u221E 64 songs", "90s Tamil romantic hits", "90s HITS", 0xFF2A594B, 0xFF0E1E19);
+
+        // 9. This year in music
+        addSecHdr(out, "This year in music", false, "");
+        addPlCard(out, "Hits of 2026", "YouTube Music · Playlist · Updated today", "\u221E 100 songs", "Biggest Hits of 2026 India songs", "2026", 0xFF1F5478, 0xFF0B1C29);
+        addPlCard(out, "Hindi Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Top Hindi Hits 2026 Bollywood", "HINDI 26", 0xFF8A321E, 0xFF2E110A);
+        addPlCard(out, "Punjabi Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Top Punjabi Hits 2026", "PUNJABI 26", 0xFF245E49, 0xFF0C1F18);
+        addPlCard(out, "Telugu Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Top Telugu Hits 2026", "TELUGU 26", 0xFF6B3266, 0xFF241122);
+        addPlCard(out, "Tamil Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Top Tamil Hits 2026", "TAMIL 26", 0xFF7A491E, 0xFF29180A);
+        addPlCard(out, "Desi Pop Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Desi Pop Hits 2026", "DESI POP", 0xFF3E3B75, 0xFF151429);
+        addPlCard(out, "Desi Hip Hop Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Desi Hip Hop Hits 2026", "DHH 2026", 0xFF78242E, 0xFF290C10);
+        addPlCard(out, "Indian Indie Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Indian Indie Hits 2026", "INDIE 26", 0xFF2D5966, 0xFF0F1E24);
+        addPlCard(out, "Haryanvi Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Haryanvi Hits 2026", "HARYANVI", 0xFF6E4B22, 0xFF24190B);
+        addPlCard(out, "Malayalam Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 49 songs", "Malayalam Hits 2026", "MOLLYWOOD", 0xFF225C44, 0xFF0B1F17);
+        addPlCard(out, "Kannada Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 49 songs", "Kannada Hits 2026", "SANDALWOOD", 0xFF753B22, 0xFF26130B);
+        addPlCard(out, "Marathi Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 49 songs", "Marathi Hits 2026", "MARATHI", 0xFF54336E, 0xFF1C1124);
+
+        // 10. Today's Biggest Hits
+        addSecHdr(out, "Today's Biggest Hits", false, "");
+        addPlCard(out, "Bollywood Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Bollywood Hitlist top songs right now", "HITLIST", 0xFF8C243E, 0xFF2E0C14);
+        addPlCard(out, "Punjab Fire", "YouTube Music · Playlist · Updated today", "\u221E 60 songs", "Punjab Fire trending Punjabi songs", "FIRE", 0xFF8A421E, 0xFF2E160A);
+        addPlCard(out, "I-Pop Hits!", "YouTube Music · Playlist · Updated today", "\u221E 60 songs", "I-Pop Hits Indian pop trending", "I-POP!", 0xFF423678, 0xFF161229);
+        addPlCard(out, "Tollywood Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 51 songs", "Tollywood Hitlist trending Telugu", "HITLIST", 0xFF226352, 0xFF0B211B);
+        addPlCard(out, "Kollywood Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 55 songs", "Kollywood Hitlist trending Tamil", "HITLIST", 0xFF753D22, 0xFF26140B);
+        addPlCard(out, "Indie Rising", "YouTube Music · Playlist · Updated today", "\u221E 60 songs", "Indie Rising Indian acoustic", "RISING", 0xFF3A526B, 0xFF131B24);
+        addPlCard(out, "Haryanvi Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 72 songs", "Haryanvi Hitlist trending", "HITLIST", 0xFF7A4E1E, 0xFF291A0A);
+        addPlCard(out, "Bhojpuri Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 103 songs", "Bhojpuri Hitlist trending", "HITLIST", 0xFF85243A, 0xFF2B0C13);
+        addPlCard(out, "Mollywood Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Mollywood Hitlist Malayalam", "HITLIST", 0xFF225C49, 0xFF0B1F18);
+        addPlCard(out, "Sandalwood Hitlist", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Sandalwood Hitlist Kannada", "HITLIST", 0xFF693563, 0xFF241222);
+
+        // 11. International Hits of 2026
+        addSecHdr(out, "International Hits of 2026", false, "");
+        addPlCard(out, "Pop Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Global Pop Hits 2026 English", "POP 26", 0xFF2B4D78, 0xFF0E1A29);
+        addPlCard(out, "Hip Hop Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Global Hip Hop Hits 2026", "RAP 26", 0xFF52366E, 0xFF1B1224);
+        addPlCard(out, "K-Pop Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 135 songs", "K-Pop Hits 2026 BTS Blackpink", "K-POP", 0xFF852659, 0xFF2B0C1D);
+        addPlCard(out, "Brazilian Phonk Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 49 songs", "Brazilian Phonk Hits 2026 bass", "PHONK", 0xFF226348, 0xFF0B2118);
+        addPlCard(out, "Rock Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Global Rock Hits 2026", "ROCK", 0xFF752924, 0xFF260D0C);
+        addPlCard(out, "Indie Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Global Indie Hits 2026", "INDIE", 0xFF3E5766, 0xFF151D24);
+        addPlCard(out, "Dance & Electronic Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "EDM Dance Electronic Hits 2026", "EDM 26", 0xFF245875, 0xFF0C1D26);
+        addPlCard(out, "R&B Hits 2026", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Global R&B Hits 2026", "R&B 26", 0xFF6B2645, 0xFF240D17);
+
+        // 12. Bollywood Sangeet
+        addSecHdr(out, "Bollywood Sangeet", false, "");
+        addPlCard(out, "Bollywood Sangeet", "YouTube Music · Playlist · Updated today", "\u221E 97 songs", "Bollywood Sangeet wedding dance songs", "SANGEET", 0xFF8C421E, 0xFF2E160A);
+        addPlCard(out, "Bridal Entry", "YouTube Music · Playlist · Updated today", "\u221E 89 songs", "Bollywood Bridal Entry romantic wedding songs", "BRIDAL", 0xFF852949, 0xFF2B0E18);
+        addPlCard(out, "Punjabi Wedding", "YouTube Music · Playlist · Updated today", "\u221E 61 songs", "Punjabi Wedding bhangra sangeet songs", "WEDDING", 0xFF784E1E, 0xFF291A0A);
+        addPlCard(out, "90s Bollywood Sangeet", "YouTube Music · Playlist · Updated today", "\u221E 65 songs", "90s Bollywood wedding sangeet dance songs", "90s SHAADI", 0xFF632B66, 0xFF210E22);
+        addPlCard(out, "Pelli Sandadi", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Telugu wedding Pelli Sandadi songs", "PELLI", 0xFF245C4B, 0xFF0C1F19);
+        addPlCard(out, "Galatta Kalyanam", "YouTube Music · Playlist · Updated today", "\u221E 55 songs", "Tamil wedding Kalyanam celebration songs", "KALYANAM", 0xFF753B24, 0xFF26130C);
+
+        // 13. Today's Global Hits
+        addSecHdr(out, "Today's Global Hits", false, "");
+        addPlCard(out, "The Hit List", "YouTube Music · Playlist · Updated today", "\u221E 52 songs", "The Hit List global pop songs", "HIT LIST", 0xFF2A4975, 0xFF0E1826);
+        addPlCard(out, "On Everything: Today's Hip-Hop Hits", "YouTube Music · Playlist · Updated today", "\u221E 95 songs", "Today's Hip-Hop Hits", "HIP-HOP", 0xFF47366E, 0xFF181224);
+        addPlCard(out, "Pop Certified", "YouTube Music · Playlist · Updated today", "\u221E 50 songs", "Pop Certified global hits", "CERTIFIED", 0xFF85263E, 0xFF2B0C14);
+        addPlCard(out, "Country Hotlist", "YouTube Music · Playlist · Updated today", "\u221E 51 songs", "Country Hotlist hits", "COUNTRY", 0xFF754922, 0xFF26180B);
+        addPlCard(out, "Chrome: Today's Dance Hits", "YouTube Music · Playlist · Updated today", "\u221E 60 songs", "Today's Dance EDM Hits", "CHROME", 0xFF1F586E, 0xFF0A1D24);
+        addPlCard(out, "Chemistry: Fresh Dance", "YouTube Music · Playlist · Updated today", "\u221E 173 songs", "Fresh Dance electronic house", "DANCE", 0xFF246155, 0xFF0C211D);
+
+        // 14. Top Charts
+        addSecHdr(out, "Top Charts", false, "");
+        addPlCard(out, "Top 100 Music Videos India", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos India YouTube charts", "INDIA 100", 0xFF8F1D22, 0xFF29090B);
+        addPlCard(out, "Top 100 Songs India", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 97 videos", "Top 100 Songs India YouTube Music charts", "SONGS 100", 0xFF8A381E, 0xFF2E130A);
+        addPlCard(out, "Trending 20 India", "Playlist · Updated today", "\u266A 20 videos", "Trending 20 India music videos right now", "TREND 20", 0xFF225C49, 0xFF0B1F18);
+        addPlCard(out, "Top 100 Songs Global", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 99 videos", "Top 100 Songs Global YouTube Music charts", "GLOBAL 100", 0xFF24497A, 0xFF0C1829);
+        addPlCard(out, "Top 100 Music Videos Global", "YouTube Music Global Charts · Playlist · Updated...", "\u266A 100 videos", "Top 100 Music Videos Global charts", "VIDEOS 100", 0xFF63266E, 0xFF210D24);
+
+        return out;
+    }
+
+    private void hydrateTrendingHubCoversAsync(final TabPage page) {
+        final int port = resolveLiveBridgePort();
+        if (port <= 0) return;
+        NET_POOL.submit(() -> {
+            // 1. Fetch real "New Music Videos" items for section 7
+            try {
+                String enc = URLEncoder.encode("New Music Videos official Bollywood 2026", "UTF-8");
+                HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/search?q=" + enc).openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(12000);
+                if (c.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                    br.close();
+                    JSONObject obj = new JSONObject(sb.toString());
+                    List<TrackItem> vids = parseItemsArray(obj.optJSONArray("items"), false);
+                    if (!vids.isEmpty()) {
+                        FEED_MEM_CACHE.put("new music videos official bollywood 2026", vids);
+                        mainHandler.post(() -> {
+                            if (page.pageIdx == 1 && !page.inPlaylistDrilldown && !isFinishing()) {
+                                page.items.clear();
+                                page.items.addAll(buildTrendingMusicCatalog());
+                                page.adapter.notifyDataSetChanged();
+                            }
+                        });
+                    }
+                }
+                c.disconnect();
+            } catch (Throwable ignored) {}
+
+            // 2. Resolve real YouTube playlist thumbnails & IDs for visible playlist cards
+            List<TrackItem> snapshot = new ArrayList<>(page.items);
+            int resolvedCount = 0;
+            for (TrackItem it : snapshot) {
+                if (!it.isPlaylistCard || (it.thumb != null && !it.thumb.isEmpty())) continue;
+                if (resolvedCount >= 24) break;
+                HttpURLConnection c = null;
+                try {
+                    String enc = URLEncoder.encode(it.sectionQuery, "UTF-8");
+                    c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/playlist_search?q=" + enc).openConnection();
+                    c.setConnectTimeout(4500);
+                    c.setReadTimeout(9000);
+                    if (c.getResponseCode() == 200) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                        StringBuilder sb = new StringBuilder();
+                        String ln;
+                        while ((ln = br.readLine()) != null) sb.append(ln);
+                        br.close();
+                        JSONObject obj = new JSONObject(sb.toString());
+                        String pid = obj.optString("playlistId", "");
+                        String th = obj.optString("thumb", "");
+                        if (!pid.isEmpty()) {
+                            it.playlistId = pid;
+                            RESOLVED_PL_IDS.put(it.title, pid);
+                        }
+                        if (!th.isEmpty()) {
+                            it.thumb = th;
+                            RESOLVED_PL_THUMBS.put(it.title, th);
+                            resolvedCount++;
+                            if (resolvedCount % 4 == 0) {
+                                mainHandler.post(() -> {
+                                    if (!page.inPlaylistDrilldown && !isFinishing()) page.adapter.notifyDataSetChanged();
+                                });
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+            mainHandler.post(() -> {
+                if (!page.inPlaylistDrilldown && !isFinishing()) page.adapter.notifyDataSetChanged();
+            });
+        });
+    }
+
+    private void openTrendingPlaylist(final TabPage page, final TrackItem plCard) {
+        if (page == null || plCard == null) return;
+        if (page.listView != null && page.listView.getChildCount() > 0) {
+            page.savedHubPos = page.listView.getFirstVisiblePosition();
+            page.savedHubTop = page.listView.getChildAt(0).getTop();
+        }
+        page.inPlaylistDrilldown = true;
+        page.activePlTitle = plCard.title;
+        page.isOnline = true;
+        page.seedQuery = plCard.sectionQuery;
+        page.loadingMore = false;
+
+        if (page.playlistHeaderBar != null) {
+            page.playlistHeaderBar.setVisibility(View.VISIBLE);
+            page.tvPlTitle.setText(plCard.title);
+            page.tvPlSub.setText(plCard.artist);
+        }
+        if (tvHeaderTitle != null && !searchMode) {
+            tvHeaderTitle.setText(plCard.title);
+        }
+
+        final int seq = ++page.loadSeq;
+        page.spinner.setVisibility(View.VISIBLE);
+        page.tvEmpty.setVisibility(View.GONE);
+        page.items.clear();
+        updateShowMoreFooter(page);
+        page.adapter.notifyDataSetChanged();
+
+        final int port = resolveLiveBridgePort();
+        if (port <= 0) {
+            fetchOnlineFeed(page, plCard.sectionQuery, false, false, false);
+            return;
+        }
+
+        NET_POOL.submit(() -> {
+            List<TrackItem> tracks = new ArrayList<>();
+            HttpURLConnection c = null;
+            try {
+                String urlStr = "http://127.0.0.1:" + port + "/playlist_tracks?list="
+                    + URLEncoder.encode(plCard.playlistId != null ? plCard.playlistId : "", "UTF-8")
+                    + "&q=" + URLEncoder.encode(plCard.sectionQuery != null ? plCard.sectionQuery : plCard.title, "UTF-8");
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(16000);
+                if (c.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                    br.close();
+                    JSONObject obj = new JSONObject(sb.toString());
+                    tracks = parseItemsArray(obj.optJSONArray("items"), false);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+
+            final List<TrackItem> finalTracks = tracks;
+            mainHandler.post(() -> {
+                if (seq != page.loadSeq || !page.inPlaylistDrilldown || isFinishing()) return;
+                showPageItems(page, finalTracks, "Playlist tracks load nahi ho paye — tap to retry", true);
+            });
+        });
+    }
+
+    private void exitTrendingPlaylistDrilldown(TabPage page) {
+        if (page == null || !page.inPlaylistDrilldown) return;
+        page.inPlaylistDrilldown = false;
+        page.activePlTitle = "";
+        page.loadSeq++;
+        if (page.playlistHeaderBar != null) page.playlistHeaderBar.setVisibility(View.GONE);
+        if (tvHeaderTitle != null && !searchMode && activeTab == 1) {
+            tvHeaderTitle.setText(TAB_TITLES[1]);
+        }
+        page.spinner.setVisibility(View.GONE);
+        page.tvEmpty.setVisibility(View.GONE);
+        page.items.clear();
+        page.items.addAll(buildTrendingMusicCatalog());
+        updateShowMoreFooter(page);
+        page.adapter.notifyDataSetChanged();
+        final int rPos = page.savedHubPos;
+        final int rTop = page.savedHubTop;
+        page.listView.post(() -> {
+            try { page.listView.setSelectionFromTop(rPos, rTop); } catch (Throwable ignored) {}
+        });
+    }
+
+    private void playPageQueue(TabPage page, int startPos, boolean shuffle) {
+        if (page == null || page.items.isEmpty()) return;
+        ArrayList<String> ids = new ArrayList<>();
+        ArrayList<String> titles = new ArrayList<>();
+        ArrayList<String> artists = new ArrayList<>();
+        int startIdx = 0;
+        for (int i = 0; i < page.items.size(); i++) {
+            TrackItem t = page.items.get(i);
+            if (t.isSectionHeader || t.isPlaylistCard || t.localFile != null) continue;
+            if (t.id == null || t.id.length() != 11) continue;
+            if (i == startPos) startIdx = ids.size();
+            ids.add(t.id);
+            titles.add(t.title);
+            artists.add(t.artist);
+            Bitmap _rbmp = RAW_THUMB_CACHE.get(t.id);
+            if (_rbmp != null && !_rbmp.isRecycled()) ProAudioPlayer.seedOnlineThumb(t.id, _rbmp);
+        }
+        if (ids.isEmpty()) return;
+        if (shuffle && ids.size() > 1) {
+            List<Integer> order = new ArrayList<>();
+            for (int i = 0; i < ids.size(); i++) order.add(i);
+            Collections.shuffle(order);
+            ArrayList<String> sIds = new ArrayList<>();
+            ArrayList<String> sTitles = new ArrayList<>();
+            ArrayList<String> sArtists = new ArrayList<>();
+            for (int idx : order) {
+                sIds.add(ids.get(idx));
+                sTitles.add(titles.get(idx));
+                sArtists.add(artists.get(idx));
+            }
+            ids = sIds;
+            titles = sTitles;
+            artists = sArtists;
+            startIdx = 0;
+        }
+        try {
+            ProAudioPlayer.playOnlineList(YMusicOnlineActivity.this, ids, titles, artists, startIdx);
+            syncMiniPlayer();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Player error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // =========================================================
+    // Real 5-Page Horizontal ViewPager (1:1 Finger Tracking)
     // =========================================================
     private class FiveTabPager extends ViewGroup {
         private final int touchSlop;
@@ -433,7 +839,6 @@ public class YMusicOnlineActivity extends Activity {
             if (pages[clamped] != null && !pages[clamped].initialized) {
                 loadPageData(pages[clamped], false, false);
             }
-            // Also ensure neighbor tabs are warmed up so next swipe is already populated
             if (clamped + 1 < 5 && pages[clamped + 1] != null && !pages[clamped + 1].initialized) {
                 loadPageData(pages[clamped + 1], false, false);
             }
@@ -447,7 +852,7 @@ public class YMusicOnlineActivity extends Activity {
                 syncPagerProgress(clamped);
                 if (tvHeaderTitle != null) {
                     tvHeaderTitle.setAlpha(1f);
-                    tvHeaderTitle.setText(TAB_TITLES[clamped]);
+                    tvHeaderTitle.setText(getActivePageHeaderTitle(clamped));
                 }
                 return;
             }
@@ -473,12 +878,19 @@ public class YMusicOnlineActivity extends Activity {
                     syncPagerProgress(clamped);
                     if (tvHeaderTitle != null) {
                         tvHeaderTitle.setAlpha(1f);
-                        tvHeaderTitle.setText(TAB_TITLES[clamped]);
+                        tvHeaderTitle.setText(getActivePageHeaderTitle(clamped));
                     }
                 }
             });
             settleAnim.start();
         }
+    }
+
+    private String getActivePageHeaderTitle(int idx) {
+        if (idx == 1 && pages[1] != null && pages[1].inPlaylistDrilldown && !pages[1].activePlTitle.isEmpty()) {
+            return pages[1].activePlTitle;
+        }
+        return TAB_TITLES[idx];
     }
 
     private void syncPagerProgress(float pos) {
@@ -487,7 +899,6 @@ public class YMusicOnlineActivity extends Activity {
         int rightIdx = Math.min(4, leftIdx + 1);
         float frac = clamped - leftIdx;
 
-        // 1. Live smooth icon color interpolation
         for (int i = 0; i < 5; i++) {
             if (tabIcons[i] == null) continue;
             if (i == leftIdx) {
@@ -499,7 +910,6 @@ public class YMusicOnlineActivity extends Activity {
             }
         }
 
-        // 2. Live gliding orange underline bar
         if (slidingTabIndicator != null && slidingTabIndicator.getParent() instanceof View) {
             int barW = ((View) slidingTabIndicator.getParent()).getWidth();
             if (barW > 0) {
@@ -514,14 +924,13 @@ public class YMusicOnlineActivity extends Activity {
             }
         }
 
-        // 3. Smooth header title morph (fades gently at midpoint, never jumps abruptly)
         if (tvHeaderTitle != null && !searchMode) {
             int nearest = frac >= 0.5f ? rightIdx : leftIdx;
-            String want = TAB_TITLES[nearest];
+            String want = getActivePageHeaderTitle(nearest);
             if (!want.contentEquals(tvHeaderTitle.getText())) {
                 tvHeaderTitle.setText(want);
             }
-            float distFromCenter = Math.abs(frac - 0.5f) * 2f; // 1.0 at rest, 0.0 at midpoint
+            float distFromCenter = Math.abs(frac - 0.5f) * 2f;
             tvHeaderTitle.setAlpha(0.55f + 0.45f * distFromCenter);
         }
     }
@@ -885,7 +1294,7 @@ public class YMusicOnlineActivity extends Activity {
         int added = 0;
         for (int i = Math.max(0, firstPos); i < end && added < 5; i++) {
             TrackItem t = page.items.get(i);
-            if (t.localFile != null || t.id == null || t.id.length() != 11) continue;
+            if (t.isSectionHeader || t.isPlaylistCard || t.localFile != null || t.id == null || t.id.length() != 11) continue;
             if (prewarmedIds.add(t.id)) {
                 if (sb.length() > 0) sb.append(",");
                 sb.append(t.id);
@@ -1295,7 +1704,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // Thumbnail Rounding, Online Loader & Local Cover Art Loader
+    // Thumbnail Rounding, Playlist Cover Art & Local Cover Loader
     // =========================================================
     private Bitmap makeRoundedThumb(Bitmap src, int outW, int outH, float radPx) {
         if (src == null || src.isRecycled()) return null;
@@ -1317,6 +1726,85 @@ public class YMusicOnlineActivity extends Activity {
         } catch (Throwable ignored) {
             return src;
         }
+    }
+
+    private Bitmap makeStylizedPlaylistCover(TrackItem pl, int outW, int outH, float radPx) {
+        String key = "plart:" + pl.title;
+        Bitmap cached = THUMB_CACHE.get(key);
+        if (cached != null && !cached.isRecycled()) return cached;
+
+        Bitmap bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new LinearGradient(0, 0, outW, outH, pl.coverGradStart, pl.coverGradEnd, Shader.TileMode.CLAMP));
+        cv.drawRoundRect(new RectF(0, 0, outW, outH), radPx, radPx, p);
+
+        p.setShader(null);
+        p.setColor(0x1EFFFFFF);
+        cv.drawCircle(outW * 0.85f, outH * 0.18f, outH * 0.42f, p);
+        cv.drawCircle(outW * 0.15f, outH * 0.85f, outH * 0.32f, p);
+
+        // Top-left YouTube Music badge circle
+        p.setColor(0xFFE50914);
+        cv.drawCircle(dp(14), dp(14), dp(7), p);
+        p.setColor(Color.WHITE);
+        Path tri = new Path();
+        tri.moveTo(dp(12), dp(11));
+        tri.lineTo(dp(17), dp(14));
+        tri.lineTo(dp(12), dp(17));
+        tri.close();
+        cv.drawPath(tri, p);
+
+        // Bold cover tag text (e.g. HINDI, TOP 100, 90s LOVE)
+        p.setColor(Color.WHITE);
+        p.setTextAlign(Paint.Align.LEFT);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        String tag = (pl.coverTag != null && !pl.coverTag.isEmpty()) ? pl.coverTag : "MIX";
+        p.setTextSize(tag.length() > 7 ? dp(11) : dp(13));
+        cv.drawText(tag, dp(10), outH * 0.56f, p);
+
+        THUMB_CACHE.put(key, bmp);
+        return bmp;
+    }
+
+    private void bindPlaylistCover(final ImageView iv, final TrackItem pl) {
+        final String key = "pl:" + pl.title;
+        iv.setTag(key);
+        Bitmap cached = THUMB_CACHE.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            iv.setImageBitmap(cached);
+            return;
+        }
+        iv.setImageBitmap(makeStylizedPlaylistCover(pl, dp(116), dp(92), dp(10)));
+        if (pl.thumb == null || pl.thumb.isEmpty()) return;
+
+        final String urlStr = pl.thumb;
+        IMG_POOL.submit(() -> {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(urlStr).openConnection();
+                c.setConnectTimeout(4500);
+                c.setReadTimeout(6500);
+                if (c.getResponseCode() == 200) {
+                    InputStream is = c.getInputStream();
+                    Bitmap raw = BitmapFactory.decodeStream(is);
+                    is.close();
+                    if (raw != null) {
+                        Bitmap rounded = makeRoundedThumb(raw, dp(116), dp(92), dp(10));
+                        if (rounded != raw) raw.recycle();
+                        if (rounded != null) {
+                            THUMB_CACHE.put(key, rounded);
+                            mainHandler.post(() -> {
+                                if (key.equals(iv.getTag())) iv.setImageBitmap(rounded);
+                            });
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        });
     }
 
     private Bitmap makeLocalMusicCover(String title, int outW, int outH, float radPx) {
@@ -1550,8 +2038,9 @@ public class YMusicOnlineActivity extends Activity {
 
     private void updateShowMoreFooter(TabPage page) {
         if (page == null || page.showMoreBtn == null || page.footerHost == null) return;
-        boolean hasMoreLocal = (!page.isOnline && page.pageIdx == 1 && page.items.size() < page.allLocal.size());
-        boolean show = (page.isOnline && !page.items.isEmpty()) || hasMoreLocal;
+        boolean inTrendingRoot = (page.pageIdx == 1 && !page.inPlaylistDrilldown);
+        boolean hasMoreLocal = (!page.isOnline && page.pageIdx == 4 && page.items.size() < page.allLocal.size());
+        boolean show = !inTrendingRoot && ((page.isOnline && !page.items.isEmpty()) || hasMoreLocal);
         page.showMoreBtn.setVisibility(show ? View.VISIBLE : View.GONE);
         page.footerHost.setVisibility(show ? View.VISIBLE : View.GONE);
         if (page.tvShowMore != null) {
@@ -1572,7 +2061,7 @@ public class YMusicOnlineActivity extends Activity {
 
     private void loadMoreFeedItems(final TabPage page) {
         if (page == null) return;
-        if (!page.isOnline && page.pageIdx == 1) {
+        if (!page.isOnline && page.pageIdx == 4) {
             if (page.items.size() < page.allLocal.size()) {
                 page.localLimit += 20;
                 int end = Math.min(page.allLocal.size(), page.localLimit);
@@ -1939,14 +2428,13 @@ public class YMusicOnlineActivity extends Activity {
         page.spinner.setVisibility(View.GONE);
         page.tvEmpty.setVisibility(View.GONE);
         page.listView.setVisibility(View.GONE);
-        page.chipScroll.setVisibility(View.GONE);
         page.accountBar.setVisibility(View.GONE);
         if (page.signInPane != null) page.signInPane.setVisibility(View.VISIBLE);
         updateShowMoreFooter(page);
     }
 
     // =========================================================
-    // Local Library Scanner (Page 1 — Deduplicated + Pull-to-Shuffle)
+    // Local Library Scanner (Deduplicated + Pull-to-Shuffle)
     // =========================================================
     private String canonicalAudioPath(File f) {
         if (f == null) return "";
@@ -1998,16 +2486,7 @@ public class YMusicOnlineActivity extends Activity {
         }
     }
 
-    private void loadLocalLibrary(final TabPage page, final int chipIdx, final boolean fromPull) {
-        if (chipIdx == 3) {
-            try {
-                startActivity(new Intent(YMusicOnlineActivity.this, DeviceAudioLibraryActivity.class));
-            } catch (Throwable t) {
-                Toast.makeText(this, "Full Library open nahi ho paya", Toast.LENGTH_SHORT).show();
-            }
-            page.selectedChip = 0;
-            renderPageChips(page, LIB_CHIPS, 0);
-        }
+    private void loadLocalLibrary(final TabPage page, final boolean fromPull) {
         final int seq = ++page.loadSeq;
         page.isOnline = false;
         page.localLimit = 20;
@@ -2021,40 +2500,34 @@ public class YMusicOnlineActivity extends Activity {
             List<File> found = new ArrayList<>();
             HashSet<String> seenPaths = new HashSet<>();
             HashSet<String> seenSigs = new HashSet<>();
-            if (page.selectedChip == 1) {
-                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/Music"), 0, found, seenPaths, seenSigs);
-            } else if (page.selectedChip == 2) {
-                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/MP3"), 0, found, seenPaths, seenSigs);
-            } else {
-                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/Music"), 0, found, seenPaths, seenSigs);
-                scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/MP3"), 0, found, seenPaths, seenSigs);
-                scanDirForAudio(new File("/storage/emulated/0/Music"), 0, found, seenPaths, seenSigs);
-                scanDirForAudio(new File("/storage/emulated/0/Download"), 0, found, seenPaths, seenSigs);
-                Cursor cur = null;
-                try {
-                    cur = getContentResolver().query(
-                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                        new String[]{MediaStore.Audio.Media.DATA},
-                        null, null,
-                        MediaStore.Audio.Media.DATE_MODIFIED + " DESC"
-                    );
-                    if (cur != null) {
-                        int dIdx = cur.getColumnIndex(MediaStore.Audio.Media.DATA);
-                        while (cur.moveToNext() && found.size() < 400) {
-                            if (dIdx < 0) break;
-                            String pth = cur.getString(dIdx);
-                            if (pth == null) continue;
-                            File mf = new File(pth);
-                            if (mf.length() >= 8192) {
-                                addUniqueAudioFile(mf, found, seenPaths, seenSigs);
-                            }
+            scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/Music"), 0, found, seenPaths, seenSigs);
+            scanDirForAudio(new File("/storage/emulated/0/Download/MyTube/MP3"), 0, found, seenPaths, seenSigs);
+            scanDirForAudio(new File("/storage/emulated/0/Music"), 0, found, seenPaths, seenSigs);
+            scanDirForAudio(new File("/storage/emulated/0/Download"), 0, found, seenPaths, seenSigs);
+            Cursor cur = null;
+            try {
+                cur = getContentResolver().query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Audio.Media.DATA},
+                    null, null,
+                    MediaStore.Audio.Media.DATE_MODIFIED + " DESC"
+                );
+                if (cur != null) {
+                    int dIdx = cur.getColumnIndex(MediaStore.Audio.Media.DATA);
+                    while (cur.moveToNext() && found.size() < 400) {
+                        if (dIdx < 0) break;
+                        String pth = cur.getString(dIdx);
+                        if (pth == null) continue;
+                        File mf = new File(pth);
+                        if (mf.length() >= 8192) {
+                            addUniqueAudioFile(mf, found, seenPaths, seenSigs);
                         }
                     }
-                } catch (Throwable ignored) {
-                } finally {
-                    if (cur != null) {
-                        try { cur.close(); } catch (Throwable ignored) {}
-                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (cur != null) {
+                    try { cur.close(); } catch (Throwable ignored) {}
                 }
             }
             if (fromPull && found.size() > 1) {
@@ -2097,6 +2570,11 @@ public class YMusicOnlineActivity extends Activity {
     private void onCardClicked(TabPage page, int position) {
         if (page == null || position < 0 || position >= page.items.size()) return;
         TrackItem clicked = page.items.get(position);
+        if (clicked.isSectionHeader) return;
+        if (clicked.isPlaylistCard) {
+            openTrendingPlaylist(page, clicked);
+            return;
+        }
         if (clicked.localFile != null) {
             List<File> qFiles = new ArrayList<>();
             int exactIdx = 0;
@@ -2113,33 +2591,11 @@ public class YMusicOnlineActivity extends Activity {
         }
 
         recordHistory(clicked);
-        ArrayList<String> ids = new ArrayList<>();
-        ArrayList<String> titles = new ArrayList<>();
-        ArrayList<String> artists = new ArrayList<>();
-        int startIdx = 0;
-        for (int i = 0; i < page.items.size(); i++) {
-            TrackItem t = page.items.get(i);
-            if (t.id == null || t.id.length() != 11) continue;
-            if (i == position) startIdx = ids.size();
-            ids.add(t.id);
-            titles.add(t.title);
-            artists.add(t.artist);
-        }
-        for (String _sid : ids) {
-            Bitmap _rbmp = RAW_THUMB_CACHE.get(_sid);
-            if (_rbmp != null && !_rbmp.isRecycled()) ProAudioPlayer.seedOnlineThumb(_sid, _rbmp);
-        }
-        if (ids.isEmpty()) return;
-        try {
-            ProAudioPlayer.playOnlineList(YMusicOnlineActivity.this, ids, titles, artists, startIdx);
-            syncMiniPlayer();
-        } catch (Throwable t) {
-            Toast.makeText(this, "Player error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
-        }
+        playPageQueue(page, position, false);
     }
 
     private void showCardMenu(final TabPage page, final TrackItem item, final int position) {
-        if (item == null) return;
+        if (item == null || item.isSectionHeader) return;
         final Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (dlg.getWindow() != null) {
@@ -2177,57 +2633,71 @@ public class YMusicOnlineActivity extends Activity {
         div.setBackgroundColor(0xFF333333);
         sheet.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
-        sheet.addView(makeSheetAction("\u25B6   Play in MyTube Player", () -> {
-            dlg.dismiss();
-            onCardClicked(page, position);
-        }));
-
-        if (item.localFile != null) {
-            sheet.addView(makeSheetAction("\uD83D\uDDD1   Delete from Device", () -> {
+        if (item.isPlaylistCard) {
+            sheet.addView(makeSheetAction("\u2630   Open Playlist Songs", () -> {
                 dlg.dismiss();
-                try {
-                    if (item.localFile.delete()) {
-                        page.items.remove(item);
-                        page.allLocal.remove(item);
-                        updateShowMoreFooter(page);
-                        page.adapter.notifyDataSetChanged();
-                        Toast.makeText(YMusicOnlineActivity.this, "File delete ho gayi", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(YMusicOnlineActivity.this, "File delete nahi ho payi", Toast.LENGTH_SHORT).show();
-                    }
-                } catch (Throwable ignored) {}
+                openTrendingPlaylist(page, item);
             }));
-        } else if (item.id.length() == 11) {
-            sheet.addView(makeSheetAction("\u2193   Download (Audio / Video)", () -> {
-                dlg.dismiss();
-                int p = resolveLiveBridgePort();
-                YMusicDownloadSheet.show(YMusicOnlineActivity.this, item.id, item.title, item.artist, RAW_THUMB_CACHE.get(item.id), p);
-            }));
-
-            boolean fav = isFavorite(item.id);
-            sheet.addView(makeSheetAction(fav ? "\u2605   Remove from Favorites" : "\u2606   Add to Favorites", () -> {
-                dlg.dismiss();
-                toggleFavorite(item);
-            }));
-
-            if (isSignedIn()) {
-                sheet.addView(makeSheetAction("\uD83D\uDC4D   Like Video on YouTube", () -> {
-                    dlg.dismiss();
-                    performYtAction("like", item.id, "YouTube par Like ho gaya!");
-                }));
-                sheet.addView(makeSheetAction("\u23F1   Add to Watch Later", () -> {
-                    dlg.dismiss();
-                    performYtAction("watchlater", item.id, "Watch Later mein add ho gaya!");
-                }));
-            }
-
-            sheet.addView(makeSheetAction("\u2197   Share YouTube Link", () -> {
+            sheet.addView(makeSheetAction("\u2197   Share Playlist Search", () -> {
                 dlg.dismiss();
                 Intent it = new Intent(Intent.ACTION_SEND);
                 it.setType("text/plain");
-                it.putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=" + item.id);
+                it.putExtra(Intent.EXTRA_TEXT, item.title + " - YouTube Music");
                 startActivity(Intent.createChooser(it, "Share"));
             }));
+        } else {
+            sheet.addView(makeSheetAction("\u25B6   Play in MyTube Player", () -> {
+                dlg.dismiss();
+                onCardClicked(page, position);
+            }));
+
+            if (item.localFile != null) {
+                sheet.addView(makeSheetAction("\uD83D\uDDD1   Delete from Device", () -> {
+                    dlg.dismiss();
+                    try {
+                        if (item.localFile.delete()) {
+                            page.items.remove(item);
+                            page.allLocal.remove(item);
+                            updateShowMoreFooter(page);
+                            page.adapter.notifyDataSetChanged();
+                            Toast.makeText(YMusicOnlineActivity.this, "File delete ho gayi", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(YMusicOnlineActivity.this, "File delete nahi ho payi", Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (Throwable ignored) {}
+                }));
+            } else if (item.id.length() == 11) {
+                sheet.addView(makeSheetAction("\u2193   Download (Audio / Video)", () -> {
+                    dlg.dismiss();
+                    int p = resolveLiveBridgePort();
+                    YMusicDownloadSheet.show(YMusicOnlineActivity.this, item.id, item.title, item.artist, RAW_THUMB_CACHE.get(item.id), p);
+                }));
+
+                boolean fav = isFavorite(item.id);
+                sheet.addView(makeSheetAction(fav ? "\u2605   Remove from Favorites" : "\u2606   Add to Favorites", () -> {
+                    dlg.dismiss();
+                    toggleFavorite(item);
+                }));
+
+                if (isSignedIn()) {
+                    sheet.addView(makeSheetAction("\uD83D\uDC4D   Like Video on YouTube", () -> {
+                        dlg.dismiss();
+                        performYtAction("like", item.id, "YouTube par Like ho gaya!");
+                    }));
+                    sheet.addView(makeSheetAction("\u23F1   Add to Watch Later", () -> {
+                        dlg.dismiss();
+                        performYtAction("watchlater", item.id, "Watch Later mein add ho gaya!");
+                    }));
+                }
+
+                sheet.addView(makeSheetAction("\u2197   Share YouTube Link", () -> {
+                    dlg.dismiss();
+                    Intent it = new Intent(Intent.ACTION_SEND);
+                    it.setType("text/plain");
+                    it.putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=" + item.id);
+                    startActivity(Intent.createChooser(it, "Share"));
+                }));
+            }
         }
 
         dlg.setContentView(sheet);
@@ -2248,7 +2718,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // Per-Page Feed Adapter
+    // Per-Page Feed Adapter (Supports Section Headers, Playlists & Tracks)
     // =========================================================
     private class FeedAdapter extends BaseAdapter {
         private final TabPage page;
@@ -2257,10 +2727,55 @@ public class YMusicOnlineActivity extends Activity {
         @Override public int getCount() { return page.items.size(); }
         @Override public Object getItem(int i) { return page.items.get(i); }
         @Override public long getItemId(int i) { return i; }
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int pos) {
+            return page.items.get(pos).isSectionHeader ? 1 : 0;
+        }
 
         @Override
         public View getView(final int pos, View cv, ViewGroup parent) {
+            final TrackItem item = page.items.get(pos);
+
+            // View Type 1: Bold Section Header (e.g. "New & Trending Songs", "New Music Videos   View all")
+            if (item.isSectionHeader) {
+                LinearLayout hdrRow;
+                TextView tvSecTitle;
+                TextView tvViewAll;
+                if (cv == null) {
+                    hdrRow = new LinearLayout(YMusicOnlineActivity.this);
+                    hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+                    hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+                    hdrRow.setPadding(dp(14), dp(18), dp(14), dp(8));
+
+                    tvSecTitle = new TextView(YMusicOnlineActivity.this);
+                    tvSecTitle.setTextColor(TXT_PRI);
+                    tvSecTitle.setTextSize(18f);
+                    tvSecTitle.setTypeface(null, Typeface.BOLD);
+                    hdrRow.addView(tvSecTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    tvViewAll = new TextView(YMusicOnlineActivity.this);
+                    tvViewAll.setText("View all");
+                    tvViewAll.setTextColor(TXT_SEC);
+                    tvViewAll.setTextSize(13f);
+                    tvViewAll.setTypeface(null, Typeface.BOLD);
+                    tvViewAll.setPadding(dp(8), dp(4), dp(4), dp(4));
+                    hdrRow.addView(tvViewAll);
+                    hdrRow.setTag(new Object[]{tvSecTitle, tvViewAll});
+                } else {
+                    hdrRow = (LinearLayout) cv;
+                    Object[] h = (Object[]) hdrRow.getTag();
+                    tvSecTitle = (TextView) h[0];
+                    tvViewAll = (TextView) h[1];
+                }
+                tvSecTitle.setText(item.title);
+                tvViewAll.setVisibility(item.hasViewAll ? View.VISIBLE : View.GONE);
+                tvViewAll.setOnClickListener(item.hasViewAll ? (v -> openTrendingPlaylist(page, item)) : null);
+                return hdrRow;
+            }
+
+            // View Type 0: Playlist Card OR Track Card
             LinearLayout row;
+            FrameLayout thumbWrap;
             ImageView ivThumb;
             TextView tvBadge;
             TextView tvTitle;
@@ -2273,7 +2788,7 @@ public class YMusicOnlineActivity extends Activity {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(12), dp(8), dp(4), dp(8));
 
-                FrameLayout thumbWrap = new FrameLayout(YMusicOnlineActivity.this);
+                thumbWrap = new FrameLayout(YMusicOnlineActivity.this);
                 thumbWrap.setBackground(roundBg(0xFF252525, 10, 0, 0));
 
                 ivThumb = new ImageView(YMusicOnlineActivity.this);
@@ -2282,7 +2797,7 @@ public class YMusicOnlineActivity extends Activity {
 
                 tvBadge = new TextView(YMusicOnlineActivity.this);
                 tvBadge.setTextColor(Color.WHITE);
-                tvBadge.setTextSize(11f);
+                tvBadge.setTextSize(10.5f);
                 tvBadge.setTypeface(null, Typeface.BOLD);
                 tvBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
                 tvBadge.setBackground(roundBg(0xCC000000, 5, 0, 0));
@@ -2320,32 +2835,44 @@ public class YMusicOnlineActivity extends Activity {
                 btnMore = new NavIconView(YMusicOnlineActivity.this, 7);
                 row.addView(btnMore, new LinearLayout.LayoutParams(dp(34), dp(46)));
 
-                row.setTag(new Object[]{ivThumb, tvBadge, tvTitle, tvSub, btnMore});
+                row.setTag(new Object[]{thumbWrap, ivThumb, tvBadge, tvTitle, tvSub, btnMore});
             } else {
                 row = (LinearLayout) cv;
                 Object[] h = (Object[]) row.getTag();
-                ivThumb = (ImageView) h[0];
-                tvBadge = (TextView) h[1];
-                tvTitle = (TextView) h[2];
-                tvSub = (TextView) h[3];
-                btnMore = (NavIconView) h[4];
+                thumbWrap = (FrameLayout) h[0];
+                ivThumb = (ImageView) h[1];
+                tvBadge = (TextView) h[2];
+                tvTitle = (TextView) h[3];
+                tvSub = (TextView) h[4];
+                btnMore = (NavIconView) h[5];
             }
 
-            final TrackItem item = page.items.get(pos);
+            ViewGroup.LayoutParams tlp = thumbWrap.getLayoutParams();
+            int wantW = item.isPlaylistCard ? dp(116) : dp(148);
+            int wantH = item.isPlaylistCard ? dp(92) : dp(84);
+            if (tlp != null && (tlp.width != wantW || tlp.height != wantH)) {
+                tlp.width = wantW;
+                tlp.height = wantH;
+                thumbWrap.setLayoutParams(tlp);
+            }
+
             tvTitle.setText(item.title);
 
-            String sub = item.artist;
-            if (item.localFile == null) {
-                if (item.views != null && !item.views.isEmpty()) sub = item.artist + " · " + item.views;
-                else if (item.isMix) sub = item.artist + " · Playlist";
-            }
-            tvSub.setText(sub);
-
-            if (item.localFile != null) {
+            if (item.isPlaylistCard) {
+                tvSub.setText(item.artist);
+                bindPlaylistCover(ivThumb, item);
+                tvBadge.setText(item.badgeText);
+                tvBadge.setVisibility(View.VISIBLE);
+            } else if (item.localFile != null) {
+                tvSub.setText(item.artist);
                 bindLocalThumb(ivThumb, item);
                 tvBadge.setText(item.duration.isEmpty() ? "AUDIO" : item.duration);
                 tvBadge.setVisibility(View.VISIBLE);
             } else {
+                String sub = item.artist;
+                if (item.views != null && !item.views.isEmpty()) sub = item.artist + " · " + item.views;
+                else if (item.isMix) sub = item.artist + " · Playlist";
+                tvSub.setText(sub);
                 bindThumb(ivThumb, item.id, item.thumb);
                 if (item.isMix && (item.duration == null || item.duration.isEmpty() || item.duration.contains("videos") || item.duration.equals("Mix"))) {
                     tvBadge.setText("\u221E 50+ videos");
@@ -2365,7 +2892,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     // =========================================================
-    // Build Independent TabPage (Each Tab Has Its Own Chips + Feed)
+    // Build Independent TabPage
     // =========================================================
     private TabPage buildTabPageView(final int pageIdx) {
         final TabPage page = new TabPage(pageIdx);
@@ -2373,7 +2900,7 @@ public class YMusicOnlineActivity extends Activity {
         page.root.setOrientation(LinearLayout.VERTICAL);
         page.root.setBackgroundColor(BG_MAIN);
 
-        // Optional Signed-In Account Bar (for Library Tab 4)
+        // Optional Signed-In Account Bar (Library Tab 4)
         page.accountBar = new LinearLayout(this);
         page.accountBar.setOrientation(LinearLayout.HORIZONTAL);
         page.accountBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -2415,6 +2942,61 @@ public class YMusicOnlineActivity extends Activity {
         page.chipRow.setPadding(dp(12), dp(11), dp(12), dp(9));
         page.chipScroll.addView(page.chipRow);
         page.root.addView(page.chipScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Playlist Drill-Down Action Bar (for Tab 1 Trending Music playlists)
+        if (pageIdx == 1) {
+            page.playlistHeaderBar = new LinearLayout(this);
+            page.playlistHeaderBar.setOrientation(LinearLayout.HORIZONTAL);
+            page.playlistHeaderBar.setGravity(Gravity.CENTER_VERTICAL);
+            page.playlistHeaderBar.setBackgroundColor(0xFF1D1D1D);
+            page.playlistHeaderBar.setPadding(dp(8), dp(8), dp(12), dp(8));
+            page.playlistHeaderBar.setVisibility(View.GONE);
+
+            NavIconView btnPlBack = new NavIconView(this, 8);
+            btnPlBack.setOnClickListener(v -> exitTrendingPlaylistDrilldown(page));
+            page.playlistHeaderBar.addView(btnPlBack, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+            LinearLayout plInfo = new LinearLayout(this);
+            plInfo.setOrientation(LinearLayout.VERTICAL);
+            plInfo.setPadding(dp(6), 0, dp(8), 0);
+            page.tvPlTitle = new TextView(this);
+            page.tvPlTitle.setTextColor(TXT_PRI);
+            page.tvPlTitle.setTextSize(14f);
+            page.tvPlTitle.setTypeface(null, Typeface.BOLD);
+            page.tvPlTitle.setSingleLine(true);
+            page.tvPlTitle.setEllipsize(TextUtils.TruncateAt.END);
+            page.tvPlSub = new TextView(this);
+            page.tvPlSub.setTextColor(TXT_SEC);
+            page.tvPlSub.setTextSize(11.5f);
+            page.tvPlSub.setSingleLine(true);
+            plInfo.addView(page.tvPlTitle);
+            plInfo.addView(page.tvPlSub);
+            page.playlistHeaderBar.addView(plInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView btnPlayAll = new TextView(this);
+            btnPlayAll.setText("\u25B6 Play All");
+            btnPlayAll.setTextColor(Color.WHITE);
+            btnPlayAll.setTextSize(12.5f);
+            btnPlayAll.setTypeface(null, Typeface.BOLD);
+            btnPlayAll.setBackground(roundBg(ORANGE, 16, 0, 0));
+            btnPlayAll.setPadding(dp(12), dp(6), dp(12), dp(6));
+            btnPlayAll.setOnClickListener(v -> playPageQueue(page, 0, false));
+            LinearLayout.LayoutParams palp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            palp.rightMargin = dp(6);
+            page.playlistHeaderBar.addView(btnPlayAll, palp);
+
+            TextView btnShufAll = new TextView(this);
+            btnShufAll.setText("\u21C4");
+            btnShufAll.setTextColor(TXT_PRI);
+            btnShufAll.setTextSize(14f);
+            btnShufAll.setTypeface(null, Typeface.BOLD);
+            btnShufAll.setBackground(roundBg(0xFF2B2B2B, 16, CHIP_BORDER, 1));
+            btnShufAll.setPadding(dp(10), dp(5), dp(10), dp(5));
+            btnShufAll.setOnClickListener(v -> playPageQueue(page, 0, true));
+            page.playlistHeaderBar.addView(btnShufAll);
+
+            page.root.addView(page.playlistHeaderBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         // Pull-to-Refresh + Feed List
         page.pullLayout = new PullRefreshLayout(this, page);
@@ -2553,8 +3135,18 @@ public class YMusicOnlineActivity extends Activity {
                 fetchOnlineFeed(page, HOME_QUERIES[page.selectedChip], page.selectedChip == 0 || page.selectedChip == 2, force, fromPull);
             }
         } else if (page.pageIdx == 1) {
-            renderPageChips(page, LIB_CHIPS, page.selectedChip);
-            loadLocalLibrary(page, page.selectedChip, fromPull);
+            page.chipScroll.setVisibility(View.GONE);
+            if (page.inPlaylistDrilldown) {
+                fetchOnlineFeed(page, page.seedQuery, false, force, fromPull);
+                return;
+            }
+            page.isOnline = false;
+            showPageItems(page, buildTrendingMusicCatalog(), "", false);
+            if (page.pullLayout != null) page.pullLayout.finishRefreshing();
+            hydrateTrendingHubCoversAsync(page);
+            if (fromPull) {
+                Toast.makeText(YMusicOnlineActivity.this, "Trending music updated!", Toast.LENGTH_SHORT).show();
+            }
         } else if (page.pageIdx == 2) {
             renderPageChips(page, REC_CHIPS, page.selectedChip);
             if (page.selectedChip == 1) {
@@ -2567,16 +3159,17 @@ public class YMusicOnlineActivity extends Activity {
             renderPageChips(page, TREND_CHIPS, page.selectedChip);
             fetchOnlineFeed(page, TREND_QUERIES[page.selectedChip], false, force, fromPull);
         } else if (page.pageIdx == 4) {
-            if (!isSignedIn()) {
+            renderPageChips(page, LIB_ACCOUNT_CHIPS, page.selectedChip);
+            String type = LIB_ACCOUNT_TYPES[page.selectedChip];
+            if ("offline".equals(type)) {
+                loadLocalLibrary(page, fromPull);
+            } else if ("recent_online".equals(type)) {
+                showPageItems(page, readStoredList("history"), "Recently played online gaane yahan dikhenge", false);
+                if (page.pullLayout != null) page.pullLayout.finishRefreshing();
+            } else if (!isSignedIn()) {
                 showPageSignInScreen(page);
             } else {
-                renderPageChips(page, YT_ACC_CHIPS, page.selectedChip);
-                if ("local".equals(YT_ACC_TYPES[page.selectedChip])) {
-                    showPageItems(page, readStoredList("history"), "Recently played gaane yahan dikhenge", false);
-                    if (page.pullLayout != null) page.pullLayout.finishRefreshing();
-                } else {
-                    fetchAuthenticatedBrowse(page, YT_ACC_TYPES[page.selectedChip], force, fromPull, null);
-                }
+                fetchAuthenticatedBrowse(page, type, force, fromPull, null);
             }
         }
     }
@@ -2593,7 +3186,6 @@ public class YMusicOnlineActivity extends Activity {
             .putString("last_screen", screenName)
             .putInt("saved_tab", activeTab)
             .putInt("saved_home_chip", pages[0].selectedChip)
-            .putInt("saved_lib_chip", pages[1].selectedChip)
             .putInt("saved_rec_chip", pages[2].selectedChip)
             .putInt("saved_trend_chip", pages[3].selectedChip)
             .putInt("saved_yt_chip", pages[4].selectedChip)
@@ -2628,7 +3220,7 @@ public class YMusicOnlineActivity extends Activity {
             if (searchPage != null && searchPage.root != null) searchPage.root.setVisibility(View.GONE);
             if (tabPager != null) tabPager.setVisibility(View.VISIBLE);
             tvHeaderTitle.setAlpha(1f);
-            tvHeaderTitle.setText(TAB_TITLES[activeTab]);
+            tvHeaderTitle.setText(getActivePageHeaderTitle(activeTab));
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null && etSearch != null) imm.hideSoftInputFromWindow(etSearch.getWindowToken(), 0);
         }
@@ -2686,7 +3278,7 @@ public class YMusicOnlineActivity extends Activity {
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(22), dp(28), dp(22), dp(28));
+        box.setPadding(dp(22), dp(24), dp(22), dp(28));
 
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2722,8 +3314,8 @@ public class YMusicOnlineActivity extends Activity {
         tvEn.setTextSize(15f);
         tvEn.setTypeface(null, Typeface.BOLD);
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        elp.topMargin = dp(34);
-        elp.bottomMargin = dp(18);
+        elp.topMargin = dp(28);
+        elp.bottomMargin = dp(16);
         box.addView(tvEn, elp);
 
         String[] perks = {
@@ -2752,7 +3344,7 @@ public class YMusicOnlineActivity extends Activity {
             row.addView(pt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = dp(16);
+            rlp.bottomMargin = dp(14);
             box.addView(row, rlp);
         }
 
@@ -2765,7 +3357,7 @@ public class YMusicOnlineActivity extends Activity {
         btnSignIn.setBackground(roundBg(ORANGE, 10, 0, 0));
         btnSignIn.setOnClickListener(v -> showYouTubeSignInDialog());
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        blp.topMargin = dp(24);
+        blp.topMargin = dp(20);
         box.addView(btnSignIn, blp);
 
         sv.addView(box, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -2814,6 +3406,8 @@ public class YMusicOnlineActivity extends Activity {
         tvHeaderTitle.setTextColor(TXT_PRI);
         tvHeaderTitle.setTextSize(19f);
         tvHeaderTitle.setTypeface(null, Typeface.BOLD);
+        tvHeaderTitle.setSingleLine(true);
+        tvHeaderTitle.setEllipsize(TextUtils.TruncateAt.END);
         tvHeaderTitle.setPadding(dp(8), 0, dp(8), 0);
         normalHeader.addView(tvHeaderTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -2989,7 +3583,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v13.1");
+        dSub.setText("Audio & Video Hub  ·  v13.2");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3001,10 +3595,15 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dLine, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         drawerPanel.addView(makeDrawerRow("Home & Mixes", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(0); }));
-        drawerPanel.addView(makeDrawerRow("Offline Audio Library", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(1); }));
+        drawerPanel.addView(makeDrawerRow("Trending Music & Charts", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(1); }));
         drawerPanel.addView(makeDrawerRow("Recommended & Favorites", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(2); }));
-        drawerPanel.addView(makeDrawerRow("Trending India", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(3); }));
-        drawerPanel.addView(makeDrawerRow("YouTube Account / Library", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(4); }));
+        drawerPanel.addView(makeDrawerRow("Top India & Viral", () -> { drawerOverlay.setVisibility(View.GONE); selectTab(3); }));
+        drawerPanel.addView(makeDrawerRow("Offline My Music & YouTube", () -> {
+            drawerOverlay.setVisibility(View.GONE);
+            pages[4].selectedChip = 0;
+            selectTab(4);
+            loadPageData(pages[4], false, false);
+        }));
         drawerPanel.addView(makeDrawerRow("Downloads Manager", () -> {
             drawerOverlay.setVisibility(View.GONE);
             try { startActivity(new Intent(YMusicOnlineActivity.this, DownloadsLibraryActivity.class)); } catch (Throwable ignored) {}
@@ -3025,13 +3624,11 @@ public class YMusicOnlineActivity extends Activity {
 
         setContentView(rootFrame);
 
-        // Restore saved tab & chips, then pre-populate all 5 tabs so swiping is instant & seamless!
         int savedTab = Math.max(0, Math.min(4, prefs.getInt("saved_tab", 0)));
         pages[0].selectedChip = Math.max(0, Math.min(HOME_CHIPS.length - 1, prefs.getInt("saved_home_chip", 0)));
-        pages[1].selectedChip = Math.max(0, Math.min(LIB_CHIPS.length - 1, prefs.getInt("saved_lib_chip", 0)));
         pages[2].selectedChip = Math.max(0, Math.min(REC_CHIPS.length - 1, prefs.getInt("saved_rec_chip", 0)));
         pages[3].selectedChip = Math.max(0, Math.min(TREND_CHIPS.length - 1, prefs.getInt("saved_trend_chip", 0)));
-        pages[4].selectedChip = Math.max(0, Math.min(YT_ACC_CHIPS.length - 1, prefs.getInt("saved_yt_chip", 0)));
+        pages[4].selectedChip = Math.max(0, Math.min(LIB_ACCOUNT_CHIPS.length - 1, prefs.getInt("saved_yt_chip", 0)));
         pages[savedTab].restorePos = prefs.getInt("saved_scroll_pos", -1);
         pages[savedTab].restoreTop = prefs.getInt("saved_scroll_top", 0);
 
@@ -3087,6 +3684,10 @@ public class YMusicOnlineActivity extends Activity {
         if (searchMode) {
             searchMode = false;
             updateHeaderMode();
+            return;
+        }
+        if (activeTab == 1 && pages[1] != null && pages[1].inPlaylistDrilldown) {
+            exitTrendingPlaylistDrilldown(pages[1]);
             return;
         }
         if (activeTab != 0) {

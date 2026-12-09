@@ -3358,6 +3358,94 @@ def _start_ytm_socket_bridge():
                     ok, err = _innertube_action(act_k, vid)
                     return _reply_json(conn, 200 if ok else 400, {"ok": ok, "err": err})
 
+                elif parsed.path == "/playlist_search":
+                    q = (qs.get("q", [""])[0] or "").strip()
+                    if not q:
+                        return _reply_json(conn, 400, {"ok": False, "err": "empty_query"})
+                    pl_id = ""
+                    pl_thumb = ""
+                    try:
+                        payload = {
+                            "context": {
+                                "client": {
+                                    "clientName": "WEB",
+                                    "clientVersion": "2.20250115.01.00",
+                                    "hl": "en",
+                                    "gl": "IN",
+                                }
+                            },
+                            "query": f"{q} YouTube Music playlist",
+                            "params": "EgIQAw%3D%3D",
+                        }
+                        pdata = _it_post("search", payload, timeout=6, use_auth=False)
+                        found_pl = ["", ""]
+                        def _walk_pl(node):
+                            if found_pl[0]:
+                                return
+                            if isinstance(node, dict):
+                                pr = node.get("playlistRenderer")
+                                if isinstance(pr, dict) and pr.get("playlistId"):
+                                    found_pl[0] = str(pr.get("playlistId") or "")
+                                    thumbs = ((pr.get("thumbnailRenderer") or {}).get("playlistVideoThumbnailRenderer") or {}).get("thumbnail", {}).get("thumbnails") or (pr.get("thumbnails") or [{}])[0].get("thumbnails") or []
+                                    if thumbs and isinstance(thumbs[-1], dict):
+                                        found_pl[1] = str(thumbs[-1].get("url") or "")
+                                    return
+                                lv = node.get("lockupViewModel")
+                                if isinstance(lv, dict) and "PLAYLIST" in str(lv.get("contentType") or ""):
+                                    cid = str(lv.get("contentId") or "")
+                                    if cid.startswith(("PL", "RDCLAK", "OLAK")):
+                                        found_pl[0] = cid
+                                        return
+                                for v in node.values():
+                                    if isinstance(v, (dict, list)):
+                                        _walk_pl(v)
+                            elif isinstance(node, list):
+                                for x in node:
+                                    if isinstance(x, (dict, list)):
+                                        _walk_pl(x)
+                        _walk_pl(pdata)
+                        pl_id, pl_thumb = found_pl[0], found_pl[1]
+                    except Exception:
+                        pass
+                    if not pl_thumb:
+                        s_items, _ = _do_fast_search(q)
+                        if s_items:
+                            pl_thumb = f"https://i.ytimg.com/vi/{s_items[0]['id']}/hqdefault.jpg"
+                    return _reply_json(conn, 200, {"ok": True, "playlistId": pl_id, "thumb": pl_thumb})
+
+                elif parsed.path == "/playlist_tracks":
+                    pid = (qs.get("list", [""])[0] or "").strip()
+                    q = (qs.get("q", [""])[0] or "").strip()
+                    items = []
+                    if pid:
+                        try:
+                            bid = pid if pid.startswith("VL") else f"VL{pid}"
+                            payload = {
+                                "context": {
+                                    "client": {
+                                        "clientName": "WEB",
+                                        "clientVersion": "2.20250115.01.00",
+                                        "hl": "en",
+                                        "gl": "IN",
+                                    }
+                                },
+                                "browseId": bid,
+                            }
+                            bdata = _it_post("browse", payload, timeout=8, use_auth=bool(_YTM_AUTH_COOKIE))
+                            items = _extract_videos_from_tree(bdata, limit=60)
+                        except Exception:
+                            items = []
+                    if len(items) < 5 and q:
+                        s_items, _ = _do_fast_search(q)
+                        seen = {x["id"] for x in items}
+                        for it in s_items:
+                            if it["id"] not in seen:
+                                seen.add(it["id"])
+                                items.append(it)
+                    if items:
+                        _prewarm_vids([it["id"] for it in items[:4]])
+                    return _reply_json(conn, 200, {"ok": True, "items": items})
+
                 elif parsed.path == "/search":
                     q = (qs.get("q", [""])[0] or "").strip()
                     if not q:
@@ -3693,9 +3781,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v13.1"
+        self.title = "MyTube Downloader v13.2"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v13.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v13.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3906,7 +3994,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.1[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.2[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
