@@ -116,7 +116,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v14.0.apk"
+          OUT_APK="bin/MyTube_v14.1.apk"
           "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
             "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
@@ -131,8 +131,8 @@ jobs:
       - name: Upload Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyTube-v14.0-Signed-APK
-          path: bin/MyTube_v14.0.apk
+          name: MyTube-v14.1-Signed-APK
+          path: bin/MyTube_v14.1.apk
 
       - name: Publish GitHub Release (Auto-Update)
         if: success()
@@ -140,8 +140,9 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v14.0"
+          TAG="v14.1"
           REL_APK="bin/MyTube_${TAG}.apk"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true
-          gh release create "$TAG" "$REL_APK" -R ramneopane1/MyTube-Releases --title "MyTube ${TAG}" --notes "MyTube Downloader ${TAG} official release"
+          python3 -c 'import subprocess, re; msg = subprocess.check_output(["git", "log", "-1", "--pretty=%B"], text=True).strip(); lines = [re.sub(r"^v[0-9]+[.][0-9]+:\s*", "", l.strip()) for l in msg.splitlines() if l.strip()]; bullets = []; [bullets.extend([p.strip() for p in re.split(r"\s*[+&;]\s*", l) if p.strip()]) for l in lines]; open("/tmp/rel_notes.txt", "w").write("\n".join("- " + b for b in bullets[:6]))'
+          gh release create "$TAG" "$REL_APK" -R ramneopane1/MyTube-Releases --title "MyTube ${TAG}" --notes-file /tmp/rel_notes.txt

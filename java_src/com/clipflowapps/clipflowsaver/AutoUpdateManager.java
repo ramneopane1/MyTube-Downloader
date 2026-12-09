@@ -95,7 +95,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "14.0";
+        return "14.1";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -284,6 +284,30 @@ public class AutoUpdateManager {
         return Math.round(v * ctx.getResources().getDisplayMetrics().density);
     }
 
+    private static String formatReleaseNotes(String rawBody) {
+        if (rawBody != null) {
+            String cleaned = rawBody.replace("\r", "").trim();
+            if (!cleaned.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                int count = 0;
+                for (String rawLine : cleaned.split("\n")) {
+                    String ln = rawLine.trim();
+                    if (ln.isEmpty() || ln.startsWith("#")) continue;
+                    ln = ln.replaceAll("^[-*•]+\\s*", "").replace("**", "").trim();
+                    if (ln.isEmpty()) continue;
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append("• ").append(ln);
+                    count++;
+                    if (count >= 6 || sb.length() >= 340) break;
+                }
+                if (sb.length() > 0) {
+                    return sb.toString();
+                }
+            }
+        }
+        return "• Faster media playback & instant resume\n• Dynamic update changelog & bug fixes\n• Smoother overall app performance";
+    }
+
     private static void showForceUpdatePopup(final Activity act, final String tag, final String apkUrl, final String notes) {
         Activity fg = sActiveActRef.get();
         final Activity targetAct = (fg != null && !fg.isFinishing() && !fg.isDestroyed()) ? fg : act;
@@ -310,7 +334,7 @@ public class AutoUpdateManager {
         box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView msgTv = new TextView(act);
-        msgTv.setText("Version " + tag + "  ·  Ready to install\n\n• Audio-only / Video live switcher (1440p–240p)\n• Fast M4A / Opus / MP3 & Video download sheet\n• Smoother playback & faster track switching\n\nApp aage chalane ke liye update karna zaroori hai. Aapki download files aur settings 100% safe rahengi.");
+        msgTv.setText("Version " + tag + formatReleaseNotes(b));
         msgTv.setTextColor(Color.parseColor("#B0BEC5"));
         msgTv.setTextSize(13);
         msgTv.setGravity(Gravity.CENTER);
@@ -477,7 +501,11 @@ public class AutoUpdateManager {
 
         new Thread(() -> {
             final File finalApk = UpdateApkProvider.getUpdateApkFile(appCtx);
-            final File tmpApk = new File(finalApk.getParentFile(), "mytube_update.apk");
+            File parentDir = finalApk.getParentFile();
+            if (parentDir != null && !parentDir.exists()) {
+                try { parentDir.mkdirs(); } catch (Throwable ignored) {}
+            }
+            final File tmpApk = new File(parentDir, "mytube_update.apk");
             java.util.concurrent.ExecutorService pool = null;
             try {
                 if (tmpApk.exists()) {
@@ -647,7 +675,18 @@ public class AutoUpdateManager {
                 }
 
                 if (finalApk.exists()) finalApk.delete();
-                if (!tmpApk.renameTo(finalApk) || finalApk.length() < 1000000L) {
+                if (!tmpApk.renameTo(finalApk)) {
+                    try (InputStream cpIn = new java.io.FileInputStream(tmpApk);
+                         FileOutputStream cpOut = new FileOutputStream(finalApk)) {
+                        byte[] cpBuf = new byte[65536];
+                        int cpN;
+                        while ((cpN = cpIn.read(cpBuf)) > 0) {
+                            cpOut.write(cpBuf, 0, cpN);
+                        }
+                    }
+                    try { tmpApk.delete(); } catch (Throwable ignored) {}
+                }
+                if (!finalApk.exists() || finalApk.length() < 5000000L) {
                     throw new Exception("APK file incomplete");
                 }
                 sDownloadedTag = tag;
