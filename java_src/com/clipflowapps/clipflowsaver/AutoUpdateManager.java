@@ -92,7 +92,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "13.6";
+        return "13.7";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -289,8 +289,11 @@ public class AutoUpdateManager {
         if (existing != null && existing.isShowing() && sDialogOwnerRef.get() == targetAct) {
             return;
         }
+        else if (existing != null && existing.isShowing()) { try { existing.dismiss(); } catch (Throwable ignored) {} }
 
+        final int fixedDlgW = Math.max(dp(targetAct, 280), Math.round(targetAct.getResources().getDisplayMetrics().widthPixels * 0.88f));
         LinearLayout box = new LinearLayout(act);
+        box.setMinimumWidth(fixedDlgW);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackgroundColor(Color.parseColor("#121722"));
         box.setPadding(dp(act, 20), dp(act, 20), dp(act, 20), dp(act, 18));
@@ -300,7 +303,7 @@ public class AutoUpdateManager {
         titleTv.setTextColor(Color.WHITE);
         titleTv.setTextSize(18);
         titleTv.setGravity(Gravity.CENTER);
-        box.addView(titleTv);
+        box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView msgTv = new TextView(act);
         msgTv.setText("Version " + tag + "  ·  Ready to install\n\n• Audio-only / Video live switcher (1440p–240p)\n• Fast M4A / Opus / MP3 & Video download sheet\n• Smoother playback & faster track switching\n\nApp aage chalane ke liye update karna zaroori hai. Aapki download files aur settings 100% safe rahengi.");
@@ -308,7 +311,7 @@ public class AutoUpdateManager {
         msgTv.setTextSize(13);
         msgTv.setGravity(Gravity.CENTER);
         msgTv.setPadding(0, dp(act, 10), 0, dp(act, 14));
-        box.addView(msgTv);
+        box.addView(msgTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final ProgressBar spinner = new ProgressBar(act);
         spinner.setIndeterminate(true);
@@ -332,7 +335,7 @@ public class AutoUpdateManager {
         statusTv.setTextSize(12);
         statusTv.setGravity(Gravity.CENTER);
         statusTv.setPadding(0, 0, 0, dp(act, 14));
-        box.addView(statusTv);
+        box.addView(statusTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final Button updBtn = new Button(act);
         updBtn.setText("Update Now");
@@ -371,6 +374,7 @@ public class AutoUpdateManager {
         try {
             sDialogOwnerRef = new WeakReference<>(targetAct);
         dlg.show();
+        if (dlg.getWindow() != null) { dlg.getWindow().setLayout(fixedDlgW, ViewGroup.LayoutParams.WRAP_CONTENT); }
             try {
                 if (dlg.getWindow() != null) {
                     android.graphics.drawable.GradientDrawable _ubg = new android.graphics.drawable.GradientDrawable();
