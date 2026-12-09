@@ -78,6 +78,77 @@ public class ProAudioPlayer {
     private static WeakReference<TextureView> sVideoTvRef = new WeakReference<>(null);
     private static int sAudioHeroHeightPx = 0;
 
+        public static void setYtmBridgePort(Context ctx, int port) {
+        if (ctx != null && port > 0) {
+            ctx.getApplicationContext()
+                .getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE)
+                .edit().putInt("ytm_bridge_port", port).apply();
+        }
+    }
+
+    public static boolean hasActiveTrack() {
+        return !queue.isEmpty() && curIdx >= 0 && curIdx < queue.size();
+    }
+
+    public static String getCurrentTitleSafe() {
+        return curTitle != null ? curTitle : "";
+    }
+
+    public static String getCurrentArtistSafe() {
+        return curArtist != null ? curArtist : "";
+    }
+
+    public static Bitmap getCurrentArtSafe() {
+        return curArt;
+    }
+
+    public static String getCurrentOnlineVidPublic() {
+        return getCurrentOnlineVid();
+    }
+
+    public static boolean isPlaybackRunningSafe() {
+        try {
+            return mp != null && prepared && mp.isPlaying();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static int getProgressPermilleSafe() {
+        try {
+            if (mp == null || !prepared) return 0;
+            int d = mp.getDuration();
+            if (d <= 0) return 0;
+            int p = mp.getCurrentPosition();
+            return Math.max(0, Math.min(1000, (int) ((p * 1000L) / d)));
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    public static void togglePlayPauseSafe() {
+        MAIN.post(() -> {
+            if (mp == null || !prepared) return;
+            try {
+                if (mp.isPlaying()) {
+                    mp.pause();
+                } else {
+                    requestFocus();
+                    mp.start();
+                }
+                syncSessionState();
+                updateNotif();
+                notifyUi();
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void skipNextSafe() {
+        MAIN.post(() -> {
+            try { playNext(); } catch (Throwable ignored) {}
+        });
+    }
+
     public static int getYtmBridgePort() {
         if (appCtx == null) return 0;
         return appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);

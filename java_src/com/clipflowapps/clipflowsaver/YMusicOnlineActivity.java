@@ -1,971 +1,678 @@
 package com.clipflowapps.clipflowsaver;
 
-import android.app.*;
-import android.content.*;
-import android.graphics.*;
-import android.graphics.drawable.*;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.*;
-import android.text.*;
-import android.util.LruCache;
-import android.view.*;
-import android.widget.*;
-import java.io.*;
-import java.util.zip.GZIPInputStream;
-import java.net.*;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
-import java.util.concurrent.*;
-import org.json.*;
+import java.util.ArrayList;
 
 public class YMusicOnlineActivity extends Activity {
-    private static final int ORANGE = 0xFFF97316;
-    private static final int BG_DARK = 0xFF141414;
-    private static final int BG_CARD = 0xFF212121;
 
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService NET_POOL = Executors.newSingleThreadExecutor();
-    private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(3);
-    private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<>(100);
-    private static final Map<String, List<OnlineTrack>> FEED_CACHE = new ConcurrentHashMap<>();
+    private static final String YT_HOME = "https://m.youtube.com";
+    private static final String CHROME_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.100 Mobile Safari/537.36";
+    private static final int BG_DARK = 0xFF0F0F0F;
+    private static final int BG_BAR = 0xFF171717;
+    private static final int ORANGE = 0xFFD97226;
 
-    private static class OnlineTrack {
-        final String videoId;
-        final String title;
-        final String artist;
-        final String duration;
-        final String views;
-        final String thumbUrl;
-
-        OnlineTrack(String id, String t, String ar, String dur, String vw, String th) {
-            this.videoId = id;
-            this.title = t;
-            this.artist = ar;
-            this.duration = dur;
-            this.views = vw;
-            this.thumbUrl = th;
-        }
-    }
-
-    private final List<OnlineTrack> tracks = new ArrayList<>();
-    private final String[] tabNames = {"Home", "Trending", "Top Tracks", "Charts"};
-    private final String[] chipNames = {"All", "Romance", "Feel good", "Relax", "Sufi", "Punjabi", "Lo-fi", "Bhakti", "Party"};
-
-    private int activeTab = 0;
-    private int activeChip = 0;
-    private String customSearchQuery = "";
-    private int fetchGen = 0;
-
-    private LinearLayout searchBarBox;
-    private EditText etSearch;
-    private final TextView[] tabLabels = new TextView[4];
-    private final View[] tabLines = new View[4];
-    private final TextView[] chipViews = new TextView[9];
-    private final GradientDrawable[] chipBgs = new GradientDrawable[9];
-
-    private TextView tvSectionTitle;
-    private TextView tvStatus;
-    private ListView listView;
-    private BaseAdapter listAdapter;
-
-    // Sticky Bottom Mini-Player
-    private LinearLayout miniPlayerBar;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private WebView webView;
+    private ProgressBar loadProgress;
+    private LinearLayout miniWrap;
+    private ProgressBar miniProg;
     private ImageView miniArt;
     private TextView miniTitle;
     private TextView miniArtist;
-    private GlyphView miniPlayBtn;
+    private TextView miniPlayBtn;
+    private Bitmap lastMiniBmp;
+
+    private int bridgePort = 0;
+    private long lastLaunchAtMs = 0L;
+    private String lastLaunchVid = "";
+    private boolean tickerRunning = false;
+
+    private static final String[] AD_BLOCK_PATTERNS = {
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.",
+        "google-analytics.com",
+        "/pagead/",
+        "/api/stats/ads",
+        "/ptracking",
+        "/get_midroll_info",
+        "/youtubei/v1/log_event",
+        "pagead2."
+    };
+
+    private static final String INJECT_JS =
+        "(function(){" +
+        "if(window.__mtYtV12)return;window.__mtYtV12=true;" +
+        "var st=document.createElement('style');" +
+        "st.textContent='html,body{background:#0f0f0f!important;}" +
+        "ytm-promoted-sparkles-web-renderer,ytm-ad-slot-renderer,ytm-in-feed-ad-layout-renderer," +
+        "ytm-companion-ad-renderer,ytm-mealbar-promo-renderer,ytm-upsell-dialog-renderer," +
+        "ytm-brand-video-singleton-renderer,.ad-showing,.video-ads," +
+        "a[href*=\"play.google.com\"],ytm-open-app-button-renderer{display:none!important;}" +
+        ".mt-dl-badge{position:absolute;top:6px;right:6px;z-index:99;width:30px;height:30px;" +
+        "border-radius:15px;background:rgba(15,15,15,0.82);border:1.5px solid #d97226;color:#fff;" +
+        "font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;" +
+        "box-shadow:0 2px 6px rgba(0,0,0,0.6);line-height:1;}';" +
+        "(document.head||document.documentElement).appendChild(st);" +
+
+        "function killVideos(){" +
+        "  try{document.querySelectorAll('video').forEach(function(v){v.pause();v.muted=true;});}catch(e){}" +
+        "}" +
+
+        "function extractVid(href){" +
+        "  if(!href)return '';" +
+        "  try{" +
+        "    var u=new URL(href,location.origin);" +
+        "    var h=(u.hostname||'').toLowerCase();" +
+        "    if(h.indexOf('youtube.com')===-1&&h.indexOf('youtu.be')===-1)return '';" +
+        "    var v=u.searchParams.get('v');" +
+        "    if(v&&v.length===11)return v;" +
+        "    var p=u.pathname||'';" +
+        "    if(p.indexOf('/shorts/')===0){var s=p.slice(8).split('/')[0];if(s&&s.length===11)return s;}" +
+        "    if(h.indexOf('youtu.be')!==-1){var b=p.slice(1).split('/')[0];if(b&&b.length===11)return b;}" +
+        "  }catch(e){}" +
+        "  return '';" +
+        "}" +
+
+        "function cleanTxt(t){return (t||'').replace(/[\\r\\n]+/g,' ').trim();}" +
+
+        "function metaFromCard(el,vid){" +
+        "  var card=el?el.closest('ytm-rich-item-renderer,ytm-video-with-context-renderer,ytm-compact-video-renderer,ytm-playlist-video-renderer,ytm-reel-item-renderer,ytm-shorts-lockup-view-model,ytm-media-item,ytm-item-section-renderer'):null;" +
+        "  var root=card||el;" +
+        "  var title='';var artist='';" +
+        "  if(root){" +
+        "    var tEl=root.querySelector('h3,h4,.media-item-headline,.compact-media-item-headline,.shortsLockupViewModelHostMetadataTitle,.ytm-media-item-headline');" +
+        "    if(tEl)title=cleanTxt(tEl.textContent);" +
+        "    if(!title&&el&&el.getAttribute('aria-label'))title=cleanTxt(el.getAttribute('aria-label'));" +
+        "    var aEl=root.querySelector('.ytm-badge-and-byline-item-byline,.subhead,.compact-media-item-byline,.media-item-byline');" +
+        "    if(aEl)artist=cleanTxt(aEl.textContent.split('\u2022')[0]);" +
+        "  }" +
+        "  if(!title)title='YouTube Video';" +
+        "  if(!artist)artist='YouTube Music';" +
+        "  return {id:vid,title:title,artist:artist};" +
+        "}" +
+
+        "function collectQueue(targetVid,targetMeta){" +
+        "  var items=[];var seen={};var idx=-1;" +
+        "  var links=document.querySelectorAll('a[href*=\"watch?v=\"],a[href*=\"/shorts/\"]');" +
+        "  for(var i=0;i<links.length&&items.length<30;i++){" +
+        "    var a=links[i];var v=extractVid(a.getAttribute('href'));" +
+        "    if(!v||seen[v])continue;" +
+        "    seen[v]=true;" +
+        "    var m=(v===targetVid&&targetMeta)?targetMeta:metaFromCard(a,v);" +
+        "    if(v===targetVid)idx=items.length;" +
+        "    items.push(m);" +
+        "  }" +
+        "  if(idx===-1){idx=0;items.unshift(targetMeta||{id:targetVid,title:'YouTube Video',artist:'YouTube Music'});}" +
+        "  return {idx:idx,items:items};" +
+        "}" +
+
+        "function launchNative(vid,anchorEl){" +
+        "  killVideos();" +
+        "  var m=metaFromCard(anchorEl,vid);" +
+        "  var q=collectQueue(vid,m);" +
+        "  try{window.MyTubeYT.onPlayQueue(JSON.stringify(q));}catch(e){}" +
+        "}" +
+
+        "document.addEventListener('click',function(e){" +
+        "  var dl=e.target&&e.target.closest?e.target.closest('.mt-dl-badge'):null;" +
+        "  if(dl){" +
+        "    e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();" +
+        "    var dv=dl.getAttribute('data-mt-vid')||'';" +
+        "    var m=metaFromCard(dl,dv);" +
+        "    try{window.MyTubeYT.onQuickDownload(dv,m.title,m.artist);}catch(ex){}" +
+        "    return;" +
+        "  }" +
+        "  var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;" +
+        "  if(!a)return;" +
+        "  var vid=extractVid(a.getAttribute('href'));" +
+        "  if(!vid)return;" +
+        "  e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();" +
+        "  launchNative(vid,a);" +
+        "},true);" +
+
+        "var _origPush=history.pushState;" +
+        "history.pushState=function(s,t,u){" +
+        "  var vid=extractVid(String(u||''));" +
+        "  if(vid){launchNative(vid,null);return;}" +
+        "  return _origPush.apply(history,arguments);" +
+        "};" +
+        "var _origRep=history.replaceState;" +
+        "history.replaceState=function(s,t,u){" +
+        "  var vid=extractVid(String(u||''));" +
+        "  if(vid){launchNative(vid,null);return;}" +
+        "  return _origRep.apply(history,arguments);" +
+        "};" +
+
+        "function addDlBadges(){" +
+        "  var links=document.querySelectorAll('a.media-item-thumbnail-container[href*=\"watch?v=\"],a.compact-media-item-image[href*=\"watch?v=\"],a[href*=\"/shorts/\"]');" +
+        "  for(var i=0;i<links.length;i++){" +
+        "    var a=links[i];" +
+        "    if(a.querySelector('.mt-dl-badge'))continue;" +
+        "    var vid=extractVid(a.getAttribute('href'));" +
+        "    if(!vid)continue;" +
+        "    if(getComputedStyle(a).position==='static')a.style.position='relative';" +
+        "    var b=document.createElement('div');" +
+        "    b.className='mt-dl-badge';" +
+        "    b.setAttribute('data-mt-vid',vid);" +
+        "    b.textContent='\u2193';" +
+        "    a.appendChild(b);" +
+        "  }" +
+        "  killVideos();" +
+        "}" +
+        "setInterval(addDlBadges,1200);" +
+        "addDlBadges();" +
+        "})();";
+
+    private int dp(int v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private GradientDrawable pillBg(int color, int radDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radDp));
+        return g;
+    }
+
+    private boolean isAdUrl(String url) {
+        if (url == null) return false;
+        String low = url.toLowerCase();
+        for (String pat : AD_BLOCK_PATTERNS) {
+            if (low.contains(pat)) return true;
+        }
+        return false;
+    }
+
+    private String extractVideoIdFromUrl(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            Uri uri = Uri.parse(url);
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+            if (!host.contains("youtube.com") && !host.contains("youtu.be")) return "";
+            String v = uri.getQueryParameter("v");
+            if (v != null && v.length() == 11) return v;
+            String path = uri.getPath() != null ? uri.getPath() : "";
+            if (path.startsWith("/shorts/")) {
+                String s = path.substring(8);
+                int sl = s.indexOf('/');
+                if (sl > 0) s = s.substring(0, sl);
+                if (s.length() == 11) return s;
+            }
+            if (host.contains("youtu.be") && path.length() >= 12) {
+                String b = path.substring(1);
+                int sl = b.indexOf('/');
+                if (sl > 0) b = b.substring(0, sl);
+                if (b.length() == 11) return b;
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private void openQueueInProPlayer(final ArrayList<String> ids, final ArrayList<String> titles, final ArrayList<String> artists, final int startIdx) {
+        if (ids == null || ids.isEmpty() || startIdx < 0 || startIdx >= ids.size()) return;
+        final String vid = ids.get(startIdx);
+        long now = System.currentTimeMillis();
+        if (vid.equals(lastLaunchVid) && (now - lastLaunchAtMs) < 900L) return;
+        lastLaunchVid = vid;
+        lastLaunchAtMs = now;
+
+        mainHandler.post(() -> {
+            if (isFinishing()) return;
+            try {
+                ProAudioPlayer.playOnlineList(YMusicOnlineActivity.this, ids, titles, artists, startIdx);
+                syncMiniPlayer();
+            } catch (Throwable t) {
+                Toast.makeText(YMusicOnlineActivity.this, "Player open error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void openSingleVidWithMeta(final String vid) {
+        if (vid == null || vid.length() != 11) return;
+        long now = System.currentTimeMillis();
+        if (vid.equals(lastLaunchVid) && (now - lastLaunchAtMs) < 900L) return;
+        new Thread(() -> {
+            String title = "YouTube Video";
+            String artist = "YouTube Music";
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=" + vid + "&format=json");
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(2500);
+                c.setReadTimeout(2500);
+                if (c.getResponseCode() == 200) {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                    br.close();
+                    JSONObject o = new JSONObject(sb.toString());
+                    if (!o.optString("title", "").isEmpty()) title = o.optString("title");
+                    if (!o.optString("author_name", "").isEmpty()) artist = o.optString("author_name");
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            ArrayList<String> ids = new ArrayList<>();
+            ArrayList<String> titles = new ArrayList<>();
+            ArrayList<String> artists = new ArrayList<>();
+            ids.add(vid);
+            titles.add(title);
+            artists.add(artist);
+            openQueueInProPlayer(ids, titles, artists, 0);
+        }, "yt-oembed").start();
+    }
+
+    private class JsBridge {
+        @JavascriptInterface
+        public void onPlayQueue(final String jsonStr) {
+            if (jsonStr == null || jsonStr.isEmpty()) return;
+            try {
+                JSONObject root = new JSONObject(jsonStr);
+                int idx = root.optInt("idx", 0);
+                JSONArray arr = root.optJSONArray("items");
+                if (arr == null || arr.length() == 0) return;
+                ArrayList<String> ids = new ArrayList<>();
+                ArrayList<String> titles = new ArrayList<>();
+                ArrayList<String> artists = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject it = arr.optJSONObject(i);
+                    if (it == null) continue;
+                    String id = it.optString("id", "");
+                    if (id.length() != 11) continue;
+                    ids.add(id);
+                    titles.add(it.optString("title", "YouTube Video"));
+                    artists.add(it.optString("artist", "YouTube Music"));
+                }
+                if (ids.isEmpty()) return;
+                if (idx < 0 || idx >= ids.size()) idx = 0;
+                openQueueInProPlayer(ids, titles, artists, idx);
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public void onQuickDownload(final String vid, final String title, final String artist) {
+            if (vid == null || vid.length() != 11) return;
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                int p = bridgePort > 0 ? bridgePort : ProAudioPlayer.getYtmBridgePort();
+                YMusicDownloadSheet.show(YMusicOnlineActivity.this, vid, title, artist, null, p);
+            });
+        }
+    }
 
     private final Runnable miniTicker = new Runnable() {
-        @Override public void run() {
-            updateMiniPlayer();
-            MAIN.postDelayed(this, 450);
+        @Override
+        public void run() {
+            if (!tickerRunning || isFinishing()) return;
+            syncMiniPlayer();
+            mainHandler.postDelayed(this, 500);
         }
     };
 
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
+    private void syncMiniPlayer() {
+        if (miniWrap == null) return;
+        boolean active = ProAudioPlayer.hasActiveTrack();
+        miniWrap.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (!active) return;
 
-    private static Bitmap roundRectBmp(Bitmap src, int wPx, int hPx, int radPx) {
-        if (src == null) return null;
-        Bitmap sc = Bitmap.createScaledBitmap(src, wPx, hPx, true);
-        Bitmap out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(out);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setShader(new BitmapShader(sc, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
-        cv.drawRoundRect(new RectF(0, 0, wPx, hPx), radPx, radPx, p);
-        return out;
-    }
+        String t = ProAudioPlayer.getCurrentTitleSafe();
+        String a = ProAudioPlayer.getCurrentArtistSafe();
+        if (t.isEmpty()) t = "Playing...";
+        if (a.isEmpty()) a = "YouTube Music";
+        if (!t.equals(miniTitle.getText().toString())) miniTitle.setText(t);
+        if (!a.equals(miniArtist.getText().toString())) miniArtist.setText(a);
 
-    private static Bitmap makePlaceholderBmp(String seed) {
-        Bitmap b = Bitmap.createBitmap(216, 124, Bitmap.Config.ARGB_8888);
-        Canvas cv = new Canvas(b);
-        int h = Math.abs((seed != null ? seed : "ym").hashCode());
-        int c1 = Color.HSVToColor(new float[]{(h % 360), 0.62f, 0.45f});
-        int c2 = Color.HSVToColor(new float[]{((h + 40) % 360), 0.72f, 0.22f});
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setShader(new LinearGradient(0, 0, 216, 124, c1, c2, Shader.TileMode.CLAMP));
-        cv.drawRect(0, 0, 216, 124, p);
-        p.setShader(null);
-        p.setColor(0xCCFFFFFF);
-        p.setTextSize(34);
-        p.setTextAlign(Paint.Align.CENTER);
-        p.setFakeBoldText(true);
-        cv.drawText("♫", 108, 74, p);
-        return b;
-    }
-
-    private static Bitmap fetchThumbSync(String urlStr, String seed) {
-        Bitmap cached = THUMB_CACHE.get(urlStr);
-        if (cached != null) return cached;
-        Bitmap bmp = null;
-        HttpURLConnection conn = null;
-        try {
-            URL u = new URL(urlStr);
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setConnectTimeout(7000);
-            conn.setReadTimeout(7000);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36");
-            if (conn.getResponseCode() == 200) {
-                InputStream is = conn.getInputStream();
-                bmp = BitmapFactory.decodeStream(is);
-                is.close();
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (conn != null) conn.disconnect();
+        Bitmap art = ProAudioPlayer.getCurrentArtSafe();
+        if (art != null && art != lastMiniBmp && !art.isRecycled()) {
+            lastMiniBmp = art;
+            miniArt.setImageBitmap(art);
         }
-        if (bmp == null) bmp = makePlaceholderBmp(seed);
-        THUMB_CACHE.put(urlStr, bmp);
-        return bmp;
+        boolean playing = ProAudioPlayer.isPlaybackRunningSafe();
+        miniPlayBtn.setText(playing ? "\u23F8" : "\u25B6");
+        miniProg.setProgress(ProAudioPlayer.getProgressPermilleSafe());
     }
 
-    private static class GlyphView extends View {
-        String glyph;
-        int color;
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        GlyphView(Context c, String g, int col) {
-            super(c);
-            glyph = g;
-            color = col;
-        }
-
-        void setGlyph(String g, int col) {
-            glyph = g;
-            color = col;
-            invalidate();
-        }
-
-        @Override protected void onDraw(Canvas cv) {
-            float w = getWidth(), h = getHeight();
-            if (w <= 0 || h <= 0) return;
-            float cx = w / 2f, cy = h / 2f, u = Math.min(w, h) * 0.28f;
-            p.setColor(color);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeJoin(Paint.Join.ROUND);
-            Path pt = new Path();
-            if ("back".equals(glyph)) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.26f);
-                cv.drawLine(cx + u * 0.8f, cy, cx - u * 0.7f, cy, p);
-                cv.drawLine(cx - u * 0.15f, cy - u * 0.6f, cx - u * 0.75f, cy, p);
-                cv.drawLine(cx - u * 0.15f, cy + u * 0.6f, cx - u * 0.75f, cy, p);
-            } else if ("search".equals(glyph)) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.24f);
-                cv.drawCircle(cx - u * 0.15f, cy - u * 0.15f, u * 0.62f, p);
-                cv.drawLine(cx + u * 0.32f, cy + u * 0.32f, cx + u * 0.85f, cy + u * 0.85f, p);
-            } else if ("close".equals(glyph)) {
-                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(u * 0.25f);
-                cv.drawLine(cx - u * 0.65f, cy - u * 0.65f, cx + u * 0.65f, cy + u * 0.65f, p);
-                cv.drawLine(cx + u * 0.65f, cy - u * 0.65f, cx - u * 0.65f, cy + u * 0.65f, p);
-            } else if ("more".equals(glyph)) {
-                p.setStyle(Paint.Style.FILL);
-                float r = u * 0.21f;
-                cv.drawCircle(cx, cy - u * 0.72f, r, p);
-                cv.drawCircle(cx, cy, r, p);
-                cv.drawCircle(cx, cy + u * 0.72f, r, p);
-            } else if ("play".equals(glyph)) {
-                p.setStyle(Paint.Style.FILL);
-                pt.moveTo(cx - u * 0.6f, cy - u * 0.9f); pt.lineTo(cx + u * 0.95f, cy); pt.lineTo(cx - u * 0.6f, cy + u * 0.9f); pt.close();
-                cv.drawPath(pt, p);
-            } else if ("pause".equals(glyph)) {
-                p.setStyle(Paint.Style.FILL);
-                float bw = u * 0.42f, gap = u * 0.32f;
-                cv.drawRoundRect(new RectF(cx - gap - bw, cy - u * 0.9f, cx - gap, cy + u * 0.9f), bw * 0.3f, bw * 0.3f, p);
-                cv.drawRoundRect(new RectF(cx + gap, cy - u * 0.9f, cx + gap + bw, cy + u * 0.9f), bw * 0.3f, bw * 0.3f, p);
-            } else if ("next".equals(glyph)) {
-                p.setStyle(Paint.Style.FILL);
-                cv.drawRect(cx + u * 0.62f, cy - u * 0.8f, cx + u * 0.92f, cy + u * 0.8f, p);
-                pt.moveTo(cx + u * 0.5f, cy); pt.lineTo(cx - u * 0.88f, cy - u * 0.8f); pt.lineTo(cx - u * 0.88f, cy + u * 0.8f); pt.close();
-                cv.drawPath(pt, p);
-            }
-        }
-    }
-
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if (getWindow() != null && Build.VERSION.SDK_INT >= 21) {
-            try {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                getWindow().setStatusBarColor(BG_DARK);
-                getWindow().setNavigationBarColor(0xFF1C1C1C);
-            } catch (Throwable ignored) {}
+        if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
+            getWindow().setStatusBarColor(BG_BAR);
+            getWindow().setNavigationBarColor(BG_DARK);
         }
+
+        if (getIntent() != null) {
+            bridgePort = getIntent().getIntExtra("ytm_bridge_port", 0);
+            if (bridgePort <= 0) bridgePort = getIntent().getIntExtra("ytm_bridge_port", 0);
+            if (bridgePort <= 0) bridgePort = getIntent().getIntExtra("ytm_port", 0);
+        }
+        if (bridgePort <= 0) bridgePort = ProAudioPlayer.getYtmBridgePort();
+        if (bridgePort > 0) ProAudioPlayer.setYtmBridgePort(this, bridgePort);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG_DARK);
 
-        // === 1. YMUSIC TOP HEADER BAR ===
+        // 1. Compact Top Navigation Bar
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(8), dp(8), dp(10), dp(6));
+        topBar.setBackgroundColor(BG_BAR);
+        topBar.setPadding(dp(8), dp(6), dp(8), dp(6));
 
-        GlyphView btnBack = new GlyphView(this, "back", Color.WHITE);
+        TextView btnBack = makeTopBtn("\u2190");
         btnBack.setOnClickListener(v -> onBackPressed());
-        topBar.addView(btnBack, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        topBar.addView(btnBack);
 
-        TextView orangeLogo = new TextView(this);
-        orangeLogo.setText("▶");
-        orangeLogo.setTextColor(Color.WHITE);
-        orangeLogo.setTextSize(13);
-        orangeLogo.setGravity(Gravity.CENTER);
-        GradientDrawable lbg = new GradientDrawable();
-        lbg.setColor(ORANGE);
-        lbg.setCornerRadius(dp(8));
-        orangeLogo.setBackground(lbg);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        llp.leftMargin = dp(4);
-        topBar.addView(orangeLogo, llp);
+        TextView btnHome = makeTopBtn("\u2302");
+        btnHome.setOnClickListener(v -> { if (webView != null) webView.loadUrl(YT_HOME); });
+        topBar.addView(btnHome);
 
         TextView tvBrand = new TextView(this);
-        tvBrand.setText("YT Music");
-        tvBrand.setTextColor(Color.WHITE);
-        tvBrand.setTextSize(20);
+        tvBrand.setText("YouTube · MyTube");
+        tvBrand.setTextColor(0xFFF3F3F3);
+        tvBrand.setTextSize(15.5f);
         tvBrand.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        blp.leftMargin = dp(10);
-        topBar.addView(tvBrand, blp);
+        tvBrand.setPadding(dp(8), 0, dp(8), 0);
+        topBar.addView(tvBrand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        GlyphView btnSearch = new GlyphView(this, "search", Color.WHITE);
-        btnSearch.setOnClickListener(v -> toggleSearch());
-        topBar.addView(btnSearch, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        root.addView(topBar);
-
-        // === 2. COLLAPSIBLE ONLINE SEARCH BAR ===
-        searchBarBox = new LinearLayout(this);
-        searchBarBox.setOrientation(LinearLayout.HORIZONTAL);
-        searchBarBox.setGravity(Gravity.CENTER_VERTICAL);
-        searchBarBox.setVisibility(View.GONE);
-        searchBarBox.setPadding(dp(12), dp(2), dp(12), dp(8));
-
-        LinearLayout searchPill = new LinearLayout(this);
-        searchPill.setOrientation(LinearLayout.HORIZONTAL);
-        searchPill.setGravity(Gravity.CENTER_VERTICAL);
-        searchPill.setPadding(dp(14), dp(4), dp(8), dp(4));
-        GradientDrawable spBg = new GradientDrawable();
-        spBg.setColor(0xFF222222);
-        spBg.setCornerRadius(dp(22));
-        spBg.setStroke(dp(1), 0xFF3A3A3A);
-        searchPill.setBackground(spBg);
-
-        etSearch = new EditText(this);
-        etSearch.setHint("Search songs, artists on YT Music...");
-        etSearch.setHintTextColor(0xFF888888);
-        etSearch.setTextColor(Color.WHITE);
-        etSearch.setTextSize(14);
-        etSearch.setSingleLine(true);
-        etSearch.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        etSearch.setBackground(null);
-        etSearch.setOnEditorActionListener((v, actionId, ev) -> {
-            String q = etSearch.getText() != null ? etSearch.getText().toString().trim() : "";
-            if (!q.isEmpty()) {
-                customSearchQuery = q;
-                loadCurrentFeed(false);
-            }
-            return true;
-        });
-        searchPill.addView(etSearch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView btnGo = new TextView(this);
-        btnGo.setText("Go");
-        btnGo.setTextColor(Color.WHITE);
-        btnGo.setTextSize(12.5f);
-        btnGo.setTypeface(null, Typeface.BOLD);
-        btnGo.setPadding(dp(12), dp(6), dp(12), dp(6));
-        GradientDrawable gbg = new GradientDrawable();
-        gbg.setColor(ORANGE); gbg.setCornerRadius(dp(14));
-        btnGo.setBackground(gbg);
-        btnGo.setOnClickListener(v -> {
-            String q = etSearch.getText() != null ? etSearch.getText().toString().trim() : "";
-            if (!q.isEmpty()) {
-                customSearchQuery = q;
-                loadCurrentFeed(false);
+        TextView btnSearch = makeTopBtn("\uD83D\uDD0D");
+        btnSearch.setOnClickListener(v -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "(function(){var b=document.querySelector('button[aria-label*=\"Search\"],.topbar-menu-button-avatar-button,ytm-mobile-topbar-renderer button.icon-button');if(b)b.click();else location.href='https://m.youtube.com/results?search_query=';})();",
+                    null
+                );
             }
         });
-        searchPill.addView(btnGo);
+        topBar.addView(btnSearch);
 
-        GlyphView btnClr = new GlyphView(this, "close", 0xFFBBBBBB);
-        btnClr.setOnClickListener(v -> {
-            etSearch.setText("");
-            customSearchQuery = "";
-            searchBarBox.setVisibility(View.GONE);
-            loadCurrentFeed(false);
-        });
-        searchPill.addView(btnClr, new LinearLayout.LayoutParams(dp(34), dp(34)));
-        searchBarBox.addView(searchPill, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(searchBarBox);
+        TextView btnReload = makeTopBtn("\u21BB");
+        btnReload.setOnClickListener(v -> { if (webView != null) webView.reload(); });
+        topBar.addView(btnReload);
 
-        // === 3. FOUR YMUSIC FEED TABS (Home | Trending | Top Tracks | Charts) ===
-        LinearLayout tabRow = new LinearLayout(this);
-        tabRow.setOrientation(LinearLayout.HORIZONTAL);
-        tabRow.setPadding(dp(8), 0, dp(8), 0);
-        for (int i = 0; i < tabNames.length; i++) {
-            final int idx = i;
-            LinearLayout col = new LinearLayout(this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            col.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.addView(topBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
-            TextView tv = new TextView(this);
-            tv.setText(tabNames[i]);
-            tv.setTextSize(13.5f);
-            tv.setTypeface(null, Typeface.BOLD);
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(dp(4), dp(9), dp(4), dp(9));
-            tabLabels[i] = tv;
-
-            View line = new View(this);
-            tabLines[i] = line;
-
-            col.addView(tv);
-            col.addView(line, new LinearLayout.LayoutParams(dp(46), dp(3)));
-            col.setOnClickListener(v -> selectTab(idx));
-            tabRow.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // 2. Thin Orange Load Progress Bar
+        loadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        loadProgress.setMax(100);
+        loadProgress.setProgress(0);
+        if (Build.VERSION.SDK_INT >= 21) {
+            loadProgress.setProgressTintList(ColorStateList.valueOf(ORANGE));
+            loadProgress.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF222222));
         }
-        root.addView(tabRow);
+        loadProgress.setVisibility(View.GONE);
+        root.addView(loadProgress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
 
-        // === 4. HORIZONTAL CATEGORY / MOOD CHIPS ===
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        hsv.setPadding(dp(12), dp(8), dp(12), dp(8));
-        LinearLayout chipRow = new LinearLayout(this);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < chipNames.length; i++) {
-            final int idx = i;
-            TextView ch = new TextView(this);
-            ch.setText(chipNames[i]);
-            ch.setTextSize(12.5f);
-            ch.setTypeface(null, Typeface.BOLD);
-            ch.setPadding(dp(14), dp(7), dp(14), dp(7));
-            GradientDrawable cbg = new GradientDrawable();
-            cbg.setCornerRadius(dp(20));
-            ch.setBackground(cbg);
-            chipViews[i] = ch;
-            chipBgs[i] = cbg;
-            ch.setOnClickListener(v -> selectChip(idx));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) clp.leftMargin = dp(8);
-            chipRow.addView(ch, clp);
+        // 3. Full Real YouTube WebView (Intercepted -> ProAudioPlayer)
+        webView = new WebView(this);
+        webView.setBackgroundColor(BG_DARK);
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(true);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setSupportZoom(false);
+        ws.setUserAgentString(CHROME_UA);
+        if (Build.VERSION.SDK_INT >= 21) {
+            ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         }
-        hsv.addView(chipRow);
-        root.addView(hsv);
 
-        // === 5. YMUSIC SECTION HEADER (| Song mixes + ▶ Play all) ===
-        LinearLayout secRow = new LinearLayout(this);
-        secRow.setOrientation(LinearLayout.HORIZONTAL);
-        secRow.setGravity(Gravity.CENTER_VERTICAL);
-        secRow.setPadding(dp(14), dp(6), dp(14), dp(8));
-
-        View orangeBar = new View(this);
-        GradientDrawable obg = new GradientDrawable();
-        obg.setColor(ORANGE);
-        obg.setCornerRadius(dp(2));
-        orangeBar.setBackground(obg);
-        secRow.addView(orangeBar, new LinearLayout.LayoutParams(dp(4), dp(18)));
-
-        tvSectionTitle = new TextView(this);
-        tvSectionTitle.setText("Song mixes");
-        tvSectionTitle.setTextColor(Color.WHITE);
-        tvSectionTitle.setTextSize(17);
-        tvSectionTitle.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        stlp.leftMargin = dp(8);
-        secRow.addView(tvSectionTitle, stlp);
-
-        TextView btnPlayAll = new TextView(this);
-        btnPlayAll.setText("▶  Play all");
-        btnPlayAll.setTextColor(Color.WHITE);
-        btnPlayAll.setTextSize(13);
-        btnPlayAll.setTypeface(null, Typeface.BOLD);
-        btnPlayAll.setPadding(dp(10), dp(5), dp(6), dp(5));
-        btnPlayAll.setOnClickListener(v -> playOnlineFrom(0));
-        secRow.addView(btnPlayAll);
-        root.addView(secRow);
-
-        // === 6. STATUS + ONLINE TRACK LIST ===
-        tvStatus = new TextView(this);
-        tvStatus.setText("Loading YMusic feed...");
-        tvStatus.setTextColor(0xFF9CA3AF);
-        tvStatus.setTextSize(14);
-        tvStatus.setGravity(Gravity.CENTER);
-        tvStatus.setPadding(dp(20), dp(40), dp(20), dp(20));
-        root.addView(tvStatus);
-
-        listView = new ListView(this);
-        listView.setDividerHeight(0);
-        listView.setDivider(null);
-        listView.setClipToPadding(false);
-        listView.setPadding(0, 0, 0, dp(10));
-        listAdapter = new BaseAdapter() {
-            @Override public int getCount() { return tracks.size(); }
-            @Override public Object getItem(int pos) { return tracks.get(pos); }
-            @Override public long getItemId(int pos) { return pos; }
-            @Override public View getView(int pos, View cv, ViewGroup parent) {
-                return buildTrackRow(tracks.get(pos), pos);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(webView, true);
+        try {
+            String ck = cm.getCookie(YT_HOME);
+            if (ck == null || !ck.contains("PREF=")) {
+                cm.setCookie(YT_HOME, "PREF=f6=400&f7=100; domain=.youtube.com; path=/");
             }
-        };
-        listView.setAdapter(listAdapter);
-        listView.setOnItemClickListener((p, v, pos, id) -> playOnlineFrom(pos));
-        root.addView(listView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        } catch (Throwable ignored) {}
 
-        // === 7. STICKY BOTTOM MINI-PLAYER ===
-        miniPlayerBar = new LinearLayout(this);
-        miniPlayerBar.setOrientation(LinearLayout.HORIZONTAL);
-        miniPlayerBar.setGravity(Gravity.CENTER_VERTICAL);
-        miniPlayerBar.setBackgroundColor(0xFF1F1F1F);
-        miniPlayerBar.setVisibility(View.GONE);
+        webView.addJavascriptInterface(new JsBridge(), "MyTubeYT");
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (loadProgress == null) return;
+                if (newProgress >= 100) {
+                    loadProgress.setVisibility(View.GONE);
+                } else {
+                    loadProgress.setVisibility(View.VISIBLE);
+                    loadProgress.setProgress(newProgress);
+                }
+            }
+        });
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String u = (request != null && request.getUrl() != null) ? request.getUrl().toString() : "";
+                if (isAdUrl(u)) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String u = (request != null && request.getUrl() != null) ? request.getUrl().toString() : "";
+                if (u.startsWith("intent://") || u.startsWith("vnd.youtube:") || u.startsWith("market://")) {
+                    return true;
+                }
+                String vid = extractVideoIdFromUrl(u);
+                if (!vid.isEmpty()) {
+                    openSingleVidWithMeta(vid);
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+                super.doUpdateVisitedHistory(view, url, isReload);
+                String vid = extractVideoIdFromUrl(url);
+                if (!vid.isEmpty()) {
+                    openSingleVidWithMeta(vid);
+                    if (view.canGoBack()) view.goBack();
+                    else view.loadUrl(YT_HOME);
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.evaluateJavascript(INJECT_JS, null);
+            }
+        });
+
+        root.addView(webView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 4. Persistent Dark Mini-Player Bar (Opens ProAudioPlayer on Tap)
+        miniWrap = new LinearLayout(this);
+        miniWrap.setOrientation(LinearLayout.VERTICAL);
+        miniWrap.setBackgroundColor(0xFF1D1D1D);
+        miniWrap.setVisibility(View.GONE);
+
+        miniProg = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        miniProg.setMax(1000);
+        miniProg.setProgress(0);
+        if (Build.VERSION.SDK_INT >= 21) {
+            miniProg.setProgressTintList(ColorStateList.valueOf(ORANGE));
+            miniProg.setProgressBackgroundTintList(ColorStateList.valueOf(0xFF333333));
+        }
+        miniWrap.addView(miniProg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+
+        LinearLayout miniRow = new LinearLayout(this);
+        miniRow.setOrientation(LinearLayout.HORIZONTAL);
+        miniRow.setGravity(Gravity.CENTER_VERTICAL);
+        miniRow.setPadding(dp(10), dp(7), dp(8), dp(7));
 
         miniArt = new ImageView(this);
         miniArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        miniPlayerBar.addView(miniArt, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        miniArt.setBackground(pillBg(0xFF2C2C2C, 6));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        alp.rightMargin = dp(10);
+        miniRow.addView(miniArt, alp);
 
-        LinearLayout mInfo = new LinearLayout(this);
-        mInfo.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams milp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        milp.leftMargin = dp(12);
-        milp.rightMargin = dp(8);
-
+        LinearLayout miniTexts = new LinearLayout(this);
+        miniTexts.setOrientation(LinearLayout.VERTICAL);
         miniTitle = new TextView(this);
-        miniTitle.setTextColor(Color.WHITE);
+        miniTitle.setTextColor(0xFFF5F5F5);
         miniTitle.setTextSize(13.5f);
         miniTitle.setTypeface(null, Typeface.BOLD);
-        miniTitle.setMaxLines(1);
+        miniTitle.setSingleLine(true);
         miniTitle.setEllipsize(TextUtils.TruncateAt.END);
-        mInfo.addView(miniTitle);
 
         miniArtist = new TextView(this);
-        miniArtist.setTextColor(0xFFA3A3A3);
+        miniArtist.setTextColor(0xFFA0A0A0);
         miniArtist.setTextSize(11.5f);
-        miniArtist.setMaxLines(1);
+        miniArtist.setSingleLine(true);
         miniArtist.setEllipsize(TextUtils.TruncateAt.END);
-        mInfo.addView(miniArtist);
-        miniPlayerBar.addView(mInfo, milp);
+        miniTexts.addView(miniTitle);
+        miniTexts.addView(miniArtist);
+        miniRow.addView(miniTexts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        miniPlayBtn = new GlyphView(this, "play", Color.WHITE);
-        miniPlayBtn.setOnClickListener(v -> {
-            ProAudioPlayer.togglePlayPause();
-            updateMiniPlayer();
-        });
-        miniPlayerBar.addView(miniPlayBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        View.OnClickListener openFull = v -> ProAudioPlayer.showCurrent(YMusicOnlineActivity.this, this::syncMiniPlayer);
+        miniArt.setOnClickListener(openFull);
+        miniTexts.setOnClickListener(openFull);
 
-        GlyphView miniNextBtn = new GlyphView(this, "next", Color.WHITE);
-        miniNextBtn.setOnClickListener(v -> {
-            ProAudioPlayer.skipNext();
-            MAIN.postDelayed(this::updateMiniPlayer, 250);
-        });
-        LinearLayout.LayoutParams mnlp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        mnlp.rightMargin = dp(6);
-        miniPlayerBar.addView(miniNextBtn, mnlp);
-
-        miniPlayerBar.setOnClickListener(v -> {
-            if (ProAudioPlayer.hasActiveMedia()) {
-                ProAudioPlayer.showCurrent(YMusicOnlineActivity.this, null);
+        TextView miniDl = makeMiniCtrl("\u2193");
+        miniDl.setOnClickListener(v -> {
+            String cv = ProAudioPlayer.getCurrentOnlineVidPublic();
+            if (cv != null && cv.length() == 11) {
+                int p = bridgePort > 0 ? bridgePort : ProAudioPlayer.getYtmBridgePort();
+                YMusicDownloadSheet.show(YMusicOnlineActivity.this, cv, ProAudioPlayer.getCurrentTitleSafe(), ProAudioPlayer.getCurrentArtistSafe(), ProAudioPlayer.getCurrentArtSafe(), p);
+            } else {
+                Toast.makeText(YMusicOnlineActivity.this, "Online track play karein download ke liye", Toast.LENGTH_SHORT).show();
             }
         });
-        root.addView(miniPlayerBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
+        miniRow.addView(miniDl);
+
+        miniPlayBtn = makeMiniCtrl("\u25B6");
+        miniPlayBtn.setOnClickListener(v -> {
+            ProAudioPlayer.togglePlayPauseSafe();
+            mainHandler.postDelayed(this::syncMiniPlayer, 120);
+        });
+        miniRow.addView(miniPlayBtn);
+
+        TextView miniNext = makeMiniCtrl("\u23ED");
+        miniNext.setOnClickListener(v -> {
+            ProAudioPlayer.skipNextSafe();
+            mainHandler.postDelayed(this::syncMiniPlayer, 180);
+        });
+        miniRow.addView(miniNext);
+
+        miniWrap.addView(miniRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(miniWrap, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         setContentView(root);
-        updateTabAndChipStyles();
-        loadCurrentFeed(false);
+        webView.loadUrl(YT_HOME);
+    }
+
+    private TextView makeTopBtn(String txt) {
+        TextView tv = new TextView(this);
+        tv.setText(txt);
+        tv.setTextColor(0xFFE5E5E5);
+        tv.setTextSize(17f);
+        tv.setGravity(Gravity.CENTER);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
+        return tv;
+    }
+
+    private TextView makeMiniCtrl(String txt) {
+        TextView tv = new TextView(this);
+        tv.setText(txt);
+        tv.setTextColor(0xFFF0F0F0);
+        tv.setTextSize(18f);
+        tv.setGravity(Gravity.CENTER);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
+        return tv;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        updateMiniPlayer();
-        MAIN.removeCallbacks(miniTicker);
-        MAIN.post(miniTicker);
+        if (webView != null) webView.onResume();
+        tickerRunning = true;
+        syncMiniPlayer();
+        mainHandler.removeCallbacks(miniTicker);
+        mainHandler.postDelayed(miniTicker, 400);
     }
 
     @Override
     protected void onPause() {
+        tickerRunning = false;
+        mainHandler.removeCallbacks(miniTicker);
+        if (webView != null) webView.onPause();
         super.onPause();
-        MAIN.removeCallbacks(miniTicker);
     }
 
     @Override
     public void onBackPressed() {
-        if (searchBarBox.getVisibility() == View.VISIBLE) {
-            etSearch.setText("");
-            customSearchQuery = "";
-            searchBarBox.setVisibility(View.GONE);
-            loadCurrentFeed(false);
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
             return;
         }
         super.onBackPressed();
     }
 
-    private void toggleSearch() {
-        if (searchBarBox.getVisibility() == View.VISIBLE) {
-            etSearch.setText("");
-            customSearchQuery = "";
-            searchBarBox.setVisibility(View.GONE);
-            loadCurrentFeed(false);
-        } else {
-            searchBarBox.setVisibility(View.VISIBLE);
-            etSearch.requestFocus();
+    @Override
+    protected void onDestroy() {
+        tickerRunning = false;
+        mainHandler.removeCallbacksAndMessages(null);
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.destroy();
+            } catch (Throwable ignored) {}
+            webView = null;
         }
-    }
-
-    private void selectTab(int idx) {
-        activeTab = idx;
-        customSearchQuery = "";
-        updateTabAndChipStyles();
-        loadCurrentFeed(false);
-    }
-
-    private void selectChip(int idx) {
-        activeChip = idx;
-        customSearchQuery = "";
-        updateTabAndChipStyles();
-        loadCurrentFeed(false);
-    }
-
-    private void updateTabAndChipStyles() {
-        for (int i = 0; i < tabNames.length; i++) {
-            boolean sel = (i == activeTab);
-            tabLabels[i].setTextColor(sel ? ORANGE : 0xFFA3A3A3);
-            tabLines[i].setBackgroundColor(sel ? ORANGE : Color.TRANSPARENT);
-        }
-        for (int i = 0; i < chipNames.length; i++) {
-            boolean sel = (i == activeChip);
-            chipBgs[i].setColor(sel ? ORANGE : 0xFF1E1E1E);
-            chipBgs[i].setStroke(dp(1), sel ? ORANGE : 0xFF3A3A3A);
-            chipViews[i].setTextColor(sel ? Color.WHITE : 0xFFE5E5E5);
-        }
-        if (!customSearchQuery.isEmpty()) {
-            tvSectionTitle.setText("Results: " + customSearchQuery);
-        } else if (activeChip > 0) {
-            tvSectionTitle.setText(chipNames[activeChip] + " mixes");
-        } else if (activeTab == 1) {
-            tvSectionTitle.setText("Trending Music India");
-        } else if (activeTab == 2) {
-            tvSectionTitle.setText("Top Tracks");
-        } else if (activeTab == 3) {
-            tvSectionTitle.setText("Top Music Charts");
-        } else {
-            tvSectionTitle.setText("Song mixes");
-        }
-    }
-
-    private String buildFeedQuery() {
-        if (!customSearchQuery.isEmpty()) return customSearchQuery + " song audio";
-        String chip = chipNames[activeChip];
-        if (!"All".equals(chip)) {
-            if ("Romance".equals(chip)) return "bollywood romantic hit songs audio";
-            if ("Feel good".equals(chip)) return "hindi feel good happy songs jukebox";
-            if ("Relax".equals(chip)) return "peaceful hindi acoustic songs audio";
-            if ("Sufi".equals(chip)) return "nusrat fateh ali khan rahat sufi hit songs";
-            if ("Punjabi".equals(chip)) return "latest punjabi hit songs 2026 audio";
-            if ("Lo-fi".equals(chip)) return "hindi lofi songs mashup slow reverb";
-            if ("Bhakti".equals(chip)) return "hindi bhajan morning devotional songs";
-            if ("Party".equals(chip)) return "bollywood party dance hit songs";
-        }
-        if (activeTab == 1) return "trending hindi songs india 2026 official audio";
-        if (activeTab == 2) return "top bollywood songs 2026 arijit singh";
-        if (activeTab == 3) return "top 50 indian music chartbusters audio";
-        return "bollywood hit song mixes audio 2026";
-    }
-
-
-
-    private static String readHttpStream(HttpURLConnection conn) throws Exception {
-        InputStream raw = conn.getInputStream();
-        PushbackInputStream pb = new PushbackInputStream(raw, 2);
-        byte[] sig = new byte[2];
-        int n = pb.read(sig);
-        if (n > 0) pb.unread(sig, 0, n);
-        InputStream in = (n == 2 && (sig[0] == (byte) 0x1f) && (sig[1] == (byte) 0x8b))
-            ? new GZIPInputStream(pb)
-            : pb;
-        BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-        StringBuilder sb = new StringBuilder();
-        String line;
-        while ((line = br.readLine()) != null) sb.append(line).append('\n');
-        br.close();
-        return sb.toString();
-    }
-
-    private volatile String lastFeedErr = "";
-
-    private void loadCurrentFeed(boolean forceRefresh) {
-        final String query = buildFeedQuery();
-        if (!forceRefresh && FEED_CACHE.containsKey(query)) {
-            tracks.clear();
-            tracks.addAll(FEED_CACHE.get(query));
-            tvStatus.setVisibility(tracks.isEmpty() ? View.VISIBLE : View.GONE);
-            listAdapter.notifyDataSetChanged();
-            return;
-        }
-
-        final int gen = ++fetchGen;
-        lastFeedErr = "";
-        tracks.clear();
-        listAdapter.notifyDataSetChanged();
-        tvStatus.setVisibility(View.VISIBLE);
-        tvStatus.setText("Loading " + tvSectionTitle.getText() + "...");
-
-        NET_POOL.submit(() -> {
-            List<OnlineTrack> fetched = fetchViaLocalYtDlpBridge(query);
-            if (fetched.isEmpty()) {
-                fetched = fetchYouTubeHtmlTracks(query);
-            }
-            if (!fetched.isEmpty()) {
-                FEED_CACHE.put(query, fetched);
-            }
-            final List<OnlineTrack> finalList = fetched;
-            MAIN.post(() -> {
-                if (gen != fetchGen) return;
-                tracks.clear();
-                tracks.addAll(finalList);
-                if (tracks.isEmpty()) {
-                    tvStatus.setVisibility(View.VISIBLE);
-                    String msg = lastFeedErr.isEmpty()
-                        ? "Feed load nahi hua — Dobara tap karein"
-                        : ("Feed error: " + lastFeedErr + " — Dobara tap karein");
-                    tvStatus.setText(msg);
-                    tvStatus.setOnClickListener(v -> loadCurrentFeed(true));
-                } else {
-                    tvStatus.setVisibility(View.GONE);
-                }
-                listAdapter.notifyDataSetChanged();
-            });
-        });
-    }
-
-    private List<OnlineTrack> fetchViaLocalYtDlpBridge(String query) {
-        List<OnlineTrack> out = new ArrayList<>();
-        int port = getIntent() != null ? getIntent().getIntExtra("ytm_bridge_port", 0) : 0;
-        if (port > 0) {
-            getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).edit().putInt("ytm_bridge_port", port).apply();
-        } else {
-            port = getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE).getInt("ytm_bridge_port", 0);
-        }
-        if (port <= 0) {
-            lastFeedErr = "Bridge warming up";
-            return out;
-        }
-        HttpURLConnection conn = null;
-        try {
-            String enc = URLEncoder.encode(query, "UTF-8");
-            URL u = new URL("http://127.0.0.1:" + port + "/search?q=" + enc);
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(16000);
-            int code = conn.getResponseCode();
-            if (code == 200) {
-                String body = readHttpStream(conn);
-                JSONObject root = new JSONObject(body);
-                JSONArray arr = root.optJSONArray("items");
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject o = arr.optJSONObject(i);
-                        if (o == null) continue;
-                        String vid = o.optString("id", "");
-                        String title = o.optString("title", "");
-                        if (vid.length() == 11 && !title.isEmpty()) {
-                            out.add(new OnlineTrack(
-                                vid,
-                                title,
-                                o.optString("artist", "YouTube Music"),
-                                o.optString("duration", ""),
-                                o.optString("views", ""),
-                                o.optString("thumb", "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg")
-                            ));
-                        }
-                    }
-                }
-            } else {
-                lastFeedErr = "Bridge HTTP " + code;
-            }
-        } catch (Throwable t) {
-            lastFeedErr = "Bridge " + t.getClass().getSimpleName();
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-        return out;
-    }
-
-    private List<OnlineTrack> fetchYouTubeHtmlTracks(String query) {
-        List<OnlineTrack> out = new ArrayList<>();
-        LinkedHashSet<String> seenIds = new LinkedHashSet<>();
-        HttpURLConnection conn = null;
-        try {
-            String enc = URLEncoder.encode(query, "UTF-8");
-            URL u = new URL("https://www.youtube.com/results?search_query=" + enc + "&hl=en&gl=IN");
-            conn = (HttpURLConnection) u.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(11000);
-            conn.setReadTimeout(13000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36");
-            conn.setRequestProperty("Accept-Language", "en-IN,en;q=0.9");
-            conn.setRequestProperty("Cookie", "CONSENT=YES+cb.20210328-17-p0.en+FX+999; SOCS=CAI");
-
-            int code = conn.getResponseCode();
-            if (code == 200) {
-                String html = readHttpStream(conn);
-                String jsonStr = extractYtInitialDataJson(html);
-                if (jsonStr != null) {
-                    collectVideoRenderers(new JSONObject(jsonStr), out, seenIds);
-                } else {
-                    lastFeedErr = "HTML parse empty";
-                }
-            } else {
-                lastFeedErr = "HTTP " + code;
-            }
-        } catch (Throwable t) {
-            lastFeedErr = t.getClass().getSimpleName();
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-        return out;
-    }
-
-    private static String extractYtInitialDataJson(String html) {
-        if (html == null) return null;
-        final char openB = (char) 123;
-        final char closeB = (char) 125;
-        String[] markers = {"var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "};
-        int start = -1;
-        for (String m : markers) {
-            int idx = html.indexOf(m);
-            if (idx != -1) {
-                start = html.indexOf(openB, idx + m.length());
-                if (start != -1) break;
-            }
-        }
-        if (start == -1) return null;
-        int depth = 0;
-        boolean inStr = false, esc = false;
-        for (int i = start; i < html.length(); i++) {
-            char c = html.charAt(i);
-            if (inStr) {
-                if (esc) esc = false;
-                else if (c == '\\') esc = true;
-                else if (c == '"') inStr = false;
-                continue;
-            }
-            if (c == '"') inStr = true;
-            else if (c == openB) depth++;
-            else if (c == closeB) {
-                depth--;
-                if (depth == 0) return html.substring(start, i + 1);
-            }
-        }
-        return null;
-    }
-
-    private static void collectVideoRenderers(Object node, List<OnlineTrack> out, Set<String> seen) {
-        if (node == null || out.size() >= 32) return;
-        if (node instanceof JSONObject) {
-            JSONObject obj = (JSONObject) node;
-            JSONObject vr = obj.optJSONObject("videoRenderer");
-            if (vr == null) vr = obj.optJSONObject("compactVideoRenderer");
-            if (vr != null) {
-                String vid = vr.optString("videoId", "");
-                if (vid.length() == 11 && !seen.contains(vid)) {
-                    String title = readTextObj(vr.optJSONObject("title"));
-                    String artist = readTextObj(vr.optJSONObject("ownerText"));
-                    if (artist.isEmpty()) artist = readTextObj(vr.optJSONObject("longBylineText"));
-                    if (artist.isEmpty()) artist = readTextObj(vr.optJSONObject("shortBylineText"));
-                    String dur = readTextObj(vr.optJSONObject("lengthText"));
-                    String views = readTextObj(vr.optJSONObject("shortViewCountText"));
-                    if (!title.isEmpty() && !dur.isEmpty()) {
-                        seen.add(vid);
-                        out.add(new OnlineTrack(vid, title, artist.isEmpty() ? "YouTube Music" : artist, dur, views, "https://i.ytimg.com/vi/" + vid + "/mqdefault.jpg"));
-                    }
-                }
-            }
-            Iterator<String> keys = obj.keys();
-            while (keys.hasNext()) {
-                collectVideoRenderers(obj.opt(keys.next()), out, seen);
-            }
-        } else if (node instanceof JSONArray) {
-            JSONArray arr = (JSONArray) node;
-            for (int i = 0; i < arr.length(); i++) {
-                collectVideoRenderers(arr.opt(i), out, seen);
-            }
-        }
-    }
-
-    private static String readTextObj(JSONObject o) {
-        if (o == null) return "";
-        String s = o.optString("simpleText", "");
-        if (!s.isEmpty()) return s;
-        JSONArray runs = o.optJSONArray("runs");
-        if (runs != null) {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < runs.length(); i++) {
-                JSONObject r = runs.optJSONObject(i);
-                if (r != null) sb.append(r.optString("text", ""));
-            }
-            return sb.toString();
-        }
-        return "";
-    }
-
-    private View buildTrackRow(final OnlineTrack tr, final int pos) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(8), dp(6), dp(8));
-
-        // 16:9 Rounded Thumbnail + Bottom-Right Music Note Badge (exact YMusic style)
-        FrameLayout thumbBox = new FrameLayout(this);
-        final ImageView iv = new ImageView(this);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setTag(tr.thumbUrl);
-        thumbBox.addView(iv, new FrameLayout.LayoutParams(dp(106), dp(60)));
-
-        TextView noteBadge = new TextView(this);
-        noteBadge.setText("♪");
-        noteBadge.setTextColor(Color.WHITE);
-        noteBadge.setTextSize(10.5f);
-        noteBadge.setTypeface(null, Typeface.BOLD);
-        noteBadge.setGravity(Gravity.CENTER);
-        GradientDrawable nbg = new GradientDrawable();
-        nbg.setColor(0xCC111111);
-        nbg.setCornerRadius(dp(4));
-        noteBadge.setBackground(nbg);
-        FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.BOTTOM | Gravity.END);
-        nlp.rightMargin = dp(4);
-        nlp.bottomMargin = dp(4);
-        thumbBox.addView(noteBadge, nlp);
-        row.addView(thumbBox, new LinearLayout.LayoutParams(dp(106), dp(60)));
-
-        Bitmap cached = THUMB_CACHE.get(tr.thumbUrl);
-        if (cached != null) {
-            iv.setImageBitmap(roundRectBmp(cached, dp(106), dp(60), dp(8)));
-        } else {
-            iv.setImageBitmap(roundRectBmp(makePlaceholderBmp(tr.videoId), dp(106), dp(60), dp(8)));
-            IMG_POOL.submit(() -> {
-                final Bitmap loaded = fetchThumbSync(tr.thumbUrl, tr.videoId);
-                final Bitmap rb = roundRectBmp(loaded, dp(106), dp(60), dp(8));
-                MAIN.post(() -> {
-                    if (tr.thumbUrl.equals(iv.getTag())) iv.setImageBitmap(rb);
-                });
-            });
-        }
-
-        LinearLayout info = new LinearLayout(this);
-        info.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ilp.leftMargin = dp(12);
-
-        TextView tvT = new TextView(this);
-        tvT.setText(tr.title);
-        tvT.setTextColor(Color.WHITE);
-        tvT.setTextSize(13.5f);
-        tvT.setTypeface(null, Typeface.BOLD);
-        tvT.setMaxLines(2);
-        tvT.setEllipsize(TextUtils.TruncateAt.END);
-        info.addView(tvT);
-
-        StringBuilder subSb = new StringBuilder(tr.artist);
-        if (!tr.views.isEmpty()) subSb.append(" • ").append(tr.views);
-        if (!tr.duration.isEmpty()) subSb.append(" • ").append(tr.duration);
-
-        TextView tvSub = new TextView(this);
-        tvSub.setText(subSb.toString());
-        tvSub.setTextColor(0xFF9CA3AF);
-        tvSub.setTextSize(11.5f);
-        tvSub.setMaxLines(1);
-        tvSub.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(2);
-        info.addView(tvSub, slp);
-        row.addView(info, ilp);
-
-        GlyphView moreBtn = new GlyphView(this, "more", 0xFF9CA3AF);
-        moreBtn.setOnClickListener(v -> showTrackMenu(tr, pos));
-        row.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
-        return row;
-    }
-
-    private void showTrackMenu(final OnlineTrack tr, final int pos) {
-        String[] opts = {"Play online (Audio-only)", "Download MP3 / Video", "Share YouTube link"};
-        new AlertDialog.Builder(this)
-            .setTitle(tr.title)
-            .setItems(opts, (d, w) -> {
-                if (w == 0) {
-                    playOnlineFrom(pos);
-                } else if (w == 1) {
-                    sendToMyTubeDownloader(tr.videoId);
-                } else if (w == 2) {
-                    try {
-                        Intent it = new Intent(Intent.ACTION_SEND);
-                        it.setType("text/plain");
-                        it.putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=" + tr.videoId);
-                        startActivity(Intent.createChooser(it, "Share Song"));
-                    } catch (Throwable ignored) {}
-                }
-            }).show();
-    }
-
-    private void sendToMyTubeDownloader(String videoId) {
-        try {
-            Intent it = new Intent(Intent.ACTION_SEND);
-            it.setType("text/plain");
-            it.putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=" + videoId);
-            it.setClassName(getPackageName(), "com.clipflowapps.clipflowsaver.ShareProxyActivity");
-            startActivity(it);
-        } catch (Throwable t) {
-            Toast.makeText(this, "MyTube Downloader open nahi ho paya", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void playOnlineFrom(int startIdx) {
-        if (tracks.isEmpty()) return;
-        int idx = Math.max(0, Math.min(startIdx, tracks.size() - 1));
-        List<String> ids = new ArrayList<>(tracks.size());
-        List<String> titles = new ArrayList<>(tracks.size());
-        List<String> artists = new ArrayList<>(tracks.size());
-        for (OnlineTrack t : tracks) {
-            ids.add(t.videoId);
-            titles.add(t.title);
-            artists.add(t.artist);
-        }
-        ProAudioPlayer.playOnlineList(this, ids, titles, artists, idx);
-        MAIN.postDelayed(this::updateMiniPlayer, 350);
-    }
-
-    private void updateMiniPlayer() {
-        if (ProAudioPlayer.hasActiveMedia()) {
-            miniPlayerBar.setVisibility(View.VISIBLE);
-            String t = ProAudioPlayer.getCurrentTitle();
-            String a = ProAudioPlayer.getCurrentArtist();
-            miniTitle.setText(t != null && !t.isEmpty() ? t : "MyTube Audio");
-            miniArtist.setText(a != null && !a.isEmpty() ? a : "YMusic Online");
-            miniPlayBtn.setGlyph(ProAudioPlayer.isPlayingNow() ? "pause" : "play", Color.WHITE);
-            Bitmap bmp = ProAudioPlayer.getCurrentArt();
-            if (bmp != null) miniArt.setImageBitmap(bmp);
-        } else {
-            miniPlayerBar.setVisibility(View.GONE);
-        }
+        super.onDestroy();
     }
 }
