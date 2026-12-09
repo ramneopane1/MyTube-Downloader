@@ -1027,6 +1027,22 @@ public class ProAudioPlayer {
     }
 
     // Returns [directUrl, userAgent, proxyUrl, cacheUrl, errMsg]
+    private static void prewarmAudioStreamsAround(final int startIdx) {
+        if (queue == null || queue.isEmpty()) return;
+        for (int k = startIdx + 1; k <= startIdx + 2 && k < queue.size(); k++) {
+            if (k < 0) continue;
+            File nf = queue.get(k);
+            if (isOnlineFile(nf)) {
+                final String nvid = extractOnlineVid(nf);
+                if (nvid.length() == 11 && !ONLINE_STREAM_CACHE.containsKey(nvid)) {
+                    STREAM_POOL.submit(() -> {
+                        try { resolveYouTubeAudioStream(nvid); } catch (Throwable ignored) {}
+                    });
+                }
+            }
+        }
+    }
+
     private static String[] resolveYouTubeAudioStream(String vid) {
         String[] cached = ONLINE_STREAM_CACHE.get(vid);
         if (cached != null && cached.length >= 4 && cached[0] != null && !cached[0].isEmpty()) {
@@ -1813,6 +1829,7 @@ public class ProAudioPlayer {
                         }
                     }
                     final String[] streamPair = resolveYouTubeAudioStream(vid);
+            if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) { prewarmAudioStreamsAround(curIdx); }
             if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) {
                 for (int _nk = idx + 1; _nk <= idx + 2 && _nk < queue.size(); _nk++) {
                     File _nf = queue.get(_nk);
