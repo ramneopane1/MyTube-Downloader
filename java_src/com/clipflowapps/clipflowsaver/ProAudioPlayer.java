@@ -47,7 +47,7 @@ public class ProAudioPlayer {
     private static volatile int onlineStage = 0;
 
     private static Context appCtx;
-    private static MediaPlayer mp;
+    private static FastMediaPlayer mp;
     private static MediaSession mediaSession;
     private static Equalizer eq;
     private static BassBoost bass;
@@ -313,7 +313,7 @@ public class ProAudioPlayer {
         }
     }
 
-    private static void setupAudioAttributes(MediaPlayer player) {
+    private static void setupAudioAttributes(FastMediaPlayer player) {
         if (player == null) return;
         try {
             if (Build.VERSION.SDK_INT >= 21) {
@@ -327,7 +327,7 @@ public class ProAudioPlayer {
         } catch (Throwable ignored) {}
     }
 
-    private static void attachMediaPlayerListeners(final MediaPlayer player, final File f) {
+    private static void attachMediaPlayerListeners(final FastMediaPlayer player, final File f) {
         if (player == null) return;
         setupAudioAttributes(player);
         player.setOnPreparedListener(p -> {
@@ -1063,7 +1063,7 @@ public class ProAudioPlayer {
             try { mp.release(); } catch (Throwable ignored) {}
             mp = null;
         }
-        mp = new MediaPlayer();
+        mp = new FastMediaPlayer(appCtx);
         try { if (appCtx != null) mp.setWakeMode(appCtx, PowerManager.PARTIAL_WAKE_LOCK); } catch (Throwable ignored) {}
         try {
             if (Build.VERSION.SDK_INT >= 21) {

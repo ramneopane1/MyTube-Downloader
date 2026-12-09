@@ -2058,6 +2058,8 @@ def _start_ytm_socket_bridge():
     try:
         import os, ssl, socket, threading, json, time, tempfile, urllib.parse, urllib.request
         _SSL_CTX = ssl._create_unverified_context()
+        _YTDLP_CDIR = os.path.join(tempfile.gettempdir(), "ytdlp_cache")
+        os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _STATUS_TXT = {
             200: "OK",
             206: "Partial Content",
@@ -2112,7 +2114,7 @@ def _start_ytm_socket_bridge():
                         "no_warnings": True,
                         "nocheckcertificate": True,
                         "geo_bypass": True,
-                        "cachedir": False,
+                        "cachedir": _YTDLP_CDIR,
                         "noplaylist": True,
                         "ignore_no_formats_error": True,
                         "skip_download": True,
@@ -2192,7 +2194,7 @@ def _start_ytm_socket_bridge():
                 "no_warnings": True,
                 "nocheckcertificate": True,
                 "geo_bypass": True,
-                "cachedir": False,
+                "cachedir": _YTDLP_CDIR,
                 "noplaylist": True,
                 "format": "140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
                 "outtmpl": out_tpl,
@@ -2269,7 +2271,7 @@ def _start_ytm_socket_bridge():
                         "no_warnings": True,
                         "nocheckcertificate": True,
                         "geo_bypass": True,
-                        "cachedir": False,
+                        "cachedir": _YTDLP_CDIR,
                         "extract_flat": "in_playlist",
                         "skip_download": True,
                         "socket_timeout": 12,
@@ -2421,6 +2423,7 @@ def _start_ytm_socket_bridge():
                     break
 
         threading.Thread(target=_accept_loop, daemon=True).start()
+        threading.Thread(target=lambda: __import__("yt_dlp"), daemon=True).start()
         return _YTM_SOCK_PORT
     except Exception as _se:
         print("YTM socket bridge err:", _se)
@@ -2517,9 +2520,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v11.1"
+        self.title = "MyTube Downloader v11.2"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v11.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v11.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -2723,7 +2726,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.1[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v11.2[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
