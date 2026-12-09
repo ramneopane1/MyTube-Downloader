@@ -1,5 +1,6 @@
 package com.clipflowapps.clipflowsaver;
 
+import java.util.HashSet;
 import java.util.Set;
 import java.util.Collections;
 import android.view.TextureView;
@@ -53,6 +54,76 @@ public class ProAudioPlayer {
     private static volatile int playGeneration = 0;
     private static volatile int onlineStage = 0;
     private static volatile String activeVideoQuality = "Audio-only";
+    private static volatile boolean videoFirstFrameReady = false;
+    private static volatile boolean endlessLoading = false;
+    private static volatile int artSyncVer = 0;
+
+    public static void seedOnlineThumb(String vid, Bitmap bmp) {
+        if (vid == null || vid.length() != 11 || bmp == null || bmp.isRecycled()) return;
+        THUMB_MEM_CACHE.putIfAbsent(vid, bmp);
+        TrackMeta om = ONLINE_META.get(vid);
+        if (om != null && om.art == null) om.art = bmp;
+    }
+
+    private static void maybeExtendEndlessQueue(final int idx) {
+        if (endlessLoading || queue.isEmpty()) return;
+        if (queue.size() - idx > 6) return;
+        final int port = getYtmBridgePort();
+        if (port <= 0) return;
+        final File seedFile = queue.get(queue.size() - 1);
+        if (!isOnlineFile(seedFile)) return;
+        final String seedVid = extractOnlineVid(seedFile);
+        if (seedVid == null || seedVid.length() != 11) return;
+        final String hint = (curArtist != null && !curArtist.isEmpty() && !"YouTube Music".equals(curArtist))
+            ? curArtist
+            : (curTitle != null ? curTitle : "");
+        endlessLoading = true;
+        STREAM_POOL.submit(() -> {
+            HttpURLConnection c = null;
+            try {
+                String qEnc = java.net.URLEncoder.encode(hint, "UTF-8");
+                URL u = new URL("http://127.0.0.1:" + port + "/related?id=" + seedVid + "&q=" + qEnc);
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(12000);
+                if (c.getResponseCode() == 200) {
+                    JSONObject obj = new JSONObject(readStreamAutoGzip(c));
+                    final org.json.JSONArray arr = obj.optJSONArray("items");
+                    if (arr != null && arr.length() > 0) {
+                        MAIN.post(() -> {
+                            try {
+                                HashSet<String> existing = new HashSet<>();
+                                for (File qf : queue) {
+                                    if (isOnlineFile(qf)) existing.add(extractOnlineVid(qf));
+                                }
+                                int added = 0;
+                                for (int i = 0; i < arr.length() && added < 18; i++) {
+                                    JSONObject it = arr.optJSONObject(i);
+                                    if (it == null) continue;
+                                    String nvid = it.optString("id", "");
+                                    if (nvid.length() != 11 || existing.contains(nvid)) continue;
+                                    existing.add(nvid);
+                                    TrackMeta ntm = new TrackMeta();
+                                    ntm.title = it.optString("title", "YouTube Video");
+                                    ntm.artist = it.optString("artist", "YouTube Music");
+                                    Bitmap pre = THUMB_MEM_CACHE.get(nvid);
+                                    if (pre != null && !pre.isRecycled()) ntm.art = pre;
+                                    ONLINE_META.put(nvid, ntm);
+                                    queue.add(new File("/online/" + nvid + ".m4a"));
+                                    added++;
+                                }
+                                if (added > 0) notifyUi();
+                            } catch (Throwable ignored) {}
+                        });
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+                endlessLoading = false;
+            }
+        });
+    }
     private static final ConcurrentHashMap<String, Bitmap> THUMB_MEM_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Bitmap> ROUND_THUMB_CACHE = new ConcurrentHashMap<>();
     private static final Set<String> THUMB_INFLIGHT = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
@@ -203,20 +274,32 @@ public class ProAudioPlayer {
             FrameLayout heroF = sHeroRef.get();
             View heroInV = sHeroInRef.get();
             FrameLayout vBox = sVideoBoxRef.get();
+            boolean showVid = online && !"Audio-only".equals(activeVideoQuality);
             if (dlBtn != null) dlBtn.setVisibility(online ? View.VISIBLE : View.GONE);
             if (pill != null) {
                 pill.setVisibility(online ? View.VISIBLE : View.GONE);
-                pill.setText(activeVideoQuality);
+                pill.setText((showVid && !videoFirstFrameReady) ? (activeVideoQuality + "…") : activeVideoQuality);
             }
             if (stab != null) stab.setVisibility(online ? View.GONE : View.VISIBLE);
-            boolean showVid = online && !"Audio-only".equals(activeVideoQuality);
-            if (vBox != null) vBox.setVisibility(showVid ? View.VISIBLE : View.GONE);
-            if (heroInV != null) heroInV.setVisibility(showVid ? View.GONE : View.VISIBLE);
+            if (vBox != null) {
+                if (showVid) {
+                    if (vBox.getVisibility() != View.VISIBLE) vBox.setVisibility(View.VISIBLE);
+                    vBox.setAlpha(videoFirstFrameReady ? 1.0f : 0.0f);
+                } else {
+                    vBox.setVisibility(View.GONE);
+                    vBox.setAlpha(0.0f);
+                }
+            }
+            if (heroInV != null) {
+                heroInV.setVisibility((showVid && videoFirstFrameReady) ? View.INVISIBLE : View.VISIBLE);
+            }
             if (heroF != null && heroF.getLayoutParams() != null) {
                 if (sAudioHeroHeightPx <= 0 && heroF.getLayoutParams().height > 0) {
                     sAudioHeroHeightPx = heroF.getLayoutParams().height;
                 }
-                int targetH = showVid ? dp(heroF.getContext(), 215) : (sAudioHeroHeightPx > 0 ? sAudioHeroHeightPx : heroF.getLayoutParams().height);
+                int targetH = (showVid && videoFirstFrameReady)
+                    ? dp(heroF.getContext(), 215)
+                    : (sAudioHeroHeightPx > 0 ? sAudioHeroHeightPx : heroF.getLayoutParams().height);
                 if (targetH > 0 && heroF.getLayoutParams().height != targetH) {
                     heroF.getLayoutParams().height = targetH;
                     heroF.requestLayout();
@@ -229,6 +312,7 @@ public class ProAudioPlayer {
         final String vid = getCurrentOnlineVid();
         if (vid.isEmpty() || mp == null) return;
         activeVideoQuality = newQual;
+        videoFirstFrameReady = false;
         syncYMusicTopControls();
         final int resumePos = prepared ? Math.max(0, mp.getCurrentPosition()) : 0;
         final int myGen = ++playGeneration;
@@ -266,7 +350,7 @@ public class ProAudioPlayer {
                 URL u = new URL("http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=" + java.net.URLEncoder.encode(newQual, "UTF-8"));
                 c = (HttpURLConnection) u.openConnection();
                 c.setConnectTimeout(5000);
-                c.setReadTimeout(18000);
+                c.setReadTimeout(16000);
                 if (c.getResponseCode() == 200) {
                     JSONObject obj = new JSONObject(readStreamAutoGzip(c));
                     vUrl = obj.optString("video_url", "");
@@ -283,6 +367,7 @@ public class ProAudioPlayer {
                 if (myGen != playGeneration || mp == null) return;
                 if (fv.isEmpty()) {
                     activeVideoQuality = "Audio-only";
+                    videoFirstFrameReady = false;
                     syncYMusicTopControls();
                     Toast.makeText(act, "Video stream nahi mila — Audio-only chalu hai", Toast.LENGTH_SHORT).show();
                     return;
@@ -290,6 +375,12 @@ public class ProAudioPlayer {
                 try {
                     mp.reset();
                     attachMediaPlayerListeners(mp, f);
+                    mp.setOnFirstFrameListener(() -> MAIN.post(() -> {
+                        if (myGen == playGeneration) {
+                            videoFirstFrameReady = true;
+                            syncYMusicTopControls();
+                        }
+                    }));
                     TextureView tv = sVideoTvRef.get();
                     if (tv != null) mp.setVideoTextureView(tv);
                     Map<String, String> hdrs = new HashMap<>();
@@ -298,8 +389,15 @@ public class ProAudioPlayer {
                     prepared = false;
                     mp.setVideoDataSource(appCtx, Uri.parse(fv), fa.isEmpty() ? null : Uri.parse(fa), hdrs, resumePos);
                     mp.prepareAsync();
+                    MAIN.postDelayed(() -> {
+                        if (myGen == playGeneration && !videoFirstFrameReady && !"Audio-only".equals(activeVideoQuality) && prepared) {
+                            videoFirstFrameReady = true;
+                            syncYMusicTopControls();
+                        }
+                    }, 1400);
                 } catch (Throwable t) {
                     activeVideoQuality = "Audio-only";
+                    videoFirstFrameReady = false;
                     syncYMusicTopControls();
                 }
             });
@@ -1440,6 +1538,8 @@ public class ProAudioPlayer {
         if (idx >= queue.size()) idx = 0;
         curIdx = idx;
         final File f = queue.get(curIdx);
+        videoFirstFrameReady = false;
+        if (isOnlineFile(f)) maybeExtendEndlessQueue(curIdx);
         ensureMediaSession();
 
         TrackMeta tm = loadMetaSync(f, isPrivateMode);
@@ -1489,6 +1589,13 @@ public class ProAudioPlayer {
                     final Bitmap artBmp = fetchOnlineArtSync(vid);
                     if (artBmp != null) {
                         THUMB_MEM_CACHE.put(vid, artBmp);
+                        TrackMeta _omArt = ONLINE_META.get(vid);
+                        if (_omArt != null) _omArt.art = artBmp;
+                        if (appCtx != null) {
+                            Bitmap _rb1 = makeRoundedBmp(artBmp, dp(appCtx, 46), dp(appCtx, 7));
+                            if (_rb1 != null) ROUND_THUMB_CACHE.put(f.getAbsolutePath(), _rb1);
+                        }
+                        artSyncVer++;
                         MAIN.post(() -> {
                             if (myGen != playGeneration) return;
                             curArt = artBmp;
@@ -1551,6 +1658,12 @@ public class ProAudioPlayer {
                                         _vh.put("User-Agent", _fvua);
                                         _vh.put("Accept", "*/*");
                                         prepared = false;
+                                        mp.setOnFirstFrameListener(() -> MAIN.post(() -> {
+                                            if (myGen == playGeneration) {
+                                                videoFirstFrameReady = true;
+                                                syncYMusicTopControls();
+                                            }
+                                        }));
                                         mp.setVideoDataSource(appCtx, Uri.parse(_fvu), _fau.isEmpty() ? null : Uri.parse(_fau), _vh, 0L);
                                         mp.prepareAsync();
                                         notifyUi();
@@ -2644,6 +2757,7 @@ public class ProAudioPlayer {
         final int[] lastQIdx = {-1};
         final int[] lastQSize = {-1};
         final File[] lastQFile = {null};
+        final int[] lastArtVer = {-1};
         final Runnable refreshUi = () -> {
             if (dlgClosed[0]) return;
             tvTitle.setText(curTitle.isEmpty() ? cleanFileName(file.getName()) : curTitle);
@@ -2655,7 +2769,7 @@ public class ProAudioPlayer {
             btnStable.setState("stable", stableVol ? ORANGE : 0xFFB5B5B5);
             if (curArt != null && curArt != lastHeroArt[0]) { lastHeroArt[0] = curArt; ivArt.setImageBitmap(makeRoundedBmp(curArt, dp(act, 118), dp(act, 14))); }
             if (curBlurArt != null && curBlurArt != lastHeroBlur[0]) { lastHeroBlur[0] = curBlurArt; ivBlur.setImageBitmap(curBlurArt); }
-            File _curQf = (curIdx >= 0 && curIdx < queue.size()) ? queue.get(curIdx) : null; if (curIdx != lastQIdx[0] || queue.size() != lastQSize[0] || _curQf != lastQFile[0]) { lastQIdx[0] = curIdx; lastQSize[0] = queue.size(); lastQFile[0] = _curQf; qAdapter.notifyDataSetChanged(); }
+            File _curQf = (curIdx >= 0 && curIdx < queue.size()) ? queue.get(curIdx) : null; if (curIdx != lastQIdx[0] || queue.size() != lastQSize[0] || _curQf != lastQFile[0] || artSyncVer != lastArtVer[0]) { lastQIdx[0] = curIdx; lastQSize[0] = queue.size(); lastQFile[0] = _curQf; lastArtVer[0] = artSyncVer; qAdapter.notifyDataSetChanged(); }
         };
         uiRefreshCb = refreshUi;
         refreshUi.run();
@@ -2763,6 +2877,7 @@ public class ProAudioPlayer {
             TrackMeta tm = new TrackMeta();
             tm.title = (titles != null && i < titles.size()) ? titles.get(i) : "YT Music";
             tm.artist = (artists != null && i < artists.size()) ? artists.get(i) : "YouTube Music";
+            Bitmap _preArt = THUMB_MEM_CACHE.get(vid); if (_preArt != null && !_preArt.isRecycled()) tm.art = _preArt;
             ONLINE_META.put(vid, tm);
             queue.add(new File("/online/" + vid + ".m4a"));
         }

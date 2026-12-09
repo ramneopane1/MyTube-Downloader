@@ -2051,6 +2051,7 @@ def probe_photo_or_pdf(url, custom_headers=None):
 _YTM_SOCK_PORT = 0
 _YTM_URL_CACHE = {}
 _YTM_SEARCH_CACHE = {}
+_YTM_REL_CACHE = {}
 _YTM_INFLIGHT = {}
 _YTM_FMT_CACHE = {}
 _YTM_DL_JOBS = {}
@@ -2073,6 +2074,7 @@ def _start_ytm_socket_bridge():
             500: "Internal Server Error",
             502: "Bad Gateway",
         }
+        _WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
         def _fmt_dur(sec):
             try:
@@ -2089,6 +2091,404 @@ def _start_ytm_socket_bridge():
             s = _re.sub(r'[\\/:*?"<>|\r\n]+', " ", str(name or "")).strip()
             s = _re.sub(r"\s+", " ", s)[:90].strip(" .")
             return s or str(fallback)
+
+        def _it_post(endpoint, payload, ua=None, timeout=8):
+            url = f"https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"
+            body = json.dumps(payload).encode("utf-8")
+            hdrs = {
+                "Content-Type": "application/json",
+                "User-Agent": ua or _WEB_UA,
+                "Origin": "https://www.youtube.com",
+                "Referer": "https://www.youtube.com/",
+                "Accept-Language": "en-IN,en;q=0.9",
+            }
+            req = urllib.request.Request(url, data=body, headers=hdrs, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as r:
+                return json.loads(r.read().decode("utf-8", "ignore"))
+
+        def _it_txt(obj):
+            if not isinstance(obj, dict):
+                return ""
+            if "simpleText" in obj:
+                return str(obj["simpleText"] or "").strip()
+            if "runs" in obj and isinstance(obj["runs"], list):
+                return "".join(str(x.get("text") or "") for x in obj["runs"] if isinstance(x, dict)).strip()
+            if "content" in obj and isinstance(obj["content"], str):
+                return obj["content"].strip()
+            return ""
+
+        def _innertube_search(q, limit=25):
+            payload = {
+                "context": {
+                    "client": {
+                        "clientName": "WEB",
+                        "clientVersion": "2.20250115.01.00",
+                        "hl": "en",
+                        "gl": "IN",
+                    }
+                },
+                "query": q,
+            }
+            data = _it_post("search", payload, timeout=7)
+            items = []
+            seen = set()
+
+            def _walk(node):
+                if len(items) >= limit:
+                    return
+                if isinstance(node, dict):
+                    vr = node.get("videoRenderer")
+                    if isinstance(vr, dict):
+                        vid = str(vr.get("videoId") or "")
+                        if len(vid) == 11 and vid not in seen:
+                            title = _it_txt(vr.get("title"))
+                            artist = _it_txt(vr.get("ownerText")) or _it_txt(vr.get("longBylineText")) or _it_txt(vr.get("shortBylineText")) or "YouTube Music"
+                            dur = _it_txt(vr.get("lengthText"))
+                            views = _it_txt(vr.get("shortViewCountText")) or _it_txt(vr.get("viewCountText"))
+                            if title and dur:
+                                seen.add(vid)
+                                items.append({
+                                    "id": vid,
+                                    "title": title,
+                                    "artist": artist,
+                                    "duration": dur,
+                                    "views": views,
+                                    "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                                })
+                        return
+                    for v in node.values():
+                        if isinstance(v, (dict, list)):
+                            _walk(v)
+                elif isinstance(node, list):
+                    for x in node:
+                        if isinstance(x, (dict, list)):
+                            _walk(x)
+
+            _walk(data)
+            return items
+
+        def _innertube_related(vid, limit=20):
+            payload = {
+                "context": {
+                    "client": {
+                        "clientName": "WEB",
+                        "clientVersion": "2.20250115.01.00",
+                        "hl": "en",
+                        "gl": "IN",
+                    }
+                },
+                "videoId": vid,
+            }
+            data = _it_post("next", payload, timeout=7)
+            items = []
+            seen = {vid}
+
+            def _walk(node):
+                if len(items) >= limit:
+                    return
+                if isinstance(node, dict):
+                    cv = node.get("compactVideoRenderer")
+                    if isinstance(cv, dict):
+                        v_id = str(cv.get("videoId") or "")
+                        if len(v_id) == 11 and v_id not in seen:
+                            title = _it_txt(cv.get("title"))
+                            artist = _it_txt(cv.get("shortBylineText")) or _it_txt(cv.get("longBylineText")) or "YouTube Music"
+                            dur = _it_txt(cv.get("lengthText"))
+                            views = _it_txt(cv.get("shortViewCountText")) or _it_txt(cv.get("viewCountText"))
+                            if title:
+                                seen.add(v_id)
+                                items.append({
+                                    "id": v_id,
+                                    "title": title,
+                                    "artist": artist,
+                                    "duration": dur or "3:30",
+                                    "views": views,
+                                    "thumb": f"https://i.ytimg.com/vi/{v_id}/mqdefault.jpg",
+                                })
+                        return
+                    lv = node.get("lockupViewModel")
+                    if isinstance(lv, dict):
+                        cid = str(lv.get("contentId") or "")
+                        if len(cid) == 11 and cid not in seen:
+                            meta = (lv.get("metadata") or {}).get("lockupMetadataViewModel") or {}
+                            title = _it_txt(meta.get("title"))
+                            artist = "YouTube Music"
+                            rows = ((meta.get("metadata") or {}).get("contentMetadataViewModel") or {}).get("metadataRows") or []
+                            if rows and isinstance(rows[0], dict):
+                                parts = rows[0].get("metadataParts") or []
+                                if parts and isinstance(parts[0], dict):
+                                    at = _it_txt(parts[0].get("text"))
+                                    if at:
+                                        artist = at
+                            if title:
+                                seen.add(cid)
+                                items.append({
+                                    "id": cid,
+                                    "title": title,
+                                    "artist": artist,
+                                    "duration": "3:30",
+                                    "views": "",
+                                    "thumb": f"https://i.ytimg.com/vi/{cid}/mqdefault.jpg",
+                                })
+                        return
+                    for v in node.values():
+                        if isinstance(v, (dict, list)):
+                            _walk(v)
+                elif isinstance(node, list):
+                    for x in node:
+                        if isinstance(x, (dict, list)):
+                            _walk(x)
+
+            _walk(data)
+            return items
+
+        def _probe_stream_url(u, hdrs):
+            try:
+                ph = dict(hdrs or {})
+                ph.setdefault("User-Agent", _WEB_UA)
+                ph["Accept"] = "*/*"
+                ph["Range"] = "bytes=0-1023"
+                req = urllib.request.Request(u, headers=ph)
+                with urllib.request.urlopen(req, timeout=5, context=_SSL_CTX) as r:
+                    return getattr(r, "status", 200) in (200, 206) and len(r.read(64)) > 0
+            except Exception:
+                return False
+
+        def _build_formats_result(vid, title, dur_sec, dur_str, fmts, base_hdrs):
+            now = time.time()
+            best_m4a = None
+            best_opus = None
+            for f in fmts:
+                u = str(f.get("url") or "")
+                if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
+                    continue
+                mime = str(f.get("mimeType") or "").lower()
+                ac = str(f.get("acodec") or "").lower()
+                vc = str(f.get("vcodec") or "").lower()
+                if not ac and not vc and mime:
+                    if mime.startswith("audio/"):
+                        vc = "none"
+                        ac = mime
+                    elif mime.startswith("video/"):
+                        vc = mime
+                        ac = "mp4a" if ("mp4a" in mime or "opus" in mime or str(f.get("itag") or "") in ("18", "22")) else "none"
+                ext = str(f.get("ext") or ("m4a" if "audio/mp4" in mime else ("webm" if "webm" in mime else ("mp4" if "video/mp4" in mime else ""))))
+                fid = str(f.get("format_id") or f.get("itag") or "")
+                abr = float(f.get("abr") or f.get("tbr") or (float(f.get("bitrate") or 0) / 1000.0) or 0)
+                sz = int(f.get("filesize") or f.get("filesize_approx") or f.get("contentLength") or (abr * dur_sec * 125 if dur_sec > 0 and abr > 0 else 0))
+                fh = dict(f.get("http_headers") or base_hdrs)
+                if ac and ac != "none" and (not vc or vc == "none"):
+                    if ext == "m4a" or "mp4a" in ac or fid == "140":
+                        if best_m4a is None or fid == "140" or (best_m4a.get("format_id") != "140" and abr > float(best_m4a.get("abr") or 0)):
+                            best_m4a = {"url": u, "size": sz, "abr": abr, "format_id": fid, "headers": fh}
+                    if ext == "webm" or "opus" in ac or fid == "251":
+                        if best_opus is None or abr > float(best_opus.get("abr") or 0):
+                            best_opus = {"url": u, "size": sz, "abr": abr, "format_id": fid, "headers": fh}
+
+            m4a_url = best_m4a["url"] if best_m4a else (best_opus["url"] if best_opus else "")
+            m4a_hdrs = best_m4a["headers"] if best_m4a else (best_opus["headers"] if best_opus else base_hdrs)
+            m4a_sz = best_m4a["size"] if best_m4a else 0
+            opus_sz = best_opus["size"] if best_opus else 0
+            mp3_sz = int(320 * dur_sec * 125) if dur_sec > 0 else (int(m4a_sz * 2.2) if m4a_sz > 0 else 0)
+
+            by_h = {}
+            for f in fmts:
+                u = str(f.get("url") or "")
+                if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
+                    continue
+                mime = str(f.get("mimeType") or "").lower()
+                vc = str(f.get("vcodec") or "").lower()
+                ac = str(f.get("acodec") or "").lower()
+                if not vc and mime.startswith("video/"):
+                    m_cd = _re.search(r'codecs="([^"]+)"', mime)
+                    vc = m_cd.group(1) if m_cd else mime
+                    ac = "mp4a" if ("," in vc or str(f.get("itag") or "") in ("18", "22")) else "none"
+                if not vc or vc == "none":
+                    continue
+                h = int(f.get("height") or 0)
+                if h < 144 or h > 2160:
+                    continue
+                fps = int(round(float(f.get("fps") or 30)))
+                tbr = float(f.get("tbr") or f.get("vbr") or (float(f.get("bitrate") or 0) / 1000.0) or 0)
+                sz = int(f.get("filesize") or f.get("filesize_approx") or f.get("contentLength") or (tbr * dur_sec * 125 if dur_sec > 0 and tbr > 0 else 0))
+                is_prog = bool(ac and ac != "none")
+                is_avc = ("avc1" in vc) or ("h264" in vc)
+                is_vp9 = ("vp9" in vc) or ("vp09" in vc)
+                is_av1 = ("av01" in vc)
+                tier = 1440 if h >= 1300 else (1080 if h >= 950 else (720 if h >= 650 else (480 if h >= 420 else (360 if h >= 300 else 240))))
+                codec_score = 5000 if is_avc else (4200 if is_vp9 else (1000 if is_av1 else 2500))
+                score = codec_score + (1200 if (is_prog and tier <= 360) else 0) + (fps * 3) + (tbr / 100.0)
+                cand_v = {
+                    "key": str(tier),
+                    "height": tier,
+                    "fps": fps,
+                    "label": f"{tier}p60" if (tier >= 720 and fps >= 48) else f"{tier}p",
+                    "progressive": is_prog,
+                    "video_url": u,
+                    "audio_url": "" if is_prog else m4a_url,
+                    "size": sz if is_prog else (sz + m4a_sz),
+                    "headers": dict(f.get("http_headers") or base_hdrs),
+                    "_score": score,
+                }
+                prev = by_h.get(tier)
+                if prev is None or cand_v["_score"] > prev["_score"]:
+                    by_h[tier] = cand_v
+
+            videos_list = [by_h[k] for k in sorted(by_h.keys(), reverse=True)]
+            for v in videos_list:
+                v.pop("_score", None)
+
+            if not m4a_url and videos_list:
+                for v in reversed(videos_list):
+                    if v.get("progressive") and v.get("video_url"):
+                        m4a_url = v["video_url"]
+                        m4a_hdrs = v.get("headers") or base_hdrs
+                        break
+
+            res = {
+                "ok": True,
+                "title": str(title or vid),
+                "duration": dur_str,
+                "audio": {
+                    "m4a_size": m4a_sz,
+                    "opus_size": opus_sz,
+                    "mp3_size": mp3_sz,
+                    "m4a_url": m4a_url,
+                    "headers": m4a_hdrs,
+                },
+                "videos": videos_list,
+            }
+            return res
+
+        def _innertube_player_fast(vid):
+            clients = [
+                (
+                    {"clientName": "ANDROID_VR", "clientVersion": "1.60.19", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12", "hl": "en", "gl": "IN"},
+                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                ),
+                (
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82", "hl": "en", "gl": "IN"},
+                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                ),
+            ]
+            for cl_ctx, ua in clients:
+                try:
+                    payload = {
+                        "context": {"client": cl_ctx},
+                        "videoId": vid,
+                        "contentCheckOk": True,
+                        "racyCheckOk": True,
+                    }
+                    data = _it_post("player", payload, ua=ua, timeout=6)
+                    ps = (data.get("playabilityStatus") or {}).get("status")
+                    if ps != "OK":
+                        continue
+                    sd = data.get("streamingData") or {}
+                    fmts = (sd.get("adaptiveFormats") or []) + (sd.get("formats") or [])
+                    direct_fmts = [f for f in fmts if isinstance(f, dict) and str(f.get("url") or "").startswith("http")]
+                    if not direct_fmts:
+                        continue
+                    vd = data.get("videoDetails") or {}
+                    dur_sec = float(vd.get("lengthSeconds") or 0)
+                    title = str(vd.get("title") or vid)
+                    base_hdrs = {"User-Agent": ua}
+                    res = _build_formats_result(vid, title, dur_sec, _fmt_dur(dur_sec), direct_fmts, base_hdrs)
+                    a_u = (res.get("audio") or {}).get("m4a_url") or ""
+                    if a_u and _probe_stream_url(a_u, base_hdrs):
+                        return res
+                except Exception:
+                    continue
+            return None
+
+        def _extract_formats_info(vid, force=False):
+            now = time.time()
+            if not force and vid in _YTM_FMT_CACHE:
+                data, exp = _YTM_FMT_CACHE[vid]
+                if data and now < exp:
+                    return data, ""
+
+            # 1. Ultra-fast Direct InnerTube /player (~0.4s — gets BOTH Audio & all Video streams in 1 call)
+            it_res = _innertube_player_fast(vid)
+            if it_res:
+                _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
+                a_obj = it_res.get("audio") or {}
+                if a_obj.get("m4a_url"):
+                    _YTM_URL_CACHE[vid] = (a_obj["m4a_url"], a_obj.get("headers") or {}, now + 1800)
+                return it_res, ""
+
+            # 2. Reliable yt-dlp fallback (caches BOTH audio and video formats together)
+            import yt_dlp
+            opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "nocheckcertificate": True,
+                "geo_bypass": True,
+                "cachedir": _YTDLP_CDIR,
+                "noplaylist": True,
+                "ignore_no_formats_error": True,
+                "skip_download": True,
+                "socket_timeout": 12,
+            }
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+                if not info:
+                    return None, "empty_info"
+                dur_sec = float(info.get("duration") or 0)
+                dur_str = str(info.get("duration_string") or _fmt_dur(dur_sec))
+                base_hdrs = dict(info.get("http_headers") or {})
+                res = _build_formats_result(vid, info.get("title") or vid, dur_sec, dur_str, info.get("formats") or [], base_hdrs)
+                _YTM_FMT_CACHE[vid] = (res, now + 1800)
+                a_obj = res.get("audio") or {}
+                if a_obj.get("m4a_url"):
+                    _YTM_URL_CACHE[vid] = (a_obj["m4a_url"], a_obj.get("headers") or base_hdrs, now + 1800)
+                return res, ""
+            except Exception as ex:
+                return None, str(ex)[:110]
+
+        def _resolve_stream_info(vid, force=False):
+            now = time.time()
+            if not force and vid in _YTM_URL_CACHE:
+                u, hdrs, exp = _YTM_URL_CACHE[vid]
+                if u and now < exp:
+                    return u, hdrs, ""
+
+            # Unified fast extract -> caches BOTH audio & all video qualities in RAM so Audio->Video switch is instant!
+            fmt_res, ferr = _extract_formats_info(vid, force=force)
+            if fmt_res:
+                a_obj = fmt_res.get("audio") or {}
+                if a_obj.get("m4a_url"):
+                    return a_obj["m4a_url"], a_obj.get("headers") or {}, ""
+
+            # Secondary yt-dlp multi-client fallback
+            import yt_dlp
+            for clients in (["android_vr", "tv_embedded", "ios"], ["ios", "mweb"]):
+                try:
+                    opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "nocheckcertificate": True,
+                        "geo_bypass": True,
+                        "cachedir": _YTDLP_CDIR,
+                        "noplaylist": True,
+                        "ignore_no_formats_error": True,
+                        "skip_download": True,
+                        "socket_timeout": 10,
+                        "format": "140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
+                        "extractor_args": {"youtube": {"player_client": clients}},
+                    }
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+                    if not info:
+                        continue
+                    base_hdrs = dict(info.get("http_headers") or {})
+                    u0 = str(info.get("url") or "")
+                    if u0.startswith("http") and ".m3u8" not in u0 and _probe_stream_url(u0, base_hdrs):
+                        _YTM_URL_CACHE[vid] = (u0, base_hdrs, now + 1800)
+                        return u0, base_hdrs, ""
+                except Exception as ex:
+                    ferr = str(ex)[:110]
+            return "", {}, ferr or "no_playable_audio"
 
         def _run_ff_prog(cmd_args, log_path, on_sec=None):
             gfb = globals().get("get_ffmpeg_bin")
@@ -2126,208 +2526,6 @@ def _start_ytm_socket_bridge():
                 return (proc.returncode == 0), err_txt
             except Exception as ex:
                 return False, str(ex)[:120]
-
-        def _probe_stream_url(u, hdrs):
-            try:
-                ph = dict(hdrs or {})
-                ph.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36")
-                ph["Accept"] = "*/*"
-                ph["Range"] = "bytes=0-1023"
-                req = urllib.request.Request(u, headers=ph)
-                with urllib.request.urlopen(req, timeout=6, context=_SSL_CTX) as r:
-                    return getattr(r, "status", 200) in (200, 206) and len(r.read(64)) > 0
-            except Exception:
-                return False
-
-        def _extract_formats_info(vid, force=False):
-            now = time.time()
-            if not force and vid in _YTM_FMT_CACHE:
-                data, exp = _YTM_FMT_CACHE[vid]
-                if data and now < exp:
-                    return data, ""
-
-            import yt_dlp
-            opts = {
-                "quiet": True,
-                "no_warnings": True,
-                "nocheckcertificate": True,
-                "geo_bypass": True,
-                "cachedir": _YTDLP_CDIR,
-                "noplaylist": True,
-                "ignore_no_formats_error": True,
-                "skip_download": True,
-                "socket_timeout": 12,
-            }
-            try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-                if not info:
-                    return None, "empty_info"
-                dur_sec = float(info.get("duration") or 0)
-                dur_str = str(info.get("duration_string") or _fmt_dur(dur_sec))
-                base_hdrs = dict(info.get("http_headers") or {})
-                fmts = info.get("formats") or []
-
-                best_m4a = None
-                best_opus = None
-                for f in fmts:
-                    u = str(f.get("url") or "")
-                    if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
-                        continue
-                    ac = str(f.get("acodec") or "none")
-                    vc = str(f.get("vcodec") or "none")
-                    ext = str(f.get("ext") or "")
-                    abr = float(f.get("abr") or f.get("tbr") or 0)
-                    sz = int(f.get("filesize") or f.get("filesize_approx") or (abr * dur_sec * 125 if dur_sec > 0 and abr > 0 else 0))
-                    if ac != "none" and vc == "none":
-                        if ext == "m4a" or "mp4a" in ac:
-                            if best_m4a is None or str(f.get("format_id")) == "140" or (str(best_m4a.get("format_id")) != "140" and abr > float(best_m4a.get("abr") or 0)):
-                                best_m4a = {"url": u, "size": sz, "abr": abr, "format_id": str(f.get("format_id") or ""), "headers": dict(f.get("http_headers") or base_hdrs)}
-                        if ext == "webm" or "opus" in ac:
-                            if best_opus is None or abr > float(best_opus.get("abr") or 0):
-                                best_opus = {"url": u, "size": sz, "abr": abr, "format_id": str(f.get("format_id") or ""), "headers": dict(f.get("http_headers") or base_hdrs)}
-
-                if best_m4a:
-                    _YTM_URL_CACHE[vid] = (best_m4a["url"], best_m4a["headers"], now + 1800)
-
-                m4a_url = best_m4a["url"] if best_m4a else (best_opus["url"] if best_opus else "")
-                m4a_sz = best_m4a["size"] if best_m4a else 0
-                opus_sz = best_opus["size"] if best_opus else 0
-                mp3_sz = int(320 * dur_sec * 125) if dur_sec > 0 else (int(m4a_sz * 2.2) if m4a_sz > 0 else 0)
-
-                # Prioritize hardware-decoded codecs: H.264 (avc1) > VP9 (1440p60 HW) >> AV1 (avoid stutter)
-                by_h = {}
-                for f in fmts:
-                    u = str(f.get("url") or "")
-                    if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
-                        continue
-                    vc = str(f.get("vcodec") or "none").lower()
-                    ac = str(f.get("acodec") or "none").lower()
-                    if vc == "none":
-                        continue
-                    h = int(f.get("height") or 0)
-                    if h < 144 or h > 2160:
-                        continue
-                    fps = int(round(float(f.get("fps") or 30)))
-                    tbr = float(f.get("tbr") or f.get("vbr") or 0)
-                    sz = int(f.get("filesize") or f.get("filesize_approx") or (tbr * dur_sec * 125 if dur_sec > 0 and tbr > 0 else 0))
-                    is_prog = (ac != "none")
-                    is_avc = vc.startswith("avc1") or vc.startswith("h264")
-                    is_vp9 = vc.startswith("vp9") or vc.startswith("vp09")
-                    is_av1 = vc.startswith("av01")
-                    tier = 1440 if h >= 1300 else (1080 if h >= 950 else (720 if h >= 650 else (480 if h >= 420 else (360 if h >= 300 else 240))))
-                    codec_score = 5000 if is_avc else (4200 if is_vp9 else (1000 if is_av1 else 2500))
-                    score = codec_score + (1200 if (is_prog and tier <= 360) else 0) + (fps * 3) + (tbr / 100.0)
-                    cand_v = {
-                        "key": str(tier),
-                        "height": tier,
-                        "fps": fps,
-                        "label": f"{tier}p60" if (tier >= 720 and fps >= 48) else f"{tier}p",
-                        "progressive": is_prog,
-                        "video_url": u,
-                        "audio_url": "" if is_prog else m4a_url,
-                        "size": sz if is_prog else (sz + m4a_sz),
-                        "headers": dict(f.get("http_headers") or base_hdrs),
-                        "_score": score,
-                    }
-                    prev = by_h.get(tier)
-                    if prev is None or cand_v["_score"] > prev["_score"]:
-                        by_h[tier] = cand_v
-
-                videos_list = [by_h[k] for k in sorted(by_h.keys(), reverse=True)]
-                for v in videos_list:
-                    v.pop("_score", None)
-
-                res = {
-                    "ok": True,
-                    "title": str(info.get("title") or vid),
-                    "duration": dur_str,
-                    "audio": {
-                        "m4a_size": m4a_sz,
-                        "opus_size": opus_sz,
-                        "mp3_size": mp3_sz,
-                        "m4a_url": m4a_url,
-                    },
-                    "videos": videos_list,
-                }
-                _YTM_FMT_CACHE[vid] = (res, now + 1800)
-                return res, ""
-            except Exception as ex:
-                return None, str(ex)[:110]
-
-        def _resolve_stream_info(vid, force=False):
-            now = time.time()
-            if not force and vid in _YTM_URL_CACHE:
-                u, hdrs, exp = _YTM_URL_CACHE[vid]
-                if u and now < exp:
-                    return u, hdrs, ""
-
-            import yt_dlp
-            client_configs = [
-                None,
-                ["android_vr", "tv_embedded", "ios"],
-                ["ios", "mweb"],
-            ]
-            last_err = "no_playable_audio"
-            for clients in client_configs:
-                try:
-                    opts = {
-                        "quiet": True,
-                        "no_warnings": True,
-                        "nocheckcertificate": True,
-                        "geo_bypass": True,
-                        "cachedir": _YTDLP_CDIR,
-                        "noplaylist": True,
-                        "ignore_no_formats_error": True,
-                        "skip_download": True,
-                        "socket_timeout": 10,
-                        "format": "140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
-                    }
-                    if clients:
-                        opts["extractor_args"] = {"youtube": {"player_client": clients}}
-                    with yt_dlp.YoutubeDL(opts) as ydl:
-                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-                    if not info:
-                        continue
-
-                    base_hdrs = dict(info.get("http_headers") or {})
-                    u0 = str(info.get("url") or "")
-                    if clients is None and not force and u0.startswith("http") and ".m3u8" not in u0 and "manifest.googlevideo.com" not in u0:
-                        _YTM_URL_CACHE[vid] = (u0, base_hdrs, now + 1800)
-                        return u0, base_hdrs, ""
-
-                    cand = []
-                    if u0.startswith("http") and ".m3u8" not in u0 and "manifest.googlevideo.com" not in u0:
-                        cand.append((2000.0, u0, base_hdrs))
-
-                    for f in (info.get("formats") or []):
-                        u = str(f.get("url") or "")
-                        if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
-                            continue
-                        ac = str(f.get("acodec") or "none")
-                        vc = str(f.get("vcodec") or "none")
-                        ext = str(f.get("ext") or "")
-                        abr = float(f.get("abr") or f.get("tbr") or 0)
-                        fh = dict(f.get("http_headers") or base_hdrs)
-                        if ac != "none" and vc == "none":
-                            score = abr + (600 if ext == "m4a" else (300 if ext == "mp4" else 150))
-                            cand.append((score, u, fh))
-                        elif ac != "none" and ext == "mp4":
-                            cand.append((abr + 50, u, fh))
-
-                    cand.sort(key=lambda x: x[0], reverse=True)
-                    seen_u = set()
-                    for _, cu, ch in cand[:3]:
-                        if cu in seen_u:
-                            continue
-                        seen_u.add(cu)
-                        if _probe_stream_url(cu, ch):
-                            _YTM_URL_CACHE[vid] = (cu, ch, now + 1800)
-                            return cu, ch, ""
-                    last_err = "probe_403"
-                except Exception as ex:
-                    last_err = str(ex)[:110]
-            return "", {}, last_err
 
         def _download_cache_audio(vid):
             cdir = os.path.join(tempfile.gettempdir(), "ytm_stream_cache")
@@ -2464,7 +2662,6 @@ def _start_ytm_socket_bridge():
                         st["pct"] = 51
                         converted = False
 
-                        # 4-Core Parallel Chunk MP3 Encoding for 4+ minute mashups (3.5x-4x faster + live %)
                         if dur_sec >= 240.0:
                             n_parts = 4
                             part_dur = dur_sec / n_parts
@@ -2484,7 +2681,7 @@ def _start_ytm_socket_bridge():
                                         done_arr[idx] = min(part_dur, max(done_arr[idx], sec_v))
                                         st["pct"] = 51 + min(46, int(sum(done_arr) * 46.0 / max(1.0, dur_sec)))
 
-                                ok_p, err_p = _run_ff_prog(cmd, os.path.join(tmp_dir, f"p{idx}.log"), on_sec=_on_s)
+                                ok_p, _ = _run_ff_prog(cmd, os.path.join(tmp_dir, f"p{idx}.log"), on_sec=_on_s)
                                 return ok_p and os.path.exists(parts[idx]) and os.path.getsize(parts[idx]) > 1024
 
                             try:
@@ -2562,6 +2759,73 @@ def _start_ytm_socket_bridge():
                 except Exception:
                     pass
 
+        def _prewarm_vids(vlist):
+            for _pv in vlist:
+                if _pv in _YTM_FMT_CACHE or _pv in _YTM_INFLIGHT:
+                    continue
+                _YTM_INFLIGHT[_pv] = True
+                try:
+                    _extract_formats_info(_pv, force=False)
+                except Exception:
+                    pass
+                finally:
+                    _YTM_INFLIGHT.pop(_pv, None)
+
+        def _do_fast_search(q):
+            sk = q.lower().strip()
+            sc = _YTM_SEARCH_CACHE.get(sk)
+            if sc and time.time() < sc[1]:
+                return sc[0]
+
+            items = []
+            try:
+                items = _innertube_search(q, limit=25)
+            except Exception:
+                items = []
+
+            if len(items) < 3:
+                try:
+                    import yt_dlp
+                    opts = {
+                        "quiet": True,
+                        "no_warnings": True,
+                        "nocheckcertificate": True,
+                        "geo_bypass": True,
+                        "cachedir": _YTDLP_CDIR,
+                        "extract_flat": "in_playlist",
+                        "skip_download": True,
+                        "socket_timeout": 12,
+                    }
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(f"ytsearch25:{q}", download=False)
+                    for ent in (info or {}).get("entries") or []:
+                        if not ent:
+                            continue
+                        vid = str(ent.get("id") or "")
+                        if len(vid) != 11:
+                            continue
+                        title = str(ent.get("title") or "").strip()
+                        artist = str(ent.get("uploader") or ent.get("channel") or "YouTube Music").strip()
+                        dur = str(ent.get("duration_string") or _fmt_dur(ent.get("duration"))).strip()
+                        vc = ent.get("view_count")
+                        views = f"{int(vc):,} views" if isinstance(vc, (int, float)) and vc > 0 else ""
+                        if title:
+                            items.append({
+                                "id": vid,
+                                "title": title,
+                                "artist": artist,
+                                "duration": dur or "3:30",
+                                "views": views,
+                                "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                            })
+                except Exception:
+                    pass
+
+            if items:
+                _YTM_SEARCH_CACHE[sk] = (items, time.time() + 600)
+                threading.Thread(target=_prewarm_vids, args=([it["id"] for it in items[:3]],), daemon=True).start()
+            return items
+
         def _reply_json(conn, code, obj):
             try:
                 raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -2616,58 +2880,30 @@ def _start_ytm_socket_bridge():
                     q = (qs.get("q", [""])[0] or "").strip()
                     if not q:
                         return _reply_json(conn, 400, {"ok": False, "err": "empty_query"})
-                    _sk = q.lower()
-                    _sc = _YTM_SEARCH_CACHE.get(_sk)
-                    if _sc and time.time() < _sc[1]:
-                        return _reply_json(conn, 200, {"ok": True, "items": _sc[0]})
-                    import yt_dlp
-                    opts = {
-                        "quiet": True,
-                        "no_warnings": True,
-                        "nocheckcertificate": True,
-                        "geo_bypass": True,
-                        "cachedir": _YTDLP_CDIR,
-                        "extract_flat": "in_playlist",
-                        "skip_download": True,
-                        "socket_timeout": 12,
-                    }
+                    items = _do_fast_search(q)
+                    return _reply_json(conn, 200, {"ok": True, "items": items})
+
+                elif parsed.path == "/related":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    hint = (qs.get("q", [""])[0] or "").strip()
+                    if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    rc = _YTM_REL_CACHE.get(vid)
+                    if rc and time.time() < rc[1]:
+                        return _reply_json(conn, 200, {"ok": True, "items": rc[0]})
                     items = []
-                    with yt_dlp.YoutubeDL(opts) as ydl:
-                        info = ydl.extract_info(f"ytsearch25:{q}", download=False)
-                    for ent in (info or {}).get("entries") or []:
-                        if not ent:
-                            continue
-                        vid = str(ent.get("id") or "")
-                        if len(vid) != 11:
-                            continue
-                        title = str(ent.get("title") or "").strip()
-                        artist = str(ent.get("uploader") or ent.get("channel") or "YouTube Music").strip()
-                        dur = str(ent.get("duration_string") or _fmt_dur(ent.get("duration"))).strip()
-                        vc = ent.get("view_count")
-                        views = f"{int(vc):,} views" if isinstance(vc, (int, float)) and vc > 0 else ""
-                        if title:
-                            items.append({
-                                "id": vid,
-                                "title": title,
-                                "artist": artist,
-                                "duration": dur or "3:30",
-                                "views": views,
-                                "thumb": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                            })
-                    def _prewarm_top_vids(vlist):
-                        for _pv in vlist:
-                            if _pv in _YTM_URL_CACHE or _pv in _YTM_INFLIGHT:
-                                continue
-                            _YTM_INFLIGHT[_pv] = True
-                            try:
-                                _resolve_stream_info(_pv, force=False)
-                            except Exception:
-                                pass
-                            finally:
-                                _YTM_INFLIGHT.pop(_pv, None)
-                    threading.Thread(target=_prewarm_top_vids, args=([it["id"] for it in items[:3]],), daemon=True).start()
+                    try:
+                        items = _innertube_related(vid, limit=20)
+                    except Exception:
+                        items = []
+                    if len(items) < 5:
+                        fb_q = (hint + " songs mix").strip() if hint else "Bollywood romantic mashup songs mix"
+                        try:
+                            items = _do_fast_search(fb_q)[:18]
+                        except Exception:
+                            pass
                     if items:
-                        _YTM_SEARCH_CACHE[_sk] = (items, time.time() + 600)
+                        _YTM_REL_CACHE[vid] = (items, time.time() + 900)
                     return _reply_json(conn, 200, {"ok": True, "items": items})
 
                 elif parsed.path == "/stream":
@@ -2770,7 +3006,7 @@ def _start_ytm_socket_bridge():
 
                     def _open_up(u_url, u_hdrs):
                         h_req = dict(u_hdrs or {})
-                        h_req.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36")
+                        h_req.setdefault("User-Agent", _WEB_UA)
                         h_req["Accept"] = "*/*"
                         if "range" in in_hdrs:
                             h_req["Range"] = in_hdrs["range"]
@@ -2844,13 +3080,14 @@ def _start_ytm_socket_bridge():
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", 0))
-        srv.listen(24)
+        srv.listen(32)
         _YTM_SOCK_PORT = srv.getsockname()[1]
         try:
             from jnius import autoclass as _ytm_ac
             _ytm_ac('com.clipflowapps.clipflowsaver.ProAudioPlayer').setYtmBridgePort(None, int(_YTM_SOCK_PORT))
         except Exception:
             pass
+
         def _accept_loop():
             while True:
                 try:
@@ -2860,7 +3097,7 @@ def _start_ytm_socket_bridge():
                     break
 
         threading.Thread(target=_accept_loop, daemon=True).start()
-        threading.Thread(target=lambda: __import__("yt_dlp"), daemon=True).start()
+        threading.Thread(target=lambda: _do_fast_search("Bollywood love mashup nonstop mix 2026"), daemon=True).start()
         return _YTM_SOCK_PORT
     except Exception as _se:
         print("YTM socket bridge err:", _se)
@@ -2957,9 +3194,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v12.2"
+        self.title = "MyTube Downloader v12.3"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v12.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v12.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -3170,7 +3407,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.2[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v12.3[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

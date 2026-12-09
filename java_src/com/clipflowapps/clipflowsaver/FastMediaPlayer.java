@@ -47,6 +47,10 @@ public class FastMediaPlayer {
         void onVideoSize(int width, int height);
     }
 
+    public interface OnFirstFrameListener {
+        void onFirstFrame();
+    }
+
     private static ExoPlayer sharedAudioExo;
     private static Player.Listener sharedAudioListener;
     private static ExoPlayer sharedVideoExo;
@@ -86,6 +90,7 @@ public class FastMediaPlayer {
     private OnCompletionListener completionListener;
     private OnErrorListener errorListener;
     private OnVideoSizeListener videoSizeListener;
+    private OnFirstFrameListener firstFrameListener;
 
     public FastMediaPlayer() {
         this(null);
@@ -137,11 +142,11 @@ public class FastMediaPlayer {
     private ExoPlayer buildSharedExo(boolean forVideo) {
         DefaultLoadControl lc = forVideo
             ? new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(25000, 60000, 1500, 3000)
+                .setBufferDurationsMs(20000, 60000, 500, 1200)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             : new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15000, 45000, 250, 600)
+                .setBufferDurationsMs(15000, 45000, 200, 500)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         ExoPlayer p = new ExoPlayer.Builder(appCtx)
@@ -182,6 +187,14 @@ public class FastMediaPlayer {
                         OnCompletionListener l = completionListener;
                         if (l != null) l.onCompletion(FastMediaPlayer.this);
                     }
+                }
+
+                @Override
+                public void onRenderedFirstFrame() {
+                    ExoPlayer active = videoMode ? sharedVideoExo : sharedAudioExo;
+                    if (!useExo || !videoMode || exo != active) return;
+                    OnFirstFrameListener l = firstFrameListener;
+                    if (l != null) l.onFirstFrame();
                 }
 
                 @Override
@@ -254,6 +267,10 @@ public class FastMediaPlayer {
 
     public void setOnVideoSizeListener(OnVideoSizeListener l) {
         this.videoSizeListener = l;
+    }
+
+    public void setOnFirstFrameListener(OnFirstFrameListener l) {
+        this.firstFrameListener = l;
     }
 
     public boolean isVideoMode() {
@@ -505,6 +522,7 @@ public class FastMediaPlayer {
         preparedListener = null;
         completionListener = null;
         errorListener = null;
+        firstFrameListener = null;
         pendingUri = null;
         pendingAudioUri = null;
         pendingHeaders = null;
@@ -532,6 +550,7 @@ public class FastMediaPlayer {
         preparedListener = null;
         completionListener = null;
         errorListener = null;
+        firstFrameListener = null;
         videoMode = false;
         cachedPlaying = false;
         final Player.Listener lRef = myExoListener;

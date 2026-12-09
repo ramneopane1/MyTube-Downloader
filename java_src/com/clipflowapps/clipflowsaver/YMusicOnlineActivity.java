@@ -79,6 +79,7 @@ public class YMusicOnlineActivity extends Activity {
     private static final ExecutorService NET_POOL = Executors.newFixedThreadPool(4);
     private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(4);
     private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(80);
+    private static final LruCache<String, Bitmap> RAW_THUMB_CACHE = new LruCache<String, Bitmap>(50);
     private static final Map<String, List<TrackItem>> FEED_MEM_CACHE = new HashMap<>();
 
     private static class TrackItem {
@@ -440,8 +441,8 @@ public class YMusicOnlineActivity extends Activity {
                     Bitmap raw = BitmapFactory.decodeStream(is);
                     is.close();
                     if (raw != null) {
+                        RAW_THUMB_CACHE.put(vid, raw);
                         Bitmap rounded = makeRoundedThumb(raw, dp(148), dp(84), dp(10));
-                        if (rounded != raw) raw.recycle();
                         if (rounded != null) {
                             THUMB_CACHE.put(vid, rounded);
                             mainHandler.post(() -> {
@@ -505,6 +506,37 @@ public class YMusicOnlineActivity extends Activity {
         return 0;
     }
 
+    private List<TrackItem> loadFeedDiskCache(String key, boolean markMix) {
+        List<TrackItem> out = new ArrayList<>();
+        try {
+            String raw = prefs.getString("dc_" + Math.abs(key.hashCode()), "");
+            if (raw == null || raw.isEmpty()) return out;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject it = arr.optJSONObject(i);
+                if (it == null) continue;
+                TrackItem t = new TrackItem();
+                t.id = it.optString("id", "");
+                t.title = it.optString("title", "");
+                t.artist = it.optString("artist", "YouTube Music");
+                t.duration = it.optString("duration", "");
+                t.views = it.optString("views", "");
+                t.thumb = it.optString("thumb", "https://i.ytimg.com/vi/" + t.id + "/mqdefault.jpg");
+                String lowT = t.title.toLowerCase();
+                t.isMix = markMix || lowT.contains("mix") || lowT.contains("mashup") || lowT.contains("jukebox");
+                if (t.id.length() == 11 && !t.title.isEmpty()) out.add(t);
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private void saveFeedDiskCache(String key, JSONArray arr) {
+        if (arr == null || arr.length() == 0) return;
+        try {
+            prefs.edit().putString("dc_" + Math.abs(key.hashCode()), arr.toString()).apply();
+        } catch (Throwable ignored) {}
+    }
+
     private void fetchOnlineFeed(final String query, final boolean markMix, final boolean forceRefresh) {
         final String key = query.toLowerCase().trim();
         if (!forceRefresh && FEED_MEM_CACHE.containsKey(key)) {
@@ -516,12 +548,22 @@ public class YMusicOnlineActivity extends Activity {
         }
 
         final int seq = ++loadSeq;
-        feedSpinner.setVisibility(View.VISIBLE);
-        tvEmptyState.setVisibility(View.GONE);
-        tvEmptyState.setOnClickListener(v -> loadCurrentTab(true));
-        displayList.clear();
-        feedAdapter.notifyDataSetChanged();
+        boolean showedDiskCache = false;
+        if (!forceRefresh) {
+            List<TrackItem> diskItems = loadFeedDiskCache(key, markMix);
+            if (!diskItems.isEmpty()) {
+                showedDiskCache = true;
+                showFeedItems(diskItems, "");
+            }
+        }
+        if (!showedDiskCache) {
+            feedSpinner.setVisibility(View.VISIBLE);
+            tvEmptyState.setVisibility(View.GONE);
+            displayList.clear();
+            feedAdapter.notifyDataSetChanged();
+        }
 
+        final boolean hasInstantUi = showedDiskCache;
         final int port = resolveLiveBridgePort();
         if (port <= 0) {
             final int[] tries = {0};
@@ -535,21 +577,22 @@ public class YMusicOnlineActivity extends Activity {
                         return;
                     }
                     tries[0]++;
-                    if (tries[0] < 10) {
-                        mainHandler.postDelayed(this, 500);
-                    } else {
+                    if (tries[0] < 12) {
+                        mainHandler.postDelayed(this, 450);
+                    } else if (!hasInstantUi) {
                         feedSpinner.setVisibility(View.GONE);
                         tvEmptyState.setText("Bridge connect nahi ho paya — yahan tap karke retry karein");
                         tvEmptyState.setVisibility(View.VISIBLE);
                     }
                 }
             };
-            mainHandler.postDelayed(retryTask, 450);
+            mainHandler.postDelayed(retryTask, 400);
             return;
         }
 
         NET_POOL.submit(() -> {
             List<TrackItem> res = new ArrayList<>();
+            JSONArray rawArr = null;
             String err = "";
             HttpURLConnection c = null;
             try {
@@ -557,7 +600,7 @@ public class YMusicOnlineActivity extends Activity {
                 URL u = new URL("http://127.0.0.1:" + port + "/search?q=" + enc);
                 c = (HttpURLConnection) u.openConnection();
                 c.setConnectTimeout(6000);
-                c.setReadTimeout(20000);
+                c.setReadTimeout(16000);
                 if (c.getResponseCode() == 200) {
                     BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
                     StringBuilder sb = new StringBuilder();
@@ -565,10 +608,10 @@ public class YMusicOnlineActivity extends Activity {
                     while ((ln = br.readLine()) != null) sb.append(ln);
                     br.close();
                     JSONObject obj = new JSONObject(sb.toString());
-                    JSONArray arr = obj.optJSONArray("items");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            JSONObject it = arr.optJSONObject(i);
+                    rawArr = obj.optJSONArray("items");
+                    if (rawArr != null) {
+                        for (int i = 0; i < rawArr.length(); i++) {
+                            JSONObject it = rawArr.optJSONObject(i);
                             if (it == null) continue;
                             TrackItem t = new TrackItem();
                             t.id = it.optString("id", "");
@@ -586,16 +629,22 @@ public class YMusicOnlineActivity extends Activity {
                     err = "Server error " + c.getResponseCode();
                 }
             } catch (Throwable ex) {
-                err = "Network / bridge error";
+                err = "Network slow — yahan tap karke retry karein";
             } finally {
                 if (c != null) c.disconnect();
             }
 
+            final JSONArray finalRawArr = rawArr;
             final String finalErr = err;
             mainHandler.post(() -> {
                 if (seq != loadSeq || isFinishing()) return;
-                if (!res.isEmpty()) FEED_MEM_CACHE.put(key, new ArrayList<>(res));
-                showFeedItems(res, finalErr.isEmpty() ? "Koi result nahi mila" : finalErr);
+                if (!res.isEmpty()) {
+                    FEED_MEM_CACHE.put(key, new ArrayList<>(res));
+                    saveFeedDiskCache(key, finalRawArr);
+                    showFeedItems(res, "");
+                } else if (!hasInstantUi) {
+                    showFeedItems(res, finalErr.isEmpty() ? "Koi result nahi mila — tap to retry" : finalErr);
+                }
             });
         });
     }
@@ -708,6 +757,10 @@ public class YMusicOnlineActivity extends Activity {
             ids.add(t.id);
             titles.add(t.title);
             artists.add(t.artist);
+        }
+        for (String _sid : ids) {
+            Bitmap _rbmp = RAW_THUMB_CACHE.get(_sid);
+            if (_rbmp != null && !_rbmp.isRecycled()) ProAudioPlayer.seedOnlineThumb(_sid, _rbmp);
         }
         if (ids.isEmpty()) return;
         try {
@@ -1294,7 +1347,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v12.2");
+        dSub.setText("Audio & Video Hub  ·  v12.3");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
