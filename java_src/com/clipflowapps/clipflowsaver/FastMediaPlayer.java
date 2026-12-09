@@ -47,8 +47,10 @@ public class FastMediaPlayer {
         void onVideoSize(int width, int height);
     }
 
-    private static ExoPlayer sharedExo;
-    private static Player.Listener sharedExoListener;
+    private static ExoPlayer sharedAudioExo;
+    private static Player.Listener sharedAudioListener;
+    private static ExoPlayer sharedVideoExo;
+    private static Player.Listener sharedVideoListener;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Context appCtx;
@@ -70,6 +72,8 @@ public class FastMediaPlayer {
     private float volRight = 1.0f;
     private float curSpeed = 1.0f;
     private float curPitch = 1.0f;
+    private float appliedExoSpeed = 1.0f;
+    private float appliedExoPitch = 1.0f;
 
     private volatile int cachedPos = 0;
     private volatile int cachedDur = 0;
@@ -130,33 +134,37 @@ public class FastMediaPlayer {
         });
     }
 
-    private void ensureExo() {
-        if (appCtx == null) return;
-        if (sharedExo == null) {
-            DefaultLoadControl lc = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15000, 45000, 50, 120)
+    private ExoPlayer buildSharedExo(boolean forVideo) {
+        DefaultLoadControl lc = forVideo
+            ? new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(25000, 60000, 1500, 3000)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+            : new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15000, 45000, 250, 600)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
-            sharedExo = new ExoPlayer.Builder(appCtx)
-                .setLoadControl(lc)
-                .build();
-            androidx.media3.common.AudioAttributes aa = new androidx.media3.common.AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                .build();
-            sharedExo.setAudioAttributes(aa, false);
-            sharedExo.setWakeMode(C.WAKE_MODE_NETWORK);
-            sharedExo.setSeekParameters(SeekParameters.CLOSEST_SYNC);
-        }
-        if (sharedExoListener != null && sharedExoListener != myExoListener) {
-            try { sharedExo.removeListener(sharedExoListener); } catch (Throwable ignored) {}
-            sharedExoListener = null;
-        }
+        ExoPlayer p = new ExoPlayer.Builder(appCtx)
+            .setLoadControl(lc)
+            .build();
+        androidx.media3.common.AudioAttributes aa = new androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build();
+        p.setAudioAttributes(aa, false);
+        p.setWakeMode(C.WAKE_MODE_NETWORK);
+        p.setSeekParameters(SeekParameters.CLOSEST_SYNC);
+        return p;
+    }
+
+    private void ensureExo(boolean forVideo) {
+        if (appCtx == null) return;
         if (myExoListener == null) {
             myExoListener = new Player.Listener() {
                 @Override
                 public void onPlaybackStateChanged(int state) {
-                    if (exo == null || !useExo) return;
+                    ExoPlayer active = videoMode ? sharedVideoExo : sharedAudioExo;
+                    if (exo == null || !useExo || exo != active) return;
                     if (state == Player.STATE_READY) {
                         try {
                             long d = exo.getDuration();
@@ -188,7 +196,8 @@ public class FastMediaPlayer {
 
                 @Override
                 public void onPlayerError(PlaybackException error) {
-                    if (!useExo) return;
+                    ExoPlayer active = videoMode ? sharedVideoExo : sharedAudioExo;
+                    if (!useExo || exo != active) return;
                     cachedPlaying = false;
                     OnErrorListener l = errorListener;
                     int code = (error != null) ? error.errorCode : -1;
@@ -196,11 +205,36 @@ public class FastMediaPlayer {
                 }
             };
         }
-        if (sharedExoListener != myExoListener) {
-            sharedExo.addListener(myExoListener);
-            sharedExoListener = myExoListener;
+
+        if (forVideo) {
+            if (sharedAudioExo != null) {
+                try { sharedAudioExo.pause(); } catch (Throwable ignored) {}
+            }
+            if (sharedVideoExo == null) sharedVideoExo = buildSharedExo(true);
+            if (sharedVideoListener != null && sharedVideoListener != myExoListener) {
+                try { sharedVideoExo.removeListener(sharedVideoListener); } catch (Throwable ignored) {}
+                sharedVideoListener = null;
+            }
+            if (sharedVideoListener != myExoListener) {
+                sharedVideoExo.addListener(myExoListener);
+                sharedVideoListener = myExoListener;
+            }
+            exo = sharedVideoExo;
+        } else {
+            if (sharedVideoExo != null) {
+                try { sharedVideoExo.pause(); } catch (Throwable ignored) {}
+            }
+            if (sharedAudioExo == null) sharedAudioExo = buildSharedExo(false);
+            if (sharedAudioListener != null && sharedAudioListener != myExoListener) {
+                try { sharedAudioExo.removeListener(sharedAudioListener); } catch (Throwable ignored) {}
+                sharedAudioListener = null;
+            }
+            if (sharedAudioListener != myExoListener) {
+                sharedAudioExo.addListener(myExoListener);
+                sharedAudioListener = myExoListener;
+            }
+            exo = sharedAudioExo;
         }
-        exo = sharedExo;
     }
 
     public void setOnPreparedListener(OnPreparedListener l) {
@@ -237,11 +271,11 @@ public class FastMediaPlayer {
     public void setVideoTextureView(final TextureView tv) {
         this.activeTextureView = tv;
         runOnMain(() -> {
-            ensureExo();
-            if (exo != null) {
+            ensureExo(true);
+            if (sharedVideoExo != null) {
                 try {
-                    if (tv != null) exo.setVideoTextureView(tv);
-                    else exo.clearVideoSurface();
+                    if (tv != null) sharedVideoExo.setVideoTextureView(tv);
+                    else sharedVideoExo.clearVideoSurface();
                 } catch (Throwable ignored) {}
             }
         });
@@ -250,10 +284,10 @@ public class FastMediaPlayer {
     public void clearVideoTextureView(final TextureView tv) {
         if (activeTextureView == tv) activeTextureView = null;
         runOnMain(() -> {
-            if (exo != null) {
+            if (sharedVideoExo != null) {
                 try {
-                    if (tv != null) exo.clearVideoTextureView(tv);
-                    else exo.clearVideoSurface();
+                    if (tv != null) sharedVideoExo.clearVideoTextureView(tv);
+                    else sharedVideoExo.clearVideoSurface();
                 } catch (Throwable ignored) {}
             }
         });
@@ -300,6 +334,17 @@ public class FastMediaPlayer {
         }
     }
 
+    private void stopAllExoForLocal() {
+        runOnMain(() -> {
+            if (sharedAudioExo != null) {
+                try { sharedAudioExo.stop(); } catch (Throwable ignored) {}
+            }
+            if (sharedVideoExo != null) {
+                try { sharedVideoExo.stop(); } catch (Throwable ignored) {}
+            }
+        });
+    }
+
     public void setDataSource(Context ctx, Uri uri, Map<String, String> headers) throws IOException {
         if (ctx != null) this.appCtx = ctx.getApplicationContext();
         String scheme = (uri != null && uri.getScheme() != null) ? uri.getScheme().toLowerCase() : "";
@@ -318,7 +363,7 @@ public class FastMediaPlayer {
         pendingAudioUri = null;
         pendingHeaders = null;
         pendingStartPosMs = 0L;
-        if (exo != null) { final ExoPlayer _ex = exo; runOnMain(() -> { try { _ex.stop(); } catch (Throwable ignored) {} }); }
+        stopAllExoForLocal();
         ensureNative().setDataSource(ctx, uri, headers);
     }
 
@@ -338,7 +383,7 @@ public class FastMediaPlayer {
         pendingAudioUri = null;
         pendingHeaders = null;
         pendingStartPosMs = 0L;
-        if (exo != null) { final ExoPlayer _ex = exo; runOnMain(() -> { try { _ex.stop(); } catch (Throwable ignored) {} }); }
+        stopAllExoForLocal();
         ensureNative().setDataSource(path);
     }
 
@@ -349,24 +394,29 @@ public class FastMediaPlayer {
         pendingAudioUri = null;
         pendingHeaders = null;
         pendingStartPosMs = 0L;
-        if (exo != null) { final ExoPlayer _ex = exo; runOnMain(() -> { try { _ex.stop(); } catch (Throwable ignored) {} }); }
+        stopAllExoForLocal();
         ensureNative().setDataSource(fd);
     }
 
     public void prepareAsync() {
         if (useExo) {
+            final boolean isVid = videoMode;
+            final Uri pUri = pendingUri;
+            final Uri pAud = pendingAudioUri;
+            final Map<String, String> pHdrs = pendingHeaders;
+            final long startMs = pendingStartPosMs;
             runOnMain(() -> {
-                if (pendingUri == null || appCtx == null) return;
+                if (pUri == null || appCtx == null) return;
                 exoPreparedFired = false;
-                cachedPos = (int) pendingStartPosMs;
+                cachedPos = (int) startMs;
                 cachedDur = 0;
                 cachedPlaying = true;
-                ensureExo();
+                ensureExo(isVid);
                 if (exo == null) return;
                 String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36";
                 Map<String, String> extra = new HashMap<>();
-                if (pendingHeaders != null) {
-                    for (Map.Entry<String, String> en : pendingHeaders.entrySet()) {
+                if (pHdrs != null) {
+                    for (Map.Entry<String, String> en : pHdrs.entrySet()) {
                         if (en.getKey() == null || en.getValue() == null) continue;
                         if ("user-agent".equalsIgnoreCase(en.getKey())) {
                             if (!en.getValue().isEmpty()) ua = en.getValue();
@@ -378,33 +428,36 @@ public class FastMediaPlayer {
                 DefaultHttpDataSource.Factory hf = new DefaultHttpDataSource.Factory()
                     .setUserAgent(ua)
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(6000)
-                    .setReadTimeoutMs(12000);
+                    .setConnectTimeoutMs(8000)
+                    .setReadTimeoutMs(15000);
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
 
                 MediaSource primary = new ProgressiveMediaSource.Factory(hf)
-                    .createMediaSource(MediaItem.fromUri(pendingUri));
+                    .createMediaSource(MediaItem.fromUri(pUri));
                 MediaSource finalSrc = primary;
-                if (pendingAudioUri != null) {
+                if (pAud != null) {
                     MediaSource aSrc = new ProgressiveMediaSource.Factory(hf)
-                        .createMediaSource(MediaItem.fromUri(pendingAudioUri));
+                        .createMediaSource(MediaItem.fromUri(pAud));
                     finalSrc = new MergingMediaSource(primary, aSrc);
                 }
 
-                if (videoMode && activeTextureView != null) {
+                if (isVid && activeTextureView != null) {
                     try { exo.setVideoTextureView(activeTextureView); } catch (Throwable ignored) {}
-                } else if (!videoMode) {
-                    try { exo.clearVideoSurface(); } catch (Throwable ignored) {}
                 }
 
-                if (pendingStartPosMs > 0L) {
-                    exo.setMediaSource(finalSrc, pendingStartPosMs);
+                if (startMs > 0L) {
+                    exo.setMediaSource(finalSrc, startMs);
                 } else {
                     exo.setMediaSource(finalSrc, true);
                 }
                 exo.setRepeatMode(looping ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
                 exo.setVolume((volLeft + volRight) * 0.5f);
-                exo.setPlaybackParameters(new PlaybackParameters(curSpeed, curPitch));
+                if (Math.abs(curSpeed - 1.0f) > 0.005f || Math.abs(curPitch - 1.0f) > 0.005f
+                    || Math.abs(appliedExoSpeed - 1.0f) > 0.005f || Math.abs(appliedExoPitch - 1.0f) > 0.005f) {
+                    exo.setPlaybackParameters(new PlaybackParameters(curSpeed, curPitch));
+                    appliedExoSpeed = curSpeed;
+                    appliedExoPitch = curPitch;
+                }
                 exo.setPlayWhenReady(true);
                 exo.prepare();
             });
@@ -417,7 +470,9 @@ public class FastMediaPlayer {
         if (useExo) {
             cachedPlaying = true;
             runOnMain(() -> {
-                if (exo != null) exo.play();
+                if (exo != null && !exo.getPlayWhenReady()) {
+                    exo.play();
+                }
             });
             return;
         }
@@ -463,7 +518,7 @@ public class FastMediaPlayer {
             final ExoPlayer eRef = exo;
             final Player.Listener lRef = myExoListener;
             runOnMain(() -> {
-                if (eRef != null && sharedExoListener == lRef) {
+                if (eRef != null && (sharedAudioListener == lRef || sharedVideoListener == lRef)) {
                     try { eRef.pause(); } catch (Throwable ignored) {}
                 }
             });
@@ -479,18 +534,20 @@ public class FastMediaPlayer {
         errorListener = null;
         videoMode = false;
         cachedPlaying = false;
-        if (exo != null) {
-            final ExoPlayer eRef = exo;
-            final Player.Listener lRef = myExoListener;
-            exo = null;
-            runOnMain(() -> {
-                if (lRef != null && sharedExoListener == lRef) {
-                    try { eRef.removeListener(lRef); } catch (Throwable ignored) {}
-                    sharedExoListener = null;
-                    try { eRef.stop(); } catch (Throwable ignored) {}
-                }
-            });
-        }
+        final Player.Listener lRef = myExoListener;
+        exo = null;
+        runOnMain(() -> {
+            if (lRef != null && sharedAudioExo != null && sharedAudioListener == lRef) {
+                try { sharedAudioExo.removeListener(lRef); } catch (Throwable ignored) {}
+                sharedAudioListener = null;
+                try { sharedAudioExo.stop(); } catch (Throwable ignored) {}
+            }
+            if (lRef != null && sharedVideoExo != null && sharedVideoListener == lRef) {
+                try { sharedVideoExo.removeListener(lRef); } catch (Throwable ignored) {}
+                sharedVideoListener = null;
+                try { sharedVideoExo.stop(); } catch (Throwable ignored) {}
+            }
+        });
         if (nativeMp != null) {
             try { nativeMp.release(); } catch (Throwable ignored) {}
             nativeMp = null;
@@ -513,7 +570,7 @@ public class FastMediaPlayer {
         if (useExo) {
             if (exo != null && isMainThread()) {
                 int st = exo.getPlaybackState();
-                boolean p = exo.isPlaying() || (exo.getPlayWhenReady() && st == Player.STATE_BUFFERING);
+                boolean p = exo.getPlayWhenReady() && st != Player.STATE_ENDED && st != Player.STATE_IDLE;
                 cachedPlaying = p;
                 return p;
             }
@@ -606,8 +663,13 @@ public class FastMediaPlayer {
             if (p > 0f) curPitch = p;
         } catch (Throwable ignored) {}
         if (useExo) {
+            if (Math.abs(curSpeed - appliedExoSpeed) < 0.005f && Math.abs(curPitch - appliedExoPitch) < 0.005f) {
+                return;
+            }
             final float sp = curSpeed;
             final float pi = curPitch;
+            appliedExoSpeed = sp;
+            appliedExoPitch = pi;
             runOnMain(() -> {
                 if (exo != null) exo.setPlaybackParameters(new PlaybackParameters(sp, pi));
             });

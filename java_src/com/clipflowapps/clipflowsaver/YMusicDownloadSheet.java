@@ -601,7 +601,7 @@ public class YMusicDownloadSheet {
                         }
                         return;
                     } else {
-                        postNotif(ctx, nm, chId, nid, stage + " (" + pct + "%)", name, pct, pct <= 0 || pct >= 96, false);
+                        postNotif(ctx, nm, chId, nid, stage + " (" + pct + "%)", name, pct, pct <= 0, false);
                     }
                 }
             } catch (Throwable t) {

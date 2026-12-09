@@ -1295,6 +1295,7 @@ public class ProAudioPlayer {
     }
 
     private static void attachEffects(int sid) {
+        if (!eqEnabled && bassPct <= 0 && virtPct <= 0) { releaseEffects(); return; }
         releaseEffects();
         if (sid == 0) return;
         try {
@@ -1316,11 +1317,18 @@ public class ProAudioPlayer {
     private static void applySpeedPitch() {
         if (mp == null || !prepared || Build.VERSION.SDK_INT < 23) return;
         try {
+            if (Math.abs(speedVal - 1.0f) < 0.01f && Math.abs(pitchVal - 1.0f) < 0.01f) {
+                PlaybackParams curPp = mp.getPlaybackParams();
+                if (Math.abs(curPp.getSpeed() - 1.0f) < 0.01f && Math.abs(curPp.getPitch() - 1.0f) < 0.01f) {
+                    syncSessionState();
+                    return;
+                }
+            }
             boolean wp = mp.isPlaying();
             PlaybackParams pp = mp.getPlaybackParams();
             pp.setSpeed(speedVal); pp.setPitch(pitchVal);
             mp.setPlaybackParams(pp);
-            if (!wp) mp.pause();
+            if (!wp && !isCurrentOnline()) mp.pause();
             syncSessionState();
         } catch (Throwable ignored) {}
     }
