@@ -2373,7 +2373,7 @@ def _start_ytm_socket_bridge():
                 },
                 "query": q,
             }
-            data = _it_post("search", payload, timeout=6, use_auth=bool(_YTM_AUTH_COOKIE))
+            data = _it_post("search", payload, timeout=9, use_auth=bool(_YTM_AUTH_COOKIE))
             items = _extract_videos_from_tree(data, limit=limit, skip_ids=skip_ids)
             tok = _extract_cont_token(data)
             return items, tok
@@ -2392,7 +2392,7 @@ def _start_ytm_socket_bridge():
                 },
                 "videoId": vid,
             }
-            data = _it_post("next", payload, timeout=6, use_auth=bool(_YTM_AUTH_COOKIE))
+            data = _it_post("next", payload, timeout=9, use_auth=bool(_YTM_AUTH_COOKIE))
             return _extract_videos_from_tree(data, limit=limit, skip_ids=sk)
 
         def _innertube_browse_ex(btype, force=False, rev=0):
@@ -2431,7 +2431,7 @@ def _start_ytm_socket_bridge():
                 saved_tok = _YTM_BROWSE_CONT.get(ck, "") if (force or rev > 0) else ""
                 if saved_tok:
                     try:
-                        d_cont = _it_post("browse", {"context": web_ctx, "continuation": saved_tok}, timeout=7, use_auth=True)
+                        d_cont = _it_post("browse", {"context": web_ctx, "continuation": saved_tok}, timeout=9, use_auth=True)
                         items = _extract_videos_from_tree(d_cont, limit=25, skip_ids=seen_set)
                         tok = _extract_cont_token(d_cont)
                         if tok:
@@ -2469,6 +2469,19 @@ def _start_ytm_socket_bridge():
                                     items.append(r_it)
                         except Exception:
                             pass
+
+                if (force or rev > 0) and len(items) < 5:
+                    try:
+                        recent_skip = set(_get_seen_pool(ck)["order"][-20:])
+                        data_fb = _it_post("browse", {"context": web_ctx, "browseId": bid}, timeout=9, use_auth=True)
+                        fb_b = _extract_videos_from_tree(data_fb, limit=25, skip_ids=recent_skip)
+                        local_seen = {x["id"] for x in items}
+                        for bit in fb_b:
+                            if bit["id"] not in local_seen:
+                                local_seen.add(bit["id"])
+                                items.append(bit)
+                    except Exception:
+                        pass
 
                 _record_seen_items(ck, items)
                 cid = _store_cont("browse", tok, True, "", seen_set)
@@ -3138,7 +3151,7 @@ def _start_ytm_socket_bridge():
                 saved_stok = _YTM_SEARCH_CONT.get(sk, "")
                 if saved_stok:
                     try:
-                        d_sc = _it_post("search", {"context": web_ctx, "continuation": saved_stok}, timeout=6, use_auth=bool(_YTM_AUTH_COOKIE))
+                        d_sc = _it_post("search", {"context": web_ctx, "continuation": saved_stok}, timeout=9, use_auth=bool(_YTM_AUTH_COOKIE))
                         items = _extract_videos_from_tree(d_sc, limit=25, skip_ids=seen_set)
                         tok = _extract_cont_token(d_sc)
                         if tok:
@@ -3184,6 +3197,21 @@ def _start_ytm_socket_bridge():
                                 items.append(r_it)
                     except Exception:
                         pass
+
+            if (refresh or rev > 0) and len(items) < 5:
+                try:
+                    mod2 = random.choice(_REFRESH_MODS[1:])
+                    recent_skip = set(_get_seen_pool(sk)["order"][-20:])
+                    fb_items, fb_tok = _innertube_search_ex(f"{q} {mod2}".strip(), limit=25, skip_ids=recent_skip)
+                    local_seen = {x["id"] for x in items}
+                    for fit in fb_items:
+                        if fit["id"] not in local_seen:
+                            local_seen.add(fit["id"])
+                            items.append(fit)
+                    if fb_tok and not tok:
+                        tok = fb_tok
+                except Exception:
+                    pass
 
             if len(items) < 3 and not (refresh or rev > 0):
                 try:
@@ -3944,9 +3972,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v13.5"
+        self.title = "MyTube Downloader v13.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v13.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v13.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4157,7 +4185,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.5[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v13.6[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
