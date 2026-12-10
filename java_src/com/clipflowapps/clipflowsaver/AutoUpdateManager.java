@@ -92,10 +92,10 @@ public class AutoUpdateManager {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
-                return "14.9";
+                return "15.0";
             }
         } catch (Throwable ignored) {}
-        return "14.9";
+        return "15.0";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -138,6 +138,7 @@ public class AutoUpdateManager {
     }
 
     public static void initAndCheck(final Activity act) {
+        showWhatsNewIfNeeded(act);
         sLastCheckMs = System.currentTimeMillis();
         if (act != null) sActiveActRef = new WeakReference<>(act);
         if (act == null || act.isFinishing()) return;
@@ -257,6 +258,7 @@ public class AutoUpdateManager {
                 sPendingTag = tag;
                 sPendingUrl = apkUrl;
                 sPendingNotes = body;
+                try { if (sActiveActRef.get() != null) sActiveActRef.get().getSharedPreferences("mytube_upd_notes", android.content.Context.MODE_PRIVATE).edit().putString("notes_" + tag, body).apply(); } catch (Throwable ignored) {}
                 final String fTag = tag;
                 final String fUrl = apkUrl;
                 final String fBody = body;
@@ -751,4 +753,33 @@ public class AutoUpdateManager {
             ctx.startActivity(intent);
         } catch (Throwable ignored) {}
     }
+
+    private static void showWhatsNewIfNeeded(final Activity act) {
+        if (act == null || act.isFinishing()) return;
+        try {
+            final String curVer = act.getPackageManager().getPackageInfo(act.getPackageName(), 0).versionName;
+            if (curVer == null || curVer.isEmpty()) return;
+            final String tag = curVer.startsWith("v") ? curVer : ("v" + curVer);
+            final android.content.SharedPreferences sp = act.getSharedPreferences("mytube_upd_notes", android.content.Context.MODE_PRIVATE);
+            if (sp.getBoolean("shown_" + tag, false)) return;
+            sp.edit().putBoolean("shown_" + tag, true).apply();
+            String saved = sp.getString("notes_" + tag, "");
+            if (saved == null || saved.trim().isEmpty()) {
+                saved = "• Online audio/video ab 1-2 second mein instant play hoga (16s delay khatam)\n"
+                      + "• Load hote waqt screen par Connecting / Buffering status dikhega\n"
+                      + "• Agle-pichhle 4 gaane background mein pre-load honge\n"
+                      + "• Har naye update mein What's New list dikhegi";
+            }
+            final String finalNotes = saved;
+            MAIN.postDelayed(() -> {
+                if (act.isFinishing()) return;
+                new AlertDialog.Builder(act)
+                    .setTitle("MyTube " + tag + " — Kya Naya Update Hua")
+                    .setMessage(finalNotes)
+                    .setPositiveButton("Badhiya (OK)", null)
+                    .show();
+            }, 900);
+        } catch (Throwable ignored) {}
+    }
+
 }

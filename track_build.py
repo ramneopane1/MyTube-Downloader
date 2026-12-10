@@ -38,17 +38,26 @@ def el():
     return f"{s // 60:02d}:{s % 60:02d}"
 
 def curl_json(url, accept="application/vnd.github+json"):
-    cmd = ["curl", "-4", "-sSL", "--connect-timeout", "15", "-H", "User-Agent: MyTube-Tracker", "-H", f"Accept: {accept}"]
+    cmd = ["curl", "-4", "-sSL", "--connect-timeout", "15", "--max-time", "30", "-H", "User-Agent: MyTube-Tracker", "-H", f"Accept: {accept}"]
     if TOKEN: cmd += ["-H", f"Authorization: Bearer {TOKEN}"]
     cmd += ["-w", "\n%{http_code}", url]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=40)
-    if p.returncode != 0: return "000", p.stderr.strip()
-    parts = p.stdout.rsplit("\n", 1)
-    return (parts[1].strip(), parts[0]) if len(parts) == 2 else ("000", "")
+    last_err = ""
+    for _ in range(3):
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=35)
+            if p.returncode == 0:
+                parts = p.stdout.rsplit("\n", 1)
+                if len(parts) == 2 and parts[1].strip() != "000":
+                    return parts[1].strip(), parts[0]
+            last_err = p.stderr.strip()
+        except Exception as e:
+            last_err = str(e)
+        time.sleep(2)
+    return "000", last_err
 
 def dl_with_bar(url, out_file, total_bytes=0, accept="application/vnd.github+json"):
     if os.path.exists(out_file): os.remove(out_file)
-    cmd = ["curl", "-4", "-sSL", "--connect-timeout", "20", "-H", "User-Agent: MyTube-Tracker", "-H", f"Accept: {accept}"]
+    cmd = ["curl", "-4", "-sSL", "--connect-timeout", "20", "--retry", "3", "--retry-delay", "2", "-H", "User-Agent: MyTube-Tracker", "-H", f"Accept: {accept}"]
     if TOKEN: cmd += ["-H", f"Authorization: Bearer {TOKEN}"]
     cmd += ["-o", out_file, "-w", "%{http_code}", url]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -197,7 +206,6 @@ try:
                 except OSError: pass
         mb = os.path.getsize(out_path) / 1048576.0
         print(f"SAVED: {out_path} ({mb:.1f} MB)", flush=True)
-        subprocess.run(["termux-open", out_path], check=False)
     else:
         print("[ERROR] APK download nahi ho paaya.", flush=True)
 finally:

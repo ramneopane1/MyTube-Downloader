@@ -1069,7 +1069,7 @@ public class ProAudioPlayer {
                     bConn = (HttpURLConnection) bu.openConnection();
                     bConn.setRequestMethod("GET");
                     bConn.setConnectTimeout(4500);
-                    bConn.setReadTimeout(16000);
+                    bConn.setReadTimeout(8000);
                     int code = bConn.getResponseCode();
                     String body = readStreamAutoGzip(bConn);
                     if (code == 200 && !body.isEmpty()) {
@@ -1951,9 +1951,9 @@ public class ProAudioPlayer {
                     }
                     // Eagerly pre-warm next tracks
             if (queue.size() > 1) {
-                for (int _st = 1; _st <= 2; _st++) {
-                    if (_st >= queue.size()) break;
-                    final File _nf = queue.get((curIdx + _st) % queue.size());
+                for (int _st : new int[]{1, 2, 3, -1}) {
+                    if (Math.abs(_st) >= queue.size()) continue;
+                    final File _nf = queue.get(((curIdx + _st) % queue.size() + queue.size()) % queue.size());
                     if (isOnlineFile(_nf)) {
                         final String _nv = extractOnlineVid(_nf);
                         if (_nv != null && _nv.length() == 11 && !ONLINE_STREAM_CACHE.containsKey(_nv)) {
@@ -2002,9 +2002,9 @@ public class ProAudioPlayer {
                                             onlineStage = 3;
                                             triggerBufferedCachePlay(vid, cacheU, myGen, f);
                                         }
-                                    }, 8000);
+                                    }, 1500);
                                 }
-                            }, 8000);
+                            }, 1200);
                             notifyUi();
                             return;
                         } catch (Throwable ignored) {}
