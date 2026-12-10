@@ -3517,7 +3517,7 @@ public class YMusicOnlineActivity extends Activity {
         etSearch.setHint("Search songs, mixes, artists...");
         etSearch.setHintTextColor(0xFF7D7D7D);
         etSearch.setTextColor(TXT_PRI);
-        etSearch.setTextSize(15.6f);
+        etSearch.setTextSize(15.7f);
         etSearch.setBackground(null);
         etSearch.setSingleLine(true);
         etSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -3664,7 +3664,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v15.6");
+        dSub.setText("Audio & Video Hub  ·  v15.7");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

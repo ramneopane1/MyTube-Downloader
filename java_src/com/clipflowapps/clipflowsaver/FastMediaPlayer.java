@@ -69,6 +69,12 @@ public class FastMediaPlayer {
     private long pendingStartPosMs = 0L;
     private boolean exoPreparedFired = false;
     private boolean videoMode = false;
+    // [MYTUBE_HOOK:FMP_SEEK_STABILITY_FIELDS]
+    private static final android.os.Handler FMP_SEEK_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.concurrent.atomic.AtomicInteger fmpSeekSeq = new java.util.concurrent.atomic.AtomicInteger(0);
+    private volatile long fmpLastSeekAt = 0L;
+    private volatile int fmpTransientRetries = 0;
+    private volatile long fmpLastRetryAt = 0L;
     private TextureView activeTextureView;
 
     private boolean looping = false;
@@ -211,6 +217,39 @@ public class FastMediaPlayer {
                 public void onPlayerError(PlaybackException error) {
                     ExoPlayer active = videoMode ? sharedVideoExo : sharedAudioExo;
                     if (!useExo || exo != active) return;
+                    // [MYTUBE_HOOK:FMP_ERR_SELF_HEAL]
+                    StringBuilder _eb = new StringBuilder();
+                    Throwable _cur = error;
+                    int _dep = 0;
+                    while (_cur != null && _dep < 5) {
+                        if (_cur.getMessage() != null) _eb.append(_cur.getMessage()).append(' ');
+                        _cur = _cur.getCause();
+                        _dep++;
+                    }
+                    String _em = _eb.toString();
+                    boolean _isHardHttp = _em.contains("HTTP 403") || _em.contains("HTTP 404") || _em.contains("HTTP 410");
+                    long _now = android.os.SystemClock.elapsedRealtime();
+                    if (!_isHardHttp) {
+                        if ((_now - fmpLastSeekAt) < 140L) return;
+                        if ((_now - fmpLastRetryAt) > 6000L) fmpTransientRetries = 0;
+                        if (fmpTransientRetries < 2) {
+                            fmpTransientRetries++;
+                            fmpLastRetryAt = _now;
+                            final long _rPos = Math.max(0L, cachedPos > 0 ? (long) cachedPos : Math.max(0L, exo.getCurrentPosition()));
+                            final int _rSeq = fmpSeekSeq.get();
+                            FMP_SEEK_HANDLER.postDelayed(() -> {
+                                if (fmpSeekSeq.get() != _rSeq) return;
+                                ExoPlayer _act = videoMode ? sharedVideoExo : sharedAudioExo;
+                                if (!useExo || exo == null || exo != _act) return;
+                                try {
+                                    exo.seekTo(_rPos);
+                                    exo.prepare();
+                                    exo.setPlayWhenReady(true);
+                                } catch (Throwable ignored) {}
+                            }, 120L);
+                            return;
+                        }
+                    }
                     cachedPlaying = false;
                     OnErrorListener l = errorListener;
                     int code = (error != null) ? error.errorCode : -1;
@@ -576,12 +615,23 @@ public class FastMediaPlayer {
     }
 
     public void seekTo(int msec) {
+        // [MYTUBE_HOOK:FMP_SEEK_DEBOUNCE]
         final int target = Math.max(0, msec);
         if (useExo) {
             cachedPos = target;
-            runOnMain(() -> {
-                if (exo != null) exo.seekTo(target);
-            });
+            fmpLastSeekAt = android.os.SystemClock.elapsedRealtime();
+            final int mySeq = fmpSeekSeq.incrementAndGet();
+            FMP_SEEK_HANDLER.postDelayed(() -> {
+                if (fmpSeekSeq.get() != mySeq) return;
+                ExoPlayer active = videoMode ? sharedVideoExo : sharedAudioExo;
+                if (!useExo || exo == null || exo != active) return;
+                try {
+                    boolean wasIdle = (exo.getPlaybackState() == Player.STATE_IDLE);
+                    if (wasIdle) exo.prepare();
+                    exo.seekTo(target);
+                    if (wasIdle) exo.setPlayWhenReady(true);
+                } catch (Throwable ignored) {}
+            }, 80L);
             return;
         }
         if (nativeMp != null) nativeMp.seekTo(target);

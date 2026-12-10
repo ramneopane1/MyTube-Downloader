@@ -1005,7 +1005,10 @@ public class ProAudioPlayer {
                 syncSessionState(); updateNotif(); notifyUi();
             }
         });
+        final boolean[] _warmFallbackUsed = {false};
         player.setOnErrorListener((p, w, e) -> {
+            // [MYTUBE_HOOK:PAP_STALE_ERR_GUARD]
+            if (mp != null && mp != player) return true;
             if (isOnlineFile(f)) {
                 String errVid = extractOnlineVid(f);
                 String[] cachedInfo = ONLINE_STREAM_CACHE.get(errVid);
@@ -1040,9 +1043,26 @@ public class ProAudioPlayer {
                             }
                         } catch (Throwable ignored) {}
                         if (!_warmU.isEmpty() && appCtx != null) {
-                            player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_warmU), _warmH, resumeSeekMs);
+                            _warmFallbackUsed[0] = true; player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_warmU), _warmH, resumeSeekMs);
                         } else if (resumeSeekMs > 1000L && appCtx != null) {
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, resumeSeekMs);
+                        } else {
+                            player.setDataSource(proxyU);
+                        }
+                        player.prepareAsync();
+                        return true;
+                    } catch (Throwable ignored) {}
+                }
+                // [MYTUBE_HOOK:PAP_WARM_TO_PROXY_FALLBACK]
+                if (onlineStage == 2 && _warmFallbackUsed[0] && !proxyU.isEmpty()) {
+                    _warmFallbackUsed[0] = false;
+                    try { VIDEO_FMT_CACHE.remove(errVid); } catch (Throwable ignored) {}
+                    long _pSeek = 0L;
+                    try { _pSeek = Math.max(0L, player.getCurrentPosition()); } catch (Throwable ignored) {}
+                    try {
+                        player.reset();
+                        if (_pSeek > 1000L && appCtx != null) {
+                            player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, _pSeek);
                         } else {
                             player.setDataSource(proxyU);
                         }
