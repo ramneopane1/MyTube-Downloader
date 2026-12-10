@@ -870,7 +870,7 @@ public class YMusicOnlineActivity extends Activity {
             if (clamped - 1 >= 0 && pages[clamped - 1] != null && !pages[clamped - 1].initialized) {
                 loadPageData(pages[clamped - 1], false, false);
             }
-            saveUiState("ymusic");
+            saveUiState("main");
 
             if (!animate || w <= 0) {
                 if (w > 0) scrollTo(clamped * w, 0);
@@ -3140,7 +3140,7 @@ public class YMusicOnlineActivity extends Activity {
             lp.rightMargin = dp(8);
             tv.setOnClickListener(v -> {
                 page.selectedChip = idx;
-                saveUiState("ymusic");
+                saveUiState("main");
                 loadPageData(page, false, false);
             });
             page.chipRow.addView(tv, lp);
@@ -3629,7 +3629,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v14.1");
+        dSub.setText("Audio & Video Hub  ·  v14.2");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3718,7 +3718,7 @@ public class YMusicOnlineActivity extends Activity {
     protected void onPause() {
         tickerRunning = false;
         mainHandler.removeCallbacks(miniTicker);
-        saveUiState("ymusic");
+        saveUiState("main");
         super.onPause();
     }
 
