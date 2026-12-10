@@ -431,6 +431,7 @@ public class FastMediaPlayer {
                 ensureExo(isVid);
                 if (exo == null) return;
                 String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36";
+                if (pHdrs != null && pHdrs.get("User-Agent") != null && !pHdrs.get("User-Agent").isEmpty()) ua = pHdrs.get("User-Agent");
                 Map<String, String> extra = new HashMap<>();
                 if (pHdrs != null) {
                     for (Map.Entry<String, String> en : pHdrs.entrySet()) {

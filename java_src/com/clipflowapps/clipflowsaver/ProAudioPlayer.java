@@ -89,14 +89,16 @@ public class ProAudioPlayer {
         if (vids == null || vids.length() == 0) return null;
         JSONObject chosen = null;
         String ql = (qReq != null ? qReq.trim().toLowerCase() : "auto");
-        if ("auto".equals(ql)) {
+        if ("auto".equals(ql) || "original".equals(ql)) {
+            int bestH = -1;
             for (int i = 0; i < vids.length(); i++) {
                 JSONObject cand = vids.optJSONObject(i);
                 if (cand == null) continue;
+                if (cand.optString("video_url", "").isEmpty()) continue;
                 int h = cand.optInt("height", 0);
-                if (h == 720 || h == 480) { chosen = cand; break; }
+                if (h > bestH) { bestH = h; chosen = cand; }
             }
-            if (chosen == null) chosen = vids.optJSONObject(vids.length() - 1);
+            if (chosen == null) chosen = vids.optJSONObject(0);
         } else {
             int targetH = 720;
             try {
@@ -154,6 +156,10 @@ public class ProAudioPlayer {
     }
     private static volatile boolean endlessLoading = false;
     private static volatile int artSyncVer = 0;
+
+    public static boolean isOnlineVideoActive() {
+        return isCurrentOnline() && !"Audio-only".equals(activeVideoQuality);
+    }
 
     public static void seedOnlineThumb(String vid, Bitmap bmp) {
         if (vid == null || vid.length() != 11 || bmp == null || bmp.isRecycled()) return;
@@ -1052,14 +1058,15 @@ public class ProAudioPlayer {
         String bridgeErr = "";
         if (appCtx != null) {
             int port = getYtmBridgePort();
-            if (port > 0) {
+            for (int _bw = 0; _bw < 12 && port <= 0; _bw++) { try { Thread.sleep(250); } catch (Throwable ignored) {} port = getYtmBridgePort(); }
+        if (port > 0) {
                 HttpURLConnection bConn = null;
                 try {
                     URL bu = new URL("http://127.0.0.1:" + port + "/stream?id=" + vid);
                     bConn = (HttpURLConnection) bu.openConnection();
                     bConn.setRequestMethod("GET");
-                    bConn.setConnectTimeout(1800);
-                    bConn.setReadTimeout(5000);
+                    bConn.setConnectTimeout(4500);
+                    bConn.setReadTimeout(16000);
                     int code = bConn.getResponseCode();
                     String body = readStreamAutoGzip(bConn);
                     if (code == 200 && !body.isEmpty()) {
