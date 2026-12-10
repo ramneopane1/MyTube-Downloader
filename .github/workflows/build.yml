@@ -98,11 +98,20 @@ jobs:
           PIP_CONSTRAINT: ${{ github.workspace }}/constraints.txt
         run: python3 ci_patch.py
 
-      - name: Enforce Standard Task Retention on PythonActivity
+      - name: Enforce Standard Task Retention & FileProvider Cache Paths
         run: |
           python3 -c '
           import os, re, glob, shutil, subprocess
+          fp_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<paths>\n    <cache-path name=\"apk_updates\" path=\"apk_updates/\" />\n    <cache-path name=\"cache\" path=\".\" />\n    <files-path name=\"files\" path=\".\" />\n    <external-files-path name=\"external_files\" path=\".\" />\n    <external-path name=\"external\" path=\".\" />\n</paths>\n"
           rebuilt = False
+          for gw in glob.glob(".buildozer/android/platform/build-*/dists/*/gradlew"):
+              dist_dir = os.path.dirname(gw)
+              xml_dir = os.path.join(dist_dir, "src/main/res/xml")
+              os.makedirs(xml_dir, exist_ok=True)
+              fp_path = os.path.join(xml_dir, "file_paths.xml")
+              if not os.path.isfile(fp_path) or open(fp_path, encoding="utf-8").read() != fp_xml:
+                  open(fp_path, "w", encoding="utf-8").write(fp_xml)
+                  rebuilt = True
           for root, _, files in os.walk(".buildozer"):
               for fn in files:
                   if fn in ("AndroidManifest.xml", "AndroidManifest.tmpl.xml"):
@@ -112,7 +121,6 @@ jobs:
                       upd = upd.replace("android:debuggable=\"true\"", "android:debuggable=\"false\"")
                       if upd != orig:
                           open(p, "w", encoding="utf-8").write(upd)
-                          print("Patched manifest:", p)
                           if fn == "AndroidManifest.xml":
                               rebuilt = True
           if rebuilt:
@@ -124,7 +132,6 @@ jobs:
                       for dst in glob.glob("bin/*.apk"):
                           if "unsigned" not in dst:
                               shutil.copy2(built[0], dst)
-                              print("Updated bin APK:", dst)
           '
       - name: Sign APK with Permanent Keystore
         run: |
@@ -144,7 +151,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v14.2.apk"
+          OUT_APK="bin/MyTube_v14.3.apk"
           "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
             "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
@@ -159,8 +166,8 @@ jobs:
       - name: Upload Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyTube-v14.2-Signed-APK
-          path: bin/MyTube_v14.2.apk
+          name: MyTube-v14.3-Signed-APK
+          path: bin/MyTube_v14.3.apk
 
       - name: Publish GitHub Release (Auto-Update)
         if: success()
@@ -168,7 +175,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v14.2"
+          TAG="v14.3"
           REL_APK="bin/MyTube_${TAG}.apk"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true

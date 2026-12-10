@@ -459,7 +459,14 @@ public class BrowserSnifferActivity extends Activity {
     @Override protected void onResume() { super.onResume(); sActiveInstance = this; }
     @Override protected void onPause() {
         clearBrowserSessionOnly(); super.onPause(); }
-    @Override protected void onStop() { super.onStop(); wipeBrowserDataSilently(); if (!isFinishing()) { finish(); } }
+    @Override
+    protected void onStop() {
+        super.onStop();
+        clearBrowserSessionOnly();
+        if (!isChangingConfigurations() && !isFinishing()) {
+            try { finish(); } catch (Throwable ignored) {}
+        }
+    }
 
     private void setupWebView() {
         WebSettings ws = webView.getSettings();
@@ -919,6 +926,13 @@ public class BrowserSnifferActivity extends Activity {
 
 
     private void clearBrowserSessionOnly() {
+        try {
+            android.webkit.WebViewDatabase db = android.webkit.WebViewDatabase.getInstance(this);
+            if (db != null) {
+                db.clearFormData();
+                db.clearHttpAuthUsernamePassword();
+            }
+        } catch (Throwable ignored) {}
         try {
             if (webView != null) {
                 webView.stopLoading();
