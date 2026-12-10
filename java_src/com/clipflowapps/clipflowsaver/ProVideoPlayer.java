@@ -142,7 +142,7 @@ public class ProVideoPlayer {
 
         final TextView btnSpeed = makePill(act, "1.0x", 0xAA1E293B, 10, 6, 12);
         topBar.addView(btnSpeed);
-        final TextView btnPip = makePill(act, "PiP", 0xAA0F766E, 10, 7);
+        final TextView btnPip = makePill(act, "PiP", 0xAA0F766E, 10, 6, 12);
         LinearLayout.LayoutParams pipLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pipLp.leftMargin = dp(act, 6);
