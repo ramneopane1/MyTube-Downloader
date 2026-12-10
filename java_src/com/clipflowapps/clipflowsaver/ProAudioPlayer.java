@@ -1061,6 +1061,9 @@ public class ProAudioPlayer {
         String bridgeErr = "";
         if (appCtx != null) {
             int port = getYtmBridgePort();
+        String[] _fd = resolveDirectInnertubeFast(vid, port);
+        if (_fd != null && _fd.length >= 2 && _fd[0] != null && _fd[0].startsWith("http")) { ONLINE_STREAM_CACHE.put(vid, _fd); return _fd; }
+
             for (int _bw = 0; _bw < 12 && port <= 0; _bw++) { try { Thread.sleep(250); } catch (Throwable ignored) {} port = getYtmBridgePort(); }
         if (port > 0) {
                 HttpURLConnection bConn = null;
@@ -1106,9 +1109,9 @@ public class ProAudioPlayer {
         }
 
         String[][] clients = {
-            {"ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; Quest 3) gzip", "28"},
+            {"ANDROID_VR", "1.61.48", "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; Quest 3) gzip", "28"},
             {"TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/5.0 TV Safari/537.36", "85"},
-            {"IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", "5"}
+            {"IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X)", "5"}
         };
 
         for (String[] cl : clients) {
@@ -1949,6 +1952,7 @@ public class ProAudioPlayer {
                             }
                         }
                     }
+            onlineStage = 1; prepared = false; notifyUi();
             final String[] streamPair = resolveYouTubeAudioStream(vid);
             if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) { prewarmAudioStreamsAround(curIdx); }
                     MAIN.post(() -> {
@@ -1989,9 +1993,9 @@ public class ProAudioPlayer {
                                             onlineStage = 3;
                                             triggerBufferedCachePlay(vid, cacheU, myGen, f);
                                         }
-                                    }, 1500);
+                                    }, 4500);
                                 }
-                            }, 1200);
+                            }, 4500);
                             notifyUi();
                             return;
                         } catch (Throwable ignored) {}
@@ -3038,7 +3042,7 @@ public class ProAudioPlayer {
         final Runnable refreshUi = () -> {
             if (dlgClosed[0]) return;
             tvTitle.setText(curTitle.isEmpty() ? cleanFileName(file.getName()) : curTitle);
-            tvArtist.setText(curArtist);
+            tvArtist.setText(((!prepared && onlineStage > 0) ? ("Loading... • " + (curArtist)) : (curArtist)));
             tvUpNext.setText("Up next  " + (curIdx + 1) + " / " + Math.max(1, queue.size()));
             boolean playing = (mp != null && prepared && mp.isPlaying());
             bPlay.setState(playing ? "pause" : "play", 0xFF141414);
@@ -3161,6 +3165,109 @@ public class ProAudioPlayer {
         int idx = Math.max(0, Math.min(startIdx, queue.size() - 1));
         playAt(idx, null);
         showInternal(act, queue.get(idx), curTitle, null, null, true);
+    }
+
+
+    private static String[] resolveDirectInnertubeFast(String vid, int port) {
+        if (vid == null || vid.length() != 11) return null;
+        String[][] clients = new String[][] {
+            {
+                "IOS",
+                "20.10.4",
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                "Apple",
+                "iPhone16,2"
+            },
+            {
+                "ANDROID_VR",
+                "1.61.48",
+                "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L) gzip",
+                "",
+                ""
+            }
+        };
+        String proxyU = (port > 0) ? ("http://127.0.0.1:" + port + "/proxy?id=" + vid) : "";
+        String cacheU = (port > 0) ? ("http://127.0.0.1:" + port + "/cache?id=" + vid) : "";
+        for (String[] cl : clients) {
+            java.net.HttpURLConnection conn = null;
+            try {
+                org.json.JSONObject cObj = new org.json.JSONObject();
+                cObj.put("clientName", cl[0]);
+                cObj.put("clientVersion", cl[1]);
+                cObj.put("hl", "en");
+                cObj.put("gl", "IN");
+                if ("IOS".equals(cl[0])) {
+                    cObj.put("deviceMake", cl[3]);
+                    cObj.put("deviceModel", cl[4]);
+                } else if ("ANDROID_VR".equals(cl[0])) {
+                    cObj.put("androidSdkVersion", 32);
+                }
+                org.json.JSONObject ctx = new org.json.JSONObject();
+                ctx.put("client", cObj);
+                org.json.JSONObject body = new org.json.JSONObject();
+                body.put("context", ctx);
+                body.put("videoId", vid);
+                body.put("contentCheckOk", true);
+                body.put("racyCheckOk", true);
+
+                conn = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+                ).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(3500);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("User-Agent", cl[2]);
+                byte[] payload = body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                try (java.io.OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                }
+                if (conn.getResponseCode() != 200) continue;
+                StringBuilder sb = new StringBuilder();
+                try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)
+                )) {
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                }
+                org.json.JSONObject root = new org.json.JSONObject(sb.toString());
+                org.json.JSONObject sd = root.optJSONObject("streamingData");
+                if (sd == null) continue;
+                org.json.JSONArray af = sd.optJSONArray("adaptiveFormats");
+                if (af == null) continue;
+                String bestUrl = "";
+                int bestScore = -1;
+                for (int i = 0; i < af.length(); i++) {
+                    org.json.JSONObject f = af.optJSONObject(i);
+                    if (f == null) continue;
+                    String mime = f.optString("mimeType", "").toLowerCase();
+                    if (!mime.contains("audio/")) continue;
+                    String u = f.optString("url", "");
+                    if (!u.startsWith("http")) continue;
+                    int brate = f.optInt("bitrate", 0);
+                    int itag = f.optInt("itag", 0);
+                    int score = 0;
+                    if (itag == 140) score = 500000;
+                    else if (mime.contains("audio/mp4")) score = 300000 + Math.min(brate, 160000);
+                    else if (mime.contains("audio/webm")) score = 200000 + Math.min(brate, 160000);
+                    else score = 100000 + Math.min(brate, 160000);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestUrl = u;
+                    }
+                }
+                if (!bestUrl.isEmpty()) {
+                    return new String[] { bestUrl, cl[2], proxyU, cacheU };
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return null;
     }
 
 }
