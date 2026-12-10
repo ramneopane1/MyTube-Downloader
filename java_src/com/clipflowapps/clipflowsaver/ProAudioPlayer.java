@@ -1074,7 +1074,9 @@ public class ProAudioPlayer {
                     String body = readStreamAutoGzip(bConn);
                     if (code == 200 && !body.isEmpty()) {
                         JSONObject root = new JSONObject(body);
-                        String u = root.optString("url", "");
+                    if (root.optJSONArray("videos") != null && root.optJSONArray("videos").length() > 0) VIDEO_FMT_CACHE.put(vid, root);
+                    JSONObject aObj = root.optJSONObject("audio");
+                        String u = ((aObj != null && !aObj.optString("m4a_url", "").isEmpty()) ? aObj.optString("m4a_url", "") : root.optString("url", ""));
                         String pu = root.optString("proxy_url", "http://127.0.0.1:" + port + "/proxy?id=" + vid);
                         String cu = root.optString("cache_url", "http://127.0.0.1:" + port + "/cache?id=" + vid);
                         if (u.startsWith("http")) {

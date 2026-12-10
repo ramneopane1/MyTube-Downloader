@@ -91,8 +91,13 @@ def print_job_errors(jobs):
                         if l.startswith("Post job cleanup") or l.startswith("Cleaning up orphan"):
                             break
                         clean.append(l)
-                    errs = [l for l in clean if any(k in l for k in keys)]
-                    show = errs[-15:] if errs else clean[-15:]
+                    idxs = []
+                    for i, l in enumerate(clean):
+                        if any(k in l for k in keys):
+                            for j in range(i, min(len(clean), i + 4)):
+                                if j not in idxs:
+                                    idxs.append(j)
+                    show = [clean[i] for i in idxs[-24:]] if idxs else clean[-15:]
                     for l in show:
                         print("  " + l, flush=True)
                 else:
