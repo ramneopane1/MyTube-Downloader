@@ -291,18 +291,13 @@ public class AutoUpdateManager {
                 StringBuilder sb = new StringBuilder();
                 int count = 0;
                 for (String rawLine : cleaned.split("\n")) {
-                    String ln = rawLine.trim();
+                    String ln = rawLine.trim().replaceAll("^[-*•]+\\s*", "").replace("**", "").trim();
                     if (ln.isEmpty() || ln.startsWith("#")) continue;
-                    ln = ln.replaceAll("^[-*•]+\\s*", "").replace("**", "").trim();
-                    if (ln.isEmpty()) continue;
                     if (sb.length() > 0) sb.append("\n");
                     sb.append("• ").append(ln);
-                    count++;
-                    if (count >= 6 || sb.length() >= 340) break;
+                    if (++count >= 6 || sb.length() >= 340) break;
                 }
-                if (sb.length() > 0) {
-                    return sb.toString();
-                }
+                if (sb.length() > 0) return sb.toString();
             }
         }
         return "• Faster media playback & instant resume\n• Dynamic update changelog & bug fixes\n• Smoother overall app performance";
@@ -334,7 +329,7 @@ public class AutoUpdateManager {
         box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView msgTv = new TextView(act);
-        msgTv.setText("Version " + tag + formatReleaseNotes(b));
+        msgTv.setText("Version " + tag + formatReleaseNotes(notes));
         msgTv.setTextColor(Color.parseColor("#B0BEC5"));
         msgTv.setTextSize(13);
         msgTv.setGravity(Gravity.CENTER);
@@ -501,11 +496,7 @@ public class AutoUpdateManager {
 
         new Thread(() -> {
             final File finalApk = UpdateApkProvider.getUpdateApkFile(appCtx);
-            File parentDir = finalApk.getParentFile();
-            if (parentDir != null && !parentDir.exists()) {
-                try { parentDir.mkdirs(); } catch (Throwable ignored) {}
-            }
-            final File tmpApk = new File(parentDir, "mytube_update.apk");
+            File pDir = finalApk.getParentFile(); if (pDir != null && !pDir.exists()) pDir.mkdirs(); final File tmpApk = new File(pDir, "mytube_update.apk");
             java.util.concurrent.ExecutorService pool = null;
             try {
                 if (tmpApk.exists()) {
@@ -675,20 +666,8 @@ public class AutoUpdateManager {
                 }
 
                 if (finalApk.exists()) finalApk.delete();
-                if (!tmpApk.renameTo(finalApk)) {
-                    try (InputStream cpIn = new java.io.FileInputStream(tmpApk);
-                         FileOutputStream cpOut = new FileOutputStream(finalApk)) {
-                        byte[] cpBuf = new byte[65536];
-                        int cpN;
-                        while ((cpN = cpIn.read(cpBuf)) > 0) {
-                            cpOut.write(cpBuf, 0, cpN);
-                        }
-                    }
-                    try { tmpApk.delete(); } catch (Throwable ignored) {}
-                }
-                if (!finalApk.exists() || finalApk.length() < 5000000L) {
-                    throw new Exception("APK file incomplete");
-                }
+                if (!tmpApk.renameTo(finalApk)) { try (InputStream ci = new java.io.FileInputStream(tmpApk); FileOutputStream co = new FileOutputStream(finalApk)) { byte[] b = new byte[65536]; int n; while ((n = ci.read(b)) > 0) co.write(b, 0, n); } tmpApk.delete(); }
+                if (!finalApk.exists() || finalApk.length() < 5000000L) throw new Exception("APK file incomplete");
                 sDownloadedTag = tag;
                 sDownloading = false;
                 MAIN.post(() -> triggerInstallFromPopup(act, finalApk));
