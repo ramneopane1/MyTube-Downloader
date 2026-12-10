@@ -4000,9 +4000,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v14.3"
+        self.title = "MyTube Downloader v14.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v14.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v14.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4090,9 +4090,24 @@ class MyTubeApp(App):
 
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
+
+        # === Persistent Floating Mini-Player Bar (v14.4) ===
+        self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
+        self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
+        self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
+        self.mini_play_btn = Button(text="Pause", size_hint=(None, 1), width=dp(64), background_color=(0.95, 0.45, 0.08, 1), color=(1, 1, 1, 1), font_size="12sp", bold=True)
+        self.mini_play_btn.bind(on_release=lambda *_: self._mini_toggle_play())
+        self.mini_next_btn = Button(text="Next", size_hint=(None, 1), width=dp(56), background_color=(0.24, 0.20, 0.18, 1), color=(1, 0.85, 0.65, 1), font_size="12sp", bold=True)
+        self.mini_next_btn.bind(on_release=lambda *_: self._mini_skip_next())
+        self.mini_player_box.add_widget(self.mini_title_lbl)
+        self.mini_player_box.add_widget(self.mini_play_btn)
+        self.mini_player_box.add_widget(self.mini_next_btn)
+        root.add_widget(self.mini_player_box)
+
         root.add_widget(self.status_lbl)
         root.add_widget(BoxLayout())
         self._apply_ymusic_home_theme(root, paste_btn, clear_btn)
+        Clock.schedule_interval(self._sync_mini_player, 1.5)
         return root
 
 
@@ -4213,7 +4228,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v14.3[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v14.4[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -4663,7 +4678,47 @@ class MyTubeApp(App):
         self.clear_session_ui()
         self.save_app_state(); return True
 
+
+    def _sync_mini_player(self, *_args):
+        try:
+            if not hasattr(self, "mini_player_box"):
+                return
+            from jnius import autoclass
+            PAP = autoclass("com.clipflowapps.clipflowsaver.ProAudioPlayer")
+            if PAP.hasActiveMedia():
+                title = str(PAP.getCurrentTitle() or "MyTube Audio")
+                artist = str(PAP.getCurrentArtist() or "")
+                playing = bool(PAP.isPlayingNow())
+                self.mini_title_lbl.text = f"{title}  •  {artist}" if artist else title
+                self.mini_play_btn.text = "Pause" if playing else "Play"
+                if self.mini_player_box.height == 0:
+                    self.mini_player_box.height = dp(48)
+                    self.mini_player_box.opacity = 1
+            else:
+                if self.mini_player_box.height != 0:
+                    self.mini_player_box.height = 0
+                    self.mini_player_box.opacity = 0
+        except Exception:
+            pass
+
+    def _mini_toggle_play(self):
+        try:
+            from jnius import autoclass
+            autoclass("com.clipflowapps.clipflowsaver.ProAudioPlayer").togglePlayPause()
+            Clock.schedule_once(self._sync_mini_player, 0.15)
+        except Exception:
+            pass
+
+    def _mini_skip_next(self):
+        try:
+            from jnius import autoclass
+            autoclass("com.clipflowapps.clipflowsaver.ProAudioPlayer").skipNext()
+            Clock.schedule_once(self._sync_mini_player, 0.25)
+        except Exception:
+            pass
+
     def on_resume(self):
+        Clock.schedule_once(self._sync_mini_player, 0.3)
         try:
             if getattr(self, 'root', None) is not None and self.root.opacity < 1:
                 self.root.opacity = 1

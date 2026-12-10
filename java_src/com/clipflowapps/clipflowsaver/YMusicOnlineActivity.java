@@ -1441,6 +1441,41 @@ public class YMusicOnlineActivity extends Activity {
         return "";
     }
 
+    private android.widget.TextView ytLoginPillView;
+
+    private void attachYouTubeLoginPill() {
+        try {
+            android.view.View content = findViewById(android.R.id.content);
+            if (!(content instanceof android.view.ViewGroup)) return;
+            android.view.ViewGroup rootGroup = (android.view.ViewGroup) content;
+            if (ytLoginPillView == null) {
+                ytLoginPillView = new android.widget.TextView(this);
+                ytLoginPillView.setTextColor(android.graphics.Color.parseColor("#FF9800"));
+                ytLoginPillView.setTextSize(12f);
+                ytLoginPillView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                ytLoginPillView.setPadding(dp(11), dp(5), dp(11), dp(5));
+                ytLoginPillView.setBackground(roundBg(
+                    android.graphics.Color.parseColor("#261B12"),
+                    dp(14),
+                    dp(1),
+                    android.graphics.Color.parseColor("#FF6D00")
+                ));
+                android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.TOP | android.view.Gravity.END
+                );
+                lp.topMargin = dp(12);
+                lp.rightMargin = dp(52);
+                ytLoginPillView.setLayoutParams(lp);
+                ytLoginPillView.setOnClickListener(v -> showYouTubeSignInDialog());
+                rootGroup.addView(ytLoginPillView);
+            }
+            ytLoginPillView.setText(isSignedIn() ? "YT ✓" : "YT Login");
+            ytLoginPillView.bringToFront();
+        } catch (Throwable ignored) {}
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private void showYouTubeSignInDialog() {
         final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar);
@@ -3629,7 +3664,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v14.3");
+        dSub.setText("Audio & Video Hub  ·  v14.4");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3706,7 +3741,7 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     protected void onResume() {
-        super.onResume();
+        super.onResume(); attachYouTubeLoginPill();
         try { AutoUpdateManager.onActivityResumed(this); } catch (Throwable ignored) {}
         tickerRunning = true;
         syncMiniPlayer();
