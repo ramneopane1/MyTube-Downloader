@@ -90,15 +90,18 @@ public class ProAudioPlayer {
         JSONObject chosen = null;
         String ql = (qReq != null ? qReq.trim().toLowerCase() : "auto");
         if ("auto".equals(ql) || "original".equals(ql)) {
-            int bestH = -1;
             for (int i = 0; i < vids.length(); i++) {
                 JSONObject cand = vids.optJSONObject(i);
-                if (cand == null) continue;
-                if (cand.optString("video_url", "").isEmpty()) continue;
+                if (cand == null || cand.optString("video_url", "").isEmpty()) continue;
                 int h = cand.optInt("height", 0);
-                if (h > bestH) { bestH = h; chosen = cand; }
+                if (h == 720 || h == 480) { chosen = cand; break; }
             }
-            if (chosen == null) chosen = vids.optJSONObject(0);
+            if (chosen == null) {
+                for (int i = 0; i < vids.length(); i++) {
+                    JSONObject cand = vids.optJSONObject(i);
+                    if (cand != null && !cand.optString("video_url", "").isEmpty()) { chosen = cand; break; }
+                }
+            }
         } else {
             int targetH = 720;
             try {
@@ -1062,7 +1065,7 @@ public class ProAudioPlayer {
         if (port > 0) {
                 HttpURLConnection bConn = null;
                 try {
-                    URL bu = new URL("http://127.0.0.1:" + port + "/stream?id=" + vid);
+                    URL bu = new URL("http://127.0.0.1:" + port + "/formats?id=" + vid);
                     bConn = (HttpURLConnection) bu.openConnection();
                     bConn.setRequestMethod("GET");
                     bConn.setConnectTimeout(4500);
@@ -1075,7 +1078,7 @@ public class ProAudioPlayer {
                         String pu = root.optString("proxy_url", "http://127.0.0.1:" + port + "/proxy?id=" + vid);
                         String cu = root.optString("cache_url", "http://127.0.0.1:" + port + "/cache?id=" + vid);
                         if (u.startsWith("http")) {
-                            JSONObject hj = root.optJSONObject("headers");
+                            JSONObject hj = (aObj != null && aObj.optJSONObject("headers") != null) ? aObj.optJSONObject("headers") : root.optJSONObject("headers");
                             String ua = (hj != null) ? hj.optString("User-Agent", "") : "";
                             if (ua.isEmpty()) ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/129.0.0.0 Safari/537.36";
                             String[] pair = new String[]{u, ua, pu, cu, ""};
@@ -1944,7 +1947,20 @@ public class ProAudioPlayer {
                             }
                         }
                     }
-                    final String[] streamPair = resolveYouTubeAudioStream(vid);
+                    // Eagerly pre-warm next tracks
+            if (queue.size() > 1) {
+                for (int _st = 1; _st <= 2; _st++) {
+                    if (_st >= queue.size()) break;
+                    final File _nf = queue.get((curIdx + _st) % queue.size());
+                    if (isOnlineFile(_nf)) {
+                        final String _nv = extractOnlineVid(_nf);
+                        if (_nv != null && _nv.length() == 11 && !ONLINE_STREAM_CACHE.containsKey(_nv)) {
+                            STREAM_POOL.submit(() -> { try { resolveYouTubeAudioStream(_nv); } catch (Throwable ignored) {} });
+                        }
+                    }
+                }
+            }
+            final String[] streamPair = resolveYouTubeAudioStream(vid);
             if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) { prewarmAudioStreamsAround(curIdx); }
                     MAIN.post(() -> {
                         if (myGen != playGeneration || mp == null) return;
