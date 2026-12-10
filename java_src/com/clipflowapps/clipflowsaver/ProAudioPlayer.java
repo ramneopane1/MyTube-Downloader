@@ -3168,8 +3168,54 @@ public class ProAudioPlayer {
     }
 
 
+
+
+    private static volatile String sVisitorData = "";
+    private static volatile long sVisitorDataTs = 0L;
+
+    private static String fetchVisitorDataFast() {
+        long now = System.currentTimeMillis();
+        if (!sVisitorData.isEmpty() && (now - sVisitorDataTs) < 1800000L) {
+            return sVisitorData;
+        }
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(
+                "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
+            ).openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(2500);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            byte[] p = "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20250220.00.00\"}}}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            try (java.io.OutputStream os = c.getOutputStream()) { os.write(p); }
+            if (c.getResponseCode() == 200) {
+                StringBuilder sb = new StringBuilder();
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                    String ln;
+                    while ((ln = br.readLine()) != null) sb.append(ln);
+                }
+                org.json.JSONObject rc = new org.json.JSONObject(sb.toString()).optJSONObject("responseContext");
+                if (rc != null) {
+                    String vd = rc.optString("visitorData", "");
+                    if (!vd.isEmpty()) {
+                        sVisitorData = vd;
+                        sVisitorDataTs = now;
+                        return vd;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) { try { c.disconnect(); } catch (Throwable ignored) {} }
+        }
+        return sVisitorData;
+    }
+
     private static String[] resolveDirectInnertubeFast(String vid, int port) {
         if (vid == null || vid.length() != 11) return null;
+        String vd = fetchVisitorDataFast();
         String[][] clients = new String[][] {
             {
                 "IOS",
@@ -3196,6 +3242,7 @@ public class ProAudioPlayer {
                 cObj.put("clientVersion", cl[1]);
                 cObj.put("hl", "en");
                 cObj.put("gl", "IN");
+                if (!vd.isEmpty()) cObj.put("visitorData", vd);
                 if ("IOS".equals(cl[0])) {
                     cObj.put("deviceMake", cl[3]);
                     cObj.put("deviceModel", cl[4]);
@@ -3219,6 +3266,7 @@ public class ProAudioPlayer {
                 conn.setDoOutput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
                 conn.setRequestProperty("User-Agent", cl[2]);
+                if (!vd.isEmpty()) conn.setRequestProperty("X-Goog-Visitor-Id", vd);
                 byte[] payload = body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 try (java.io.OutputStream os = conn.getOutputStream()) {
                     os.write(payload);

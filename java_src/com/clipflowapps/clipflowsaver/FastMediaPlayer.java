@@ -449,12 +449,13 @@ public class FastMediaPlayer {
                     .setConnectTimeoutMs(4000)
                     .setReadTimeoutMs(15000);
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
+                final androidx.media3.datasource.DataSource.Factory dsf = new YoutubeRangeDataSourceFactory(hf, ua, extra);
 
-                MediaSource primary = new ProgressiveMediaSource.Factory(hf)
+                MediaSource primary = new ProgressiveMediaSource.Factory(dsf)
                     .createMediaSource(MediaItem.fromUri(pUri));
                 MediaSource finalSrc = primary;
                 if (pAud != null) {
-                    MediaSource aSrc = new ProgressiveMediaSource.Factory(hf)
+                    MediaSource aSrc = new ProgressiveMediaSource.Factory(dsf)
                         .createMediaSource(MediaItem.fromUri(pAud));
                     finalSrc = new MergingMediaSource(primary, aSrc);
                 }
@@ -697,4 +698,222 @@ public class FastMediaPlayer {
         }
         if (nativeMp != null) nativeMp.setPlaybackParams(params);
     }
+
+    private static final class YoutubeRangeDataSourceFactory implements androidx.media3.datasource.DataSource.Factory {
+        private final androidx.media3.datasource.DataSource.Factory fallback;
+        private final String userAgent;
+        private final java.util.Map<String, String> extraHeaders;
+
+        YoutubeRangeDataSourceFactory(
+            androidx.media3.datasource.DataSource.Factory fallback,
+            String userAgent,
+            java.util.Map<String, String> extraHeaders
+        ) {
+            this.fallback = fallback;
+            this.userAgent = userAgent;
+            this.extraHeaders = extraHeaders;
+        }
+
+        @Override
+        public androidx.media3.datasource.DataSource createDataSource() {
+            return new YoutubeRangeDataSource(fallback, userAgent, extraHeaders);
+        }
+    }
+
+    private static final class YoutubeRangeDataSource implements androidx.media3.datasource.DataSource {
+        private final androidx.media3.datasource.DataSource.Factory fallbackFactory;
+        private final String userAgent;
+        private final java.util.Map<String, String> extraHeaders;
+        private androidx.media3.datasource.TransferListener listener;
+        private androidx.media3.datasource.DataSource delegate;
+
+        private android.net.Uri uri;
+        private java.net.HttpURLConnection conn;
+        private java.io.InputStream chunkIn;
+        private long curPos;
+        private long reqRem;
+        private long totalLen;
+        private boolean isFirstChunk;
+        private boolean fullStreamMode;
+
+        YoutubeRangeDataSource(
+            androidx.media3.datasource.DataSource.Factory fallbackFactory,
+            String userAgent,
+            java.util.Map<String, String> extraHeaders
+        ) {
+            this.fallbackFactory = fallbackFactory;
+            this.userAgent = userAgent;
+            this.extraHeaders = extraHeaders;
+        }
+
+        @Override
+        public void addTransferListener(androidx.media3.datasource.TransferListener transferListener) {
+            this.listener = transferListener;
+            if (delegate != null && transferListener != null) {
+                delegate.addTransferListener(transferListener);
+            }
+        }
+
+        @Override
+        public long open(androidx.media3.datasource.DataSpec dataSpec) throws java.io.IOException {
+            close();
+            this.uri = dataSpec.uri;
+            String host = (uri != null && uri.getHost() != null) ? uri.getHost().toLowerCase() : "";
+            if (!host.contains("googlevideo.com")) {
+                delegate = fallbackFactory.createDataSource();
+                if (listener != null) delegate.addTransferListener(listener);
+                return delegate.open(dataSpec);
+            }
+            this.curPos = dataSpec.position;
+            this.reqRem = dataSpec.length;
+            this.totalLen = -1L;
+            this.isFirstChunk = true;
+            this.fullStreamMode = false;
+
+            if (!openNextChunk()) {
+                return 0L;
+            }
+            if (dataSpec.length != androidx.media3.common.C.LENGTH_UNSET) {
+                if (totalLen > 0L) {
+                    long avail = Math.max(0L, totalLen - dataSpec.position);
+                    return Math.min(dataSpec.length, avail);
+                }
+                return dataSpec.length;
+            }
+            if (totalLen > 0L) {
+                return Math.max(0L, totalLen - dataSpec.position);
+            }
+            return androidx.media3.common.C.LENGTH_UNSET;
+        }
+
+        private boolean openNextChunk() throws java.io.IOException {
+            closeChunk();
+            if (reqRem == 0L) return false;
+            if (totalLen > 0L && curPos >= totalLen) return false;
+
+            long chunkSize = isFirstChunk ? 262144L : 1048576L;
+            isFirstChunk = false;
+            if (reqRem > 0L && reqRem < chunkSize) chunkSize = reqRem;
+            long endByte = curPos + chunkSize - 1L;
+            if (totalLen > 0L && endByte >= totalLen) endByte = totalLen - 1L;
+            if (endByte < curPos) return false;
+
+            String target = uri.toString();
+            java.net.HttpURLConnection c = null;
+            int code = -1;
+            for (int hop = 0; hop < 5; hop++) {
+                c = (java.net.HttpURLConnection) new java.net.URL(target).openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(10000);
+                if (userAgent != null && !userAgent.isEmpty()) {
+                    c.setRequestProperty("User-Agent", userAgent);
+                }
+                if (extraHeaders != null) {
+                    for (java.util.Map.Entry<String, String> e : extraHeaders.entrySet()) {
+                        String k = e.getKey();
+                        String v = e.getValue();
+                        if (k == null || v == null) continue;
+                        if (k.equalsIgnoreCase("Range") || k.equalsIgnoreCase("User-Agent") || k.equalsIgnoreCase("Host")) continue;
+                        c.setRequestProperty(k, v);
+                    }
+                }
+                c.setRequestProperty("Range", "bytes=" + curPos + "-" + endByte);
+                code = c.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = c.getHeaderField("Location");
+                    c.disconnect();
+                    if (loc == null || loc.isEmpty()) throw new java.io.IOException("Redirect without location");
+                    target = new java.net.URL(new java.net.URL(target), loc).toString();
+                    continue;
+                }
+                break;
+            }
+            if (c == null) throw new java.io.IOException("No connection");
+            if (code == 416) {
+                c.disconnect();
+                return false;
+            }
+            if (code != 206 && code != 200) {
+                c.disconnect();
+                throw new java.io.IOException("HTTP " + code);
+            }
+            String cr = c.getHeaderField("Content-Range");
+            if (cr != null) {
+                int slash = cr.lastIndexOf('/');
+                if (slash != -1) {
+                    try {
+                        long t = Long.parseLong(cr.substring(slash + 1).trim());
+                        if (t > 0L) totalLen = t;
+                    } catch (Throwable ignored) {}
+                }
+            }
+            if (code == 200) {
+                fullStreamMode = true;
+                long cl = c.getContentLengthLong();
+                if (cl > 0L && totalLen <= 0L) totalLen = curPos + cl;
+            }
+            this.conn = c;
+            this.chunkIn = c.getInputStream();
+            return true;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
+            if (delegate != null) return delegate.read(buffer, offset, length);
+            if (length == 0) return 0;
+            if (reqRem == 0L) return androidx.media3.common.C.RESULT_END_OF_INPUT;
+            for (int tries = 0; tries < 2; tries++) {
+                if (chunkIn == null) {
+                    if (fullStreamMode || !openNextChunk()) {
+                        return androidx.media3.common.C.RESULT_END_OF_INPUT;
+                    }
+                }
+                int toRead = length;
+                if (reqRem > 0L && toRead > reqRem) toRead = (int) reqRem;
+                int n = chunkIn.read(buffer, offset, toRead);
+                if (n > 0) {
+                    curPos += n;
+                    if (reqRem > 0L) reqRem -= n;
+                    return n;
+                }
+                closeChunk();
+                if (fullStreamMode) return androidx.media3.common.C.RESULT_END_OF_INPUT;
+                if (totalLen > 0L && curPos >= totalLen) return androidx.media3.common.C.RESULT_END_OF_INPUT;
+                if (reqRem == 0L) return androidx.media3.common.C.RESULT_END_OF_INPUT;
+            }
+            return androidx.media3.common.C.RESULT_END_OF_INPUT;
+        }
+
+        @Override
+        public android.net.Uri getUri() {
+            return (delegate != null) ? delegate.getUri() : uri;
+        }
+
+        @Override
+        public java.util.Map<String, java.util.List<String>> getResponseHeaders() {
+            if (delegate != null) return delegate.getResponseHeaders();
+            return (conn != null && conn.getHeaderFields() != null) ? conn.getHeaderFields() : java.util.Collections.emptyMap();
+        }
+
+        private void closeChunk() {
+            if (chunkIn != null) {
+                try { chunkIn.close(); } catch (Throwable ignored) {}
+                chunkIn = null;
+            }
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+                conn = null;
+            }
+        }
+
+        @Override
+        public void close() throws java.io.IOException {
+            if (delegate != null) {
+                try { delegate.close(); } finally { delegate = null; }
+            }
+            closeChunk();
+        }
+    }
+
 }
