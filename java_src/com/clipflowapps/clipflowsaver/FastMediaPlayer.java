@@ -451,11 +451,11 @@ public class FastMediaPlayer {
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
                 final androidx.media3.datasource.DataSource.Factory dsf = new YoutubeRangeDataSourceFactory(hf, ua, extra);
 
-                MediaSource primary = new ProgressiveMediaSource.Factory(dsf)
+                MediaSource primary = new ProgressiveMediaSource.Factory(dsf).setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() { @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info) { String m = (info != null && info.exception != null && info.exception.getMessage() != null) ? info.exception.getMessage() : ""; if (m.contains("HTTP 403") || m.contains("HTTP 404") || m.contains("HTTP 410")) return androidx.media3.common.C.TIME_UNSET; return super.getRetryDelayMsFor(info); } })
                     .createMediaSource(MediaItem.fromUri(pUri));
                 MediaSource finalSrc = primary;
                 if (pAud != null) {
-                    MediaSource aSrc = new ProgressiveMediaSource.Factory(dsf)
+                    MediaSource aSrc = new ProgressiveMediaSource.Factory(dsf).setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() { @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info) { String m = (info != null && info.exception != null && info.exception.getMessage() != null) ? info.exception.getMessage() : ""; if (m.contains("HTTP 403") || m.contains("HTTP 404") || m.contains("HTTP 410")) return androidx.media3.common.C.TIME_UNSET; return super.getRetryDelayMsFor(info); } })
                         .createMediaSource(MediaItem.fromUri(pAud));
                     finalSrc = new MergingMediaSource(primary, aSrc);
                 }
@@ -796,7 +796,8 @@ public class FastMediaPlayer {
             if (reqRem == 0L) return false;
             if (totalLen > 0L && curPos >= totalLen) return false;
 
-            long chunkSize = isFirstChunk ? 262144L : 1048576L;
+            // [MYTUBE_HOOK:FMP_CHUNK_SIZE]
+            long chunkSize = (isFirstChunk && curPos == 0L) ? 262144L : 1048576L;
             isFirstChunk = false;
             if (reqRem > 0L && reqRem < chunkSize) chunkSize = reqRem;
             long endByte = curPos + chunkSize - 1L;

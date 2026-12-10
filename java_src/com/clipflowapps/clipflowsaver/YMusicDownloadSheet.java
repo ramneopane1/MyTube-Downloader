@@ -301,7 +301,7 @@ public class YMusicDownloadSheet {
         // Big orange CTA Download button
         final TextView btnDownload = new TextView(act);
         btnDownload.setTextColor(Color.WHITE);
-        btnDownload.setTextSize(15.5f);
+        btnDownload.setTextSize(15.6f);
         btnDownload.setTypeface(null, Typeface.BOLD);
         btnDownload.setGravity(Gravity.CENTER);
         btnDownload.setBackground(rounded(ORANGE_BTN, 12, 0, 0, act));

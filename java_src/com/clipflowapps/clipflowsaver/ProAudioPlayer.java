@@ -1019,7 +1019,29 @@ public class ProAudioPlayer {
                         try { resumeSeekMs = Math.max(0L, player.getCurrentPosition()); } catch (Throwable ignored) {}
                         player.reset();
                         attachMediaPlayerListeners(player, f);
-                        if (resumeSeekMs > 1000L && appCtx != null) {
+                        // [MYTUBE_HOOK:SEEK_403_RECOVERY]
+                        String _warmU = "";
+                        java.util.Map<String, String> _warmH = null;
+                        try {
+                            org.json.JSONObject _wj = VIDEO_FMT_CACHE.get(errVid);
+                            org.json.JSONObject _wa = (_wj != null) ? _wj.optJSONObject("audio") : null;
+                            if (_wa != null) {
+                                _warmU = _wa.optString("m4a_url", "");
+                                org.json.JSONObject _wh = _wa.optJSONObject("headers");
+                                if (_wh != null && _wh.length() > 0) {
+                                    _warmH = new java.util.HashMap<>();
+                                    java.util.Iterator<String> _it = _wh.keys();
+                                    while (_it.hasNext()) {
+                                        String _k = _it.next();
+                                        String _v = _wh.optString(_k, "");
+                                        if (!_v.isEmpty()) _warmH.put(_k, _v);
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        if (!_warmU.isEmpty() && appCtx != null) {
+                            player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_warmU), _warmH, resumeSeekMs);
+                        } else if (resumeSeekMs > 1000L && appCtx != null) {
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, resumeSeekMs);
                         } else {
                             player.setDataSource(proxyU);
@@ -1068,6 +1090,31 @@ public class ProAudioPlayer {
         if (appCtx != null) {
             int port = getYtmBridgePort();
         String[] _fd = resolveDirectInnertubeFast(vid, port);
+        // [MYTUBE_HOOK:POST_FAST_RESOLVE]
+        if (_fd != null && _fd.length >= 2 && _fd[0] != null && _fd[0].startsWith("http")) {
+            final String _wVid = vid;
+            final String _wPort = String.valueOf(port);
+            new Thread(() -> {
+                try {
+                    if (VIDEO_FMT_CACHE.get(_wVid) != null) return;
+                    java.net.HttpURLConnection _wc = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:" + _wPort + "/formats?id=" + _wVid).openConnection();
+                    _wc.setConnectTimeout(4000);
+                    _wc.setReadTimeout(14000);
+                    if (_wc.getResponseCode() == 200) {
+                        java.io.BufferedReader _br = new java.io.BufferedReader(new java.io.InputStreamReader(_wc.getInputStream()));
+                        StringBuilder _sb = new StringBuilder();
+                        String _ln;
+                        while ((_ln = _br.readLine()) != null) _sb.append(_ln);
+                        _br.close();
+                        org.json.JSONObject _jo = new org.json.JSONObject(_sb.toString());
+                        if (_jo.optJSONObject("audio") != null || (_jo.optJSONArray("videos") != null && _jo.optJSONArray("videos").length() > 0)) {
+                            VIDEO_FMT_CACHE.put(_wVid, _jo);
+                        }
+                    }
+                    _wc.disconnect();
+                } catch (Throwable ignored) {}
+            }, "WarmSdk-" + _wVid).start();
+        }
         if (_fd != null && _fd.length >= 2 && _fd[0] != null && _fd[0].startsWith("http")) { ONLINE_STREAM_CACHE.put(vid, _fd); return _fd; }
 
             for (int _bw = 0; _bw < 12 && port <= 0; _bw++) { try { Thread.sleep(250); } catch (Throwable ignored) {} port = getYtmBridgePort(); }
