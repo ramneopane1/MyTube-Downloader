@@ -605,6 +605,9 @@ public class FastMediaPlayer {
             if (exo != null && isMainThread()) {
                 long pos = exo.getCurrentPosition();
                 int ip = pos < 0 ? 0 : (int) pos;
+                if (ip == 0 && cachedPos > 1000 && exo.getPlaybackState() == Player.STATE_IDLE) {
+                    return cachedPos;
+                }
                 cachedPos = ip;
                 return ip;
             }
@@ -759,7 +762,9 @@ public class FastMediaPlayer {
             close();
             this.uri = dataSpec.uri;
             String host = (uri != null && uri.getHost() != null) ? uri.getHost().toLowerCase() : "";
-            if (!host.contains("googlevideo.com")) {
+            String rPath = (uri != null && uri.getPath() != null) ? uri.getPath() : "";
+            boolean isRangeTarget = host.contains("googlevideo.com") || (("127.0.0.1".equals(host) || "localhost".equals(host)) && rPath.startsWith("/proxy"));
+            if (!isRangeTarget) {
                 delegate = fallbackFactory.createDataSource();
                 if (listener != null) delegate.addTransferListener(listener);
                 return delegate.open(dataSpec);
@@ -805,7 +810,7 @@ public class FastMediaPlayer {
                 c = (java.net.HttpURLConnection) new java.net.URL(target).openConnection();
                 c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(4000);
-                c.setReadTimeout(10000);
+                c.setReadTimeout((target.contains("127.0.0.1") || target.contains("localhost")) ? 18000 : 10000);
                 if (userAgent != null && !userAgent.isEmpty()) {
                     c.setRequestProperty("User-Agent", userAgent);
                 }
