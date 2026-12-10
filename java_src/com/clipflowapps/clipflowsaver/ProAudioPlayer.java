@@ -1069,7 +1069,7 @@ public class ProAudioPlayer {
                     bConn = (HttpURLConnection) bu.openConnection();
                     bConn.setRequestMethod("GET");
                     bConn.setConnectTimeout(4500);
-                    bConn.setReadTimeout(8000);
+                    bConn.setReadTimeout(18000);
                     int code = bConn.getResponseCode();
                     String body = readStreamAutoGzip(bConn);
                     if (code == 200 && !body.isEmpty()) {
@@ -1949,19 +1949,6 @@ public class ProAudioPlayer {
                             }
                         }
                     }
-                    // Eagerly pre-warm next tracks
-            if (queue.size() > 1) {
-                for (int _st : new int[]{1, 2, 3, -1}) {
-                    if (Math.abs(_st) >= queue.size()) continue;
-                    final File _nf = queue.get(((curIdx + _st) % queue.size() + queue.size()) % queue.size());
-                    if (isOnlineFile(_nf)) {
-                        final String _nv = extractOnlineVid(_nf);
-                        if (_nv != null && _nv.length() == 11 && !ONLINE_STREAM_CACHE.containsKey(_nv)) {
-                            STREAM_POOL.submit(() -> { try { resolveYouTubeAudioStream(_nv); } catch (Throwable ignored) {} });
-                        }
-                    }
-                }
-            }
             final String[] streamPair = resolveYouTubeAudioStream(vid);
             if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) { prewarmAudioStreamsAround(curIdx); }
                     MAIN.post(() -> {

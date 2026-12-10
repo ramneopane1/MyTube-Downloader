@@ -500,6 +500,7 @@ public class AutoUpdateManager {
         new Thread(() -> {
             final File finalApk = UpdateApkProvider.getUpdateApkFile(appCtx);
             File pDir = finalApk.getParentFile(); if (pDir != null && !pDir.exists()) pDir.mkdirs(); final File tmpApk = new File(pDir, "mytube_update.apk");
+            if (tmpApk.getParentFile() != null && !tmpApk.getParentFile().exists()) tmpApk.getParentFile().mkdirs();
             java.util.concurrent.ExecutorService pool = null;
             try {
                 try { if (tmpApk.getParentFile() != null) tmpApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
@@ -644,7 +645,7 @@ public class AutoUpdateManager {
                         long got = 0L;
                         long lastTick = 0L;
                         try (InputStream in = conn.getInputStream();
-                             FileOutputStream out = new FileOutputStream(ensureParentDir(tmpApk))) {
+                             FileOutputStream out = new FileOutputStream(tmpApk)) {
                             byte[] buf = new byte[65536];
                             int n;
                             while ((n = in.read(buf)) > 0) {
@@ -673,7 +674,7 @@ public class AutoUpdateManager {
 
                 try { if (tmpApk.getParentFile() != null) tmpApk.getParentFile().mkdirs(); if (finalApk.getParentFile() != null) finalApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
                 if (finalApk.exists()) finalApk.delete();
-                if (!tmpApk.renameTo(finalApk)) { try (InputStream ci = new java.io.FileInputStream(tmpApk); FileOutputStream co = new FileOutputStream(ensureParentDir(finalApk))) { byte[] b = new byte[65536]; int n; while ((n = ci.read(b)) > 0) co.write(b, 0, n); } tmpApk.delete(); }
+                if (!tmpApk.renameTo(finalApk)) { try (InputStream ci = new java.io.FileInputStream(tmpApk); FileOutputStream co = new FileOutputStream(finalApk)) { byte[] b = new byte[65536]; int n; while ((n = ci.read(b)) > 0) co.write(b, 0, n); } tmpApk.delete(); }
                 if (!finalApk.exists() || finalApk.length() < 5000000L) throw new Exception("APK file incomplete");
                 sDownloadedTag = tag;
                 sDownloading = false;
@@ -781,6 +782,73 @@ public class AutoUpdateManager {
                     .show();
             }, 900);
         } catch (Throwable ignored) {}
+    }
+
+
+    private static String fetchReleaseNotesForTag(String rawTag) {
+        if (rawTag == null) return "";
+        String tag = rawTag.split("[?#]")[0].trim();
+        if (tag.isEmpty()) return "";
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                "https://api.github.com/repos/ramneopane1/MyTube-Releases/releases/tags/" + tag
+            ).openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(5000);
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("User-Agent", "MyTube-Updater");
+            if (c.getResponseCode() == 200) {
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                String b = new org.json.JSONObject(sb.toString()).optString("body", "").trim();
+                if (!b.isEmpty()) return b;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(
+                "https://github.com/ramneopane1/MyTube-Releases/releases/tag/" + tag
+            ).openConnection();
+            h.setConnectTimeout(6000);
+            h.setReadTimeout(6000);
+            h.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)");
+            if (h.getResponseCode() == 200) {
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(h.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line).append("\n");
+                br.close();
+                String html = sb.toString();
+                int mdIdx = html.indexOf("markdown-body");
+                if (mdIdx != -1) {
+                    int gt = html.indexOf(">", mdIdx);
+                    int endDiv = html.indexOf("</div>", gt);
+                    if (gt != -1 && endDiv != -1) {
+                        String sec = html.substring(gt + 1, endDiv)
+                            .replaceAll("(?i)<li[^>]*>", "\n• ")
+                            .replaceAll("(?i)<br\\s*/?>", "\n")
+                            .replaceAll("<[^>]+>", " ")
+                            .replace("&amp;", "&")
+                            .replace("&quot;", "\"")
+                            .replace("&#39;", "'")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">");
+                        StringBuilder clean = new StringBuilder();
+                        for (String ln : sec.split("\n")) {
+                            String t = ln.replaceAll("\\s+", " ").trim();
+                            if (!t.isEmpty()) {
+                                if (clean.length() > 0) clean.append("\n");
+                                clean.append(t);
+                            }
+                        }
+                        if (clean.length() > 0) return clean.toString();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
     }
 
 }
