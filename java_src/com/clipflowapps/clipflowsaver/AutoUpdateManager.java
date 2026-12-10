@@ -92,10 +92,10 @@ public class AutoUpdateManager {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
-                return "15.0";
+                return "15.1";
             }
         } catch (Throwable ignored) {}
-        return "15.0";
+        return "15.1";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -193,6 +193,7 @@ public class AutoUpdateManager {
                 redirConn.disconnect();
 
                 if (loc != null && loc.contains("/releases/tag/")) {
+                try { String _fn = fetchReleaseNotesForTag(loc.substring(loc.lastIndexOf("/") + 1).trim()); if (!_fn.isEmpty()) body = _fn; } catch (Throwable ignored) {}
                     int idx = loc.indexOf("/releases/tag/");
                     String t = loc.substring(idx + "/releases/tag/".length()).trim();
                     int q = t.indexOf('?');
@@ -334,7 +335,7 @@ public class AutoUpdateManager {
         msgTv.setText("Version " + tag + formatReleaseNotes(notes));
         msgTv.setTextColor(Color.parseColor("#B0BEC5"));
         msgTv.setTextSize(13);
-        msgTv.setGravity(Gravity.CENTER);
+        msgTv.setGravity((notes != null && (notes.contains("•") || notes.contains("\n"))) ? Gravity.START : Gravity.CENTER);
         msgTv.setPadding(0, dp(act, 10), 0, dp(act, 14));
         box.addView(msgTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -643,7 +644,7 @@ public class AutoUpdateManager {
                         long got = 0L;
                         long lastTick = 0L;
                         try (InputStream in = conn.getInputStream();
-                             FileOutputStream out = new FileOutputStream(tmpApk)) {
+                             FileOutputStream out = new FileOutputStream(ensureParentDir(tmpApk))) {
                             byte[] buf = new byte[65536];
                             int n;
                             while ((n = in.read(buf)) > 0) {
@@ -672,7 +673,7 @@ public class AutoUpdateManager {
 
                 try { if (tmpApk.getParentFile() != null) tmpApk.getParentFile().mkdirs(); if (finalApk.getParentFile() != null) finalApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
                 if (finalApk.exists()) finalApk.delete();
-                if (!tmpApk.renameTo(finalApk)) { try (InputStream ci = new java.io.FileInputStream(tmpApk); FileOutputStream co = new FileOutputStream(finalApk)) { byte[] b = new byte[65536]; int n; while ((n = ci.read(b)) > 0) co.write(b, 0, n); } tmpApk.delete(); }
+                if (!tmpApk.renameTo(finalApk)) { try (InputStream ci = new java.io.FileInputStream(tmpApk); FileOutputStream co = new FileOutputStream(ensureParentDir(finalApk))) { byte[] b = new byte[65536]; int n; while ((n = ci.read(b)) > 0) co.write(b, 0, n); } tmpApk.delete(); }
                 if (!finalApk.exists() || finalApk.length() < 5000000L) throw new Exception("APK file incomplete");
                 sDownloadedTag = tag;
                 sDownloading = false;
