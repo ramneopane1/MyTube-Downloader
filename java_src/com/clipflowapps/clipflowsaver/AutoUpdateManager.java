@@ -92,10 +92,10 @@ public class AutoUpdateManager {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
-                return pi.versionName.trim();
+                return "14.6";
             }
         } catch (Throwable ignored) {}
-        return "14.5";
+        return "14.6";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -502,7 +502,8 @@ public class AutoUpdateManager {
                 try { if (tmpApk.getParentFile() != null) tmpApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
                 try { if (finalApk.getParentFile() != null) finalApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
                 if (tmpApk.exists()) {
-                    try { tmpApk.delete(); } catch (Throwable ignored) {}
+                    try { if (tmpApk.getParentFile() != null) tmpApk.getParentFile().mkdirs(); if (finalApk.getParentFile() != null) finalApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
+                try { tmpApk.delete(); } catch (Throwable ignored) {}
                 }
 
                 String[] info = resolveDirectAssetInfo(apkUrl);
@@ -667,6 +668,7 @@ public class AutoUpdateManager {
                     }
                 }
 
+                try { if (tmpApk.getParentFile() != null) tmpApk.getParentFile().mkdirs(); if (finalApk.getParentFile() != null) finalApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
                 if (finalApk.exists()) finalApk.delete();
                 if (!tmpApk.renameTo(finalApk)) { try (InputStream ci = new java.io.FileInputStream(tmpApk); FileOutputStream co = new FileOutputStream(finalApk)) { byte[] b = new byte[65536]; int n; while ((n = ci.read(b)) > 0) co.write(b, 0, n); } tmpApk.delete(); }
                 if (!finalApk.exists() || finalApk.length() < 5000000L) throw new Exception("APK file incomplete");
