@@ -227,10 +227,10 @@ public class FastMediaPlayer {
                         _dep++;
                     }
                     String _em = _eb.toString();
-                    boolean _isHardHttp = _em.contains("HTTP 403") || _em.contains("HTTP 404") || _em.contains("HTTP 410");
+                    boolean _isHardHttp = _e(m.contains("HTTP 403") || m.contains("Response code: 403")) || _em.contains("HTTP 404") || _em.contains("HTTP 410");
                     long _now = android.os.SystemClock.elapsedRealtime();
                     if (!_isHardHttp) {
-                        if ((_now - fmpLastSeekAt) < 140L) return;
+                        // [MYTUBE_HOOK:FMP_NO_SILENT_DROP] always self-heal instead of stranding in IDLE
                         if ((_now - fmpLastRetryAt) > 6000L) fmpTransientRetries = 0;
                         if (fmpTransientRetries < 2) {
                             fmpTransientRetries++;
@@ -490,11 +490,11 @@ public class FastMediaPlayer {
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
                 final androidx.media3.datasource.DataSource.Factory dsf = new YoutubeRangeDataSourceFactory(hf, ua, extra);
 
-                MediaSource primary = new ProgressiveMediaSource.Factory(dsf).setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() { @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info) { String m = (info != null && info.exception != null && info.exception.getMessage() != null) ? info.exception.getMessage() : ""; if (m.contains("HTTP 403") || m.contains("HTTP 404") || m.contains("HTTP 410")) return androidx.media3.common.C.TIME_UNSET; return super.getRetryDelayMsFor(info); } })
+                MediaSource primary = new ProgressiveMediaSource.Factory(dsf).setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() { @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info) { String m = (info != null && info.exception != null && info.exception.getMessage() != null) ? info.exception.getMessage() : ""; if ((m.contains("HTTP 403") || m.contains("Response code: 403")) || m.contains("HTTP 404") || m.contains("HTTP 410")) return androidx.media3.common.C.TIME_UNSET; return super.getRetryDelayMsFor(info); } })
                     .createMediaSource(MediaItem.fromUri(pUri));
                 MediaSource finalSrc = primary;
                 if (pAud != null) {
-                    MediaSource aSrc = new ProgressiveMediaSource.Factory(dsf).setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() { @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info) { String m = (info != null && info.exception != null && info.exception.getMessage() != null) ? info.exception.getMessage() : ""; if (m.contains("HTTP 403") || m.contains("HTTP 404") || m.contains("HTTP 410")) return androidx.media3.common.C.TIME_UNSET; return super.getRetryDelayMsFor(info); } })
+                    MediaSource aSrc = new ProgressiveMediaSource.Factory(dsf).setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() { @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info) { String m = (info != null && info.exception != null && info.exception.getMessage() != null) ? info.exception.getMessage() : ""; if ((m.contains("HTTP 403") || m.contains("Response code: 403")) || m.contains("HTTP 404") || m.contains("HTTP 410")) return androidx.media3.common.C.TIME_UNSET; return super.getRetryDelayMsFor(info); } })
                         .createMediaSource(MediaItem.fromUri(pAud));
                     finalSrc = new MergingMediaSource(primary, aSrc);
                 }
@@ -619,6 +619,7 @@ public class FastMediaPlayer {
         final int target = Math.max(0, msec);
         if (useExo) {
             cachedPos = target;
+            if (pendingStartPosMs > 0L) pendingStartPosMs = target;
             fmpLastSeekAt = android.os.SystemClock.elapsedRealtime();
             final int mySeq = fmpSeekSeq.incrementAndGet();
             FMP_SEEK_HANDLER.postDelayed(() -> {

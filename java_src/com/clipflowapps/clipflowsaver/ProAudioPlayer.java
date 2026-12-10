@@ -52,7 +52,8 @@ public class ProAudioPlayer {
     private static final Map<String, String[]> ONLINE_STREAM_CACHE = new ConcurrentHashMap<>();
     private static final ExecutorService STREAM_POOL = Executors.newCachedThreadPool();
     private static volatile int playGeneration = 0;
-    private static volatile int onlineStage = 0;
+    private static volatile int onlineStage = 0; onlineWarmAudioUsed = false;
+    private static volatile boolean onlineWarmAudioUsed = false;
     private static volatile String activeVideoQuality = "Audio-only";
     private static volatile boolean videoFirstFrameReady = false;
     private static final Map<String, JSONObject> VIDEO_FMT_CACHE = java.util.Collections.synchronizedMap(new HashMap<String, JSONObject>());
@@ -83,6 +84,60 @@ public class ProAudioPlayer {
         return null;
     }
 
+    // [MYTUBE_HOOK:AUDIO_FORMATS_PICKER]
+    private static Object[] pickAudioFromFormatsObj(org.json.JSONObject fmtObj) {
+        if (fmtObj == null) return null;
+        String u = "";
+        org.json.JSONObject hObj = null;
+        org.json.JSONObject ao = fmtObj.optJSONObject("audio");
+        if (ao != null) {
+            u = ao.optString("m4a_url", "");
+            if (u.isEmpty()) u = ao.optString("url", "");
+            hObj = ao.optJSONObject("headers");
+            if (u.isEmpty()) {
+                org.json.JSONObject m4a = ao.optJSONObject("m4a");
+                if (m4a != null) {
+                    u = m4a.optString("url", "");
+                    if (hObj == null) hObj = m4a.optJSONObject("headers");
+                }
+            }
+            if (u.isEmpty()) {
+                org.json.JSONObject op = ao.optJSONObject("opus");
+                if (op != null) {
+                    u = op.optString("url", "");
+                    if (hObj == null) hObj = op.optJSONObject("headers");
+                }
+            }
+        }
+        if (u.isEmpty()) {
+            org.json.JSONArray vids = fmtObj.optJSONArray("videos");
+            if (vids != null) {
+                for (int i = 0; i < vids.length(); i++) {
+                    org.json.JSONObject v = vids.optJSONObject(i);
+                    if (v == null) continue;
+                    String au = v.optString("audio_url", "");
+                    if (!au.isEmpty()) {
+                        u = au;
+                        if (hObj == null) hObj = v.optJSONObject("headers");
+                        break;
+                    }
+                }
+            }
+        }
+        if (u.isEmpty()) return null;
+        java.util.Map<String, String> hdrs = null;
+        if (hObj != null && hObj.length() > 0) {
+            hdrs = new java.util.HashMap<>();
+            java.util.Iterator<String> it = hObj.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                String v = hObj.optString(k, "");
+                if (!v.isEmpty()) hdrs.put(k, v);
+            }
+        }
+        return new Object[]{u, hdrs};
+    }
+    
     private static String[] pickVideoFromFormatsObj(JSONObject fmtObj, String qReq) {
         if (fmtObj == null) return null;
         org.json.JSONArray vids = fmtObj.optJSONArray("videos");
@@ -1005,7 +1060,6 @@ public class ProAudioPlayer {
                 syncSessionState(); updateNotif(); notifyUi();
             }
         });
-        final boolean[] _warmFallbackUsed = {false};
         player.setOnErrorListener((p, w, e) -> {
             // [MYTUBE_HOOK:PAP_STALE_ERR_GUARD]
             if (mp != null && mp != player) return true;
@@ -1014,37 +1068,93 @@ public class ProAudioPlayer {
                 String[] cachedInfo = ONLINE_STREAM_CACHE.get(errVid);
                 String proxyU = (cachedInfo != null && cachedInfo.length >= 3) ? cachedInfo[2] : "";
                 String cacheU = (cachedInfo != null && cachedInfo.length >= 4) ? cachedInfo[3] : "";
+                // [MYTUBE_HOOK:AUDIO_SEEK_V158_RECOVERY]
                 if (onlineStage < 2 && !proxyU.isEmpty()) {
                     onlineStage = 2;
                     prepared = false;
                     try {
-                        long resumeSeekMs = 0L;
-                        try { resumeSeekMs = Math.max(0L, player.getCurrentPosition()); } catch (Throwable ignored) {}
+                        long _tmpSeek = 0L;
+                        try { _tmpSeek = Math.max(0L, player.getCurrentPosition()); } catch (Throwable ignored) {}
+                        final long resumeSeekMs = _tmpSeek;
+                        final String _tVid = errVid;
+                        final String _tProxyU = proxyU;
+                        Object[] _warmPick = pickAudioFromFormatsObj(VIDEO_FMT_CACHE.get(_tVid));
+                        if (_warmPick != null && appCtx != null) {
+                            String _warmU = (String) _warmPick[0];
+                            @SuppressWarnings("unchecked")
+                            java.util.Map<String, String> _warmH = (java.util.Map<String, String>) _warmPick[1];
+                            onlineWarmAudioUsed = true;
+                            player.reset();
+                            attachMediaPlayerListeners(player, f);
+                            player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_warmU), _warmH, resumeSeekMs);
+                            player.prepareAsync();
+                            return true;
+                        }
+                        if (appCtx != null && _tProxyU.startsWith("http://127.0.0.1:")) {
+                            final int _si = _tProxyU.indexOf('/', 17);
+                            final String _fBase = (_si > 0) ? _tProxyU.substring(0, _si) : "";
+                            if (!_fBase.isEmpty()) {
+                                final int _myGen = playGeneration;
+                                new Thread(() -> {
+                                    Object[] _fetched = null;
+                                    try {
+                                        org.json.JSONObject _c = VIDEO_FMT_CACHE.get(_tVid);
+                                        if (_c != null) _fetched = pickAudioFromFormatsObj(_c);
+                                        if (_fetched == null) {
+                                            java.net.HttpURLConnection _hc = (java.net.HttpURLConnection) new java.net.URL(_fBase + "/formats?id=" + _tVid).openConnection();
+                                            _hc.setConnectTimeout(4000);
+                                            _hc.setReadTimeout(14000);
+                                            if (_hc.getResponseCode() == 200) {
+                                                java.io.BufferedReader _br = new java.io.BufferedReader(new java.io.InputStreamReader(_hc.getInputStream()));
+                                                StringBuilder _sb = new StringBuilder();
+                                                String _ln;
+                                                while ((_ln = _br.readLine()) != null) _sb.append(_ln);
+                                                _br.close();
+                                                org.json.JSONObject _jo = new org.json.JSONObject(_sb.toString());
+                                                if (_jo.optJSONObject("audio") != null || (_jo.optJSONArray("videos") != null && _jo.optJSONArray("videos").length() > 0)) {
+                                                    VIDEO_FMT_CACHE.put(_tVid, _jo);
+                                                }
+                                                _fetched = pickAudioFromFormatsObj(_jo);
+                                            }
+                                            _hc.disconnect();
+                                        }
+                                    } catch (Throwable ignored) {}
+                                    final Object[] _resPick = _fetched;
+                                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                                        if (playGeneration != _myGen || mp != player) return;
+                                        try {
+                                            long _latPos = resumeSeekMs;
+                                            try {
+                                                long _cp = player.getCurrentPosition();
+                                                if (_cp > 0L) _latPos = _cp;
+                                            } catch (Throwable ignored) {}
+                                            prepared = false;
+                                            player.reset();
+                                            attachMediaPlayerListeners(player, f);
+                                            if (_resPick != null) {
+                                                String _au = (String) _resPick[0];
+                                                @SuppressWarnings("unchecked")
+                                                java.util.Map<String, String> _ah = (java.util.Map<String, String>) _resPick[1];
+                                                onlineWarmAudioUsed = true;
+                                                player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_au), _ah, _latPos);
+                                            } else if (_latPos > 1000L) {
+                                                onlineWarmAudioUsed = false;
+                                                player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_tProxyU), null, _latPos);
+                                            } else {
+                                                onlineWarmAudioUsed = false;
+                                                player.setDataSource(_tProxyU);
+                                            }
+                                            player.prepareAsync();
+                                        } catch (Throwable ignored) {}
+                                    });
+                                }, "AudioSeekWarm-" + _tVid).start();
+                                return true;
+                            }
+                        }
+                        onlineWarmAudioUsed = false;
                         player.reset();
                         attachMediaPlayerListeners(player, f);
-                        // [MYTUBE_HOOK:SEEK_403_RECOVERY]
-                        String _warmU = "";
-                        java.util.Map<String, String> _warmH = null;
-                        try {
-                            org.json.JSONObject _wj = VIDEO_FMT_CACHE.get(errVid);
-                            org.json.JSONObject _wa = (_wj != null) ? _wj.optJSONObject("audio") : null;
-                            if (_wa != null) {
-                                _warmU = _wa.optString("m4a_url", "");
-                                org.json.JSONObject _wh = _wa.optJSONObject("headers");
-                                if (_wh != null && _wh.length() > 0) {
-                                    _warmH = new java.util.HashMap<>();
-                                    java.util.Iterator<String> _it = _wh.keys();
-                                    while (_it.hasNext()) {
-                                        String _k = _it.next();
-                                        String _v = _wh.optString(_k, "");
-                                        if (!_v.isEmpty()) _warmH.put(_k, _v);
-                                    }
-                                }
-                            }
-                        } catch (Throwable ignored) {}
-                        if (!_warmU.isEmpty() && appCtx != null) {
-                            _warmFallbackUsed[0] = true; player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_warmU), _warmH, resumeSeekMs);
-                        } else if (resumeSeekMs > 1000L && appCtx != null) {
+                        if (resumeSeekMs > 1000L && appCtx != null) {
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, resumeSeekMs);
                         } else {
                             player.setDataSource(proxyU);
@@ -1053,14 +1163,15 @@ public class ProAudioPlayer {
                         return true;
                     } catch (Throwable ignored) {}
                 }
-                // [MYTUBE_HOOK:PAP_WARM_TO_PROXY_FALLBACK]
-                if (onlineStage == 2 && _warmFallbackUsed[0] && !proxyU.isEmpty()) {
-                    _warmFallbackUsed[0] = false;
+                if (onlineStage == 2 && onlineWarmAudioUsed && !proxyU.isEmpty()) {
+                    onlineWarmAudioUsed = false;
+                    prepared = false;
                     try { VIDEO_FMT_CACHE.remove(errVid); } catch (Throwable ignored) {}
                     long _pSeek = 0L;
                     try { _pSeek = Math.max(0L, player.getCurrentPosition()); } catch (Throwable ignored) {}
                     try {
                         player.reset();
+                        attachMediaPlayerListeners(player, f);
                         if (_pSeek > 1000L && appCtx != null) {
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, _pSeek);
                         } else {
@@ -1963,7 +2074,7 @@ public class ProAudioPlayer {
                 String[] _fastPair = ONLINE_STREAM_CACHE.get(vid);
                 if ("Audio-only".equals(activeVideoQuality) && _fastPair != null && _fastPair.length >= 1 && _fastPair[0] != null && !_fastPair[0].isEmpty()) {
                     attachMediaPlayerListeners(mp, f);
-                    onlineStage = 1;
+                    onlineStage = 1; onlineWarmAudioUsed = false;
                     prepared = false;
                     try {
                         Map<String, String> _fh = new HashMap<>();
@@ -2025,7 +2136,7 @@ public class ProAudioPlayer {
                             }
                         }
                     }
-            onlineStage = 1; prepared = false; notifyUi();
+            onlineStage = 1; onlineWarmAudioUsed = false; prepared = false; notifyUi();
             final String[] streamPair = resolveYouTubeAudioStream(vid);
             if (streamPair != null && streamPair.length >= 1 && streamPair[0] != null && !streamPair[0].isEmpty()) { prewarmAudioStreamsAround(curIdx); }
                     MAIN.post(() -> {
@@ -2040,7 +2151,7 @@ public class ProAudioPlayer {
                         attachMediaPlayerListeners(mp, f);
                         final String proxyU = (streamPair.length >= 3) ? streamPair[2] : "";
                         final String cacheU = (streamPair.length >= 4) ? streamPair[3] : "";
-                        onlineStage = 1;
+                        onlineStage = 1; onlineWarmAudioUsed = false;
                         prepared = false;
                         try {
                             Map<String, String> hdrs = new HashMap<>();
