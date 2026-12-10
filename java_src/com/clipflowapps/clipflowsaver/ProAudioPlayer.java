@@ -1015,9 +1015,15 @@ public class ProAudioPlayer {
                     onlineStage = 2;
                     prepared = false;
                     try {
+                        long resumeSeekMs = 0L;
+                        try { resumeSeekMs = Math.max(0L, player.getCurrentPosition()); } catch (Throwable ignored) {}
                         player.reset();
                         attachMediaPlayerListeners(player, f);
-                        player.setDataSource(proxyU);
+                        if (resumeSeekMs > 1000L && appCtx != null) {
+                            player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, resumeSeekMs);
+                        } else {
+                            player.setDataSource(proxyU);
+                        }
                         player.prepareAsync();
                         return true;
                     } catch (Throwable ignored) {}
