@@ -142,6 +142,11 @@ public class ProVideoPlayer {
 
         final TextView btnSpeed = makePill(act, "1.0x", 0xAA1E293B, 10, 6, 12);
         topBar.addView(btnSpeed);
+        final TextView btnPip = makePill(act, "PiP", 0xAA0F766E, 10, 7);
+        LinearLayout.LayoutParams pipLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pipLp.leftMargin = dp(act, 6);
+        topBar.addView(btnPip, pipLp);
 
         if (onShare != null) {
             TextView btnShare = makePill(act, "Share", 0xAA15803D, 10, 6, 12);
@@ -324,6 +329,99 @@ public class ProVideoPlayer {
 
         // --- BUTTON ACTIONS ---
         btnBack.setOnClickListener(v -> dlg.dismiss());
+        btnPip.setOnClickListener(v -> {
+            try {
+                if (Build.VERSION.SDK_INT < 26 || !act.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+                    flashOsd.accept("PiP Android 8+ par supported hai");
+                    return;
+                }
+                final ViewGroup decorContent = act.findViewById(android.R.id.content);
+                if (decorContent == null) return;
+                final int resumeMs = Math.max(0, vv.getCurrentPosition());
+                final boolean shouldPlay = vv.isPlaying();
+                final float curSpd = speeds[spdIdx[0]];
+                try { vv.pause(); } catch (Throwable ignored) {}
+
+                final FrameLayout pipHost = new FrameLayout(act);
+                pipHost.setBackgroundColor(Color.BLACK);
+                pipHost.setElevation(dp(act, 24));
+                final VideoView pipVv = new VideoView(act);
+                FrameLayout.LayoutParams pvlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER);
+                pipHost.addView(pipVv, pvlp);
+                decorContent.addView(pipHost, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+                final boolean[] enteredPip = new boolean[]{false};
+                final boolean[] restored = new boolean[]{false};
+                final Runnable restoreFull = () -> {
+                    if (restored[0]) return;
+                    restored[0] = true;
+                    int backPos = resumeMs;
+                    boolean stillPlaying = shouldPlay;
+                    try {
+                        backPos = Math.max(0, pipVv.getCurrentPosition());
+                        stillPlaying = pipVv.isPlaying();
+                        pipVv.stopPlayback();
+                    } catch (Throwable ignored) {}
+                    try { decorContent.removeView(pipHost); } catch (Throwable ignored) {}
+                    try {
+                        if (!act.isFinishing()) {
+                            dlg.show();
+                            vv.seekTo(backPos);
+                            if (stillPlaying) {
+                                vv.start();
+                                btnPlay.setText("Pause");
+                            } else {
+                                btnPlay.setText("Play");
+                            }
+                            bumpHud.run();
+                        }
+                    } catch (Throwable ignored) {}
+                };
+
+                pipVv.setOnPreparedListener(mp -> {
+                    try {
+                        mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(curSpd));
+                    } catch (Throwable ignored) {}
+                    try {
+                        pipVv.seekTo(resumeMs);
+                        if (shouldPlay) pipVv.start();
+                    } catch (Throwable ignored) {}
+                });
+                pipVv.setOnCompletionListener(mp -> {
+                    restored[0] = true;
+                    try { decorContent.removeView(pipHost); } catch (Throwable ignored) {}
+                    try { dlg.dismiss(); } catch (Throwable ignored) {}
+                });
+                pipVv.setVideoURI(android.net.Uri.fromFile(file));
+
+                pipHost.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or2, ob) -> {
+                    boolean inPip = false;
+                    try { inPip = act.isInPictureInPictureMode(); } catch (Throwable ignored) {}
+                    if (inPip) {
+                        enteredPip[0] = true;
+                    } else if (enteredPip[0]) {
+                        pipHost.post(restoreFull);
+                    }
+                });
+
+                try { dlg.hide(); } catch (Throwable ignored) {}
+                android.app.PictureInPictureParams.Builder pb = new android.app.PictureInPictureParams.Builder();
+                int vw = vv.getWidth();
+                int vh = vv.getHeight();
+                if (vw > 0 && vh > 0 && (vw * 2.35f >= vh) && (vh * 2.35f >= vw)) {
+                    pb.setAspectRatio(new android.util.Rational(vw, vh));
+                }
+                if (!act.enterPictureInPictureMode(pb.build())) {
+                    restoreFull.run();
+                    flashOsd.accept("PiP start nahi ho paya");
+                }
+            } catch (Throwable e) {
+                try { dlg.show(); } catch (Throwable ignored) {}
+                flashOsd.accept("PiP error: " + e.getMessage());
+            }
+        });
 
         btnPlay.setOnClickListener(v -> {
             try {
