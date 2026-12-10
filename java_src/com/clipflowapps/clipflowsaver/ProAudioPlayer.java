@@ -52,7 +52,7 @@ public class ProAudioPlayer {
     private static final Map<String, String[]> ONLINE_STREAM_CACHE = new ConcurrentHashMap<>();
     private static final ExecutorService STREAM_POOL = Executors.newCachedThreadPool();
     private static volatile int playGeneration = 0;
-    private static volatile int onlineStage = 0; onlineWarmAudioUsed = false;
+    private static volatile int onlineStage = 0;
     private static volatile boolean onlineWarmAudioUsed = false;
     private static volatile String activeVideoQuality = "Audio-only";
     private static volatile boolean videoFirstFrameReady = false;
