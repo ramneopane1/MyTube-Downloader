@@ -1647,6 +1647,112 @@ public class ProAudioPlayer {
         try { if (loud != null) loud.release(); } catch (Throwable ignored) {} loud = null;
     }
 
+    private static android.media.audiofx.Equalizer sCustomEq = null;
+    private static android.media.audiofx.BassBoost sCustomBass = null;
+    private static int sCurrentSessionId = 0;
+    private static int sEqPresetIdx = 0;
+    private static int sBassPercent = 0;
+    private static long sSleepEndMs = 0L;
+    private static android.os.Handler sSleepHandler = null;
+    private static Runnable sSleepTask = null;
+
+    private static void applyCustomEqAndBass() {
+        int sid = sCurrentSessionId;
+        if (sid <= 0) return;
+        try {
+            if (sCustomEq != null) { try { sCustomEq.release(); } catch (Throwable ignored) {} sCustomEq = null; }
+            if (sEqPresetIdx > 0) {
+                sCustomEq = new android.media.audiofx.Equalizer(1, sid);
+                short bands = sCustomEq.getNumberOfBands();
+                short[] range = sCustomEq.getBandLevelRange();
+                short minL = range[0], maxL = range[1];
+                for (short b = 0; b < bands; b++) {
+                    float ratio = (bands > 1) ? ((float) b / (float) (bands - 1)) : 0.5f;
+                    float gain = 0f;
+                    if (sEqPresetIdx == 1) {
+                        gain = (ratio < 0.35f) ? 0.85f : (ratio < 0.65f ? 0.15f : 0.25f);
+                    } else if (sEqPresetIdx == 2) {
+                        gain = (ratio < 0.25f) ? 0.45f : (ratio < 0.70f ? 0.55f : 0.65f);
+                    } else if (sEqPresetIdx == 3) {
+                        gain = (ratio >= 0.25f && ratio <= 0.75f) ? 0.75f : -0.15f;
+                    } else if (sEqPresetIdx == 4) {
+                        gain = (ratio > 0.55f) ? 0.85f : 0.05f;
+                    }
+                    short target = (short) Math.max(minL, Math.min(maxL, (int) (gain * maxL)));
+                    sCustomEq.setBandLevel(b, target);
+                }
+                sCustomEq.setEnabled(true);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            if (sCustomBass != null) { try { sCustomBass.release(); } catch (Throwable ignored) {} sCustomBass = null; }
+            if (sBassPercent > 0) {
+                sCustomBass = new android.media.audiofx.BassBoost(1, sid);
+                if (sCustomBass.getStrengthSupported()) {
+                    short str = (short) Math.max(0, Math.min(1000, sBassPercent * 10));
+                    sCustomBass.setStrength(str);
+                }
+                sCustomBass.setEnabled(true);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static void setEqPreset(int presetIdx) {
+        sEqPresetIdx = Math.max(0, Math.min(4, presetIdx));
+        applyCustomEqAndBass();
+    }
+
+    public static int getEqPreset() {
+        return sEqPresetIdx;
+    }
+
+    public static void setBassBoostPercent(int pct) {
+        sBassPercent = Math.max(0, Math.min(100, pct));
+        applyCustomEqAndBass();
+    }
+
+    public static int getBassBoostPercent() {
+        return sBassPercent;
+    }
+
+    public static void setSleepTimerMinutes(int mins) {
+        try {
+            if (sSleepHandler == null) {
+                sSleepHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+            }
+            if (sSleepTask != null) {
+                sSleepHandler.removeCallbacks(sSleepTask);
+                sSleepTask = null;
+            }
+            if (mins <= 0) {
+                sSleepEndMs = 0L;
+                return;
+            }
+            long delayMs = mins * 60000L;
+            sSleepEndMs = System.currentTimeMillis() + delayMs;
+            sSleepTask = new Runnable() {
+                @Override
+                public void run() {
+                    sSleepEndMs = 0L;
+                    try {
+                        if (isPlayingNow()) togglePlayPause();
+                    } catch (Throwable ignored) {}
+                }
+            };
+            sSleepHandler.postDelayed(sSleepTask, delayMs);
+        } catch (Throwable ignored) {}
+    }
+
+    public static int getSleepTimerRemainingMin() {
+        if (sSleepEndMs <= 0L) return 0;
+        long rem = sSleepEndMs - System.currentTimeMillis();
+        if (rem <= 0L) {
+            sSleepEndMs = 0L;
+            return 0;
+        }
+        return (int) ((rem + 59999L) / 60000L);
+    }
+
     private static void attachEffects(int sid) {
         if (!eqEnabled && bassPct <= 0 && virtPct <= 0) { releaseEffects(); return; }
         releaseEffects();
@@ -1665,6 +1771,9 @@ public class ProAudioPlayer {
         if (Build.VERSION.SDK_INT >= 19) {
             try { loud = new LoudnessEnhancer(sid); loud.setTargetGain(450); loud.setEnabled(stableVol); } catch (Throwable ignored) { loud = null; }
         }
+    
+        sCurrentSessionId = sid;
+        applyCustomEqAndBass();
     }
 
     private static void applySpeedPitch() {

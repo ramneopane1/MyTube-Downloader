@@ -4000,9 +4000,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v14.4"
+        self.title = "MyTube Downloader v14.5"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v14.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v14.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4074,6 +4074,10 @@ class MyTubeApp(App):
         self.locker_btn.bind(on_release=lambda *_: self.open_private_locker())
         studio_row.add_widget(self.studio_btn)
         studio_row.add_widget(self.locker_btn)
+        self.eq_sound_btn = Button(text='EQ & Sound', background_color=(0.82, 0.36, 0.08, 1), color=(1, 1, 1, 1), bold=True)
+        self.eq_sound_btn.bind(on_release=lambda *_: self._open_eq_sound_popup())
+        studio_row.add_widget(self.eq_sound_btn)
+
         root.add_widget(studio_row)
         self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="15sp", bold=True)
         self.reopen_btn.bind(on_release=lambda *_: self.reopen_last_popup())
@@ -4091,7 +4095,7 @@ class MyTubeApp(App):
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        # === Persistent Floating Mini-Player Bar (v14.4) ===
+        # === Persistent Floating Mini-Player Bar (v14.5) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -4228,7 +4232,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v14.4[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v14.5[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -4716,6 +4720,71 @@ class MyTubeApp(App):
             Clock.schedule_once(self._sync_mini_player, 0.25)
         except Exception:
             pass
+
+
+    def _open_eq_sound_popup(self):
+        try:
+            from jnius import autoclass
+            from kivy.uix.popup import Popup
+            from kivy.uix.slider import Slider
+            PAP = autoclass("com.clipflowapps.clipflowsaver.ProAudioPlayer")
+            cur_preset = int(PAP.getEqPreset())
+            cur_bass = int(PAP.getBassBoostPercent())
+            cur_sleep = int(PAP.getSleepTimerRemainingMin())
+
+            box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+            presets = ["Normal", "Bass Boost", "Raag / Classical", "Vocal", "Treble"]
+            eq_lbl = Label(text=f"Equalizer Preset: {presets[cur_preset]}", size_hint_y=None, height=dp(26), color=(1, 0.82, 0.55, 1), bold=True)
+            box.add_widget(eq_lbl)
+
+            p_row1 = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(38), spacing=dp(6))
+            p_row2 = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(38), spacing=dp(6))
+            def set_p(idx):
+                PAP.setEqPreset(idx)
+                eq_lbl.text = f"Equalizer Preset: {presets[idx]}"
+            for idx, pname in enumerate(presets):
+                b = Button(text=pname, font_size="12sp", background_color=(0.90, 0.42, 0.08, 1))
+                b.bind(on_release=lambda *_a, i=idx: set_p(i))
+                (p_row1 if idx < 3 else p_row2).add_widget(b)
+            box.add_widget(p_row1)
+            box.add_widget(p_row2)
+
+            bass_lbl = Label(text=f"Bass Boost: {cur_bass}%", size_hint_y=None, height=dp(24), color=(1, 0.90, 0.78, 1))
+            bass_slider = Slider(min=0, max=100, step=5, value=cur_bass, size_hint_y=None, height=dp(34))
+            def on_bass(_inst, val):
+                iv = int(val)
+                bass_lbl.text = f"Bass Boost: {iv}%"
+                PAP.setBassBoostPercent(iv)
+            bass_slider.bind(value=on_bass)
+            box.add_widget(bass_lbl)
+            box.add_widget(bass_slider)
+
+            sleep_lbl = Label(
+                text=(f"Sleep Timer: {cur_sleep} min bacha hai" if cur_sleep > 0 else "Sleep Timer: Off"),
+                size_hint_y=None,
+                height=dp(26),
+                color=(0.65, 0.92, 1, 1),
+                bold=True,
+            )
+            box.add_widget(sleep_lbl)
+
+            t_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(38), spacing=dp(6))
+            def set_tm(mins):
+                PAP.setSleepTimerMinutes(mins)
+                sleep_lbl.text = (f"Sleep Timer: {mins} min set" if mins > 0 else "Sleep Timer: Off")
+            for mins, tname in [(0, "Off"), (15, "15m"), (30, "30m"), (45, "45m"), (60, "60m")]:
+                tb = Button(text=tname, font_size="12sp", background_color=(0.22, 0.32, 0.44, 1))
+                tb.bind(on_release=lambda *_a, m=mins: set_tm(m))
+                t_row.add_widget(tb)
+            box.add_widget(t_row)
+
+            close_btn = Button(text="Done", size_hint_y=None, height=dp(42), background_color=(0.95, 0.45, 0.08, 1), bold=True)
+            pop = Popup(title="MyTube Pro Equalizer & Sleep Timer", content=box, size_hint=(0.92, 0.68))
+            close_btn.bind(on_release=pop.dismiss)
+            box.add_widget(close_btn)
+            pop.open()
+        except Exception as ex:
+            self.status_lbl.text = f"EQ Error: {ex}"
 
     def on_resume(self):
         Clock.schedule_once(self._sync_mini_player, 0.3)

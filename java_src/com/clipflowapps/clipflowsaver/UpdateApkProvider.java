@@ -18,7 +18,7 @@ public class UpdateApkProvider extends ContentProvider {
     public static final String APK_MIME = "application/vnd.android.package-archive";
 
     public static File getUpdateApkFile(Context ctx) {
-        File dir = new File(ctx.getCacheDir(), "apk_updates");
+        File dir = ctx.getCacheDir();
         if (dir == null) dir = ctx.getCacheDir();
         if (dir != null && !dir.exists()) dir.mkdirs();
         return new File(dir, "mytube_update.apk");

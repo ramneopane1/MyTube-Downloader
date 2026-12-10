@@ -257,10 +257,10 @@ public class YMusicOnlineActivity extends Activity {
 
     // Library Tab Chips (Offline My Music + YouTube Account Feeds)
     private static final String[] LIB_ACCOUNT_CHIPS = {
-        "My Music (Offline)", "Subscriptions", "History", "Liked Videos", "Watch Later", "Playlists", "Recent Online"
+        "Subscriptions", "History", "Liked Videos", "Watch Later", "Playlists", "Recent Online"
     };
     private static final String[] LIB_ACCOUNT_TYPES = {
-        "offline", "subs", "history", "liked", "watchlater", "playlists", "recent_online"
+        "subs", "history", "liked", "watchlater", "playlists", "recent_online"
     };
 
     private int dp(int v) {
@@ -3664,7 +3664,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v14.4");
+        dSub.setText("Audio & Video Hub  ·  v14.5");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

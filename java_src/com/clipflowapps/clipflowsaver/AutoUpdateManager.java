@@ -95,7 +95,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "14.4";
+        return "14.5";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -499,6 +499,8 @@ public class AutoUpdateManager {
             File pDir = finalApk.getParentFile(); if (pDir != null && !pDir.exists()) pDir.mkdirs(); final File tmpApk = new File(pDir, "mytube_update.apk");
             java.util.concurrent.ExecutorService pool = null;
             try {
+                try { if (tmpApk.getParentFile() != null) tmpApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
+                try { if (finalApk.getParentFile() != null) finalApk.getParentFile().mkdirs(); } catch (Throwable ignored) {}
                 if (tmpApk.exists()) {
                     try { tmpApk.delete(); } catch (Throwable ignored) {}
                 }
