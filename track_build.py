@@ -1,8 +1,12 @@
-import os, re, time, json, zipfile, subprocess
+import os, re, glob, time, json, zipfile, subprocess
 
 home = os.path.expanduser("~")
 repo = os.path.join(home, "MyTube-Downloader")
 sha = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+cmsg = subprocess.check_output(["git", "-C", repo, "log", "-1", "--pretty=%s"], text=True).strip()
+mv = re.search(r'v?(\d+\.\d+(?:\.\d+)?)', cmsg)
+VER = mv.group(1) if mv else "latest"
+
 remote = subprocess.check_output(["git", "-C", repo, "remote", "get-url", "origin"], text=True).strip()
 m_repo = re.search(r'github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$', remote)
 REPO_SLUG = m_repo.group(1) if m_repo else "ramneopane1/MyTube-Downloader"
@@ -20,7 +24,6 @@ def find_token():
         os.path.join(repo, ".git/config"),
         os.path.join(home, "mytube_sync.py"),
         os.path.join(home, "chk.py"),
-        os.path.join(home, "mytube_verify.py"),
     ):
         if os.path.exists(p):
             m = pat.search(open(p, encoding="utf-8", errors="ignore").read())
@@ -28,7 +31,11 @@ def find_token():
     return ""
 
 TOKEN = find_token()
-print(f"\n[AUTO-TRACKER] {REPO_SLUG} @ {sha[:7]} | Auth: {'OK' if TOKEN else 'MISSING'}")
+t_start = time.time()
+
+def el():
+    s = int(time.time() - t_start)
+    return f"{s // 60:02d}:{s % 60:02d}"
 
 def curl_json(url, accept="application/vnd.github+json"):
     cmd = ["curl", "-4", "-sSL", "--connect-timeout", "15", "-H", "User-Agent: MyTube-Tracker", "-H", f"Accept: {accept}"]
@@ -59,103 +66,134 @@ def dl_with_bar(url, out_file, total_bytes=0, accept="application/vnd.github+jso
     code = (p.communicate()[0] or "").strip()
     if code == "200" and os.path.exists(out_file):
         sz = os.path.getsize(out_file) / 1048576.0
-        print(f"\r[{'█'*20}] 100% | {sz:.1f}/{sz:.1f} MB | Done!       ")
+        print(f"\r[{'█'*20}] 100% | {sz:.1f}/{sz:.1f} MB | Done!       ", flush=True)
     else:
-        print(f"\n[DOWNLOAD ERROR] HTTP {code}")
+        print(f"\n[DOWNLOAD ERROR] HTTP {code}", flush=True)
     return code
 
-time.sleep(5)
-last_step = ""
-run_id = None
-t_start = time.time()
-
-for _ in range(120):
-    code, body = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/actions/runs?per_page=8")
-    if code != "200":
-        print(f"\n[{time.strftime('%H:%M:%S')}] API {code}: {body[:100]}")
-        if code in ("401", "403", "404"):
-            print("[STOP] Auth ya rate-limit issue.")
-            raise SystemExit(1)
-        time.sleep(10); continue
-
-    runs = json.loads(body).get("workflow_runs") or []
-    run = next((r for r in runs if r.get("head_sha") == sha), None)
-    if not run:
-        el = int(time.time() - t_start)
-        print(f"\r[{time.strftime('%H:%M:%S')}] Waiting for build to start ({el}s)...", end="", flush=True)
-        time.sleep(6); continue
-
-    run_id = run["id"]
-    r_st = run.get("status")
-    r_conc = run.get("conclusion")
-    jc, jb_txt = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/actions/runs/{run_id}/jobs")
-    jobs = json.loads(jb_txt).get("jobs") or [] if jc == "200" else []
-
-    cur_step = "Queued..."
+def print_job_errors(jobs):
+    keys = (
+        "E: ", "##[error]", "error:", "ERROR:", "Exception", "FAILED",
+        "Traceback", "SyntaxError", "cannot find symbol", "Unable to locate",
+        "no installation candidate", "No such file", "exit code"
+    )
     for jb in jobs:
         for step in (jb.get("steps") or []):
-            if step.get("status") == "in_progress":
-                cur_step = step.get("name", "Building...")
             if step.get("conclusion") == "failure":
-                print(f"\n\n[BUILD ERROR] Step fail hua: {step.get('name')}")
-                print("--- Error Reason ---")
+                print("\n========================================", flush=True)
+                print(f"FAILED STEP : {step.get('name')}", flush=True)
+                print("FAIL REASON :", flush=True)
                 lc, ltxt = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/actions/jobs/{jb['id']}/logs")
                 if lc == "200" and ltxt:
-                    lines = ltxt.splitlines()
-                    errs = [l for l in lines if any(k in l for k in ("error:", "ERROR:", "Exception", "FAILED", "Traceback", "SyntaxError", "cannot find symbol"))]
-                    for l in (errs[-20:] if errs else lines[-25:]):
-                        print(re.sub(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*', '', l))
+                    raw_lines = [re.sub(r'^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*', '', l) for l in ltxt.splitlines()]
+                    clean = []
+                    for l in raw_lines:
+                        if l.startswith("Post job cleanup") or l.startswith("Cleaning up orphan"):
+                            break
+                        clean.append(l)
+                    errs = [l for l in clean if any(k in l for k in keys)]
+                    show = errs[-15:] if errs else clean[-15:]
+                    for l in show:
+                        print("  " + l, flush=True)
+                else:
+                    print(f"  (Log fetch error: HTTP {lc})", flush=True)
+                print("========================================", flush=True)
+                return
+
+subprocess.run(["termux-wake-lock"], stderr=subprocess.DEVNULL, check=False)
+try:
+    header_printed = False
+    run_id = None
+    for _ in range(120):
+        code, body = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/actions/runs?per_page=8")
+        if code != "200":
+            print(f"[{el()}] api_error | HTTP {code}", flush=True)
+            if code in ("401", "403", "404"):
                 raise SystemExit(1)
+            time.sleep(10)
+            continue
 
-    el = int(time.time() - t_start)
-    if cur_step != last_step:
-        print(f"\n[{time.strftime('%H:%M:%S')}] {r_st.upper()} | Step: {cur_step} ({el}s)")
-        last_step = cur_step
-    else:
-        print(f"\r[{time.strftime('%H:%M:%S')}] {r_st.upper()} | {cur_step} ({el}s)   ", end="", flush=True)
+        runs = json.loads(body).get("workflow_runs") or []
+        run = next((r for r in runs if r.get("head_sha") == sha), None)
+        if not run:
+            print(f"[{el()}] waiting | build start hone ka intezar...", flush=True)
+            time.sleep(10)
+            continue
 
-    if r_st == "completed":
-        if r_conc == "success":
-            print(f"\n\n[BUILD SUCCESS] Commit {sha[:7]} ready! Auto-download shuru...")
+        run_id = run["id"]
+        if not header_printed:
+            print(f"GitHub Build #{run_id} ({run.get('name', 'Build MyTube APK')}) chal raha hai...", flush=True)
+            header_printed = True
+
+        r_st = run.get("status")
+        r_conc = run.get("conclusion")
+        jc, jb_txt = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/actions/runs/{run_id}/jobs")
+        jobs = json.loads(jb_txt).get("jobs") or [] if jc == "200" else []
+
+        cur_step = None
+        step_failed = False
+        for jb in jobs:
+            for step in (jb.get("steps") or []):
+                if step.get("status") == "in_progress":
+                    cur_step = step.get("name")
+                if step.get("conclusion") == "failure":
+                    step_failed = True
+
+        info = r_conc if r_st == "completed" else (cur_step or "None")
+        print(f"[{el()}] {r_st} | {info}", flush=True)
+
+        if step_failed or (r_st == "completed" and r_conc != "success"):
+            print_job_errors(jobs)
+            raise SystemExit(1)
+
+        if r_st == "completed" and r_conc == "success":
             break
-        print(f"\n\n[BUILD FAILED] Conclusion: {r_conc}")
+
+        time.sleep(10)
+    else:
+        print(f"[{el()}] timeout | Build abhi bhi chal raha hai.", flush=True)
         raise SystemExit(1)
-    time.sleep(8)
-else:
-    print("\n[TIMEOUT] Build 16 min se zyada chal raha hai.")
-    raise SystemExit(1)
 
-out_dir = "/sdcard/Download" if os.path.isdir("/sdcard/Download") else home
-out_path = None
+    out_dir = "/sdcard/Download" if os.path.isdir("/sdcard/Download") else home
+    target_name = f"MyTube_v{VER}.apk"
+    out_path = os.path.join(out_dir, target_name)
+    downloaded = False
 
-ac, ab = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/actions/runs/{run_id}/artifacts")
-arts = json.loads(ab).get("artifacts") or [] if ac == "200" else []
-if arts:
-    zip_path = os.path.join(home, "tmp_apk.zip")
-    print(f"Downloading: {arts[0].get('name')}")
-    if dl_with_bar(arts[0]["archive_download_url"], zip_path, arts[0].get("size_in_bytes") or 0) == "200" and zipfile.is_zipfile(zip_path):
-        with zipfile.ZipFile(zip_path, "r") as z:
-            for n in z.namelist():
-                if n.endswith(".apk"):
-                    out_path = os.path.join(out_dir, os.path.basename(n))
-                    with z.open(n) as src, open(out_path, "wb") as dst: dst.write(src.read())
-                    break
-        os.remove(zip_path)
+    ac, ab = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/actions/runs/{run_id}/artifacts")
+    arts = json.loads(ab).get("artifacts") or [] if ac == "200" else []
+    if arts:
+        zip_path = os.path.join(home, "tmp_apk.zip")
+        print(f"Downloading: {arts[0].get('name')}", flush=True)
+        if dl_with_bar(arts[0]["archive_download_url"], zip_path, arts[0].get("size_in_bytes") or 0) == "200" and zipfile.is_zipfile(zip_path):
+            with zipfile.ZipFile(zip_path, "r") as z:
+                apks = [n for n in z.namelist() if n.endswith(".apk")]
+                if apks:
+                    with z.open(apks[0]) as src, open(out_path, "wb") as dst:
+                        dst.write(src.read())
+                    downloaded = True
+            os.remove(zip_path)
 
-if not out_path:
-    rc, rb = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/releases?per_page=3")
-    for rel in (json.loads(rb) if rc == "200" else []):
-        for asset in (rel.get("assets") or []):
-            if asset.get("name", "").endswith(".apk"):
-                out_path = os.path.join(out_dir, asset["name"])
-                print(f"Downloading: {asset['name']}")
-                if dl_with_bar(asset["url"], out_path, asset.get("size") or 0, accept="application/octet-stream") == "200":
-                    break
-                out_path = None
-        if out_path: break
+    if not downloaded:
+        rc, rb = curl_json(f"https://api.github.com/repos/{REPO_SLUG}/releases?per_page=3")
+        for rel in (json.loads(rb) if rc == "200" else []):
+            for asset in (rel.get("assets") or []):
+                if asset.get("name", "").endswith(".apk"):
+                    print(f"Downloading: {asset['name']}", flush=True)
+                    if dl_with_bar(asset["url"], out_path, asset.get("size") or 0, accept="application/octet-stream") == "200":
+                        downloaded = True
+                        break
+            if downloaded:
+                break
 
-if out_path and os.path.exists(out_path):
-    print(f"\n[DONE] APK saved: {out_path}")
-    subprocess.run(["termux-open", out_path], check=False)
-else:
-    print("[ERROR] APK download nahi ho paaya.")
+    if downloaded and os.path.exists(out_path):
+        for old in glob.glob(os.path.join(out_dir, "MyTube*.apk")):
+            if os.path.basename(old) != target_name:
+                try: os.remove(old)
+                except OSError: pass
+        mb = os.path.getsize(out_path) / 1048576.0
+        print(f"SAVED: {out_path} ({mb:.1f} MB)", flush=True)
+        subprocess.run(["termux-open", out_path], check=False)
+    else:
+        print("[ERROR] APK download nahi ho paaya.", flush=True)
+finally:
+    subprocess.run(["termux-wake-unlock"], stderr=subprocess.DEVNULL, check=False)

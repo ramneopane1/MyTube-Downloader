@@ -38,8 +38,8 @@ jobs:
 
       - name: Install build tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq git zip unzip openjdk-17-jdk autoconf automake libtool libtool-bin libltdl-dev autopoint gettext pkg-config cmake zlib1g-dev libncurses-dev libffi-dev libssl-dev patch lld
+          sudo rm -rf /var/lib/apt/lists/* && sudo apt-get update -o Acquire::Retries=5
+          sudo apt-get install -o Acquire::Retries=5 --fix-missing -y -qq git zip unzip openjdk-17-jdk autoconf automake libtool libtool-bin libltdl-dev autopoint gettext pkg-config cmake zlib1g-dev libncurses-dev libffi-dev libssl-dev patch lld
           if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ] && [ -e /usr/lib/x86_64-linux-gnu/libtinfo.so.6 ]; then
             sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
           fi
