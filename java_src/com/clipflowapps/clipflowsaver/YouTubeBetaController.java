@@ -75,9 +75,72 @@ public class YouTubeBetaController {
         + "ensureCss();"
         + "if(window.__mtBetaInjected){return;} window.__mtBetaInjected=true;"
         + "var origParse=JSON.parse;"
+        + "function getSeenShorts(){"
+        + "  try{var a=origParse(localStorage.getItem('__mtSeenShorts')||'[]');return Array.isArray(a)?a:[];}catch(e){return [];}"
+        + "}"
+        + "function getShortItemId(it){"
+        + "  try{"
+        + "    if(!it||typeof it!=='object')return '';"
+        + "    var m=it.shortsLockupViewModel||(it.richItemRenderer&&it.richItemRenderer.content&&it.richItemRenderer.content.shortsLockupViewModel);"
+        + "    if(m){"
+        + "      var r=m.onTap&&m.onTap.innertubeCommand&&m.onTap.innertubeCommand.reelWatchEndpoint;"
+        + "      if(r&&r.videoId)return r.videoId;"
+        + "      var e=m.entityId;"
+        + "      if(typeof e==='string'&&e.length>=11)return e.slice(-11);"
+        + "    }"
+        + "    var ri=it.reelItemRenderer;"
+        + "    if(ri&&ri.videoId)return ri.videoId;"
+        + "  }catch(e){}"
+        + "  return '';"
+        + "}"
+        + "function rotateShortsArray(arr){"
+        + "  try{"
+        + "    if(!Array.isArray(arr)||arr.length<2)return;"
+        + "    var sCnt=0;"
+        + "    for(var i=0;i<arr.length;i++){if(getShortItemId(arr[i]))sCnt++;}"
+        + "    if(sCnt<2)return;"
+        + "    var seen=getSeenShorts();"
+        + "    var seenMap={};for(var j=0;j<seen.length;j++){seenMap[seen[j]]=1;}"
+        + "    var fresh=[],old=[];"
+        + "    for(var k=0;k<arr.length;k++){"
+        + "      var id=getShortItemId(arr[k]);"
+        + "      if(id&&seenMap[id]){old.push(arr[k]);}else{fresh.push(arr[k]);}"
+        + "    }"
+        + "    var out=fresh.concat(old);"
+        + "    if(fresh.length<2&&out.length>2){"
+        + "      var seq=parseInt(localStorage.getItem('__mtRefSeq')||'0',10)||0;"
+        + "      var sh=(seq*2)%out.length;"
+        + "      if(sh>0){out=out.slice(sh).concat(out.slice(0,sh));}"
+        + "    }"
+        + "    arr.splice.apply(arr,[0,arr.length].concat(out));"
+        + "  }catch(e){}"
+        + "}"
+        + "function rotateDomShortsOnce(){"
+        + "  try{"
+        + "    if(window.__mtDomShortsRotated||location.pathname.indexOf('/shorts')===0)return;"
+        + "    var shelf=document.querySelector('grid-shelf-view-model,ytm-reel-shelf-renderer,ytm-rich-shelf-renderer');"
+        + "    if(!shelf)return;"
+        + "    var first=shelf.querySelector('ytm-shorts-lockup-view-model,ytm-reel-item-renderer');"
+        + "    if(!first||!first.parentElement)return;"
+        + "    var parent=first.parentElement;"
+        + "    function getKids(p){var r=[];for(var i=0;i<p.children.length;i++){if(p.children[i].querySelector&&p.children[i].querySelector('a[href*=\"/shorts/\"]'))r.push(p.children[i]);}return r;}"
+        + "    var kids=getKids(parent);"
+        + "    if(kids.length<3&&parent.parentElement){parent=parent.parentElement;kids=getKids(parent);}"
+        + "    if(kids.length<3)return;"
+        + "    window.__mtDomShortsRotated=true;"
+        + "    var seen=getSeenShorts();if(!seen.length)return;"
+        + "    var seenMap={};for(var j=0;j<seen.length;j++){seenMap[seen[j]]=1;}"
+        + "    var moved=0;"
+        + "    for(var k=0;k<kids.length;k++){"
+        + "      var a=kids[k].querySelector('a[href*=\"/shorts/\"]');"
+        + "      var id=a?getVid(a.getAttribute('href')||''):'';"
+        + "      if(id&&seenMap[id]&&moved<kids.length-1){parent.appendChild(kids[k]);moved++;}"
+        + "    }"
+        + "  }catch(e){}"
+        + "}"
         + "function stripAds(obj,depth){"
         + "  if(!obj||typeof obj!=='object')return obj;"
-        + "  depth=depth||0;if(depth>14)return obj;"
+        + "  depth=depth||0;if(depth>22)return obj;"
         + "  try{"
         + "    if(Array.isArray(obj)){"
         + "      for(var i=obj.length-1;i>=0;i--){"
@@ -89,6 +152,7 @@ public class YouTubeBetaController {
         + "          stripAds(it,depth+1);"
         + "        }"
         + "      }"
+        + "      rotateShortsArray(obj);"
         + "      return obj;"
         + "    }"
         + "    if('adPlacements' in obj)obj.adPlacements=[];"
@@ -99,7 +163,7 @@ public class YouTubeBetaController {
         + "    if(obj.auxiliaryUi&&obj.auxiliaryUi.messageRenderers&&obj.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel){"
         + "      delete obj.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel;"
         + "    }"
-        + "    var keys=['playerResponse','response','contents','twoColumnWatchNextResults','singleColumnWatchNextResults','results','sectionListRenderer','itemSectionRenderer','richGridRenderer','tabs','tabRenderer','content','secondaryResults','reelWatchEndpoint','onResponseReceivedEndpoints','onResponseReceivedActions'];"
+        + "    var keys=['playerResponse','response','contents','items','singleColumnBrowseResultsRenderer','twoColumnBrowseResultsRenderer','twoColumnWatchNextResults','singleColumnWatchNextResults','results','sectionListRenderer','itemSectionRenderer','richGridRenderer','richSectionRenderer','richShelfRenderer','richItemRenderer','gridShelfViewModel','reelShelfRenderer','tabs','tabRenderer','content','secondaryResults','reelWatchEndpoint','onResponseReceivedEndpoints','onResponseReceivedActions'];"
         + "    for(var k=0;k<keys.length;k++){"
         + "      var kn=keys[k];"
         + "      if(obj[kn]&&typeof obj[kn]==='object'){stripAds(obj[kn],depth+1);}"
@@ -182,6 +246,7 @@ public class YouTubeBetaController {
         + "function sweep(){"
         + "  try{"
         + "    ensureCss();"
+        + "    rotateDomShortsOnce();"
         + "    var sk=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-slot button,button[class*=\"skip\"],[class*=\"skip-ad\"]');"
         + "    if(sk){try{sk.click();}catch(e){}}"
         + "    var v=document.querySelector('video');"
@@ -225,13 +290,17 @@ public class YouTubeBetaController {
         + "}"
         + "document.addEventListener('click',function(ev){"
         + "  try{"
-        + "    if(location.pathname.indexOf('/shorts')!==0)return;"
         + "    var el=ev.target&&ev.target.closest?ev.target.closest('ytm-pivot-bar-item-renderer,a'):null;"
         + "    if(!el)return;"
         + "    var txt=(el.textContent||'').trim().toLowerCase();"
         + "    var hr=el.getAttribute('href')||'';"
-        + "    if(txt==='shorts'||hr==='/shorts'){"
+        + "    var onShorts=location.pathname.indexOf('/shorts')===0;"
+        + "    var onHome=(location.pathname==='/'||location.pathname==='');"
+        + "    if(onShorts&&(txt==='shorts'||hr==='/shorts')){"
         + "      ev.preventDefault();ev.stopPropagation();shortsStack=[];"
+        + "      if(window.MyTubeBeta&&window.MyTubeBeta.requestFreshShorts){window.MyTubeBeta.requestFreshShorts();}"
+        + "    }else if(onHome&&(txt==='home'||hr==='/')){"
+        + "      ev.preventDefault();ev.stopPropagation();"
         + "      if(window.MyTubeBeta&&window.MyTubeBeta.requestFreshShorts){window.MyTubeBeta.requestFreshShorts();}"
         + "    }"
         + "  }catch(e){}"
@@ -881,25 +950,66 @@ public class YouTubeBetaController {
             refreshBadge.setVisibility(View.VISIBLE);
             refreshBadge.animate().translationY(badgeRestY).setDuration(160).start();
             mainHandler.removeCallbacks(timeoutRunnable);
-            mainHandler.postDelayed(timeoutRunnable, 6500L);
+            mainHandler.postDelayed(timeoutRunnable, 7500L);
             try {
                 if (webView != null) {
-                    webView.clearCache(true);
-                    webView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
-                    java.util.HashMap<String, String> headers = new java.util.HashMap<>();
-                    headers.put("Cache-Control", "no-cache");
-                    headers.put("Pragma", "no-cache");
-                    if (isShortsUrl()) {
-                        shortsAtFirst = true;
-                        webView.loadUrl("https://m.youtube.com/shorts", headers);
-                    } else {
-                        String u = webView.getUrl();
-                        if (u != null && u.startsWith("http")) {
-                            webView.loadUrl(u, headers);
-                        } else {
-                            webView.reload();
+                    String prepJs =
+                        "(function(){try{"
+                        + "var a=document.querySelectorAll('a[href*=\"/shorts/\"]');"
+                        + "var seen=[];try{seen=JSON.parse(localStorage.getItem('__mtSeenShorts')||'[]');if(!Array.isArray(seen))seen=[];}catch(e){seen=[];}"
+                        + "for(var i=0;i<a.length;i++){"
+                        + "  var r=a[i].getBoundingClientRect();"
+                        + "  if(r.height>0&&r.top<window.innerHeight*1.25){"
+                        + "    var h=a[i].getAttribute('href')||'';"
+                        + "    var idx=h.indexOf('/shorts/');"
+                        + "    if(idx!==-1){var id=h.substring(idx+8,idx+19);if(id.length===11&&seen.indexOf(id)===-1)seen.push(id);}"
+                        + "  }"
+                        + "}"
+                        + "if(seen.length>48)seen=seen.slice(seen.length-48);"
+                        + "localStorage.setItem('__mtSeenShorts',JSON.stringify(seen));"
+                        + "var seq=(parseInt(localStorage.getItem('__mtRefSeq')||'0',10)||0)+1;"
+                        + "localStorage.setItem('__mtRefSeq',String(seq));"
+                        + "try{sessionStorage.clear();}catch(e){}"
+                        + "try{if(window.caches){caches.keys().then(function(ks){for(var j=0;j<ks.length;j++){caches.delete(ks[j]);}});}}catch(e){}"
+                        + "}catch(e){}})();";
+                    webView.evaluateJavascript(prepJs, null);
+
+                    try {
+                        CookieManager cm = CookieManager.getInstance();
+                        String ck = cm.getCookie("https://m.youtube.com");
+                        boolean loggedIn = ck != null && (ck.contains("SAPISID=") || ck.contains("__Secure-3PSID=") || ck.contains("APISID="));
+                        if (!loggedIn) {
+                            cm.setCookie("https://m.youtube.com", "VISITOR_INFO1_LIVE=; Max-Age=0; Path=/; Domain=.youtube.com");
+                            cm.setCookie("https://m.youtube.com", "YSC=; Max-Age=0; Path=/; Domain=.youtube.com");
+                            cm.setCookie("https://m.youtube.com", "VISITOR_PRIVACY_METADATA=; Max-Age=0; Path=/; Domain=.youtube.com");
+                            if (Build.VERSION.SDK_INT >= 21) cm.flush();
                         }
-                    }
+                    } catch (Throwable ignored) {}
+
+                    final boolean shortsMode = isShortsUrl();
+                    mainHandler.postDelayed(() -> {
+                        try {
+                            if (webView == null) { finishRefresh(); return; }
+                            webView.clearCache(true);
+                            webView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+                            java.util.HashMap<String, String> headers = new java.util.HashMap<>();
+                            headers.put("Cache-Control", "no-cache");
+                            headers.put("Pragma", "no-cache");
+                            if (shortsMode) {
+                                shortsAtFirst = true;
+                                webView.loadUrl("https://m.youtube.com/shorts", headers);
+                            } else {
+                                String u = webView.getUrl();
+                                if (u != null && u.startsWith("http")) {
+                                    webView.loadUrl(u, headers);
+                                } else {
+                                    webView.loadUrl("https://m.youtube.com/", headers);
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                            finishRefresh();
+                        }
+                    }, 120L);
                 }
             } catch (Throwable ignored) {
                 finishRefresh();
