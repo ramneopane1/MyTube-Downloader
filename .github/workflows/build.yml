@@ -167,11 +167,22 @@ jobs:
           fi
           rm -f clipflow.keystore bin/unsigned.apk bin/aligned.apk
 
+      - name: Cleanup Old Artifacts
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for aid in $(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[].id' 2>/dev/null); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$aid" 2>/dev/null || true
+          done
+
       - name: Upload Signed APK
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: MyTube-v16.8-Signed-APK
           path: bin/MyTube_v16.8.apk
+          retention-days: 1
 
       - name: Publish GitHub Release (Auto-Update)
         if: success()
