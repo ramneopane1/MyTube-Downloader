@@ -227,7 +227,7 @@ public class FastMediaPlayer {
                         _dep++;
                     }
                     String _em = _eb.toString();
-                    boolean _isHardHttp = _e(m.contains("HTTP 403") || m.contains("Response code: 403")) || _em.contains("HTTP 404") || _em.contains("HTTP 410");
+                    boolean _isHardHttp = (_em.contains("HTTP 403") || _em.contains("Response code: 403")) || _em.contains("HTTP 404") || _em.contains("HTTP 410");
                     long _now = android.os.SystemClock.elapsedRealtime();
                     if (!_isHardHttp) {
                         // [MYTUBE_HOOK:FMP_NO_SILENT_DROP] always self-heal instead of stranding in IDLE
