@@ -84,6 +84,35 @@ public class ProAudioPlayer {
         return null;
     }
 
+    // [MYTUBE_HOOK:PAP_V160_UPGRADE_CLEAN]
+    private static volatile boolean sUpgradeCleanChecked = false;
+    private static void cleanStaleCacheOnUpgrade(Context ctx) {
+        if (sUpgradeCleanChecked || ctx == null) return;
+        sUpgradeCleanChecked = true;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
+            String curVer = "16.0";
+            if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
+            ONLINE_STREAM_CACHE.clear();
+            VIDEO_FMT_CACHE.clear();
+            ONLINE_META.clear();
+            activeVideoQuality = "Audio-only";
+            File cdir = ctx.getCacheDir();
+            if (cdir != null && cdir.exists()) deleteCacheChildrenSafe(cdir);
+            sp.edit().putString("last_clean_ver", curVer).apply();
+        } catch (Throwable ignored) {}
+    }
+    private static void deleteCacheChildrenSafe(File dir) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            try {
+                if (k.isDirectory()) deleteCacheChildrenSafe(k);
+                k.delete();
+            } catch (Throwable ignored) {}
+        }
+    }
+    
     // [MYTUBE_HOOK:PAP_V159_SMART_SEEK]
     private static void seekOnlineAudioSmart(int targetMs) {
         if (mp == null) return;
@@ -415,6 +444,7 @@ public class ProAudioPlayer {
             if (port > 1024 && port < 65535 && appCtx != null) {
                 appCtx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE)
                     .edit().putInt("ytm_bridge_port", port).apply();
+        cleanStaleCacheOnUpgrade(appCtx);
             }
         }
     }
@@ -579,6 +609,25 @@ public class ProAudioPlayer {
         if ("Audio-only".equals(newQual)) {
             TextureView tv = sVideoTvRef.get();
             if (tv != null) mp.clearVideoTextureView(tv);
+            // [MYTUBE_HOOK:PAP_V160_SWITCH_AUDIO_SDKLESS]
+            Object[] _wAudio = pickAudioFromFormatsObj(VIDEO_FMT_CACHE.get(vid));
+            if (_wAudio != null && appCtx != null && mp != null) {
+                try {
+                    String _wau = (String) _wAudio[0];
+                    @SuppressWarnings("unchecked")
+                    java.util.Map<String, String> _wah = (java.util.Map<String, String>) _wAudio[1];
+                    onlineStage = 2;
+                    onlineWarmAudioUsed = true;
+                    prepared = false;
+                    mp.reset();
+                    mp.fastStallFailover = false;
+                    attachMediaPlayerListeners(mp, f);
+                    mp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_wau), _wah, resumePos);
+                    mp.prepareAsync();
+                    notifyUi();
+                    return;
+                } catch (Throwable ignored) {}
+            }
             STREAM_POOL.submit(() -> {
                 final String[] pair = resolveYouTubeAudioStream(vid);
                 MAIN.post(() -> {
@@ -1185,7 +1234,7 @@ public class ProAudioPlayer {
                             @SuppressWarnings("unchecked")
                             java.util.Map<String, String> _warmH = (java.util.Map<String, String>) _warmPick[1];
                             onlineWarmAudioUsed = true;
-                            player.reset(); player.fastStallFailover = false;
+                            player.reset(); player.fastStallFailover = false; attachMediaPlayerListeners(player, f); // [MYTUBE_HOOK:PAP_V160_REATTACH_LISTENERS]
                             attachMediaPlayerListeners(player, f);
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_warmU), _warmH, resumeSeekMs);
                             player.prepareAsync();
@@ -1230,7 +1279,7 @@ public class ProAudioPlayer {
                                                 if (_cp > 0L) _latPos = _cp;
                                             } catch (Throwable ignored) {}
                                             prepared = false;
-                                            player.reset(); player.fastStallFailover = false;
+                                            player.reset(); player.fastStallFailover = false; attachMediaPlayerListeners(player, f); // [MYTUBE_HOOK:PAP_V160_REATTACH_LISTENERS]
                                             attachMediaPlayerListeners(player, f);
                                             if (_resPick != null) {
                                                 String _au = (String) _resPick[0];
@@ -1253,7 +1302,7 @@ public class ProAudioPlayer {
                             }
                         }
                         onlineWarmAudioUsed = false;
-                        player.reset(); player.fastStallFailover = false;
+                        player.reset(); player.fastStallFailover = false; attachMediaPlayerListeners(player, f); // [MYTUBE_HOOK:PAP_V160_REATTACH_LISTENERS]
                         attachMediaPlayerListeners(player, f);
                         if (resumeSeekMs > 1000L && appCtx != null) {
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, resumeSeekMs);
@@ -1271,7 +1320,7 @@ public class ProAudioPlayer {
                     long _pSeek = 0L;
                     try { _pSeek = Math.max(0L, player.getCurrentPosition()); } catch (Throwable ignored) {}
                     try {
-                        player.reset(); player.fastStallFailover = false;
+                        player.reset(); player.fastStallFailover = false; attachMediaPlayerListeners(player, f); // [MYTUBE_HOOK:PAP_V160_REATTACH_LISTENERS]
                         attachMediaPlayerListeners(player, f);
                         if (_pSeek > 1000L && appCtx != null) {
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(proxyU), null, _pSeek);

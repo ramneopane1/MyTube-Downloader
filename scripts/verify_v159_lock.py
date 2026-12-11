@@ -36,6 +36,9 @@ CHECKS = {
             "MYTUBE_HOOK:PAP_V159_CACHE_FIRST_AUDIO",
             "MYTUBE_HOOK:PAP_V159_PROXY_FALLBACK_URL",
             "onlineWarmAudioUsed",
+            "MYTUBE_HOOK:PAP_V160_REATTACH_LISTENERS",
+            "MYTUBE_HOOK:PAP_V160_SWITCH_AUDIO_SDKLESS",
+            "MYTUBE_HOOK:PAP_V160_UPGRADE_CLEAN",
         ],
         "forbidden_regex": [
             r"int\s+onlineStage\s*=\s*0\s*;\s*onlineWarmAudioUsed",

@@ -2073,6 +2073,32 @@ def _start_ytm_socket_bridge():
         _YTDLP_CDIR = os.path.join(tempfile.gettempdir(), "ytdlp_cache")
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
+        # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="16.0"):
+            try:
+                import shutil as _sh
+                os.makedirs(_cdir, exist_ok=True)
+                _mf = os.path.join(_cdir, ".mytube_clean_ver")
+                _prev = open(_mf, "r", encoding="utf-8").read().strip() if os.path.exists(_mf) else ""
+                if _prev == _ver:
+                    return
+                _keep = {"yt_auth_v124.json", ".mytube_clean_ver"}
+                for _nm in os.listdir(_cdir):
+                    if _nm in _keep:
+                        continue
+                    _p = os.path.join(_cdir, _nm)
+                    try:
+                        if os.path.isdir(_p):
+                            _sh.rmtree(_p, ignore_errors=True)
+                        else:
+                            os.remove(_p)
+                    except Exception:
+                        pass
+                with open(_mf, "w", encoding="utf-8") as _f:
+                    _f.write(_ver)
+            except Exception:
+                pass
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "16.0")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -2245,7 +2271,7 @@ def _start_ytm_socket_bridge():
                     "context": {
                         "client": {
                             "clientName": "WEB",
-                            "clientVersion": "2.20250115.91.00",
+                            "clientVersion": "2.20250116.01.00",
                             "hl": "en",
                             "gl": "IN",
                         }
@@ -2366,7 +2392,7 @@ def _start_ytm_socket_bridge():
                 "context": {
                     "client": {
                         "clientName": "WEB",
-                        "clientVersion": "2.20250115.91.00",
+                        "clientVersion": "2.20250116.01.00",
                         "hl": "en",
                         "gl": "IN",
                     }
@@ -2385,7 +2411,7 @@ def _start_ytm_socket_bridge():
                 "context": {
                     "client": {
                         "clientName": "WEB",
-                        "clientVersion": "2.20250115.91.00",
+                        "clientVersion": "2.20250116.01.00",
                         "hl": "en",
                         "gl": "IN",
                     }
@@ -2419,7 +2445,7 @@ def _start_ytm_socket_bridge():
             web_ctx = {
                 "client": {
                     "clientName": "WEB",
-                    "clientVersion": "2.20250115.91.00",
+                    "clientVersion": "2.20250116.01.00",
                     "hl": "en",
                     "gl": "IN",
                 }
@@ -2515,7 +2541,7 @@ def _start_ytm_socket_bridge():
                         "context": {
                             "client": {
                                 "clientName": "WEB",
-                                "clientVersion": "2.20250115.91.00",
+                                "clientVersion": "2.20250116.01.00",
                                 "hl": "en",
                                 "gl": "IN",
                             }
@@ -2564,7 +2590,7 @@ def _start_ytm_socket_bridge():
             base_ctx = {
                 "client": {
                     "clientName": "WEB",
-                    "clientVersion": "2.20250115.91.00",
+                    "clientVersion": "2.20250116.01.00",
                     "hl": "en",
                     "gl": "IN",
                 }
@@ -2784,7 +2810,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v15.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v16.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -3181,7 +3207,7 @@ def _start_ytm_socket_bridge():
             web_ctx = {
                 "client": {
                     "clientName": "WEB",
-                    "clientVersion": "2.20250115.91.00",
+                    "clientVersion": "2.20250116.01.00",
                     "hl": "en",
                     "gl": "IN",
                 }
@@ -3502,7 +3528,7 @@ def _start_ytm_socket_bridge():
                                 "context": {
                                     "client": {
                                         "clientName": "WEB_REMIX",
-                                        "clientVersion": "1.20250115.91.00",
+                                        "clientVersion": "1.20250116.01.00",
                                         "hl": "en",
                                         "gl": "IN",
                                     }
@@ -3606,7 +3632,7 @@ def _start_ytm_socket_bridge():
                             "context": {
                                 "client": {
                                     "clientName": "WEB",
-                                    "clientVersion": "2.20250115.91.00",
+                                    "clientVersion": "2.20250116.01.00",
                                     "hl": "en",
                                     "gl": "IN",
                                 }
@@ -3661,7 +3687,7 @@ def _start_ytm_socket_bridge():
                                 "context": {
                                     "client": {
                                         "clientName": "WEB",
-                                        "clientVersion": "2.20250115.91.00",
+                                        "clientVersion": "2.20250116.01.00",
                                         "hl": "en",
                                         "gl": "IN",
                                     }
@@ -4018,9 +4044,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v15.9"
+        self.title = "MyTube Downloader v16.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v15.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v16.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4113,7 +4139,7 @@ class MyTubeApp(App):
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        # === Persistent Floating Mini-Player Bar (v15.9) ===
+        # === Persistent Floating Mini-Player Bar (v16.0) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -4250,7 +4276,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v15.9[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v16.0[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -4469,7 +4495,7 @@ class MyTubeApp(App):
                 hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
 
                 t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
-                t_tv.setTextSize(2, 15.9); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                t_tv.setTextSize(2, 16.0); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
                 t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
 
                 if meta_text:
@@ -4487,7 +4513,7 @@ class MyTubeApp(App):
                         if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
                         kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
                         btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
-                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 15.9); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 16.0); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
                         bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
                         b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
                         def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
@@ -4500,14 +4526,14 @@ class MyTubeApp(App):
 
                 if retry_url:
                     retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
-                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 15.9); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 16.0); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                     r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
                     r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
                     retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
                     listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
 
                 close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
-                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 15.9); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 16.0); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                 c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
                 c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
                 close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())

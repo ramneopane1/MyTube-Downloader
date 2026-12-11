@@ -204,7 +204,7 @@ public class FastMediaPlayer {
                                 if (_l != null) _l.onError(FastMediaPlayer.this, 1, -1004);
                             }
                         } catch (Throwable ignored) {}
-                    }, 2500L);
+                    }, 3000L);
                 }
                     if (state == Player.STATE_READY) {
                         try {
