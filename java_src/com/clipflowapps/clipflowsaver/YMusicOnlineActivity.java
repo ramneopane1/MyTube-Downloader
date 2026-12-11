@@ -3689,7 +3689,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v16.7");
+        dSub.setText("Audio & Video Hub  ·  v16.8");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3830,5 +3830,26 @@ public class YMusicOnlineActivity extends Activity {
             ytBetaCtrl = null;
             recreate();
         }
+    }
+
+    private long multiTouchBlockUntil = 0L;
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (ytBetaCtrl == null && ev != null) {
+            int act = ev.getActionMasked();
+            long now = android.os.SystemClock.uptimeMillis();
+            if (ev.getPointerCount() >= 2 || act == MotionEvent.ACTION_POINTER_DOWN) {
+                multiTouchBlockUntil = now + 800L;
+                MotionEvent cancel = MotionEvent.obtain(ev);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);
+                cancel.recycle();
+                return true;
+            }
+            if (now < multiTouchBlockUntil && (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE || act == MotionEvent.ACTION_UP)) {
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(ev);
     }
 }

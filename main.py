@@ -1394,18 +1394,60 @@ def _install_safe_click_patch():
         _Btn.on_touch_up = _safe_up
 
         # [MYTUBE_HOOK:PY_V163_ACCIDENTAL_TOUCH_GUARD]
-        import time as _mt_t, math as _mt_m
+        # [MYTUBE_HOOK:PY_V168_SCREENSHOT_MULTITOUCH_GUARD]
+        import time as _mt_t, math as _mt_m, weakref as _mt_wr
         from kivy.metrics import dp as _mt_dp
         from kivy.core.window import Window as _mt_Win
         from kivy.base import EventLoop as _mt_Loop
         _mt_prev_down = _Btn.on_touch_down
         _mt_prev_move = _Btn.on_touch_move
         _mt_prev_up = _Btn.on_touch_up
-        _mt_guard = {'last_rel': 0.0, 'block_until': 0.0}
+        _mt_guard = {'last_rel': 0.0, 'block_until': 0.0, 'multi_until': 0.0, 'last_down': 0.0, 'epoch': 0}
+        _mt_active = {}
+        _mt_down_btns = _mt_wr.WeakSet()
+        def _mt_prune_active(_now):
+            for _k in [k for k, ts in list(_mt_active.items()) if (_now - ts) > 2.5]:
+                _mt_active.pop(_k, None)
+        def _mt_trip_multi(_now):
+            _mt_guard['epoch'] += 1
+            _mt_guard['multi_until'] = max(_mt_guard['multi_until'], _now + 1.0)
+            try:
+                for _t in list(getattr(_mt_Loop, 'touches', ())):
+                    try:
+                        _t.ud['_mt_cancel'] = True
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            for _b in list(_mt_down_btns):
+                try:
+                    _b.state = 'normal'
+                except Exception:
+                    pass
+            _mt_down_btns.clear()
         def _mt_bump_cd(*_a):
-            _mt_guard['block_until'] = _mt_t.monotonic() + 0.38
+            _mt_guard['block_until'] = max(_mt_guard['block_until'], _mt_t.monotonic() + 0.45)
+        def _mt_win_down(_w, touch):
+            if getattr(touch, 'is_mouse_scrolling', False):
+                return False
+            _now = _mt_t.monotonic()
+            _mt_prune_active(_now)
+            _mt_active[touch.uid] = _now
+            _rapid = (_now - _mt_guard['last_down']) < 0.09
+            _mt_guard['last_down'] = _now
+            if len(_mt_active) >= 2 or len(getattr(_mt_Loop, 'touches', ())) >= 2 or _rapid:
+                _mt_trip_multi(_now)
+            return False
+        def _mt_win_up(_w, touch):
+            _mt_active.pop(touch.uid, None)
+            return False
+        def _mt_win_key(_w, key, *_a):
+            if key in (24, 25, 1073741952, 1073741953):
+                _mt_trip_multi(_mt_t.monotonic())
+            return False
         try:
             _mt_Win.bind(on_focus=lambda _w, val: _mt_bump_cd() if val else None)
+            _mt_Win.bind(on_touch_down=_mt_win_down, on_touch_up=_mt_win_up, on_key_down=_mt_win_key)
         except Exception:
             pass
         def _mt_spos(touch):
@@ -1419,7 +1461,11 @@ def _install_safe_click_patch():
             if not self.collide_point(*touch.pos):
                 return _mt_prev_down(self, touch)
             _now = _mt_t.monotonic()
-            if _now < _mt_guard['block_until']:
+            _mt_prune_active(_now)
+            if _now < _mt_guard['block_until'] or _now < _mt_guard['multi_until']:
+                return False
+            if len(_mt_active) >= 2 or len(getattr(_mt_Loop, 'touches', ())) >= 2:
+                _mt_trip_multi(_now)
                 return False
             _sx, _sy = _mt_spos(touch)
             try:
@@ -1428,27 +1474,33 @@ def _install_safe_click_patch():
                     return False
             except Exception:
                 pass
-            try:
-                if len(getattr(_mt_Loop, 'touches', ())) > 1:
-                    return False
-            except Exception:
-                pass
             touch.ud['_mt_spos'] = (_sx, _sy)
             touch.ud['_mt_maxd'] = 0.0
             touch.ud['_mt_cancel'] = False
-            return _mt_prev_down(self, touch)
+            touch.ud['_mt_epoch'] = _mt_guard['epoch']
+            touch.ud['_mt_t0'] = _now
+            _res = _mt_prev_down(self, touch)
+            if _res:
+                try:
+                    _mt_down_btns.add(self)
+                except Exception:
+                    pass
+            return _res
         def _mt_guard_move(self, touch):
             if touch.grab_current is self or '_mt_spos' in touch.ud:
+                _now = _mt_t.monotonic()
                 _sx, _sy = _mt_spos(touch)
                 _x0, _y0 = touch.ud.get('_mt_spos', (_sx, _sy))
                 _d = _mt_m.hypot(_sx - _x0, _sy - _y0)
                 if _d > touch.ud.get('_mt_maxd', 0.0):
                     touch.ud['_mt_maxd'] = _d
-                if touch.ud.get('_mt_maxd', 0.0) > float(_mt_dp(12)) or (touch.grab_current is self and not self.collide_point(*touch.pos)):
+                _multi_hit = (_now < _mt_guard['multi_until']) or (touch.ud.get('_mt_epoch') != _mt_guard['epoch']) or (len(_mt_active) >= 2) or (len(getattr(_mt_Loop, 'touches', ())) >= 2)
+                if _multi_hit or touch.ud.get('_mt_maxd', 0.0) > float(_mt_dp(10)) or (touch.grab_current is self and not self.collide_point(*touch.pos)):
                     touch.ud['_mt_cancel'] = True
                     if touch.grab_current is self:
                         try:
                             self.state = 'normal'
+                            _mt_down_btns.discard(self)
                             touch.ungrab(self)
                         except Exception:
                             pass
@@ -1457,14 +1509,19 @@ def _install_safe_click_patch():
         def _mt_guard_up(self, touch):
             if touch.grab_current is self:
                 _now = _mt_t.monotonic()
+                _mt_down_btns.discard(self)
+                _mt_active.pop(touch.uid, None)
+                _mt_prune_active(_now)
                 _sx, _sy = _mt_spos(touch)
                 _x0, _y0 = touch.ud.get('_mt_spos', (_sx, _sy))
                 _d = _mt_m.hypot(_sx - _x0, _sy - _y0)
                 _maxd = max(_d, touch.ud.get('_mt_maxd', 0.0))
-                _slop = float(_mt_dp(12))
+                _slop = float(_mt_dp(10))
                 _same_cd = (_now - float(getattr(self, '_mt_last_tap', 0.0))) < 0.45
                 _glob_cd = (_now - _mt_guard['last_rel']) < 0.18
-                if touch.ud.get('_mt_cancel', False) or (not self.collide_point(*touch.pos)) or _maxd > _slop or _same_cd or _glob_cd or _now < _mt_guard['block_until']:
+                _too_fast = (_now - touch.ud.get('_mt_t0', _now)) < 0.025
+                _multi_hit = (_now < _mt_guard['multi_until']) or (touch.ud.get('_mt_epoch') != _mt_guard['epoch']) or (len(_mt_active) >= 1) or (len(getattr(_mt_Loop, 'touches', ())) > 1)
+                if _multi_hit or _too_fast or touch.ud.get('_mt_cancel', False) or (not self.collide_point(*touch.pos)) or _maxd > _slop or _same_cd or _glob_cd or _now < _mt_guard['block_until']:
                     try:
                         self.state = 'normal'
                         touch.ungrab(self)
@@ -2160,7 +2217,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="16.7"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="16.8"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2184,7 +2241,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "16.7")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "16.8")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -2896,7 +2953,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v16.7: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v16.8: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4130,9 +4187,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v16.7"
+        self.title = "MyTube Downloader v16.8"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v16.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v16.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4232,7 +4289,7 @@ class MyTubeApp(App):
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        # === Persistent Floating Mini-Player Bar (v16.7) ===
+        # === Persistent Floating Mini-Player Bar (v16.8) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -4373,7 +4430,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v16.7[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v16.8[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -4592,7 +4649,7 @@ class MyTubeApp(App):
                 hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
 
                 t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
-                t_tv.setTextSize(2, 16.7); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                t_tv.setTextSize(2, 16.8); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
                 t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
 
                 if meta_text:
@@ -4610,7 +4667,7 @@ class MyTubeApp(App):
                         if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
                         kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
                         btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
-                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 16.7); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 16.8); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
                         bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
                         b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
                         def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
@@ -4623,14 +4680,14 @@ class MyTubeApp(App):
 
                 if retry_url:
                     retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
-                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 16.7); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 16.8); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                     r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
                     r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
                     retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
                     listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
 
                 close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
-                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 16.7); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 16.8); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                 c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
                 c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
                 close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
