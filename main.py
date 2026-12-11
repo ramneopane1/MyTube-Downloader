@@ -2217,7 +2217,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="16.8"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="16.9"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2241,7 +2241,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "16.8")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "16.9")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -2953,7 +2953,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v16.8: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v16.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4187,9 +4187,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v16.8"
+        self.title = "MyTube Downloader v16.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v16.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v16.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4246,7 +4246,14 @@ class MyTubeApp(App):
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         self.audio_lib_btn = Button(text='Audio Library', background_color=(0.15, 0.125, 0.105, 1))
         self.audio_lib_btn.bind(on_release=lambda *_: self.open_device_audio_library())
-        tools_row.add_widget(self.audio_lib_btn)
+        # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB_BTN]
+        self.media_lib_btn = Button(text='Media Library', bold=True, font_size=dp(12.5), color=(0.99, 0.56, 0.22, 1), background_normal='', background_down='', background_color=(0, 0, 0, 0))
+        try:
+            self._ym_paint_box(self.media_lib_btn, (0.15, 0.11, 0.08, 1), (0.88, 0.45, 0.16, 0.65), 14)
+        except Exception:
+            self.media_lib_btn.background_color = (0.15, 0.125, 0.10, 1)
+        self.media_lib_btn.bind(on_release=lambda *_: self.open_media_library_popup())
+        tools_row.add_widget(self.media_lib_btn)
         tools_row.add_widget(self.downloads_btn)
         tools_row.add_widget(self.update_btn)
         root.add_widget(tools_row)
@@ -4257,10 +4264,14 @@ class MyTubeApp(App):
         self.image_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('image'))
         self.pdf_lib_btn = Button(text='PDF Lib', background_color=(0.125, 0.125, 0.125, 1))
         self.pdf_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('pdf'))
-        media_libs_row.add_widget(self.video_lib_btn)
-        media_libs_row.add_widget(self.image_lib_btn)
-        media_libs_row.add_widget(self.pdf_lib_btn)
-        root.add_widget(media_libs_row)
+        # [MEDIA_LIB_MERGED] media_libs_row.add_widget(self.video_lib_btn)
+        # [MEDIA_LIB_MERGED] media_libs_row.add_widget(self.image_lib_btn)
+        # [MEDIA_LIB_MERGED] media_libs_row.add_widget(self.pdf_lib_btn)
+        # [MEDIA_LIB_ROW_MERGED] root.add_widget(media_libs_row)
+        self._ml_audio_btn = self.audio_lib_btn
+        self._ml_video_btn = self.video_lib_btn
+        self._ml_image_btn = self.image_lib_btn
+        self._ml_pdf_btn = self.pdf_lib_btn
         studio_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
         self.studio_btn = Button(text='Media Tools', background_color=(0.38, 0.22, 0.58, 1), font_size='14sp')
         self.studio_btn.bind(on_release=lambda *_: self.open_studio_tools())
@@ -4289,7 +4300,7 @@ class MyTubeApp(App):
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        # === Persistent Floating Mini-Player Bar (v16.8) ===
+        # === Persistent Floating Mini-Player Bar (v16.9) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -4339,6 +4350,61 @@ class MyTubeApp(App):
 
 
 
+
+    def open_media_library_popup(self):
+        # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB]
+        from kivy.uix.popup import Popup as _MlPop
+        from kivy.uix.boxlayout import BoxLayout as _MlBox
+        from kivy.uix.gridlayout import GridLayout as _MlGrid
+        from kivy.uix.button import Button as _MlBtn
+        from kivy.uix.label import Label as _MlLbl
+        from kivy.clock import Clock as _MlClk
+        from kivy.metrics import dp as _ml_dp
+        box = _MlBox(orientation='vertical', spacing=_ml_dp(12), padding=_ml_dp(14))
+        sub = _MlLbl(text='Apni library chunein:', size_hint_y=None, height=_ml_dp(22), color=(0.74, 0.74, 0.74, 1), font_size=_ml_dp(13), halign='left', valign='middle')
+        sub.bind(size=lambda w, s: setattr(w, 'text_size', s))
+        box.add_widget(sub)
+        grid = _MlGrid(cols=2, spacing=_ml_dp(10), size_hint_y=None, height=_ml_dp(146))
+        items = [
+            ('Audio Library', getattr(self, '_ml_audio_btn', None), (0.18, 0.12, 0.08, 1), (0.95, 0.48, 0.16, 0.85), (0.99, 0.62, 0.28, 1)),
+            ('Video Library', getattr(self, '_ml_video_btn', None), (0.11, 0.14, 0.20, 1), (0.35, 0.60, 0.95, 0.85), (0.94, 0.96, 1.00, 1)),
+            ('Image Library', getattr(self, '_ml_image_btn', None), (0.11, 0.18, 0.14, 1), (0.28, 0.78, 0.52, 0.85), (0.92, 1.00, 0.95, 1)),
+            ('PDF Library',   getattr(self, '_ml_pdf_btn',   None), (0.20, 0.11, 0.12, 1), (0.92, 0.34, 0.36, 0.85), (1.00, 0.92, 0.92, 1)),
+        ]
+        pop = _MlPop(
+            title='Media Library',
+            title_size=_ml_dp(16),
+            title_color=(0.98, 0.52, 0.16, 1),
+            separator_color=(0.98, 0.45, 0.09, 0.55),
+            content=box,
+            size_hint=(0.90, None),
+            height=_ml_dp(295),
+            auto_dismiss=True,
+        )
+        def _fire(_tb):
+            try:
+                pop.dismiss()
+            except Exception:
+                pass
+            if _tb is not None:
+                _MlClk.schedule_once(lambda _dt: _tb.dispatch('on_release'), 0.08)
+        for _lbl, _tb, _bg, _brd, _tc in items:
+            _b = _MlBtn(text=_lbl, bold=True, font_size=_ml_dp(14), color=_tc, background_normal='', background_down='', background_color=(0, 0, 0, 0))
+            try:
+                self._ym_paint_box(_b, _bg, _brd, 12)
+            except Exception:
+                _b.background_color = _bg
+            _b.bind(on_release=lambda _w, _t=_tb: _fire(_t))
+            grid.add_widget(_b)
+        box.add_widget(grid)
+        _cb = _MlBtn(text='Close', size_hint_y=None, height=_ml_dp(40), bold=True, font_size=_ml_dp(13.5), color=(0.86, 0.86, 0.86, 1), background_normal='', background_down='', background_color=(0, 0, 0, 0))
+        try:
+            self._ym_paint_box(_cb, (0.16, 0.16, 0.16, 1), (0.35, 0.35, 0.35, 0.7), 10)
+        except Exception:
+            _cb.background_color = (0.2, 0.2, 0.2, 1)
+        _cb.bind(on_release=lambda *_: pop.dismiss())
+        box.add_widget(_cb)
+        pop.open()
 
     def open_youtube_beta_hub(self):
         return self.open_ymusic_online_hub(yt_beta=True)
@@ -4430,7 +4496,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v16.8[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v16.9[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -4649,7 +4715,7 @@ class MyTubeApp(App):
                 hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
 
                 t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
-                t_tv.setTextSize(2, 16.8); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                t_tv.setTextSize(2, 16.9); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
                 t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
 
                 if meta_text:
@@ -4667,7 +4733,7 @@ class MyTubeApp(App):
                         if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
                         kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
                         btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
-                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 16.8); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 16.9); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
                         bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
                         b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
                         def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
@@ -4680,14 +4746,14 @@ class MyTubeApp(App):
 
                 if retry_url:
                     retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
-                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 16.8); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 16.9); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                     r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
                     r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
                     retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
                     listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
 
                 close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
-                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 16.8); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 16.9); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                 c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
                 c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
                 close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
