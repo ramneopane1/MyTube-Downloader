@@ -220,19 +220,19 @@ public class YMusicOnlineActivity extends Activity {
     private Bitmap lastMiniBmp;
 
     private static final String[] HOME_CHIPS = {
-        "All", "Trending", "Live", "Music", "Podcasts", "Movies", "Vlogs", "Comedy", "News", "Gaming"
+        "All", "Music", "Mixes", "Arijit Singh", "Mashups", "Sufi", "Punjabi", "Lo-Fi", "Bhajan", "Gaming"
     };
     private static final String[] HOME_QUERIES = {
-        "India trending videos today YouTube 2026",
-        "Top viral videos India today YouTube",
-        "India live stream news bhajan tv live now",
-        "Latest official music videos India 2026",
-        "Best Hindi podcast latest episode 2026",
-        "New Hindi movie trailer scenes 2026",
-        "Indian daily vlogs travel lifestyle 2026",
-        "Hindi standup comedy funny videos 2026",
-        "India breaking news live today Hindi",
-        "BGMI Free Fire GTA India gaming videos 2026"
+        "Bollywood love mashup nonstop mix 2026",
+        "Trending Hindi songs 2026 official",
+        "Bollywood romantic mix jukebox playlist",
+        "Arijit Singh best songs mix jukebox",
+        "Instagram viral love mashup nonstop 2026",
+        "Sufi qawwali Rahat Fateh Ali Khan mix",
+        "Latest Punjabi hit songs 2026 mix",
+        "Hindi lofi slowed reverb songs mix",
+        "Morning Hindi bhajan peaceful devotional",
+        "NCS gaming music copyright free mix"
     };
 
     private static final String[] REC_CHIPS = {
@@ -2244,7 +2244,7 @@ public class YMusicOnlineActivity extends Activity {
         final int rev = forceRefresh ? nextRefreshRev(key) : 0;
         boolean showedDisk = false;
         if (!forceRefresh && !fromPull) {
-            List<TrackItem> dk = loadFeedDiskCache(key, false);
+            List<TrackItem> dk = loadFeedDiskCache(key, "home".equals(btype));
             if (!dk.isEmpty()) {
                 showedDisk = true;
                 showPageItems(page, dk, "", true);
@@ -2261,7 +2261,7 @@ public class YMusicOnlineActivity extends Activity {
         final int port = resolveLiveBridgePort();
         if (port <= 0) {
             if (page.pullLayout != null) page.pullLayout.finishRefreshing();
-            if (fallbackQuery != null) fetchOnlineFeed(page, fallbackQuery, false, forceRefresh, fromPull);
+            if (fallbackQuery != null) fetchOnlineFeed(page, fallbackQuery, true, forceRefresh, fromPull);
             return;
         }
         NET_POOL.submit(() -> {
@@ -2283,7 +2283,7 @@ public class YMusicOnlineActivity extends Activity {
                     JSONObject obj = new JSONObject(sb.toString());
                     respCid = obj.optString("cid", "");
                     rawArr = obj.optJSONArray("items");
-                    res = parseItemsArray(rawArr, false);
+                    res = parseItemsArray(rawArr, "home".equals(btype));
                 }
             } catch (Throwable ignored) {
             } finally {
@@ -2306,7 +2306,7 @@ public class YMusicOnlineActivity extends Activity {
                         showPageItems(page, finalRes, "", true);
                     }
                 } else if (fallbackQuery != null) {
-                    fetchOnlineFeed(page, fallbackQuery, false, forceRefresh, fromPull);
+                    fetchOnlineFeed(page, fallbackQuery, true, forceRefresh, fromPull);
                 } else if (!hasInstant) {
                     showPageItems(page, finalRes, "Is YouTube section mein abhi koi video nahi mila — tap to retry", true);
                 }
@@ -3670,7 +3670,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v16.5");
+        dSub.setText("Audio & Video Hub  ·  v16.6");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
