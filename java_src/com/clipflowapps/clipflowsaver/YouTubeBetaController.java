@@ -204,15 +204,38 @@ public class YouTubeBetaController {
         + "    if(key!==lastKey&&window.MyTubeBeta){lastKey=key;window.MyTubeBeta.onVideoContext(vid,title,author);}"
         + "  }catch(e){}"
         + "}"
+        + "var shortsStack=[];"
         + "function reportTop(){"
         + "  try{"
-        + "    if(!window.MyTubeBeta||!window.MyTubeBeta.onPullState)return;"
         + "    var sy=window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0;"
-        + "    var sh=document.querySelector('ytm-engagement-panel-section-list-renderer[visibility=\"ENGAGEMENT_PANEL_VISIBILITY_EXPANDED\"],dialog[open]');"
+        + "    var sh=document.querySelector('ytm-engagement-panel-section-list-renderer[visibility=ENGAGEMENT_PANEL_VISIBILITY_EXPANDED],dialog[open]');"
         + "    var openSheet=!!(sh&&sh.offsetHeight>0);"
-        + "    window.MyTubeBeta.onPullState(sy<=2&&!openSheet);"
+        + "    if(window.MyTubeBeta&&window.MyTubeBeta.onPullState){window.MyTubeBeta.onPullState(sy<=2&&!openSheet);}"
+        + "    if(location.pathname.indexOf('/shorts')===0){"
+        + "      var sv=getVid(location.href);"
+        + "      if(sv){"
+        + "        var si=shortsStack.indexOf(sv);"
+        + "        if(si===-1){shortsStack.push(sv);si=shortsStack.length-1;}"
+        + "        if(window.MyTubeBeta&&window.MyTubeBeta.onShortsTopState){window.MyTubeBeta.onShortsTopState(si===0&&!openSheet);}"
+        + "      }else if(window.MyTubeBeta&&window.MyTubeBeta.onShortsTopState){"
+        + "        window.MyTubeBeta.onShortsTopState(!openSheet);"
+        + "      }"
+        + "    }else{shortsStack=[];}"
         + "  }catch(e){}"
         + "}"
+        + "document.addEventListener('click',function(ev){"
+        + "  try{"
+        + "    if(location.pathname.indexOf('/shorts')!==0)return;"
+        + "    var el=ev.target&&ev.target.closest?ev.target.closest('ytm-pivot-bar-item-renderer,a'):null;"
+        + "    if(!el)return;"
+        + "    var txt=(el.textContent||'').trim().toLowerCase();"
+        + "    var hr=el.getAttribute('href')||'';"
+        + "    if(txt==='shorts'||hr==='/shorts'){"
+        + "      ev.preventDefault();ev.stopPropagation();shortsStack=[];"
+        + "      if(window.MyTubeBeta&&window.MyTubeBeta.requestFreshShorts){window.MyTubeBeta.requestFreshShorts();}"
+        + "    }"
+        + "  }catch(e){}"
+        + "},true);"
         + "window.addEventListener('scroll',reportTop,{passive:true});"
         + "reportTop();"
         + "setInterval(reportTop,400);"
@@ -230,6 +253,7 @@ public class YouTubeBetaController {
     private WebView webView;
     private PullRefreshFrame pullContainer;
     private volatile boolean pageScrollAtTop = true;
+    private volatile boolean shortsAtFirst = true;
     private ProgressBar progressBar;
     private LinearLayout actionPill;
 
@@ -308,6 +332,18 @@ public class YouTubeBetaController {
         @JavascriptInterface
         public void onPullState(final boolean atTop) {
             pageScrollAtTop = atTop;
+        }
+
+        @JavascriptInterface
+        public void onShortsTopState(final boolean atFirst) {
+            shortsAtFirst = atFirst;
+        }
+
+        @JavascriptInterface
+        public void requestFreshShorts() {
+            mainHandler.post(() -> {
+                if (pullContainer != null) pullContainer.triggerRefresh();
+            });
         }
 
         @JavascriptInterface
@@ -731,15 +767,19 @@ public class YouTubeBetaController {
         private boolean isShortsUrl() {
             try {
                 String u = (webView != null) ? webView.getUrl() : null;
-                return u != null && u.contains("/shorts/");
+                return u != null && (u.contains("/shorts/") || u.endsWith("/shorts") || u.contains("/shorts?"));
             } catch (Throwable ignored) {
                 return false;
             }
         }
 
-        private boolean canStartPull() {
+        private boolean canStartPull(float touchY) {
             if (refreshing || customView != null || webView == null) return false;
-            if (isShortsUrl()) return false;
+            if (isShortsUrl()) {
+                int h = getHeight();
+                boolean inTopZone = (h > 0 && touchY <= h * 0.28f);
+                return shortsAtFirst || inTopZone;
+            }
             if (webView.getScrollY() > 0) return false;
             return pageScrollAtTop;
         }
@@ -755,14 +795,14 @@ public class YouTubeBetaController {
             }
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    tracking = canStartPull();
-                    pulling = false;
                     startX = ev.getX();
                     startY = ev.getY();
+                    tracking = canStartPull(startY);
+                    pulling = false;
                     return false;
                 case MotionEvent.ACTION_MOVE:
                     if (!tracking) return false;
-                    if (!canStartPull()) {
+                    if (!canStartPull(startY)) {
                         tracking = false;
                         return false;
                     }
@@ -833,7 +873,7 @@ public class YouTubeBetaController {
             }
         }
 
-        private void triggerRefresh() {
+        void triggerRefresh() {
             refreshing = true;
             pullArrow.setVisibility(View.GONE);
             pullSpinner.setVisibility(View.VISIBLE);
@@ -843,7 +883,24 @@ public class YouTubeBetaController {
             mainHandler.removeCallbacks(timeoutRunnable);
             mainHandler.postDelayed(timeoutRunnable, 6500L);
             try {
-                if (webView != null) webView.reload();
+                if (webView != null) {
+                    webView.clearCache(true);
+                    webView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+                    java.util.HashMap<String, String> headers = new java.util.HashMap<>();
+                    headers.put("Cache-Control", "no-cache");
+                    headers.put("Pragma", "no-cache");
+                    if (isShortsUrl()) {
+                        shortsAtFirst = true;
+                        webView.loadUrl("https://m.youtube.com/shorts", headers);
+                    } else {
+                        String u = webView.getUrl();
+                        if (u != null && u.startsWith("http")) {
+                            webView.loadUrl(u, headers);
+                        } else {
+                            webView.reload();
+                        }
+                    }
+                }
             } catch (Throwable ignored) {
                 finishRefresh();
             }
@@ -851,6 +908,11 @@ public class YouTubeBetaController {
 
         void finishRefresh() {
             mainHandler.removeCallbacks(timeoutRunnable);
+            try {
+                if (webView != null) {
+                    webView.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+                }
+            } catch (Throwable ignored) {}
             if (!refreshing && refreshBadge.getVisibility() != View.VISIBLE) return;
             refreshing = false;
             animateBadgeHide();
