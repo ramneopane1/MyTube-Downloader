@@ -13,6 +13,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -202,6 +204,18 @@ public class YouTubeBetaController {
         + "    if(key!==lastKey&&window.MyTubeBeta){lastKey=key;window.MyTubeBeta.onVideoContext(vid,title,author);}"
         + "  }catch(e){}"
         + "}"
+        + "function reportTop(){"
+        + "  try{"
+        + "    if(!window.MyTubeBeta||!window.MyTubeBeta.onPullState)return;"
+        + "    var sy=window.scrollY||document.documentElement.scrollTop||document.body.scrollTop||0;"
+        + "    var sh=document.querySelector('ytm-engagement-panel-section-list-renderer[visibility=\"ENGAGEMENT_PANEL_VISIBILITY_EXPANDED\"],dialog[open]');"
+        + "    var openSheet=!!(sh&&sh.offsetHeight>0);"
+        + "    window.MyTubeBeta.onPullState(sy<=2&&!openSheet);"
+        + "  }catch(e){}"
+        + "}"
+        + "window.addEventListener('scroll',reportTop,{passive:true});"
+        + "reportTop();"
+        + "setInterval(reportTop,400);"
         + "sweep();"
         + "setInterval(sweep,200);"
         + "})();";
@@ -214,6 +228,8 @@ public class YouTubeBetaController {
     private FrameLayout mainContainer;
     private FrameLayout fullscreenContainer;
     private WebView webView;
+    private PullRefreshFrame pullContainer;
+    private volatile boolean pageScrollAtTop = true;
     private ProgressBar progressBar;
     private LinearLayout actionPill;
 
@@ -290,6 +306,11 @@ public class YouTubeBetaController {
 
     private class BetaJsBridge {
         @JavascriptInterface
+        @JavascriptInterface
+        public void onPullState(final boolean atTop) {
+            pageScrollAtTop = atTop;
+        }
+
         public void onVideoContext(final String vid, final String title, final String author) {
             mainHandler.post(() -> updateVideoContext(vid, title, author));
         }
@@ -448,6 +469,7 @@ public class YouTubeBetaController {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (pullContainer != null) pullContainer.finishRefresh();
                 try { view.evaluateJavascript(INJECT_JS, null); } catch (Throwable ignored) {}
                 String vid = extractVidFromUrl(url);
                 updateVideoContext(vid, currentTitle, currentAuthor);
@@ -472,6 +494,7 @@ public class YouTubeBetaController {
                 if (progressBar != null) {
                     progressBar.setProgress(newProgress);
                     progressBar.setVisibility(newProgress >= 100 ? View.GONE : View.VISIBLE);
+                    if (newProgress >= 98 && pullContainer != null) pullContainer.finishRefresh();
                 }
             }
 
@@ -505,7 +528,9 @@ public class YouTubeBetaController {
             }
         });
 
-        mainContainer.addView(webView, new FrameLayout.LayoutParams(
+        pullContainer = new PullRefreshFrame(act);
+        pullContainer.attachWebView(webView);
+        mainContainer.addView(pullContainer, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
@@ -624,4 +649,230 @@ public class YouTubeBetaController {
             }
         } catch (Throwable ignored) {}
     }
+
+    // [MYTUBE_HOOK:PULL_REFRESH_V1]
+    private class PullRefreshFrame extends FrameLayout {
+        private final int touchSlop;
+        private final float triggerDist;
+        private final float maxPull;
+        private final int badgeSize;
+        private final float badgeHiddenY;
+        private final float badgeRestY;
+
+        private final FrameLayout refreshBadge;
+        private final TextView pullArrow;
+        private final ProgressBar pullSpinner;
+
+        private float startX, startY;
+        private boolean tracking = false;
+        private boolean pulling = false;
+        private boolean refreshing = false;
+
+        private final Runnable timeoutRunnable = new Runnable() {
+            @Override
+            public void run() {
+                finishRefresh();
+            }
+        };
+
+        PullRefreshFrame(Activity context) {
+            super(context);
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+            triggerDist = dp(78);
+            maxPull = dp(122);
+            badgeSize = dp(42);
+            badgeHiddenY = -dp(56);
+            badgeRestY = dp(18);
+
+            refreshBadge = new FrameLayout(context);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.OVAL);
+            bg.setColor(0xFFFFFFFF);
+            bg.setStroke(dp(1), 0x22000000);
+            refreshBadge.setBackground(bg);
+            if (Build.VERSION.SDK_INT >= 21) {
+                refreshBadge.setElevation(dp(8));
+            }
+
+            pullArrow = new TextView(context);
+            pullArrow.setText("\u21BB");
+            pullArrow.setTextSize(21f);
+            pullArrow.setTypeface(null, Typeface.BOLD);
+            pullArrow.setGravity(Gravity.CENTER);
+            pullArrow.setTextColor(0xFF222222);
+
+            pullSpinner = new ProgressBar(context);
+            pullSpinner.setIndeterminate(true);
+            if (Build.VERSION.SDK_INT >= 21) {
+                pullSpinner.setIndeterminateTintList(ColorStateList.valueOf(0xFFFF0000));
+            }
+            pullSpinner.setVisibility(View.GONE);
+
+            refreshBadge.addView(pullArrow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+            refreshBadge.addView(pullSpinner, new FrameLayout.LayoutParams(
+                dp(24), dp(24), Gravity.CENTER
+            ));
+        }
+
+        void attachWebView(WebView wv) {
+            addView(wv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                badgeSize, badgeSize, Gravity.TOP | Gravity.CENTER_HORIZONTAL
+            );
+            refreshBadge.setTranslationY(badgeHiddenY);
+            refreshBadge.setVisibility(View.GONE);
+            addView(refreshBadge, blp);
+        }
+
+        private boolean isShortsUrl() {
+            try {
+                String u = (webView != null) ? webView.getUrl() : null;
+                return u != null && u.contains("/shorts/");
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        private boolean canStartPull() {
+            if (refreshing || customView != null || webView == null) return false;
+            if (isShortsUrl()) return false;
+            if (webView.getScrollY() > 0) return false;
+            return pageScrollAtTop;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (ev == null) return false;
+            if (ev.getPointerCount() > 1) {
+                if (pulling) animateBadgeHide();
+                tracking = false;
+                pulling = false;
+                return false;
+            }
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    tracking = canStartPull();
+                    pulling = false;
+                    startX = ev.getX();
+                    startY = ev.getY();
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    if (!tracking) return false;
+                    if (!canStartPull()) {
+                        tracking = false;
+                        return false;
+                    }
+                    float dx = ev.getX() - startX;
+                    float dy = ev.getY() - startY;
+                    if (dy < -touchSlop || Math.abs(dx) > touchSlop * 1.25f) {
+                        tracking = false;
+                        return false;
+                    }
+                    if (dy > touchSlop * 1.4f && dy > Math.abs(dx) * 1.6f) {
+                        pulling = true;
+                        refreshBadge.animate().cancel();
+                        refreshBadge.setAlpha(1f);
+                        refreshBadge.setVisibility(View.VISIBLE);
+                        pullArrow.setVisibility(View.VISIBLE);
+                        pullSpinner.setVisibility(View.GONE);
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    tracking = false;
+                    pulling = false;
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!pulling || ev == null) return super.onTouchEvent(ev);
+            if (ev.getPointerCount() > 1) {
+                pulling = false;
+                tracking = false;
+                animateBadgeHide();
+                return false;
+            }
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE: {
+                    float rawDy = Math.max(0f, ev.getY() - startY);
+                    float pull = Math.min(maxPull, rawDy * 0.48f);
+                    refreshBadge.setVisibility(View.VISIBLE);
+                    refreshBadge.setTranslationY(badgeHiddenY + pull);
+                    pullArrow.setRotation(pull * 2.8f);
+                    pullArrow.setTextColor(pull >= triggerDist ? 0xFFFF0000 : 0xFF333333);
+                    return true;
+                }
+                case MotionEvent.ACTION_UP: {
+                    float rawDy = Math.max(0f, ev.getY() - startY);
+                    float pull = Math.min(maxPull, rawDy * 0.48f);
+                    pulling = false;
+                    tracking = false;
+                    if (pull >= triggerDist) {
+                        triggerRefresh();
+                    } else {
+                        animateBadgeHide();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL:
+                    pulling = false;
+                    tracking = false;
+                    animateBadgeHide();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        private void triggerRefresh() {
+            refreshing = true;
+            pullArrow.setVisibility(View.GONE);
+            pullSpinner.setVisibility(View.VISIBLE);
+            refreshBadge.animate().cancel();
+            refreshBadge.setVisibility(View.VISIBLE);
+            refreshBadge.animate().translationY(badgeRestY).setDuration(160).start();
+            mainHandler.removeCallbacks(timeoutRunnable);
+            mainHandler.postDelayed(timeoutRunnable, 6500L);
+            try {
+                if (webView != null) webView.reload();
+            } catch (Throwable ignored) {
+                finishRefresh();
+            }
+        }
+
+        void finishRefresh() {
+            mainHandler.removeCallbacks(timeoutRunnable);
+            if (!refreshing && refreshBadge.getVisibility() != View.VISIBLE) return;
+            refreshing = false;
+            animateBadgeHide();
+        }
+
+        private void animateBadgeHide() {
+            refreshBadge.animate().cancel();
+            refreshBadge.animate()
+                .translationY(badgeHiddenY)
+                .setDuration(180)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!refreshing && !pulling) {
+                            refreshBadge.setVisibility(View.GONE);
+                            pullSpinner.setVisibility(View.GONE);
+                            pullArrow.setVisibility(View.VISIBLE);
+                        }
+                    }
+                })
+                .start();
+        }
+    }
+
 }
