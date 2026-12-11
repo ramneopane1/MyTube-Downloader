@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# [MYTUBE_LOCK:V159]
+import os as _los, sys as _lsys, subprocess as _lsub
+if __name__ == '__main__':
+    _lsub.run([_lsys.executable, _los.path.join(_los.path.dirname(_los.path.abspath(__file__)), 'verify_v159_lock.py')], check=True)
+
 import os, re, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
