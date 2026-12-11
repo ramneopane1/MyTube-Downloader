@@ -75,6 +75,20 @@ public class FastMediaPlayer {
     private volatile long fmpLastSeekAt = 0L;
     private volatile int fmpTransientRetries = 0;
     private volatile long fmpLastRetryAt = 0L;
+    // [MYTUBE_HOOK:FMP_V159_STALL_WATCHDOG_FIELDS]
+    public volatile boolean fastStallFailover = false;
+    private final java.util.concurrent.atomic.AtomicInteger fmpBufSeq = new java.util.concurrent.atomic.AtomicInteger(0);
+
+    public void updatePendingStartPos(long ms) {
+        long v = Math.max(0L, ms);
+        pendingStartPosMs = v;
+        cachedPos = (int) v;
+    }
+
+    public long getLatestTargetPosMs() {
+        if (pendingStartPosMs > 0L) return pendingStartPosMs;
+        return Math.max(0L, (long) cachedPos);
+    }
     private TextureView activeTextureView;
 
     private boolean looping = false;
@@ -176,6 +190,22 @@ public class FastMediaPlayer {
                 public void onPlaybackStateChanged(int state) {
                     ExoPlayer active = videoMode ? sharedVideoExo : sharedAudioExo;
                     if (exo == null || !useExo || exo != active) return;
+                // [MYTUBE_HOOK:FMP_V159_BUF_WATCHDOG]
+                final int _bSeq = fmpBufSeq.incrementAndGet();
+                if (state == Player.STATE_BUFFERING && !videoMode && fastStallFailover && exo.getPlayWhenReady()) {
+                    FMP_SEEK_HANDLER.postDelayed(() -> {
+                        if (fmpBufSeq.get() != _bSeq) return;
+                        ExoPlayer _act = videoMode ? sharedVideoExo : sharedAudioExo;
+                        if (!useExo || exo == null || exo != _act || videoMode || !fastStallFailover) return;
+                        try {
+                            if (exo.getPlaybackState() == Player.STATE_BUFFERING && exo.getPlayWhenReady()) {
+                                cachedPlaying = false;
+                                OnErrorListener _l = errorListener;
+                                if (_l != null) _l.onError(FastMediaPlayer.this, 1, -1004);
+                            }
+                        } catch (Throwable ignored) {}
+                    }, 2500L);
+                }
                     if (state == Player.STATE_READY) {
                         try {
                             long d = exo.getDuration();
@@ -229,7 +259,7 @@ public class FastMediaPlayer {
                     String _em = _eb.toString();
                     boolean _isHardHttp = (_em.contains("HTTP 403") || _em.contains("Response code: 403")) || _em.contains("HTTP 404") || _em.contains("HTTP 410");
                     long _now = android.os.SystemClock.elapsedRealtime();
-                    if (!_isHardHttp) {
+                    if (!_isHardHttp && !fastStallFailover) {
                         // [MYTUBE_HOOK:FMP_NO_SILENT_DROP] always self-heal instead of stranding in IDLE
                         if ((_now - fmpLastRetryAt) > 6000L) fmpTransientRetries = 0;
                         if (fmpTransientRetries < 2) {
@@ -538,6 +568,7 @@ public class FastMediaPlayer {
     }
 
     public void pause() {
+        fmpBufSeq.incrementAndGet();
         if (useExo) {
             cachedPlaying = false;
             runOnMain(() -> {
@@ -588,6 +619,7 @@ public class FastMediaPlayer {
     }
 
     public void release() {
+        fmpBufSeq.incrementAndGet();
         preparedListener = null;
         completionListener = null;
         errorListener = null;
