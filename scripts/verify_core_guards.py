@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
 # [MYTUBE_LOCK:V159]
+# [MYTUBE_HOOK:STABLE_LOCK_GUARD]
+import subprocess as _sl_sp, sys as _sl_sys, os as _sl_os
+_sl_p = _sl_os.path.join(_sl_os.path.dirname(_sl_os.path.abspath(__file__)), 'verify_stable_lock.py')
+if _sl_os.path.exists(_sl_p):
+    _sl_r = _sl_sp.run([_sl_sys.executable, _sl_p])
+    if _sl_r.returncode != 0:
+        _sl_sys.exit(_sl_r.returncode)
 import os as _los, sys as _lsys, subprocess as _lsub
 if __name__ == '__main__':
     _lsub.run([_lsys.executable, _los.path.join(_los.path.dirname(_los.path.abspath(__file__)), 'verify_v159_lock.py')], check=True)
