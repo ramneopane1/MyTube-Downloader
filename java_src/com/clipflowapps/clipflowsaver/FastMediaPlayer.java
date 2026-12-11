@@ -273,8 +273,8 @@ public class FastMediaPlayer {
                                 if (!useExo || exo == null || exo != _act) return;
                                 try {
                                     exo.seekTo(_rPos);
-                                    exo.prepare();
                                     exo.setPlayWhenReady(true);
+                                    exo.prepare();
                                 } catch (Throwable ignored) {}
                             }, 120L);
                             return;
@@ -591,6 +591,9 @@ public class FastMediaPlayer {
     }
 
     public void reset() {
+        fmpBufSeq.incrementAndGet();
+        fmpSeekSeq.incrementAndGet();
+        fmpTransientRetries = 0;
         preparedListener = null;
         completionListener = null;
         errorListener = null;

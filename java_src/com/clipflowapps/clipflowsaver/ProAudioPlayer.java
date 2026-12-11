@@ -61,18 +61,19 @@ public class ProAudioPlayer {
     private static JSONObject fetchAndCacheFormatsSync(final String vid) {
         if (vid == null || vid.length() != 11) return null;
         JSONObject cached = VIDEO_FMT_CACHE.get(vid);
-        if (cached != null) return cached;
+        if (cached != null && cached.optJSONArray("videos") != null && cached.optJSONArray("videos").length() > 0) return cached;
         final int port = getYtmBridgePort();
-        if (port <= 0) return null;
+        if (port <= 0) return cached;
         HttpURLConnection c = null;
         try {
             URL u = new URL("http://127.0.0.1:" + port + "/formats?id=" + vid);
             c = (HttpURLConnection) u.openConnection();
             c.setConnectTimeout(4500);
-            c.setReadTimeout(12000);
+            c.setReadTimeout(14000);
             if (c.getResponseCode() == 200) {
                 JSONObject obj = new JSONObject(readStreamAutoGzip(c));
-                if (obj.optBoolean("ok", false)) {
+                boolean hasVids = obj.optJSONArray("videos") != null && obj.optJSONArray("videos").length() > 0;
+                if (obj.optBoolean("ok", false) || hasVids || obj.optJSONObject("audio") != null) {
                     VIDEO_FMT_CACHE.put(vid, obj);
                     return obj;
                 }
@@ -81,7 +82,92 @@ public class ProAudioPlayer {
         } finally {
             if (c != null) c.disconnect();
         }
+        return cached;
+    }
+
+    // [MYTUBE_HOOK:PAP_V162_VIDEO_AND_WATCHDOG]
+    private static String[] fetchVideoStreamDirectSync(final String vid, final String qReq) {
+        if (vid == null || vid.length() != 11) return null;
+        final int port = getYtmBridgePort();
+        if (port <= 0) return null;
+        HttpURLConnection c = null;
+        try {
+            String qEnc = java.net.URLEncoder.encode(qReq != null ? qReq : "Auto", "UTF-8");
+            URL u = new URL("http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=" + qEnc);
+            c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(16000);
+            if (c.getResponseCode() == 200) {
+                JSONObject vo = new JSONObject(readStreamAutoGzip(c));
+                String vu = vo.optString("video_url", "");
+                String au = vo.optString("audio_url", "");
+                String ua = "Mozilla/5.0";
+                JSONObject hj = vo.optJSONObject("headers");
+                if (hj != null && !hj.optString("User-Agent", "").isEmpty()) ua = hj.optString("User-Agent");
+                if (!vu.isEmpty()) return new String[]{vu, au, ua};
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
         return null;
+    }
+
+    private static void scheduleAudioStuckWatchdog(final int myGen, final String vid, final File f, final long delayMs) {
+        if (vid == null || vid.isEmpty() || f == null) return;
+        MAIN.postDelayed(() -> {
+            if (myGen != playGeneration || mp == null || prepared || !"Audio-only".equals(activeVideoQuality)) return;
+            final int port = getYtmBridgePort();
+            String[] ci = ONLINE_STREAM_CACHE.get(vid);
+            String proxyU = (ci != null && ci.length >= 3 && ci[2] != null) ? ci[2] : "";
+            String cacheU = (ci != null && ci.length >= 4 && ci[3] != null) ? ci[3] : "";
+            if (proxyU.isEmpty() && port > 0) proxyU = "http://127.0.0.1:" + port + "/proxy?id=" + vid;
+            if (cacheU.isEmpty() && port > 0) cacheU = "http://127.0.0.1:" + port + "/cache?id=" + vid;
+            long resumeMs = 0L;
+            try { resumeMs = mp.getLatestTargetPosMs(); } catch (Throwable ignored) {}
+            if (onlineStage == 1 && !proxyU.isEmpty()) {
+                onlineStage = 2;
+                onlineWarmAudioUsed = false;
+                prepared = false;
+                try {
+                    mp.reset();
+                    mp.fastStallFailover = false;
+                    attachMediaPlayerListeners(mp, f);
+                    if (resumeMs > 1000L && appCtx != null) mp.setDataSourceWithStart(appCtx, Uri.parse(proxyU), null, resumeMs);
+                    else mp.setDataSource(proxyU);
+                    mp.prepareAsync();
+                    notifyUi();
+                    scheduleAudioStuckWatchdog(myGen, vid, f, 6000L);
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            if (onlineStage == 2 && onlineWarmAudioUsed && !proxyU.isEmpty()) {
+                onlineWarmAudioUsed = false;
+                prepared = false;
+                try { VIDEO_FMT_CACHE.remove(vid); } catch (Throwable ignored) {}
+                try {
+                    mp.reset();
+                    mp.fastStallFailover = false;
+                    attachMediaPlayerListeners(mp, f);
+                    if (resumeMs > 1000L && appCtx != null) mp.setDataSourceWithStart(appCtx, Uri.parse(proxyU), null, resumeMs);
+                    else mp.setDataSource(proxyU);
+                    mp.prepareAsync();
+                    notifyUi();
+                    scheduleAudioStuckWatchdog(myGen, vid, f, 6000L);
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            if (onlineStage < 3 && !cacheU.isEmpty()) {
+                onlineStage = 3;
+                prepared = false;
+                try { ONLINE_STREAM_CACHE.remove(vid); VIDEO_FMT_CACHE.remove(vid); } catch (Throwable ignored) {}
+                triggerBufferedCachePlay(vid, cacheU, myGen, f);
+                scheduleAudioStuckWatchdog(myGen, vid, f, 18000L);
+                return;
+            }
+            onlineStage = 0;
+            notifyUi();
+        }, delayMs);
     }
 
     // [MYTUBE_HOOK:PAP_V160_UPGRADE_CLEAN]
@@ -91,7 +177,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "16.1";
+            String curVer = "16.2";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -141,6 +227,7 @@ public class ProAudioPlayer {
                             mp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_wu), _wh, (long) tPos);
                             mp.prepareAsync();
                             notifyUi();
+                            scheduleAudioStuckWatchdog(playGeneration, _vid, _cf, 6000L);
                             return;
                         }
                         final int _bPort = getYtmBridgePort();
@@ -197,7 +284,8 @@ public class ProAudioPlayer {
                                             _tp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_pu), null, _lat);
                                         }
                                         _tp.prepareAsync();
-                                    } catch (Throwable ignored) {}
+                                        scheduleAudioStuckWatchdog(_myGen, _vid, _cf, 6000L);
+                                    } catch (Throwable ignored) { onlineStage = 0; notifyUi(); }
                                 });
                             }, "AudioSmartSeek-" + _vid).start();
                             return;
@@ -288,18 +376,27 @@ public class ProAudioPlayer {
                 String digits = ql.replaceAll("[^0-9]", "");
                 if (!digits.isEmpty()) targetH = Integer.parseInt(digits);
             } catch (Throwable ignored) {}
+            int bestH = -1;
             for (int i = 0; i < vids.length(); i++) {
                 JSONObject cand = vids.optJSONObject(i);
-                if (cand == null) continue;
-                if (cand.optInt("height", 0) <= targetH) { chosen = cand; break; }
+                if (cand == null || cand.optString("video_url", "").isEmpty()) continue;
+                int h = cand.optInt("height", 0);
+                if (h <= targetH && h > bestH) { bestH = h; chosen = cand; }
             }
-            if (chosen == null) chosen = vids.optJSONObject(vids.length() - 1);
+            if (chosen == null) {
+                for (int i = 0; i < vids.length(); i++) {
+                    JSONObject cand = vids.optJSONObject(i);
+                    if (cand != null && !cand.optString("video_url", "").isEmpty()) { chosen = cand; break; }
+                }
+            }
         }
         if (chosen == null) return null;
         String vu = chosen.optString("video_url", "");
         String au = chosen.optString("audio_url", "");
         String ua = "Mozilla/5.0";
         JSONObject hj = chosen.optJSONObject("headers");
+        if (hj == null) hj = fmtObj.optJSONObject("headers");
+        if (hj == null && fmtObj.optJSONObject("audio") != null) hj = fmtObj.optJSONObject("audio").optJSONObject("headers");
         if (hj != null && !hj.optString("User-Agent", "").isEmpty()) ua = hj.optString("User-Agent");
         if (vu.isEmpty()) return null;
         return new String[]{vu, au, ua};
@@ -571,7 +668,7 @@ public class ProAudioPlayer {
             if (vBox != null) {
                 if (showVid) {
                     if (vBox.getVisibility() != View.VISIBLE) vBox.setVisibility(View.VISIBLE);
-                    vBox.setAlpha(videoFirstFrameReady ? 1.0f : 0.0f);
+                    vBox.setAlpha(videoFirstFrameReady ? 1.0f : 0.01f);
                 } else {
                     vBox.setVisibility(View.GONE);
                     vBox.setAlpha(0.0f);
@@ -625,6 +722,7 @@ public class ProAudioPlayer {
                     mp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_wau), _wah, resumePos);
                     mp.prepareAsync();
                     notifyUi();
+                    scheduleAudioStuckWatchdog(myGen, vid, f, 5500L);
                     return;
                 } catch (Throwable ignored) {}
             }
@@ -660,7 +758,10 @@ public class ProAudioPlayer {
                     return;
                 }
                 try {
+                    FrameLayout vbNow = sVideoBoxRef.get();
+                    if (vbNow != null) { vbNow.setVisibility(View.VISIBLE); vbNow.setAlpha(0.01f); }
                     mp.reset();
+                    mp.fastStallFailover = false;
                     attachMediaPlayerListeners(mp, f);
                     mp.setOnFirstFrameListener(() -> MAIN.post(() -> {
                         if (myGen == playGeneration) {
@@ -707,6 +808,9 @@ public class ProAudioPlayer {
 
         STREAM_POOL.submit(() -> {
             String[] picked = pickVideoFromFormatsObj(fetchAndCacheFormatsSync(vid), newQual);
+            if (picked == null || picked[0] == null || picked[0].isEmpty()) {
+                picked = fetchVideoStreamDirectSync(vid, newQual);
+            }
             final String vUrl = picked != null ? picked[0] : "";
             final String aUrl = picked != null ? picked[1] : "";
             final String ua = picked != null ? picked[2] : "Mozilla/5.0";
@@ -717,10 +821,14 @@ public class ProAudioPlayer {
                     videoFirstFrameReady = false;
                     syncYMusicTopControls();
                     Toast.makeText(act, "Video stream nahi mila — Audio-only chalu hai", Toast.LENGTH_SHORT).show();
+                    if (!prepared) playAt(curIdx, null);
                     return;
                 }
                 try {
+                    FrameLayout vbNow = sVideoBoxRef.get();
+                    if (vbNow != null) { vbNow.setVisibility(View.VISIBLE); vbNow.setAlpha(0.01f); }
                     mp.reset();
+                    mp.fastStallFailover = false;
                     attachMediaPlayerListeners(mp, f);
                     mp.setOnFirstFrameListener(() -> MAIN.post(() -> {
                         if (myGen == playGeneration) {
@@ -746,6 +854,7 @@ public class ProAudioPlayer {
                     activeVideoQuality = "Audio-only";
                     videoFirstFrameReady = false;
                     syncYMusicTopControls();
+                    if (!prepared) playAt(curIdx, null);
                 }
             });
         });
@@ -1161,6 +1270,15 @@ public class ProAudioPlayer {
         setupAudioAttributes(player);
         player.setOnPreparedListener(p -> {
             prepared = true;
+            if (p.isVideoMode() || !"Audio-only".equals(activeVideoQuality)) {
+                final int _pGen = playGeneration;
+                MAIN.postDelayed(() -> {
+                    if (_pGen == playGeneration && !videoFirstFrameReady && !"Audio-only".equals(activeVideoQuality)) {
+                        videoFirstFrameReady = true;
+                        syncYMusicTopControls();
+                    }
+                }, 300);
+            }
             if (isOnlineFile(f)) {
                 TrackMeta om = ONLINE_META.get(extractOnlineVid(f));
                 if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
@@ -1210,6 +1328,15 @@ public class ProAudioPlayer {
             if (mp != null && mp != player) return true;
             if (isOnlineFile(f)) {
                 String errVid = extractOnlineVid(f);
+                if (!"Audio-only".equals(activeVideoQuality)) {
+                    try { VIDEO_FMT_CACHE.remove(errVid); } catch (Throwable ignored) {}
+                    activeVideoQuality = "Audio-only";
+                    videoFirstFrameReady = false;
+                    syncYMusicTopControls();
+                    if (appCtx != null) Toast.makeText(appCtx, "Video stream fail hua — Audio-only par switch kar rahe hain", Toast.LENGTH_SHORT).show();
+                    playAt(curIdx, null);
+                    return true;
+                }
                 String[] cachedInfo = ONLINE_STREAM_CACHE.get(errVid);
                 String proxyU = (cachedInfo != null && cachedInfo.length >= 3) ? cachedInfo[2] : "";
                 String cacheU = (cachedInfo != null && cachedInfo.length >= 4) ? cachedInfo[3] : "";
@@ -1217,6 +1344,10 @@ public class ProAudioPlayer {
                 if (proxyU.isEmpty() && !errVid.isEmpty()) {
                     int _ep = getYtmBridgePort();
                     if (_ep > 0) proxyU = "http://127.0.0.1:" + _ep + "/proxy?id=" + errVid;
+                }
+                if (cacheU.isEmpty() && !errVid.isEmpty()) {
+                    int _ep2 = getYtmBridgePort();
+                    if (_ep2 > 0) cacheU = "http://127.0.0.1:" + _ep2 + "/cache?id=" + errVid;
                 }
                 // [MYTUBE_HOOK:AUDIO_SEEK_V158_RECOVERY]
                 if (onlineStage < 2 && !proxyU.isEmpty()) {
@@ -1238,6 +1369,7 @@ public class ProAudioPlayer {
                             attachMediaPlayerListeners(player, f);
                             player.setDataSourceWithStart(appCtx, android.net.Uri.parse(_warmU), _warmH, resumeSeekMs);
                             player.prepareAsync();
+                            scheduleAudioStuckWatchdog(playGeneration, _tVid, f, 6000L);
                             return true;
                         }
                         if (appCtx != null && _tProxyU.startsWith("http://127.0.0.1:")) {
@@ -1295,7 +1427,8 @@ public class ProAudioPlayer {
                                                 player.setDataSource(_tProxyU);
                                             }
                                             player.prepareAsync();
-                                        } catch (Throwable ignored) {}
+                                            scheduleAudioStuckWatchdog(_myGen, _tVid, f, 6000L);
+                                        } catch (Throwable ignored) { onlineStage = 0; notifyUi(); }
                                     });
                                 }, "AudioSeekWarm-" + _tVid).start();
                                 return true;
@@ -1310,6 +1443,7 @@ public class ProAudioPlayer {
                             player.setDataSource(proxyU);
                         }
                         player.prepareAsync();
+                        scheduleAudioStuckWatchdog(playGeneration, errVid, f, 6000L);
                         return true;
                     } catch (Throwable ignored) {}
                 }
@@ -1328,6 +1462,7 @@ public class ProAudioPlayer {
                             player.setDataSource(proxyU);
                         }
                         player.prepareAsync();
+                        scheduleAudioStuckWatchdog(playGeneration, errVid, f, 6000L);
                         return true;
                     } catch (Throwable ignored) {}
                 }
@@ -1338,6 +1473,8 @@ public class ProAudioPlayer {
                     return true;
                 }
                 ONLINE_STREAM_CACHE.remove(errVid);
+                onlineStage = 0;
+                notifyUi();
             }
             if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
             return true;
@@ -1571,6 +1708,7 @@ public class ProAudioPlayer {
                         if (fis != null) try { fis.close(); } catch (Throwable ignored) {}
                     }
                 }
+                onlineStage = 0;
                 if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
                 notifyUi();
             });
@@ -2235,6 +2373,8 @@ public class ProAudioPlayer {
                         try {
                             mp.setDataSource(appCtx, android.net.Uri.parse(_wsu), _wsh);
                             mp.prepareAsync();
+                            notifyUi();
+                            scheduleAudioStuckWatchdog(myGen, vid, f, 5500L);
                             return;
                         } catch (Throwable ignored) {}
                     }
@@ -2252,6 +2392,7 @@ public class ProAudioPlayer {
                         else mp.setDataSource(_fastPair[0]);
                         mp.prepareAsync();
                         notifyUi();
+                        scheduleAudioStuckWatchdog(myGen, vid, f, 5000L);
                         return;
                     } catch (Throwable ignored) {}
                 }
@@ -2282,6 +2423,9 @@ public class ProAudioPlayer {
                                 MAIN.post(() -> {
                                     if (myGen != playGeneration || mp == null) return;
                                     try {
+                                        FrameLayout _vb = sVideoBoxRef.get();
+                                        if (_vb != null) { _vb.setVisibility(View.VISIBLE); _vb.setAlpha(0.01f); }
+                                        mp.fastStallFailover = false;
                                         attachMediaPlayerListeners(mp, f);
                                         TextureView _tv = sVideoTvRef.get();
                                         if (_tv != null) mp.setVideoTextureView(_tv);
@@ -2303,6 +2447,9 @@ public class ProAudioPlayer {
                                 return;
                             }
                         }
+                        activeVideoQuality = "Audio-only";
+                        videoFirstFrameReady = false;
+                        syncYMusicTopControls();
                     }
             onlineStage = 1; onlineWarmAudioUsed = false; if (mp != null) mp.fastStallFailover = "Audio-only".equals(activeVideoQuality); prepared = false; notifyUi();
             final String[] streamPair = resolveYouTubeAudioStream(vid);
@@ -2312,6 +2459,7 @@ public class ProAudioPlayer {
                         TrackMeta om = ONLINE_META.get(vid);
                         if (om != null && om.artist != null && !om.artist.isEmpty()) curArtist = om.artist;
                         if (streamPair == null || streamPair.length < 1 || streamPair[0] == null || streamPair[0].isEmpty()) {
+                            onlineStage = 0;
                             if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
                             notifyUi();
                             return;
@@ -2371,6 +2519,7 @@ public class ProAudioPlayer {
                             return;
                         }
                         ONLINE_STREAM_CACHE.remove(vid);
+                        onlineStage = 0;
                         if (appCtx != null) Toast.makeText(appCtx, "Audio play nahi ho paya — 3-dot se Download karein", Toast.LENGTH_SHORT).show();
                         notifyUi();
                     });
@@ -2387,7 +2536,11 @@ public class ProAudioPlayer {
     }
 
     private static void togglePlay() {
-        if (mp == null || !prepared) return;
+        if (mp == null) return;
+        if (!prepared) {
+            if (isCurrentOnline() && onlineStage == 0) playAt(curIdx, null);
+            return;
+        }
         try {
             if (mp.isPlaying()) { mp.pause(); pausedByFocus = false; }
             else { requestFocus(); mp.start(); applySpeedPitch(); }
@@ -3402,7 +3555,7 @@ public class ProAudioPlayer {
             btnStable.setState("stable", stableVol ? ORANGE : 0xFFB5B5B5);
             if (curArt != null && curArt != lastHeroArt[0]) { lastHeroArt[0] = curArt; ivArt.setImageBitmap(makeRoundedBmp(curArt, dp(act, 118), dp(act, 14))); }
             if (curBlurArt != null && curBlurArt != lastHeroBlur[0]) { lastHeroBlur[0] = curBlurArt; ivBlur.setImageBitmap(curBlurArt); }
-            File _curQf = (curIdx >= 0 && curIdx < queue.size()) ? queue.get(curIdx) : null; if (curIdx != lastQIdx[0] || queue.size() != lastQSize[0] || _curQf != lastQFile[0] || artSyncVer != lastArtVer[0]) { lastQIdx[0] = curIdx; lastQSize[0] = queue.size(); lastQFile[0] = _curQf; lastArtVer[0] = artSyncVer; qAdapter.notifyDataSetChanged(); }
+            File _curQf = (curIdx >= 0 && curIdx < queue.size()) ? queue.get(curIdx) : null; if (curIdx != lastQIdx[0] || queue.size() != lastQSize[0] || _curQf != lastQFile[0] || artSyncVer != lastArtVer[0]) { if (!prepared && (curIdx != lastQIdx[0] || _curQf != lastQFile[0])) { seek.setProgress(0); tvCur.setText("00:00"); tvDur.setText("00:00"); } lastQIdx[0] = curIdx; lastQSize[0] = queue.size(); lastQFile[0] = _curQf; lastArtVer[0] = artSyncVer; qAdapter.notifyDataSetChanged(); }
         };
         uiRefreshCb = refreshUi;
         refreshUi.run();
