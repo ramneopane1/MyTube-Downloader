@@ -85,6 +85,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class YMusicOnlineActivity extends Activity {
+    private YouTubeBetaController ytBetaCtrl = null;
 
     private static final int BG_MAIN = 0xFF141414;
     private static final int BG_BAR = 0xFF1A1A1A;
@@ -3439,6 +3440,11 @@ public class YMusicOnlineActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (getIntent() != null && "1".equals(getIntent().getStringExtra("yt_beta"))) {
+            ytBetaCtrl = new YouTubeBetaController(this, resolveLiveBridgePort());
+            ytBetaCtrl.onCreate();
+            return;
+        }
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
             getWindow().setStatusBarColor(BG_BAR);
@@ -3664,7 +3670,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v16.3");
+        dSub.setText("Audio & Video Hub  ·  v16.4");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3741,6 +3747,7 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     protected void onResume() {
+        if (ytBetaCtrl != null) { super.onResume(); ytBetaCtrl.onResume(); return; }
         super.onResume(); attachYouTubeLoginPill();
         try { AutoUpdateManager.onActivityResumed(this); } catch (Throwable ignored) {}
         tickerRunning = true;
@@ -3751,6 +3758,7 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (ytBetaCtrl != null) { super.onPause(); ytBetaCtrl.onPause(); return; }
         tickerRunning = false;
         mainHandler.removeCallbacks(miniTicker);
         saveUiState("main");
@@ -3759,6 +3767,7 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (ytBetaCtrl != null) { ytBetaCtrl.onBackPressed(); return; }
         if (drawerOverlay != null && drawerOverlay.getVisibility() == View.VISIBLE) {
             drawerOverlay.setVisibility(View.GONE);
             return;
@@ -3782,6 +3791,7 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (ytBetaCtrl != null) { super.onDestroy(); ytBetaCtrl.onDestroy(); return; }
         tickerRunning = false;
         mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
