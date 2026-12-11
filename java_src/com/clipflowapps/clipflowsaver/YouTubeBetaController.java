@@ -306,11 +306,11 @@ public class YouTubeBetaController {
 
     private class BetaJsBridge {
         @JavascriptInterface
-        @JavascriptInterface
         public void onPullState(final boolean atTop) {
             pageScrollAtTop = atTop;
         }
 
+        @JavascriptInterface
         public void onVideoContext(final String vid, final String title, final String author) {
             mainHandler.post(() -> updateVideoContext(vid, title, author));
         }
