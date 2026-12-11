@@ -51,6 +51,160 @@ public class DownloadKeepAliveService extends Service {
         return PendingIntent.getActivity(ctx, reqCode, openIntent, piFlags);
     }
 
+    
+    // [MYTUBE_HOOK:DKS_MEDIA_CHOOSER_V171]
+    private static String inferMediaMimeV171(String pathOrUri, String mimeHint) {
+        String h = (mimeHint != null) ? mimeHint.trim().toLowerCase(java.util.Locale.US) : "";
+        if (!h.isEmpty() && !"*/*".equals(h) && !"application/octet-stream".equals(h)) {
+            if (h.startsWith("audio/")) return "audio/*";
+            if (h.startsWith("video/")) return "video/*";
+            if (h.startsWith("image/")) return "image/*";
+            return h;
+        }
+        String p = (pathOrUri != null) ? pathOrUri.trim().toLowerCase(java.util.Locale.US) : "";
+        int q = p.indexOf('?');
+        if (q >= 0) p = p.substring(0, q);
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg") || p.endsWith(".png") || p.endsWith(".webp")
+                || p.endsWith(".gif") || p.endsWith(".bmp") || p.endsWith(".heic") || p.endsWith(".heif")) {
+            return "image/*";
+        }
+        if (p.endsWith(".mp4") || p.endsWith(".mkv") || p.endsWith(".webm") || p.endsWith(".mov")
+                || p.endsWith(".3gp") || p.endsWith(".avi") || p.endsWith(".m4v") || p.endsWith(".ts")) {
+            return "video/*";
+        }
+        if (p.endsWith(".mp3") || p.endsWith(".m4a") || p.endsWith(".aac") || p.endsWith(".wav")
+                || p.endsWith(".ogg") || p.endsWith(".opus") || p.endsWith(".flac")) {
+            return "audio/*";
+        }
+        if (p.endsWith(".pdf")) return "application/pdf";
+        return "*/*";
+    }
+
+    private static java.io.File findRecentMediaFileV171(String hintText) {
+        try {
+            long now = System.currentTimeMillis();
+            java.io.File ext = android.os.Environment.getExternalStorageDirectory();
+            if (ext == null) return null;
+            java.io.File[] dirs = new java.io.File[] {
+                new java.io.File(ext, "Download/MyTube"),
+                new java.io.File(ext, "Pictures/MyTube"),
+                new java.io.File(ext, "Movies/MyTube"),
+                new java.io.File(ext, "Music/MyTube"),
+                new java.io.File(ext, "DCIM/MyTube"),
+                new java.io.File(ext, "Download")
+            };
+            String hint = (hintText != null) ? hintText.toLowerCase(java.util.Locale.US) : "";
+            java.io.File bestMatched = null;
+            long bestMatchedTime = 0L;
+            java.io.File newest = null;
+            long newestTime = 0L;
+            for (java.io.File d : dirs) {
+                if (d == null || !d.isDirectory()) continue;
+                java.io.File[] list = d.listFiles();
+                if (list == null) continue;
+                for (java.io.File f : list) {
+                    if (f == null || !f.isFile() || f.length() <= 0) continue;
+                    String fn = f.getName().toLowerCase(java.util.Locale.US);
+                    if (fn.endsWith(".part") || fn.endsWith(".tmp") || fn.endsWith(".ytdl") || fn.startsWith(".")) continue;
+                    long lm = f.lastModified();
+                    if (now - lm > 90000L) continue;
+                    if (!hint.isEmpty() && hint.contains(fn) && lm >= bestMatchedTime) {
+                        bestMatched = f;
+                        bestMatchedTime = lm;
+                    }
+                    String m = inferMediaMimeV171(fn, null);
+                    if (!"*/*".equals(m) && lm >= newestTime) {
+                        newest = f;
+                        newestTime = lm;
+                    }
+                }
+            }
+            return (bestMatched != null) ? bestMatched : newest;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static android.net.Uri resolveContentUriV171(android.content.Context ctx, String pathOrUri) {
+        if (ctx == null || pathOrUri == null) return null;
+        String s = pathOrUri.trim();
+        if (s.isEmpty()) return null;
+        if (s.startsWith("content://")) {
+            return android.net.Uri.parse(s);
+        }
+        String cleanPath = s.startsWith("file://") ? android.net.Uri.parse(s).getPath() : s;
+        if (cleanPath == null || cleanPath.trim().isEmpty()) return null;
+        java.io.File f = new java.io.File(cleanPath);
+        if (!f.exists() || !f.isFile()) return null;
+        String[] fpClasses = new String[] {
+            "androidx.core.content.FileProvider",
+            "android.support.v4.content.FileProvider"
+        };
+        for (String clsName : fpClasses) {
+            try {
+                Class<?> cls = Class.forName(clsName);
+                java.lang.reflect.Method m = cls.getMethod(
+                    "getUriForFile",
+                    android.content.Context.class,
+                    String.class,
+                    java.io.File.class
+                );
+                android.net.Uri u = (android.net.Uri) m.invoke(null, ctx, ctx.getPackageName() + ".fileprovider", f);
+                if (u != null) return u;
+            } catch (Throwable ignored) {}
+        }
+        try {
+            android.net.Uri base = android.provider.MediaStore.Files.getContentUri("external");
+            String[] proj = new String[] { android.provider.MediaStore.MediaColumns._ID };
+            android.database.Cursor c = ctx.getContentResolver().query(
+                base, proj,
+                android.provider.MediaStore.MediaColumns.DATA + "=?",
+                new String[] { f.getAbsolutePath() },
+                android.provider.MediaStore.MediaColumns._ID + " DESC"
+            );
+            if (c != null) {
+                try {
+                    if (c.moveToFirst()) {
+                        long id = c.getLong(0);
+                        return android.content.ContentUris.withAppendedId(base, id);
+                    }
+                } finally {
+                    c.close();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static android.content.Intent buildMediaChooserIntentV171(
+            android.content.Context ctx, String mediaUriOrPath, String mediaMime, String hintText) {
+        String target = mediaUriOrPath;
+        android.net.Uri uri = resolveContentUriV171(ctx, target);
+        if (uri == null) {
+            java.io.File rf = findRecentMediaFileV171(hintText);
+            if (rf != null) {
+                target = rf.getAbsolutePath();
+                uri = resolveContentUriV171(ctx, target);
+            }
+        }
+        if (uri == null) return null;
+        String chooserMime = inferMediaMimeV171(target, mediaMime);
+        android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+        viewIntent.setDataAndTypeAndNormalize(uri, chooserMime);
+        viewIntent.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+        viewIntent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        String chooserTitle = "File Kis App Mein Kholen?";
+        if (chooserMime.startsWith("image/")) chooserTitle = "Photo Kis App Mein Kholen?";
+        else if (chooserMime.startsWith("video/")) chooserTitle = "Video Kis App Mein Kholen?";
+        else if (chooserMime.startsWith("audio/")) chooserTitle = "Audio Kis App Mein Kholen?";
+        android.content.Intent chooser = android.content.Intent.createChooser(viewIntent, chooserTitle);
+        chooser.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            chooser.setClipData(android.content.ClipData.newRawUri("", uri));
+        } catch (Throwable ignored) {}
+        return chooser;
+    }
+
     private static Intent buildMediaChooserIntent(String mediaUri, String mediaMime) {
         String mime = (mediaMime != null && !mediaMime.isEmpty()) ? mediaMime : "video/mp4";
         Uri uri = Uri.parse(mediaUri);
@@ -135,8 +289,9 @@ public class DownloadKeepAliveService extends Service {
             Notification.Builder builder = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, DONE_CHANNEL_ID) : new Notification.Builder(ctx);
             if (Build.VERSION.SDK_INT < 26) builder.setPriority(Notification.PRIORITY_HIGH);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
-            PendingIntent contentPi = (mediaUri != null && !mediaUri.isEmpty())
-                ? PendingIntent.getActivity(ctx, notifId, buildMediaChooserIntent(mediaUri, mediaMime), piFlags)
+            android.content.Intent _chV171 = buildMediaChooserIntentV171(ctx, mediaUri, mediaMime, text);
+        PendingIntent contentPi = (_chV171 != null)
+                ? PendingIntent.getActivity(ctx, notifId, _chV171, piFlags)
                 : buildOpenAppPi(ctx, notifId);
             String safeTitle = (title != null && !title.isEmpty()) ? title : "Download Complete!";
             String safeText = (text != null && !text.isEmpty()) ? text : "Tap to Play";
@@ -290,16 +445,21 @@ public class DownloadKeepAliveService extends Service {
 
 
     public static void postDoneNotif(android.content.Context ctx, String title, String text) {
+        postDoneNotif(ctx, title, text, "");
+    }
+
+    public static void postDoneNotif(android.content.Context ctx, String title, String text, String filePath) {
         if (ctx == null) return;
         try {
             android.content.Context appCtx = ctx.getApplicationContext();
+            if (appCtx == null) appCtx = ctx;
             android.app.NotificationManager nm = (android.app.NotificationManager) appCtx.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             String chId = "mytube_done_v88";
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 if (nm.getNotificationChannel(chId) == null) {
                     android.app.NotificationChannel ch = new android.app.NotificationChannel(
-                        chId, "Completed Downloads", android.app.NotificationManager.IMPORTANCE_DEFAULT
+                        chId, "Completed Downloads", android.app.NotificationManager.IMPORTANCE_HIGH
                     );
                     nm.createNotificationChannel(ch);
                 }
@@ -312,27 +472,31 @@ public class DownloadKeepAliveService extends Service {
                 int appIcon = appCtx.getApplicationInfo().icon;
                 if (appIcon != 0) iconRes = appIcon;
             } catch (Throwable ignored) {}
-            nb.setContentTitle(title != null ? title : "Download Complete!")
-              .setContentText(text != null ? text : "MyTube folder mein save ho gaya")
-              .setSmallIcon(iconRes)
-              .setAutoCancel(true)
-              .setOngoing(false)
-              .setShowWhen(true);
+            nb.setContentTitle(title != null && !title.isEmpty() ? title : "Download Complete!")
+                .setContentText(text != null && !text.isEmpty() ? text : "MyTube folder mein save ho gaya")
+                .setSmallIcon(iconRes)
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setShowWhen(true);
             try {
-                android.content.Intent li = appCtx.getPackageManager().getLaunchIntentForPackage(appCtx.getPackageName());
-                if (li != null) {
+                android.content.Intent targetIntent = buildMediaChooserIntentV171(appCtx, filePath, null, text);
+                if (targetIntent == null) {
+                    targetIntent = appCtx.getPackageManager().getLaunchIntentForPackage(appCtx.getPackageName());
+                }
+                if (targetIntent != null) {
                     int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
                     if (android.os.Build.VERSION.SDK_INT >= 23) {
                         flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
                     }
+                    int reqCode = (int) (System.currentTimeMillis() % 100000);
                     android.app.PendingIntent pi = android.app.PendingIntent.getActivity(
-                        appCtx, (int) (System.currentTimeMillis() % 100000), li, flags
+                        appCtx, reqCode, targetIntent, flags
                     );
                     nb.setContentIntent(pi);
                 }
             } catch (Throwable ignored) {}
-            int notifId = 5000 + (int) (System.currentTimeMillis() % 40000);
-            nm.notify(notifId, nb.build());
+            int nid = 88000 + (int) (System.currentTimeMillis() % 10000);
+            nm.notify(nid, nb.build());
         } catch (Throwable ignored) {}
     }
 

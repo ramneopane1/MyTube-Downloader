@@ -347,6 +347,70 @@ def urlopen_media_safe(url_or_req, *args, **kwargs):
     return _ur_m.urlopen(req, *args, **kwargs)
 
 
+# [MYTUBE_HOOK:PY_PHOTO_DEDUP_V171]
+def _dedup_photo_key_v171(url):
+    import re as _re171
+    from urllib.parse import urlsplit as _us171, parse_qs as _pq171
+    u = str(url or "").strip().replace("\\u0026", "&").replace("\\/", "/").replace("&amp;", "&")
+    if not u:
+        return ""
+    try:
+        sp = _us171(u)
+        path = sp.path or ""
+        base = path.rstrip("/").rsplit("/", 1)[-1].lower()
+        stem = _re171.sub(r'\.(jpe?g|png|webp|gif|bmp|heic|heif)$', '', base)
+        stem = _re171.sub(r'[_-](?:[sp]\d{2,4}x\d{2,4}|[a-z]\d{2,4})$', '', stem)
+        if _re171.search(r'\d{6,}', stem):
+            return ("id", stem)
+        qs = _pq171(sp.query or "")
+        igk = qs.get("ig_cache_key", [])
+        if igk and igk[0]:
+            return ("igk", str(igk[0]).split(".", 1)[0])
+        if len(stem) >= 8 and stem not in ("image", "photo", "media", "picture", "download", "default", "thumbnail"):
+            return ("file", stem)
+        return ("path", sp.netloc.lower(), path)
+    except Exception:
+        return u.split("?", 1)[0]
+
+def _photo_res_score_v171(url):
+    import re as _re171
+    u = str(url or "").lower()
+    score = 0
+    if "stp=" not in u and not _re171.search(r'/[sp]\d{2,4}x\d{2,4}/', u):
+        score += 20000000
+    dims = _re171.findall(r'(\d{3,4})x(\d{3,4})', u)
+    if dims:
+        score += max(int(w) * int(h) for w, h in dims)
+    if ".jpg" in u or ".jpeg" in u or ".png" in u:
+        score += 500
+    return score
+
+def _dedup_photo_entries_v171(items, url_fn):
+    if not items:
+        return items
+    out = []
+    pos = {}
+    scores = {}
+    for item in items:
+        try:
+            u = str(url_fn(item) or "")
+        except Exception:
+            u = ""
+        k = _dedup_photo_key_v171(u)
+        if not k:
+            out.append(item)
+            continue
+        sc = _photo_res_score_v171(u)
+        if k in pos:
+            if sc > scores[k]:
+                out[pos[k]] = item
+                scores[k] = sc
+        else:
+            pos[k] = len(out)
+            scores[k] = sc
+            out.append(item)
+    return out
+
 _BATCH_STORE_V85 = {}
 
 
@@ -728,11 +792,11 @@ def _post_done_notif_v87(title, body_text, file_path=""):
             ctx = PythonActivity.mActivity
         if ctx is not None:
             if "DownloadServiceCls" in globals() and DownloadServiceCls is not None and hasattr(DownloadServiceCls, "postDoneNotif"):
-                DownloadServiceCls.postDoneNotif(ctx, str(title or "Download Complete!"), str(body_text or "MyTube folder mein save ho gaya"))
+                DownloadServiceCls.postDoneNotif(ctx, str(title or "Download Complete!"), str(body_text or "MyTube folder mein save ho gaya"), str(file_path or ""))
                 return True
             from jnius import autoclass as _ac88
             _Svc88 = _ac88("com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
-            _Svc88.postDoneNotif(ctx, str(title or "Download Complete!"), str(body_text or "MyTube folder mein save ho gaya"))
+            _Svc88.postDoneNotif(ctx, str(title or "Download Complete!"), str(body_text or "MyTube folder mein save ho gaya"), str(file_path or ""))
             return True
     except Exception:
         pass
@@ -981,7 +1045,16 @@ def extract_instagram_photos(url):
                 return False
             return ("cdninstagram.com" in il) or ("fbcdn.net" in il) or any(e in il for e in (".jpg", ".jpeg", ".png", ".webp"))
 
+        _seen_pk_v171 = {}
         def _add_img(img_u):
+            _pk171 = _dedup_photo_key_v171(img_u)
+            _sc171 = _photo_res_score_v171(img_u)
+            if _pk171 and _pk171 in _seen_pk_v171:
+                _old_i171, _old_s171 = _seen_pk_v171[_pk171]
+                if _sc171 > _old_s171 and 0 <= _old_i171 < len(raw_items):
+                    raw_items[_old_i171] = str(img_u).replace('\\u0026', '&').replace('\\/', '/').replace('&amp;', '&')
+                    _seen_pk_v171[_pk171] = (_old_i171, _sc171)
+                return
             if is_reel_url:
                 return
             cu = _clean_u(img_u)
@@ -995,6 +1068,7 @@ def extract_instagram_photos(url):
             pl = cu.split("?")[0].lower()
             ext = "png" if pl.endswith(".png") else ("webp" if pl.endswith(".webp") and "dst-jpg" not in cu.lower() else "jpg")
             raw_items.append(("photo", ext, cu, "", 0))
+            if _pk171: _seen_pk_v171[_pk171] = (len(raw_items) - 1, _sc171)
 
         def _extract_music_from_obj(obj):
             if not isinstance(obj, dict):
@@ -2217,7 +2291,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.0"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.1"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2241,7 +2315,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.0")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.1")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -2953,7 +3027,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v17.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v17.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4187,9 +4261,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v17.0"
+        self.title = "MyTube Downloader v17.1"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v17.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v17.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4300,7 +4374,7 @@ class MyTubeApp(App):
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        # === Persistent Floating Mini-Player Bar (v17.0) ===
+        # === Persistent Floating Mini-Player Bar (v17.1) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -4496,7 +4570,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.0[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.1[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -4715,7 +4789,7 @@ class MyTubeApp(App):
                 hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
 
                 t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
-                t_tv.setTextSize(2, 17.0); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                t_tv.setTextSize(2, 17.1); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
                 t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
 
                 if meta_text:
@@ -4733,7 +4807,7 @@ class MyTubeApp(App):
                         if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
                         kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
                         btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
-                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.0); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.1); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
                         bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
                         b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
                         def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
@@ -4746,14 +4820,14 @@ class MyTubeApp(App):
 
                 if retry_url:
                     retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
-                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.0); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.1); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                     r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
                     r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
                     retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
                     listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
 
                 close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
-                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.0); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.1); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                 c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
                 c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
                 close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
@@ -5898,6 +5972,7 @@ class MyTubeApp(App):
             _ig_photos = extract_instagram_photos(url)
             if _ig_photos:
                 _v_photo = []
+                _v_photo = _dedup_photo_entries_v171(_v_photo, lambda _x: _x[5] if len(_x) > 5 else '')
                 _a_photo = []
                 for _lbl, _ext, _u in _ig_photos:
                     _el = str(_ext or '').lower()
@@ -5918,9 +5993,11 @@ class MyTubeApp(App):
                     _pt = f'Instagram Media ({_nv + _np})' + (' + Song' if _na > 0 else '')
                 else:
                     _pt = 'Instagram Song'
+            _v_photo = _dedup_photo_entries_v171(_v_photo, lambda _x: _x[5] if len(_x) > 5 else '')
             if len(_v_photo) >= 2:
                 _bid = f'ig_{int(time.time() * 1000)}'
                 _BATCH_STORE_V85[_bid] = [(_x[5], str(_x[2]).split('|', 2)[2]) for _x in _v_photo if str(_x[2]).startswith('__file__|')]
+                _BATCH_STORE_V85[_bid] = _dedup_photo_entries_v171(_BATCH_STORE_V85[_bid], lambda _it: _it[0] if isinstance(_it, (tuple, list)) and len(_it) > 0 else _it)
                 if len(_BATCH_STORE_V85) > 12:
                     for _ok in list(_BATCH_STORE_V85.keys())[:-6]: _BATCH_STORE_V85.pop(_ok, None)
                 _blbl = f'Sab Photos Download Karo ({len(_v_photo)})' if _nv == 0 else f'Sab Media Download Karo ({len(_v_photo)})'
