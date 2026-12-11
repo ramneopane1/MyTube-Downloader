@@ -798,7 +798,7 @@ public class YMusicOnlineActivity extends Activity {
                 if (vTracker != null) vTracker.addMovement(ev);
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
-                if (Math.abs(dx) > touchSlop * 1.2f && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                if (Math.abs(dx) > touchSlop * 1.5f && Math.abs(dx) > Math.abs(dy) * 1.85f) {
                     horizDragging = true;
                     lastX = ev.getX();
                     return true;
@@ -1078,7 +1078,7 @@ public class YMusicOnlineActivity extends Activity {
                 }
                 float pullDy = ev.getY() - dragStartY;
                 float dx = Math.abs(ev.getX() - downX);
-                if (pullDy > touchSlop * 0.65f && pullDy > dx * 1.05f) {
+                if (pullDy > touchSlop * 1.35f && pullDy > dx * 1.6f) {
                     dragging = true;
                     dragStartY = ev.getY();
                     return true;
@@ -3664,7 +3664,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v16.2");
+        dSub.setText("Audio & Video Hub  ·  v16.3");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
