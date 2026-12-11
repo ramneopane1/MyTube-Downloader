@@ -707,7 +707,7 @@ public class AutoUpdateManager {
         new Thread(() -> {
             try {
                 // [MYTUBE_HOOK:AUM_V161_DIRECT_INSTALL]
-            try { launchApkInstallerView(act != null ? act : appCtx, apkFile); }
+            try { launchApkInstallerView(act != null ? act : appCtx); }
             catch (Throwable _ve) { installWithPackageInstaller(appCtx, apkFile); }
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
                 try { onInstallRetryReady("Prompt nahi khula? Dobara Update dabayein."); } catch (Throwable ignored) {}
