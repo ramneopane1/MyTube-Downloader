@@ -40,14 +40,26 @@ jobs:
           restore-keys: |
             buildozer-arm64-
 
+      # FAST_BUILD_TOOLS_V1
+      - name: Cache Pip Build Tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-tools-v1-${{ runner.os }}
+          restore-keys: |
+            pip-tools-v1-
       - name: Install build tools
+        timeout-minutes: 8
         run: |
-          sudo rm -rf /var/lib/apt/lists/* && sudo apt-get update -o Acquire::Retries=5
-          sudo apt-get install -o Acquire::Retries=5 --fix-missing -y -qq git zip unzip openjdk-17-jdk autoconf automake libtool libtool-bin libltdl-dev autopoint gettext pkg-config cmake zlib1g-dev libncurses-dev libffi-dev libssl-dev patch lld
+          export DEBIAN_FRONTEND=noninteractive
+          sudo find /etc/apt/sources.list.d -maxdepth 1 -type f ! -name 'ubuntu*' -delete 2>/dev/null || true
+          APT_OPTS="-o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=2 -o DPkg::Options::=--force-confdef -o DPkg::Options::=--force-confold"
+          sudo apt-get $APT_OPTS update -qq
+          sudo apt-get install $APT_OPTS --no-install-recommends --fix-missing -y -qq git zip unzip openjdk-17-jdk autoconf automake libtool libtool-bin libltdl-dev autopoint gettext pkg-config cmake zlib1g-dev libncurses-dev libffi-dev libssl-dev patch lld
           if [ ! -e /usr/lib/x86_64-linux-gnu/libtinfo.so.5 ] && [ -e /usr/lib/x86_64-linux-gnu/libtinfo.so.6 ]; then
             sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
           fi
-          pip install -q buildozer cython==0.29.33 setuptools packaging
+          pip install --prefer-binary -q buildozer cython==0.29.33 setuptools packaging
           echo "Cython==0.29.33" > constraints.txt
 
       - name: Download FFmpeg arm64
