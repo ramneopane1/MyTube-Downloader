@@ -92,10 +92,10 @@ public class AutoUpdateManager {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
-                return "16.0";
+                return "16.1";
             }
         } catch (Throwable ignored) {}
-        return "16.0";
+        return "16.1";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -706,7 +706,12 @@ public class AutoUpdateManager {
         setUiState(true, true, 100, "Installing update... Prompt par 'Update' dabayein.", "Installing...", false);
         new Thread(() -> {
             try {
-                installWithPackageInstaller(appCtx, apkFile);
+                // [MYTUBE_HOOK:AUM_V161_DIRECT_INSTALL]
+            try { launchApkInstallerView(act != null ? act : appCtx, apkFile); }
+            catch (Throwable _ve) { installWithPackageInstaller(appCtx, apkFile); }
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try { onInstallRetryReady("Prompt nahi khula? Dobara Update dabayein."); } catch (Throwable ignored) {}
+            }, 3500L);
             } catch (Throwable t) {
                 launchApkInstallerView(appCtx);
                 onInstallRetryReady("Installer khul gaya hai. Agar nahi khula to Install Update dabayein.");
