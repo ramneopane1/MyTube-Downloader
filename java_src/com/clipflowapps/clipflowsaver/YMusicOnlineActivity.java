@@ -86,6 +86,25 @@ import java.util.concurrent.Executors;
 
 public class YMusicOnlineActivity extends Activity {
     private YouTubeBetaController ytBetaCtrl = null;
+    private static volatile boolean sPendingYouTubeMode = false;
+    public static void setNextLaunchYouTubeMode(boolean enabled) {
+        sPendingYouTubeMode = enabled;
+    }
+    private static boolean consumeLaunchYouTubeMode(Intent it) {
+        boolean flag = sPendingYouTubeMode;
+        sPendingYouTubeMode = false;
+        if (flag) return true;
+        if (it != null && it.getExtras() != null) {
+            Object v1 = it.getExtras().get("yt_beta_mode");
+            if (v1 != null && "youtube".equalsIgnoreCase(String.valueOf(v1))) return true;
+            Object v2 = it.getExtras().get("yt_beta");
+            if (v2 != null) {
+                String s = String.valueOf(v2).trim();
+                if ("1".equals(s) || "true".equalsIgnoreCase(s) || "youtube".equalsIgnoreCase(s)) return true;
+            }
+        }
+        return false;
+    }
 
     private static final int BG_MAIN = 0xFF141414;
     private static final int BG_BAR = 0xFF1A1A1A;
@@ -3440,7 +3459,7 @@ public class YMusicOnlineActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (getIntent() != null && "1".equals(getIntent().getStringExtra("yt_beta"))) {
+        if (consumeLaunchYouTubeMode(getIntent())) {
             ytBetaCtrl = new YouTubeBetaController(this, resolveLiveBridgePort());
             ytBetaCtrl.onCreate();
             return;
@@ -3670,7 +3689,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v16.6");
+        dSub.setText("Audio & Video Hub  ·  v16.7");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3795,5 +3814,21 @@ public class YMusicOnlineActivity extends Activity {
         tickerRunning = false;
         mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        boolean wantYt = consumeLaunchYouTubeMode(intent);
+        if (wantYt && ytBetaCtrl == null) {
+            ytBetaCtrl = new YouTubeBetaController(this, resolveLiveBridgePort());
+            ytBetaCtrl.onCreate();
+        } else if (!wantYt && ytBetaCtrl != null) {
+            try { if (intent != null) { intent.removeExtra("yt_beta"); intent.removeExtra("yt_beta_mode"); } } catch (Throwable ignored) {}
+            try { ytBetaCtrl.onDestroy(); } catch (Throwable ignored) {}
+            ytBetaCtrl = null;
+            recreate();
+        }
     }
 }
