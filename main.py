@@ -411,10 +411,10 @@ def _dedup_photo_entries_v171(items, url_fn):
             out.append(item)
     return out
 
-# [MYTUBE_HOOK:IG_FALLBACK_V173]
-def _extract_instagram_fallback_v173(url):
-    import json as _j173, re as _r173, ssl as _ssl173
-    import urllib.request as _ur173, urllib.parse as _up173
+# [MYTUBE_HOOK:IG_FALLBACK_V174]
+def _extract_instagram_fallback_v174(url):
+    import json as _j174, re as _r174, ssl as _ssl174
+    import urllib.request as _ur174, urllib.parse as _up174
     u = str(url or "").strip()
     if not u:
         return []
@@ -424,10 +424,10 @@ def _extract_instagram_fallback_v173(url):
     except Exception:
         pass
 
-    m_sc = _r173.search(r'/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,30})', u)
+    m_sc = _r174.search(r'/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,30})', u)
     sc = m_sc.group(1) if m_sc else ""
 
-    ctx = _ssl173._create_unverified_context()
+    ctx = _ssl174._create_unverified_context()
     ua_web = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     ua_mob = "Instagram 317.0.0.34.109 Android (33/13; 420dpi; 1080x2400; Xiaomi; Redmi Note 14 Pro; qcom; en_IN; 564223123)"
 
@@ -436,7 +436,7 @@ def _extract_instagram_fallback_v173(url):
     try:
         if "get_webview_cookie_header" in globals():
             ck_hdr = get_webview_cookie_header("https://www.instagram.com/") or ""
-            mc = _r173.search(r'(?:^|;\s*)csrftoken=([^;]+)', ck_hdr)
+            mc = _r174.search(r'(?:^|;\s*)csrftoken=([^;]+)', ck_hdr)
             if mc:
                 csrf = mc.group(1).strip()
     except Exception:
@@ -446,7 +446,7 @@ def _extract_instagram_fallback_v173(url):
         if not raw_u:
             return ""
         s = str(raw_u).strip()
-        s = s.replace("\\u0026", "&").replace("\\/", "/").replace("&amp;", "&")
+        s = s.replace("\\u0026", "&").replace("\\/", "/").replace("&amp;", "&").rstrip("\\")
         return s if s.startswith("http") else ""
 
     def _bad_img(raw_u):
@@ -466,6 +466,25 @@ def _extract_instagram_fallback_v173(url):
             if p.endswith("." + e):
                 return "jpg" if e == "jpeg" else e
         return default
+
+    def _http_fetch(target_u, headers, data=None, timeout=6):
+        try:
+            req = _ur174.Request(target_u, data=data, headers=headers)
+            with _ur174.urlopen(req, timeout=timeout, context=ctx) as resp:
+                return resp.read(2500000).decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+        try:
+            import requests as _rq174
+            if data is not None:
+                r = _rq174.post(target_u, data=data, headers=headers, timeout=timeout, verify=False)
+            else:
+                r = _rq174.get(target_u, headers=headers, timeout=timeout, verify=False)
+            if r.status_code == 200 and r.text:
+                return r.text[:2500000]
+        except Exception:
+            pass
+        return ""
 
     found_vid = []
     found_img = []
@@ -572,81 +591,82 @@ def _extract_instagram_fallback_v173(url):
             out.append((lbl, _ext_of(au, "m4a"), au))
         return out
 
-    # Method 1: Instagram Web GraphQL POST (works on public /p/ and /reel/ posts)
+    # Cookie modes: anonymous FIRST (fixes stale Android WebView cookies), then with cookies if needed
+    cookie_modes = [False, True] if ck_hdr else [False]
+
+    # Method 1: Instagram Web GraphQL POST
     if sc:
-        for doc_id in ("8845758582119845", "10015901848480474", "24368985919464652"):
-            try:
-                body = _up173.urlencode({
-                    "variables": _j173.dumps({"shortcode": sc}, separators=(",", ":")),
-                    "doc_id": doc_id,
-                }).encode("utf-8")
-                hdrs = {
-                    "User-Agent": ua_web,
-                    "Accept": "*/*",
-                    "Content-Type": "application/x-www-form-urlencoded",
-                    "X-IG-App-ID": "936619743392459",
-                    "X-ASBD-ID": "129477",
-                    "X-Requested-With": "XMLHttpRequest",
-                    "Origin": "https://www.instagram.com",
-                    "Referer": f"https://www.instagram.com/p/{sc}/",
-                }
-                if ck_hdr:
-                    hdrs["Cookie"] = ck_hdr
-                if csrf:
-                    hdrs["X-CSRFToken"] = csrf
-                req = _ur173.Request("https://www.instagram.com/graphql/query/", data=body, headers=hdrs)
-                with _ur173.urlopen(req, timeout=5, context=ctx) as resp:
-                    raw = resp.read(2000000).decode("utf-8", errors="ignore")
-                data = _j173.loads(raw)
-                d = data.get("data") if isinstance(data, dict) else None
-                node = (d.get("xdt_shortcode_media") or d.get("shortcode_media")) if isinstance(d, dict) else None
-                if isinstance(node, dict):
-                    _parse_media_node(node)
+        for use_ck in cookie_modes:
+            for doc_id in ("8845758582119845", "10015901848480474", "24368985919464652"):
+                try:
+                    body = _up174.urlencode({
+                        "variables": _j174.dumps({"shortcode": sc}, separators=(",", ":")),
+                        "doc_id": doc_id,
+                    }).encode("utf-8")
+                    hdrs = {
+                        "User-Agent": ua_web,
+                        "Accept": "*/*",
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "X-IG-App-ID": "936619743392459",
+                        "X-ASBD-ID": "129477",
+                        "X-Requested-With": "XMLHttpRequest",
+                        "Origin": "https://www.instagram.com",
+                        "Referer": f"https://www.instagram.com/p/{sc}/",
+                    }
+                    if use_ck and ck_hdr:
+                        hdrs["Cookie"] = ck_hdr
+                        if csrf:
+                            hdrs["X-CSRFToken"] = csrf
+                    raw = _http_fetch("https://www.instagram.com/graphql/query/", hdrs, data=body, timeout=5)
+                    if not raw or not raw.lstrip().startswith("{"):
+                        continue
+                    data = _j174.loads(raw)
+                    d = data.get("data") if isinstance(data, dict) else None
+                    node = (d.get("xdt_shortcode_media") or d.get("shortcode_media")) if isinstance(d, dict) else None
+                    if isinstance(node, dict):
+                        _parse_media_node(node)
+                        res = _build_out()
+                        if res:
+                            return res
+                except Exception:
+                    continue
+
+    # Method 2: Instagram /embed/captioned/ and /embed/ (anonymous first, handles escaped carousel JSON)
+    if sc:
+        for use_ck in cookie_modes:
+            for ep in (
+                f"https://www.instagram.com/p/{sc}/embed/captioned/",
+                f"https://www.instagram.com/p/{sc}/embed/",
+            ):
+                try:
+                    hdrs = {
+                        "User-Agent": ua_web,
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "en-US,en;q=0.9",
+                        "Referer": "https://www.instagram.com/",
+                    }
+                    if use_ck and ck_hdr:
+                        hdrs["Cookie"] = ck_hdr
+                    html = _http_fetch(ep, hdrs, timeout=5)
+                    if not html:
+                        continue
+                    unesc = html.replace('\\"', '"').replace('\\\\/', '/').replace('\\/', '/').replace('\\u0026', '&')
+                    for m in _r174.finditer(r'"video_url"\s*:\s*"(https?:[^"]+)"', unesc):
+                        _add_v(m.group(1))
+                    for m in _r174.finditer(r'"display_url"\s*:\s*"(https?:[^"]+)"', unesc):
+                        _add_i(m.group(1))
+                    if not found_vid and not found_img:
+                        for m in _r174.finditer(r'class="[^"]*EmbeddedMediaImage[^"]*"[^>]*src="([^"]+)"', html):
+                            _add_i(m.group(1))
+                        for m in _r174.finditer(r'src="([^"]+)"[^>]*class="[^"]*EmbeddedMediaImage[^"]*"', html):
+                            _add_i(m.group(1))
                     res = _build_out()
                     if res:
                         return res
-            except Exception:
-                continue
-
-    # Method 2: Instagram /embed/captioned/ and /embed/ (proper embed endpoints)
-    if sc:
-        for ep in (
-            f"https://www.instagram.com/p/{sc}/embed/captioned/",
-            f"https://www.instagram.com/p/{sc}/embed/",
-        ):
-            try:
-                hdrs = {
-                    "User-Agent": ua_web,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.9",
-                    "Referer": "https://www.instagram.com/",
-                    "Sec-Fetch-Dest": "iframe",
-                    "Sec-Fetch-Mode": "navigate",
-                }
-                if ck_hdr:
-                    hdrs["Cookie"] = ck_hdr
-                req = _ur173.Request(ep, headers=hdrs)
-                with _ur173.urlopen(req, timeout=5, context=ctx) as resp:
-                    html = resp.read(2000000).decode("utf-8", errors="ignore")
-                if not html:
+                except Exception:
                     continue
-                # Extract embedded JSON (gql_data / shortcode_media)
-                for m in _r173.finditer(r'"video_url"\s*:\s*"(https?:[^"]+)"', html):
-                    _add_v(m.group(1))
-                for m in _r173.finditer(r'"display_url"\s*:\s*"(https?:[^"]+)"', html):
-                    _add_i(m.group(1))
-                if not found_vid and not found_img:
-                    for m in _r173.finditer(r'class="[^"]*EmbeddedMediaImage[^"]*"[^>]*src="([^"]+)"', html):
-                        _add_i(m.group(1))
-                    for m in _r173.finditer(r'src="([^"]+)"[^>]*class="[^"]*EmbeddedMediaImage[^"]*"', html):
-                        _add_i(m.group(1))
-                res = _build_out()
-                if res:
-                    return res
-            except Exception:
-                continue
 
-    # Method 3: Instagram Mobile Media Info API + ?__a=1&__d=dis
+    # Method 3: Instagram Mobile Media Info API
     if sc:
         try:
             _alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -658,84 +678,91 @@ def _extract_instagram_fallback_v173(url):
                     break
                 _mid = (_mid << 6) + _ix
             if _mid > 0:
-                hdrs = {
-                    "User-Agent": ua_mob,
-                    "X-IG-App-ID": "936619743392459",
-                    "Accept": "*/*",
-                }
-                if ck_hdr:
-                    hdrs["Cookie"] = ck_hdr
-                req = _ur173.Request(f"https://i.instagram.com/api/v1/media/{_mid}/info/", headers=hdrs)
-                with _ur173.urlopen(req, timeout=5, context=ctx) as resp:
-                    j = _j173.loads(resp.read(2000000).decode("utf-8", errors="ignore"))
-                items = j.get("items") if isinstance(j, dict) else None
-                if isinstance(items, list) and items:
-                    _parse_media_node(items[0])
-                    res = _build_out()
-                    if res:
-                        return res
+                for use_ck in cookie_modes:
+                    hdrs = {
+                        "User-Agent": ua_mob,
+                        "X-IG-App-ID": "936619743392459",
+                        "Accept": "*/*",
+                    }
+                    if use_ck and ck_hdr:
+                        hdrs["Cookie"] = ck_hdr
+                    raw = _http_fetch(f"https://i.instagram.com/api/v1/media/{_mid}/info/", hdrs, timeout=5)
+                    if not raw or not raw.lstrip().startswith("{"):
+                        continue
+                    j = _j174.loads(raw)
+                    items = j.get("items") if isinstance(j, dict) else None
+                    if isinstance(items, list) and items:
+                        _parse_media_node(items[0])
+                        res = _build_out()
+                        if res:
+                            return res
         except Exception:
             pass
 
-    # Method 4: yt-dlp direct fallback (since /p/ skipped yt-dlp earlier)
+    # Method 4: yt-dlp direct fallback (anonymous first, then with cookiefile)
     try:
-        import yt_dlp as _ytd173
-        _opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "skip_download": True,
-            "socket_timeout": 7,
-            "extractor_retries": 0,
-            "http_headers": {
-                "User-Agent": ua_web,
-                "X-IG-App-ID": "936619743392459",
-            },
-        }
-        if ck_hdr:
-            _opts["http_headers"]["Cookie"] = ck_hdr
-        if "write_instagram_cookiefile" in globals():
+        import yt_dlp as _ytd174
+        for use_ck in cookie_modes:
+            _opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+                "socket_timeout": 7,
+                "extractor_retries": 0,
+                "http_headers": {
+                    "User-Agent": ua_web,
+                    "X-IG-App-ID": "936619743392459",
+                },
+            }
+            if use_ck:
+                if ck_hdr:
+                    _opts["http_headers"]["Cookie"] = ck_hdr
+                if "write_instagram_cookiefile" in globals():
+                    try:
+                        _cf = write_instagram_cookiefile()
+                        if _cf:
+                            _opts["cookiefile"] = _cf
+                    except Exception:
+                        pass
             try:
-                _cf = write_instagram_cookiefile()
-                if _cf:
-                    _opts["cookiefile"] = _cf
+                with _ytd174.YoutubeDL(_opts) as ydl:
+                    info = ydl.extract_info(u, download=False)
             except Exception:
-                pass
-        with _ytd173.YoutubeDL(_opts) as ydl:
-            info = ydl.extract_info(u, download=False)
-        if isinstance(info, dict):
-            entries = info.get("entries") or [info]
-            for ent in entries:
-                if not isinstance(ent, dict):
-                    continue
-                v_url = ""
-                fmts = ent.get("formats") or []
-                mp4s = [
-                    f for f in fmts
-                    if isinstance(f, dict) and f.get("url")
-                    and str(f.get("vcodec") or "") != "none"
-                    and str(f.get("ext") or "") in ("mp4", "webm", "mov")
-                ]
-                if mp4s:
-                    mp4s.sort(key=lambda f: (int(f.get("height") or 0), int(f.get("tbr") or 0)), reverse=True)
-                    v_url = mp4s[0]["url"]
-                elif ent.get("url") and str(ent.get("ext") or "").lower() in ("mp4", "webm", "mov"):
-                    v_url = ent["url"]
-                if v_url:
-                    _add_v(v_url)
-                else:
-                    t_url = ""
-                    thumbs = ent.get("thumbnails") or []
-                    if thumbs:
-                        thumbs = [t for t in thumbs if isinstance(t, dict) and t.get("url")]
-                        thumbs.sort(key=lambda t: int(t.get("width") or 0) * int(t.get("height") or 0), reverse=True)
+                continue
+            if isinstance(info, dict):
+                entries = info.get("entries") or [info]
+                for ent in entries:
+                    if not isinstance(ent, dict):
+                        continue
+                    v_url = ""
+                    fmts = ent.get("formats") or []
+                    mp4s = [
+                        f for f in fmts
+                        if isinstance(f, dict) and f.get("url")
+                        and str(f.get("vcodec") or "") != "none"
+                        and str(f.get("ext") or "") in ("mp4", "webm", "mov")
+                    ]
+                    if mp4s:
+                        mp4s.sort(key=lambda f: (int(f.get("height") or 0), int(f.get("tbr") or 0)), reverse=True)
+                        v_url = mp4s[0]["url"]
+                    elif ent.get("url") and str(ent.get("ext") or "").lower() in ("mp4", "webm", "mov"):
+                        v_url = ent["url"]
+                    if v_url:
+                        _add_v(v_url)
+                    else:
+                        t_url = ""
+                        thumbs = ent.get("thumbnails") or []
                         if thumbs:
-                            t_url = thumbs[0]["url"]
-                    if not t_url:
-                        t_url = ent.get("thumbnail") or ent.get("url") or ""
-                    _add_i(t_url)
-            res = _build_out()
-            if res:
-                return res
+                            thumbs = [t for t in thumbs if isinstance(t, dict) and t.get("url")]
+                            thumbs.sort(key=lambda t: int(t.get("width") or 0) * int(t.get("height") or 0), reverse=True)
+                            if thumbs:
+                                t_url = thumbs[0]["url"]
+                        if not t_url:
+                            t_url = ent.get("thumbnail") or ent.get("url") or ""
+                        _add_i(t_url)
+                res = _build_out()
+                if res:
+                    return res
     except Exception:
         pass
 
@@ -2621,7 +2648,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.3"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.4"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2645,7 +2672,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.3")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.4")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3357,7 +3384,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v17.3: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v17.4: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4591,9 +4618,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v17.3"
+        self.title = "MyTube Downloader v17.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v17.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v17.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4704,7 +4731,7 @@ class MyTubeApp(App):
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        # === Persistent Floating Mini-Player Bar (v17.3) ===
+        # === Persistent Floating Mini-Player Bar (v17.4) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -4900,7 +4927,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.3[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.4[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -5124,7 +5151,7 @@ class MyTubeApp(App):
                 hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
 
                 t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
-                t_tv.setTextSize(2, 17.3); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                t_tv.setTextSize(2, 17.4); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
                 t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
 
                 if meta_text:
@@ -5142,7 +5169,7 @@ class MyTubeApp(App):
                         if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
                         kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
                         btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
-                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.3); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.4); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
                         bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
                         b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
                         def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
@@ -5155,14 +5182,14 @@ class MyTubeApp(App):
 
                 if retry_url:
                     retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
-                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.3); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.4); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                     r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
                     r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
                     retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
                     listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
 
                 close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
-                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.3); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.4); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                 c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
                 c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
                 close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
@@ -5326,20 +5353,50 @@ class MyTubeApp(App):
                 try: _it = _act.getIntent()
                 except Exception: _it = None
         if self._is_history_intent(_it):
+            self._clear_stale_share_intent(_it, clear_bridge=True)
+            if not getattr(self, '_ov_is_loading', False):
+                try: self.dismiss_native_overlay()
+                except Exception: pass
+            return
+        _already_174 = False
+        if _it is not None:
+            try: _already_174 = bool(_it.getBooleanExtra('_mytube_consumed_v174', False))
+            except Exception: _already_174 = False
+        if _already_174:
             self._clear_stale_share_intent(_it, clear_bridge=False)
+            return
+        _act_str = ''
+        if _it is not None:
+            try: _act_str = str(_it.getAction() or '')
+            except Exception: _act_str = ''
+        _is_share_174 = _act_str in ('android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE', 'android.intent.action.VIEW')
+        if _is_share_174 and _it is not None:
+            try: _it.putExtra('_mytube_consumed_v174', True)
+            except Exception: pass
+        else:
+            if not getattr(self, '_ov_is_loading', False):
+                try: self.dismiss_native_overlay()
+                except Exception: pass
         try:
             return self._orig_handle_cold_intent(*args, **kwargs)
         finally:
-            self._clear_stale_share_intent(_it, clear_bridge=False)
-
+            self._clear_stale_share_intent(_it, clear_bridge=True)
     def on_new_intent(self, intent, *args, **kwargs):
+        if intent is not None:
+            try:
+                if bool(intent.getBooleanExtra('_mytube_consumed_v174', False)):
+                    self._clear_stale_share_intent(intent, clear_bridge=False)
+                    return
+                if str(intent.getAction() or '') in ('android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE', 'android.intent.action.VIEW'):
+                    intent.putExtra('_mytube_consumed_v174', True)
+            except Exception: pass
         if self._is_history_intent(intent):
-            self._clear_stale_share_intent(intent, clear_bridge=False)
+            self._clear_stale_share_intent(intent, clear_bridge=True)
             return
         try:
             return self._orig_on_new_intent(intent, *args, **kwargs)
         finally:
-            self._clear_stale_share_intent(intent, clear_bridge=False)
+            self._clear_stale_share_intent(intent, clear_bridge=True)
 
     def show_native_overlay(self, *args, **kwargs):
         import threading as _ov_th
@@ -6309,9 +6366,15 @@ class MyTubeApp(App):
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
         _ig_ok = False
         if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
-            _ig_photos = extract_instagram_photos(url)
+            try:
+                _ig_photos = extract_instagram_photos(url)
+            except Exception:
+                _ig_photos = []
             if not _ig_photos:
-                _ig_photos = _extract_instagram_fallback_v173(url)
+                try:
+                    _ig_photos = _extract_instagram_fallback_v174(url)
+                except Exception:
+                    _ig_photos = []
             if _ig_photos:
                 _v_photo = []
                 _a_photo = []
@@ -6334,7 +6397,7 @@ class MyTubeApp(App):
                     _pt = f'Instagram Media ({_nv + _np})' + (' + Song' if _na > 0 else '')
                 else:
                     _pt = 'Instagram Song'
-            _v_photo = _dedup_photo_entries_v171(_v_photo, lambda _x: _x[5] if len(_x) > 5 else '')
+            _v_photo = _dedup_photo_entries_v171(_v_photo, lambda _x: (str(_x[2]).split('|', 2)[2] if len(_x) > 2 and str(_x[2]).startswith('__file__|') and str(_x[2]).count('|') >= 2 else (_x[5] if len(_x) > 5 else '')))
             if len(_v_photo) >= 2:
                 _bid = f'ig_{int(time.time() * 1000)}'
                 _BATCH_STORE_V85[_bid] = [(_x[5], str(_x[2]).split('|', 2)[2]) for _x in _v_photo if str(_x[2]).startswith('__file__|')]
