@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v17.9_click_guard]
+            try:  # [v18.0_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2789,7 +2789,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.9"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="18.0"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2813,7 +2813,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.9")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "18.0")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3525,7 +3525,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v17.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v18.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4745,6 +4745,15 @@ class MyTubeApp(App):
         except Exception: pass
 
     def build(self):
+        # COLD_SHARE_SILENT_V180
+        try:
+            if ANDROID_READY and PythonActivity.mActivity is not None:
+                _ci180 = PythonActivity.mActivity.getIntent()
+                if _ci180 is not None and (_ci180.getBooleanExtra('mytube_silent_cold', False) or _ci180.hasExtra('mytube_share_nonce')):
+                    if can_draw_overlays():
+                        PythonActivity.mActivity.moveTaskToBack(True)
+                        PythonActivity.mActivity.overridePendingTransition(0, 0)
+        except Exception: pass
         _install_safe_click_patch()
         self._clip_state_file = os.path.join(os.path.expanduser("~"), ".mytube_clip_once.json")
         self._last_popup_clip_url = ''
@@ -4761,9 +4770,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v17.9"
+        self.title = "MyTube Downloader v18.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v17.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v18.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -5070,7 +5079,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.9[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v18.0[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -5187,24 +5196,37 @@ class MyTubeApp(App):
         self._overlay_aborted = False
         self._overlay_fetch_active = True
         if self.active_download_count() == 0:
-            update_fg_download_notification("MyTube Downloader", "Qualities load ho rahi hain...", progress=-1, show_stop=False)
+            try:
+                update_fg_download_notification("MyTube Downloader", "Qualities load ho rahi hain...", progress=-1, show_stop=False)
+            except Exception: pass
         self.show_native_overlay("Qualities load ho rahi hain...", "2–3 second ruko...", is_loading=True, move_back=move_back)
         threading.Thread(target=self.fetch_formats, args=(url, "overlay", None, "", False), daemon=True).start()
 
     def on_bridge_share_url(self, url):
-        if url.startswith("http://"): url = "https://" + url[7:]
-        self.last_url = url
-        Clock.schedule_once(lambda *_, u=url: setattr(self.url_input, "text", u), 0)
-        if can_draw_overlays(): self.start_overlay_fetch(url, move_back=False)
-        else:
-            try:
-                ctx = get_app_context()
-                if ctx:
-                    launch = Intent(); launch.setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity")
-                    launch.setAction(Intent.ACTION_SEND); launch.setType("text/plain"); launch.putExtra(Intent.EXTRA_TEXT, JString(str(url)))
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    ctx.startActivity(launch)
+        try:
+            u = str(url or '').strip()
+            if not u: return
+            if u.startswith('http://'): u = 'https://' + u[7:]
+            self.last_url = u
+            try: Clock.schedule_once(lambda *_, _u=u: setattr(self.url_input, 'text', _u), 0)
             except Exception: pass
+            def _bg_share_v180(_u=u):
+                try:
+                    if can_draw_overlays():
+                        self.start_overlay_fetch(_u, move_back=False)
+                        return
+                except Exception: pass
+                try:
+                    ctx = get_app_context()
+                    if ctx:
+                        launch = Intent(); launch.setClassName(ctx.getPackageName(), 'org.kivy.android.PythonActivity')
+                        launch.setAction(Intent.ACTION_SEND); launch.setType('text/plain'); launch.putExtra(Intent.EXTRA_TEXT, _u)
+                        launch.putExtra('mytube_silent_cold', True)
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                        ctx.startActivity(launch)
+                except Exception: pass
+            threading.Thread(target=_bg_share_v180, daemon=True).start()
+        except Exception: pass
 
     def on_browser_command(self, payload_json):
         try: data = json.loads(str(payload_json))
@@ -5894,6 +5916,11 @@ class MyTubeApp(App):
             self.status_lbl.text = f"EQ Error: {ex}"
 
     def on_resume(self):
+        # REBIND_SHARE_V180
+        try:
+            if BRIDGE_READY and ShareBridge is not None and getattr(self, '_share_listener', None) is not None:
+                ShareBridge.setListener(self._share_listener)
+        except Exception: pass
         Clock.schedule_once(self._sync_mini_player, 0.3)
         try:
             if getattr(self, 'root', None) is not None and self.root.opacity < 1:

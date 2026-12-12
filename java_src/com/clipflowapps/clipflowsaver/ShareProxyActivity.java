@@ -40,7 +40,7 @@ public class ShareProxyActivity extends Activity {
         overridePendingTransition(0, 0);
         String url = extractUrl(getIntent());
         if (url != null) {
-            // [v17.9] Removed proxy startForegroundService to prevent Android 14/15 crash
+            // [v18.0] Removed proxy startForegroundService to prevent Android 14/15 crash
 
             long _shareTs = System.currentTimeMillis();
             String _shareNonce = _shareTs + "_" + java.util.UUID.randomUUID().toString().substring(0, 8);
@@ -54,6 +54,7 @@ public class ShareProxyActivity extends Activity {
                     launch.putExtra(Intent.EXTRA_TEXT, url);
                     launch.putExtra("mytube_share_nonce", _shareNonce);
                     launch.putExtra("mytube_share_ts", _shareTs);
+                    launch.putExtra("mytube_silent_cold", true);
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                     startActivity(launch);
                 } catch (Exception ignored) {}

@@ -31,7 +31,7 @@ public class ShareBridge {
                 sListener.onShareUrl(url);
                 return true;
             } catch (Throwable t) {
-                sListener = null;
+                android.util.Log.e("MyTubeShare", "dispatch err: " + t);
             }
         }
         sPendingUrl = url;
