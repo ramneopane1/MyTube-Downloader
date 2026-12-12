@@ -30,13 +30,21 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Compute Stable Buildozer Cache Key
+        id: dep_hash
+        shell: bash
+        run: |
+          HASH=$(grep -Ev '^\s*(#|version\s*=|title\s*=|$)' buildozer.spec | sha256sum | awk '{print substr($1,1,16)}')
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+          echo "Stable Buildozer dep hash: $HASH"
+
       - name: Cache Buildozer
         uses: actions/cache@v4
         with:
           path: |
             .buildozer
             ~/.buildozer
-          key: buildozer-arm64-v2-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-arm64-v2-deps-${{ steps.dep_hash.outputs.hash }}
           restore-keys: |
             buildozer-arm64-
 
@@ -178,23 +186,6 @@ jobs:
             exit 1
           fi
           rm -f clipflow.keystore bin/unsigned.apk bin/aligned.apk
-
-      - name: Cleanup Old Artifacts
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for aid in $(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[].id' 2>/dev/null); do
-            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$aid" 2>/dev/null || true
-          done
-
-      - name: Upload Signed APK
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: MyTube-v17.6-Signed-APK
-          path: bin/MyTube_v17.6.apk
-          retention-days: 1
 
       - name: Publish GitHub Release (Auto-Update)
         if: success()

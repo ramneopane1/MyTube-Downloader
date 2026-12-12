@@ -124,14 +124,14 @@ try:
             print(f"[{el()}] api_error | HTTP {code}", flush=True)
             if code in ("401", "403", "404"):
                 raise SystemExit(1)
-            time.sleep(10)
+            time.sleep(5)
             continue
 
         runs = json.loads(body).get("workflow_runs") or []
         run = next((r for r in runs if r.get("head_sha") == sha), None)
         if not run:
             print(f"[{el()}] waiting | build start hone ka intezar...", flush=True)
-            time.sleep(10)
+            time.sleep(5)
             continue
 
         run_id = run["id"]
@@ -160,10 +160,40 @@ try:
             print_job_errors(jobs)
             raise SystemExit(1)
 
+        # [MYTUBE_RELEASE_ONLY_V176] Exit as soon as GitHub Release is live (no local APK download)
+        import sys as _sys176
+        _rel_step_done = False
+        for _j176 in (locals().get('jobs') or ([locals().get('jb')] if locals().get('jb') else [])):
+            for _st176 in (_j176.get('steps') or []):
+                if 'Publish GitHub Release' in str(_st176.get('name') or '') and _st176.get('status') == 'completed' and _st176.get('conclusion') == 'success':
+                    _rel_step_done = True
+        if (_rel_step_done or (r_st == 'completed' and r_conc == 'success')) and ('--download' not in _sys176.argv):
+            _rel_mb = 0.0
+            _rel_ok = False
+            for _try in range(4):
+                _rc, _rb = curl_json(f'https://api.github.com/repos/ramneopane1/MyTube-Releases/releases/tags/v{VER}')
+                if _rc == '200' and _rb:
+                    try:
+                        for _as in (json.loads(_rb).get('assets') or []):
+                            if str(_as.get('name') or '').endswith('.apk') and int(_as.get('size') or 0) > 20 * 1024 * 1024:
+                                _rel_mb = int(_as['size']) / (1024.0 * 1024.0)
+                                _rel_ok = True
+                                break
+                    except Exception:
+                        pass
+                if _rel_ok: break
+                time.sleep(2)
+            if _rel_ok:
+                print(f'\n[READY] MyTube v{VER} GitHub Release live hai ({_rel_mb:.1f} MB)!', flush=True)
+                print("Ab MyTube app kholo aur 'Check Update' dabakar seedha update kar lo.", flush=True)
+                _sys176.exit(0)
+            elif r_st == 'completed' and r_conc == 'success':
+                print(f'\n[WARN] Build pass hua, par v{VER} Release APK verify nahi hua.', flush=True)
+                _sys176.exit(1)
         if r_st == "completed" and r_conc == "success":
             break
 
-        time.sleep(10)
+        time.sleep(5)
     else:
         print(f"[{el()}] timeout | Build abhi bhi chal raha hai.", flush=True)
         raise SystemExit(1)
