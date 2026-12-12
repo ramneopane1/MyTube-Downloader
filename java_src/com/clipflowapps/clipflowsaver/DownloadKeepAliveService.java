@@ -444,6 +444,158 @@ public class DownloadKeepAliveService extends Service {
     }
 
 
+        // [MYTUBE_HOOK:DONE_TAP_V177]
+    private static String inferDoneMimeV177(String title, String text, String pathOrUri) {
+        String p = (pathOrUri != null ? pathOrUri : "").toLowerCase(java.util.Locale.US);
+        int q = p.indexOf('?');
+        if (q > 0) p = p.substring(0, q);
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg") || p.endsWith(".png") || p.endsWith(".webp") || p.endsWith(".gif")) return "image/*";
+        if (p.endsWith(".mp4") || p.endsWith(".mkv") || p.endsWith(".webm") || p.endsWith(".mov") || p.endsWith(".3gp")) return "video/*";
+        if (p.endsWith(".mp3") || p.endsWith(".m4a") || p.endsWith(".aac") || p.endsWith(".opus") || p.endsWith(".wav") || p.endsWith(".ogg")) return "audio/*";
+        String meta = ((title != null ? title : "") + " " + (text != null ? text : "")).toLowerCase(java.util.Locale.US);
+        if (meta.contains("photo") || meta.contains("image") || meta.contains("gallery")) return "image/*";
+        if (meta.contains("audio") || meta.contains("song") || meta.contains("mp3") || meta.contains("m4a")) return "audio/*";
+        if (meta.contains("video") || meta.contains("reel") || meta.contains("mp4")) return "video/*";
+        return "*/*";
+    }
+
+    private static android.net.Uri queryMediaStoreUriV177(android.content.Context ctx, android.net.Uri table, String cleanPath, String fileName) {
+        android.database.Cursor c = null;
+        try {
+            c = ctx.getContentResolver().query(
+                table,
+                new String[]{"_id"},
+                "_data=?",
+                new String[]{cleanPath},
+                "_id DESC"
+            );
+            if (c != null && c.moveToFirst()) {
+                return android.content.ContentUris.withAppendedId(table, c.getLong(0));
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+        }
+        c = null;
+        try {
+            if (fileName != null && !fileName.isEmpty()) {
+                c = ctx.getContentResolver().query(
+                    table,
+                    new String[]{"_id"},
+                    "_display_name=?",
+                    new String[]{fileName},
+                    "_id DESC"
+                );
+                if (c != null && c.moveToFirst()) {
+                    return android.content.ContentUris.withAppendedId(table, c.getLong(0));
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static android.net.Uri resolveMediaContentUriV177(android.content.Context ctx, String pathOrUri, String mime) {
+        if (ctx == null || pathOrUri == null) return null;
+        String raw = pathOrUri.trim();
+        if (raw.isEmpty()) return null;
+        if (raw.startsWith("content://")) {
+            try { return android.net.Uri.parse(raw); } catch (Throwable ignored) {}
+        }
+        String cleanPath = raw;
+        if (cleanPath.startsWith("file://")) {
+            try { cleanPath = android.net.Uri.parse(cleanPath).getPath(); } catch (Throwable ignored) {}
+        }
+        if (cleanPath == null || cleanPath.isEmpty()) return null;
+        java.io.File f = new java.io.File(cleanPath);
+        String fname = f.getName();
+
+        android.net.Uri[] tables;
+        if (mime.startsWith("image/")) {
+            tables = new android.net.Uri[]{
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Files.getContentUri("external")
+            };
+        } else if (mime.startsWith("video/")) {
+            tables = new android.net.Uri[]{
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Files.getContentUri("external")
+            };
+        } else if (mime.startsWith("audio/")) {
+            tables = new android.net.Uri[]{
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Files.getContentUri("external")
+            };
+        } else {
+            tables = new android.net.Uri[]{
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Files.getContentUri("external")
+            };
+        }
+        for (android.net.Uri tbl : tables) {
+            android.net.Uri u = queryMediaStoreUriV177(ctx, tbl, cleanPath, fname);
+            if (u != null) return u;
+        }
+        if (f.exists()) {
+            try {
+                android.media.MediaScannerConnection.scanFile(ctx, new String[]{cleanPath}, null, null);
+            } catch (Throwable ignored) {}
+            try {
+                Class<?> fp = Class.forName("androidx.core.content.FileProvider");
+                java.lang.reflect.Method m = fp.getMethod("getUriForFile", android.content.Context.class, String.class, java.io.File.class);
+                Object res = m.invoke(null, ctx, ctx.getPackageName() + ".fileprovider", f);
+                if (res instanceof android.net.Uri) return (android.net.Uri) res;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static android.content.Intent buildDoneTapIntentV177(android.content.Context ctx, String title, String text, String pathOrUri) {
+        String mime = inferDoneMimeV177(title, text, pathOrUri);
+        try {
+            android.net.Uri uri = resolveMediaContentUriV177(ctx, pathOrUri, mime);
+            if (uri != null) {
+                android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                viewIntent.setDataAndTypeAndNormalize(uri, mime);
+                viewIntent.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+                viewIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                android.content.Intent chooser = android.content.Intent.createChooser(viewIntent, "Open with");
+                chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try { chooser.setClipData(android.content.ClipData.newRawUri("", uri)); } catch (Throwable ignored) {}
+                return chooser;
+            }
+        } catch (Throwable ignored) {}
+
+        // Safe Gallery / Downloads fallback (NEVER opens MyTube app)
+        try {
+            if (mime.startsWith("image/")) {
+                android.content.Intent gal = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                gal.setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
+                gal.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                return gal;
+            }
+            if (mime.startsWith("video/")) {
+                android.content.Intent vid = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                vid.setDataAndType(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video/*");
+                vid.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                return vid;
+            }
+            if (mime.startsWith("audio/")) {
+                android.content.Intent aud = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                aud.setDataAndType(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "audio/*");
+                aud.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                return aud;
+            }
+        } catch (Throwable ignored) {}
+        android.content.Intent dl = new android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+        dl.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        return dl;
+    }
+
     public static void postDoneNotif(android.content.Context ctx, String title, String text) {
         postDoneNotif(ctx, title, text, "");
     }
