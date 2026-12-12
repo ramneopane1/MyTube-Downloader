@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v18.0_click_guard]
+            try:  # [v18.1_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2789,7 +2789,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="18.0"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="18.1"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2813,7 +2813,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "18.0")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "18.1")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3525,7 +3525,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v18.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v18.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -3801,10 +3801,15 @@ def _start_ytm_socket_bridge():
                         br = str(q) if str(q) in ("128", "192", "256", "320") else "320"
                         st["stage"] = "Downloading audio..."
                         o = dict(base_opts, format="140/bestaudio[ext=m4a]/bestaudio", outtmpl=os.path.join(tmp_dir, "src.%(ext)s"))
-                        with yt_dlp.YoutubeDL(o) as ydl:
-                            dl_info = ydl.extract_info(yt_url, download=True)
+                        try:
+                            with yt_dlp.YoutubeDL(o) as ydl:
+                                dl_info = ydl.extract_info(yt_url, download=True)
+                        except Exception as e:
+                            raise RuntimeError(f"extract_info fail: {e}")
                         dur_sec = float((dl_info or {}).get("duration") or 0)
-                        src = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("src.")][0]
+                        _srcs = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("src.")]
+                        if not _srcs: raise RuntimeError("src empty")
+                        src = _srcs[0]
                         dest = os.path.join(out_dir, f"{safe}_{br}k.mp3")
                         if ff_fn is None:
                             raise RuntimeError("FFmpeg unavailable")
@@ -3882,15 +3887,21 @@ def _start_ytm_socket_bridge():
 
                     st["stage"] = f"Downloading {h_lim}p video..."
                     ov = dict(base_opts, format=f"bestvideo[height<={h_lim}][vcodec^=avc1]/bestvideo[height<={h_lim}][ext=mp4]/bestvideo[height<={h_lim}]", outtmpl=os.path.join(tmp_dir, "v.%(ext)s"))
-                    with yt_dlp.YoutubeDL(ov) as ydl:
-                        ydl.download([yt_url])
+                    try:
+                        with yt_dlp.YoutubeDL(ov) as ydl:
+                            ydl.download([yt_url])
+                    except Exception as e:
+                        raise RuntimeError(f"download fail: {e}")
                     v_f = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("v.")][0]
 
                     st["stage"] = "Downloading audio track..."
                     st["pct"] = 84
                     oa = dict(base_opts, progress_hooks=[], format="140/bestaudio[ext=m4a]/bestaudio", outtmpl=os.path.join(tmp_dir, "a.%(ext)s"))
-                    with yt_dlp.YoutubeDL(oa) as ydl:
-                        ydl.download([yt_url])
+                    try:
+                        with yt_dlp.YoutubeDL(oa) as ydl:
+                            ydl.download([yt_url])
+                    except Exception as e:
+                        raise RuntimeError(f"download fail: {e}")
                     a_f = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("a.")][0]
 
                     if ff_fn is None:
@@ -4531,6 +4542,9 @@ def _start_ytm_socket_bridge():
                     if len(vid) != 11:
                         return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
                     jid = uuid.uuid4().hex[:10]
+                    _done_j = [k for k, v in _YTM_DL_JOBS.items() if v.get("done")]
+                    if len(_done_j) > 40:
+                        for k in _done_j[:-40]: _YTM_DL_JOBS.pop(k, None)
                     _YTM_DL_JOBS[jid] = {"pct": 0, "stage": "Starting...", "done": False, "err": "", "file": ""}
                     threading.Thread(target=_run_dl_job, args=(jid, vid, mode, fmt, q, folder, name), daemon=True).start()
                     return _reply_json(conn, 200, {"ok": True, "job": jid})
@@ -4770,9 +4784,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v18.0"
+        self.title = "MyTube Downloader v18.1"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v18.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v18.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -5079,7 +5093,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v18.0[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v18.1[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
