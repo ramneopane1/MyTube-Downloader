@@ -1,4 +1,78 @@
 # SSL_FIX_V80: Fix Android urllib CERTIFICATE_VERIFY_FAILED for Instagram/direct downloads
+# === FAST_YT_ENGINE_V179 ===
+import re as _fyt_re, time as _fyt_time, threading as _fyt_th
+_FYT_LOCK = _fyt_th.Lock()
+_FYT_YDL = None
+_FYT_INFO_CACHE = {}
+
+class _FytSilentLog:
+    def debug(self, msg): pass
+    def warning(self, msg): pass
+    def error(self, msg): pass
+
+def _fyt_vid_from_url(u):
+    m = _fyt_re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', str(u or ''))
+    return m.group(1) if m else ""
+
+def _fyt_make_opts():
+    return {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "nocheckcertificate": True,
+        "skip_download": True,
+        "ignore_no_formats_error": True,
+        "socket_timeout": 8,
+        "retries": 0,
+        "extractor_retries": 0,
+        "logger": _FytSilentLog(),
+        "extractor_args": {"youtube": {"skip": ["hls", "dash", "translated_subs"]}},
+    }
+
+def _fyt_get_warm_ydl():
+    global _FYT_YDL
+    if _FYT_YDL is None:
+        import yt_dlp
+        _FYT_YDL = yt_dlp.YoutubeDL(_fyt_make_opts())
+    return _FYT_YDL
+
+def _extract_yt_fast_reused_v179(url, force=False):
+    global _FYT_YDL
+    vid = _fyt_vid_from_url(url)
+    now = _fyt_time.time()
+    if vid and not force:
+        hit = _FYT_INFO_CACHE.get(vid)
+        if hit and now < hit[1]:
+            return hit[0]
+    with _FYT_LOCK:
+        if vid and not force:
+            hit = _FYT_INFO_CACHE.get(vid)
+            if hit and _fyt_time.time() < hit[1]:
+                return hit[0]
+        try:
+            ydl = _fyt_get_warm_ydl()
+            info = ydl.extract_info(url, download=False)
+        except Exception:
+            _FYT_YDL = None
+            ydl = _fyt_get_warm_ydl()
+            info = ydl.extract_info(url, download=False)
+        if vid and isinstance(info, dict) and info.get("formats"):
+            if len(_FYT_INFO_CACHE) > 40:
+                _FYT_INFO_CACHE.clear()
+            _FYT_INFO_CACHE[vid] = (info, _fyt_time.time() + 600)
+        return info
+
+def _prewarm_ytdlp_v179():
+    try:
+        _fyt_time.sleep(1.2)
+        with _FYT_LOCK:
+            _fyt_get_warm_ydl()
+    except Exception:
+        pass
+
+_fyt_th.Thread(target=_prewarm_ytdlp_v179, daemon=True).start()
+# === END FAST_YT_ENGINE_V179 ===
+
 import ssl as _ssl_v80
 try:
     _ssl_v80._create_default_https_context = _ssl_v80._create_unverified_context
@@ -111,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v17.8_click_guard]
+            try:  # [v17.9_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2715,7 +2789,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.8"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.9"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2739,7 +2813,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.8")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.9")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3451,7 +3525,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v17.8: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v17.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -3469,8 +3543,10 @@ def _start_ytm_socket_bridge():
                 "noplaylist": True,
                 "ignore_no_formats_error": True,
                 "skip_download": True,
-                "socket_timeout": 10,
-                "extractor_args": {"youtube": {"player_client": ["android_sdkless"], "skip": ["hls", "dash"]}},
+                "socket_timeout": 8,
+                "retries": 0,
+                "extractor_retries": 0,
+                "extractor_args": {"youtube": {"skip": ["hls", "dash", "translated_subs"]}},
             }
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
@@ -4685,9 +4761,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v17.8"
+        self.title = "MyTube Downloader v17.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v17.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v17.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4994,7 +5070,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.8[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.9[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -6431,16 +6507,17 @@ class MyTubeApp(App):
         pop.open()
 
     def _orig_fetch_formats(self, url, target_ui="app", custom_headers=None, fallback_title="", is_direct=False):
-        if target_ui == "overlay": time.sleep(0.45)
+        if target_ui == "overlay": time.sleep(0.05)
         is_yt = ("youtube.com" in url.lower() or "youtu.be" in url.lower())
-        candidates = [None, None, ["android_sdkless", ['web']], ["web_safari"], ["tv_embedded"]] if is_yt else [None]
+        candidates = [None, ["android_sdkless"]] if is_yt else [None]
         best_result = None; last_err = None
 
         for idx, client in enumerate(candidates):
             try:
-                opts = {"quiet": True, "no_warnings": True, "socket_timeout": 15, "retries": 2, "logger": SilentLogger()}
+                opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "nocheckcertificate": True, "skip_download": True, "ignore_no_formats_error": True, "socket_timeout": 8, "retries": 0, "extractor_retries": 0, "logger": SilentLogger()}
                 if custom_headers: opts["http_headers"] = dict(custom_headers)
-                if client is not None: opts["extractor_args"] = {"youtube": {"player_client": client}}
+                if is_yt: opts["extractor_args"] = {"youtube": {"skip": ["hls", "dash", "translated_subs"]}}
+                if client is not None: opts["extractor_args"] = {"youtube": {"player_client": client, "skip": ["hls", "dash", "translated_subs"]}}
                 if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
                     url = resolve_instagram_share_url(url)
                     # PLACEHOLDER_URL_GUARD_V89
@@ -6463,7 +6540,10 @@ class MyTubeApp(App):
                         _ig_ck_file = write_instagram_cookiefile()
                         if _ig_ck_file:
                             opts['cookiefile'] = _ig_ck_file
-                with yt_dlp.YoutubeDL(opts) as ydl: info = ydl.extract_info(url, download=False)
+                if is_yt and client is None and not custom_headers:
+                    info = _extract_yt_fast_reused_v179(url)
+                else:
+                    with yt_dlp.YoutubeDL(opts) as ydl: info = ydl.extract_info(url, download=False)
                 if isinstance(info, dict) and info.get("entries"):
                     entries = [e for e in info["entries"] if isinstance(e, dict)]
                     if entries: info = entries[0]
@@ -6476,10 +6556,10 @@ class MyTubeApp(App):
                     t_title = info.get("title") or fallback_title or "Web Video"
                     if t_title.lower() in ("index", "master", "playlist", "video") and fallback_title: t_title = fallback_title
                     best_result = (score, t_title, info.get("thumbnail", ""), v_items, mp3_items, client)
-                if len(v_items) >= 2 and len(mp3_items) >= 1: break
+                if (len(v_items) >= 1) or (len(mp3_items) >= 1): break
             except Exception as e:
                 last_err = ('Instagram post load nahi ho payi, Dubara Try karein.' if 'IG_FAST_PATH_V87' in str(e) else str(e))
-                if idx == 0 and is_yt: time.sleep(0.8)
+                if idx == 0 and is_yt: pass
 
         if (not best_result) and is_direct:
             lu = url.lower(); ext = "webm" if ".webm" in lu else ("mp3" if ".mp3" in lu else ("m4a" if ".m4a" in lu else "mp4"))
@@ -6489,7 +6569,7 @@ class MyTubeApp(App):
             best_result = ((len(v_items), len(mp3_items)), fallback_title or "Web Video", "", v_items, mp3_items, None)
 
         if not best_result:
-            _pt, _pitems = probe_photo_or_pdf(url, custom_headers)
+            _pt, _pitems = (('', []) if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower()) else probe_photo_or_pdf(url, custom_headers))
             if _pitems:
                 _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, u, ext) in _pitems]
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
