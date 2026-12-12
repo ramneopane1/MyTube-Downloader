@@ -8,6 +8,8 @@ public class ShareBridge {
     private static ShareUrlListener sListener = null;
     private static BrowserCommandListener sBrowserListener = null;
     private static String sPendingUrl = null;
+    private static String sPendingNonce = null;
+    private static long sPendingTs = 0L;
     private static String sPendingSniffed = null;
     private static volatile int sCancelAllGen = 0;
     private static final Set<Integer> sCancelledJobs = Collections.synchronizedSet(new HashSet<Integer>());
@@ -16,9 +18,44 @@ public class ShareBridge {
     public static synchronized void setBrowserListener(BrowserCommandListener listener) { sBrowserListener = listener; }
 
     public static synchronized boolean dispatch(String url) {
-        if (sListener != null) { sListener.onShareUrl(url); return true; }
+        long now = System.currentTimeMillis();
+        return dispatch(url, now + "_s", now);
+    }
+
+    public static synchronized boolean dispatch(String url, String nonce, long ts) {
+        if (sListener != null) {
+            try {
+                sPendingUrl = null;
+                sPendingNonce = null;
+                sPendingTs = 0L;
+                sListener.onShareUrl(url);
+                return true;
+            } catch (Throwable t) {
+                sListener = null;
+            }
+        }
         sPendingUrl = url;
+        sPendingNonce = nonce;
+        sPendingTs = ts;
         return false;
+    }
+
+    public static synchronized void clearPending() {
+        sPendingUrl = null;
+        sPendingNonce = null;
+        sPendingTs = 0L;
+    }
+
+    public static synchronized String consumePendingWithMeta() {
+        String u = sPendingUrl;
+        String n = sPendingNonce;
+        long t = sPendingTs;
+        sPendingUrl = null;
+        sPendingNonce = null;
+        sPendingTs = 0L;
+        if (u == null) return null;
+        if (t > 0L && (System.currentTimeMillis() - t) > 25000L) return null;
+        return (n != null ? n : "") + "|" + t + "|" + u;
     }
 
     public static synchronized boolean dispatchBrowserCommand(String payloadJson) {
@@ -28,7 +65,14 @@ public class ShareBridge {
     }
 
     public static synchronized String consumePendingUrl() {
-        String u = sPendingUrl; sPendingUrl = null; return u;
+        String u = sPendingUrl;
+        long t = sPendingTs;
+        sPendingUrl = null;
+        sPendingNonce = null;
+        sPendingTs = 0L;
+        if (u == null) return null;
+        if (t > 0L && (System.currentTimeMillis() - t) > 25000L) return null;
+        return u;
     }
 
     public static synchronized String consumePendingSniffed() {

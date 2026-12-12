@@ -111,10 +111,13 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try: self.cb()
-            except Exception: pass
+            try:  # [v17.6_click_guard]
+                try: self.cb()
+                except Exception: pass
 
 
+            except Exception:
+                pass
 if BRIDGE_READY:
     class PyShareListener(PythonJavaClass):
         __javainterfaces__ = ["com/clipflowapps/clipflowsaver/ShareUrlListener"]
@@ -767,6 +770,69 @@ def _extract_instagram_fallback_v174(url):
         pass
 
     return _build_out()
+
+# [MYTUBE_HOOK:SHARE_NONCE_V176]
+_SHARE_NONCES_MEM_V176 = None
+
+def _share_nonce_file_v176():
+    try:
+        if "get_app_context" in globals():
+            _c = get_app_context()
+            if _c is not None:
+                _fd = _c.getFilesDir()
+                if _fd is not None:
+                    return os.path.join(str(_fd.getAbsolutePath()), ".mytube_share_nonces_v176.json")
+    except Exception:
+        pass
+    try:
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), ".mytube_share_nonces_v176.json")
+    except Exception:
+        return ".mytube_share_nonces_v176.json"
+
+def _consume_share_nonce_v176(nonce, ts_ms=0):
+    global _SHARE_NONCES_MEM_V176
+    _n = str(nonce or "").strip()
+    try:
+        _ts = int(ts_ms or 0)
+    except Exception:
+        _ts = 0
+    if _ts > 0 and ((time.time() * 1000.0) - float(_ts)) > 25000.0:
+        return False
+    _p = _share_nonce_file_v176()
+    if _SHARE_NONCES_MEM_V176 is None:
+        _SHARE_NONCES_MEM_V176 = []
+        try:
+            if os.path.exists(_p):
+                _d = json.loads(open(_p, encoding="utf-8").read())
+                if isinstance(_d, list):
+                    _SHARE_NONCES_MEM_V176 = [str(x) for x in _d[-80:]]
+        except Exception:
+            _SHARE_NONCES_MEM_V176 = []
+    if _n:
+        if _n in _SHARE_NONCES_MEM_V176:
+            return False
+        _SHARE_NONCES_MEM_V176.append(_n)
+        _SHARE_NONCES_MEM_V176 = _SHARE_NONCES_MEM_V176[-80:]
+        try:
+            open(_p, "w", encoding="utf-8").write(json.dumps(_SHARE_NONCES_MEM_V176))
+        except Exception:
+            pass
+    return True
+
+def _is_screen_locked_v176():
+    try:
+        if globals().get("ANDROID_READY") and "get_app_context" in globals():
+            _c = get_app_context()
+            if _c is not None:
+                from jnius import autoclass as _ac176, cast as _cs176
+                _Ctx = _ac176("android.content.Context")
+                _Km = _ac176("android.app.KeyguardManager")
+                _km = _cs176(_Km, _c.getSystemService(_Ctx.KEYGUARD_SERVICE))
+                if _km is not None:
+                    return bool(_km.isKeyguardLocked())
+    except Exception:
+        pass
+    return False
 
 _BATCH_STORE_V85 = {}
 
@@ -2648,7 +2714,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.5"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="17.6"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2672,7 +2738,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.5")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "17.6")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3384,7 +3450,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v17.5: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v17.6: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4618,9 +4684,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v17.5"
+        self.title = "MyTube Downloader v17.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v17.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v17.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -4731,7 +4797,7 @@ class MyTubeApp(App):
         self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
-        # === Persistent Floating Mini-Player Bar (v17.5) ===
+        # === Persistent Floating Mini-Player Bar (v17.6) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -4927,7 +4993,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.5[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v17.6[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -5088,6 +5154,8 @@ class MyTubeApp(App):
         if not (BRIDGE_READY and ShareBridge is not None): return False
         try:
             raw = ShareBridge.consumePendingSniffed()
+            try: ShareBridge.clearPending()
+            except Exception: pass
             if not raw: return False
             data = json.loads(str(raw)); url = str(data.get("url") or "").strip()
             if not url: return False
@@ -5104,9 +5172,15 @@ class MyTubeApp(App):
         @run_on_ui_thread
         def _close():
             try:
-                if self._overlay_view is not None:
-                    ctx = get_app_context()
-                    if ctx: cast(WindowManager, ctx.getSystemService(Context.WINDOW_SERVICE)).removeView(self._overlay_view)
+                _ov_v176 = self._overlay_view
+                self._overlay_view = None
+                if _ov_v176 is not None:
+                    try:
+                        ctx = get_app_context()
+                        if ctx:
+                            cast(WindowManager, ctx.getSystemService(Context.WINDOW_SERVICE)).removeView(_ov_v176)
+                    except Exception:
+                        pass
             except Exception: pass
             self._overlay_view = None; self._overlay_lp = None; self._overlay_listeners = []
         _close()
@@ -5151,7 +5225,7 @@ class MyTubeApp(App):
                 hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
 
                 t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
-                t_tv.setTextSize(2, 17.5); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                t_tv.setTextSize(2, 17.6); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
                 t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
 
                 if meta_text:
@@ -5169,7 +5243,7 @@ class MyTubeApp(App):
                         if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
                         kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
                         btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
-                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.5); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.6); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
                         bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
                         b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
                         def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
@@ -5182,14 +5256,14 @@ class MyTubeApp(App):
 
                 if retry_url:
                     retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
-                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.5); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.6); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                     r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
                     r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
                     retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
                     listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
 
                 close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
-                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.5); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.6); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
                 c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
                 c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
                 close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
@@ -5352,36 +5426,83 @@ class MyTubeApp(App):
             if _act is not None:
                 try: _it = _act.getIntent()
                 except Exception: _it = None
+        # 1) Check ShareBridge pending URL with nonce + 25s TTL
+        if globals().get('BRIDGE_READY') and globals().get('ShareBridge') is not None:
+            try:
+                _meta = ShareBridge.consumePendingWithMeta()
+            except Exception:
+                _meta = None
+            if _meta:
+                _parts = str(_meta).split('|', 2)
+                if len(_parts) == 3:
+                    _bn, _bt, _bu = _parts[0], _parts[1], _parts[2]
+                    self._clear_stale_share_intent(_it, clear_bridge=True)
+                    if _bu and _consume_share_nonce_v176(_bn, _bt):
+                        if _bu.startswith('http://'): _bu = 'https://' + _bu[7:]
+                        self.last_url = _bu
+                        Clock.schedule_once(lambda *_, u=_bu: setattr(self.url_input, 'text', u))
+                        if can_draw_overlays() and not _is_screen_locked_v176():
+                            self.start_overlay_fetch(_bu, move_back=True)
+                        else:
+                            Clock.schedule_once(lambda *_, u=_bu: self.start_fetch_in_app(override_url=u))
+                    return
+        # 2) Reject history / already-consumed / normal-open intents
         if self._is_history_intent(_it):
             self._clear_stale_share_intent(_it, clear_bridge=True)
             if not getattr(self, '_ov_is_loading', False):
                 try: self.dismiss_native_overlay()
                 except Exception: pass
             return
-        _already_174 = False
-        if _it is not None:
-            try: _already_174 = bool(_it.getBooleanExtra('_mytube_consumed_v174', False))
-            except Exception: _already_174 = False
-        if _already_174:
-            self._clear_stale_share_intent(_it, clear_bridge=False)
-            return
         _act_str = ''
         if _it is not None:
             try: _act_str = str(_it.getAction() or '')
             except Exception: _act_str = ''
-        _is_share_174 = _act_str in ('android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE', 'android.intent.action.VIEW')
-        if _is_share_174 and _it is not None:
-            try: _it.putExtra('_mytube_consumed_v174', True)
-            except Exception: pass
-        else:
+        _is_share_176 = _act_str in ('android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE', 'android.intent.action.VIEW')
+        if not _is_share_176:
             if not getattr(self, '_ov_is_loading', False):
                 try: self.dismiss_native_overlay()
                 except Exception: pass
+            return
+        _already_176 = False
+        _s_nonce = ''
+        _s_ts = 0
+        if _it is not None:
+            try: _already_176 = bool(_it.getBooleanExtra('_mytube_consumed_v174', False))
+            except Exception: _already_176 = False
+            try: _s_nonce = str(_it.getStringExtra('mytube_share_nonce') or '')
+            except Exception: _s_nonce = ''
+            try: _s_ts = int(_it.getLongExtra('mytube_share_ts', 0) or 0)
+            except Exception: _s_ts = 0
+        if _already_176:
+            self._clear_stale_share_intent(_it, clear_bridge=True)
+            return
+        if _s_nonce:
+            if not _consume_share_nonce_v176(_s_nonce, _s_ts):
+                self._clear_stale_share_intent(_it, clear_bridge=True)
+                if not getattr(self, '_ov_is_loading', False):
+                    try: self.dismiss_native_overlay()
+                    except Exception: pass
+                return
+        elif _act_str in ('android.intent.action.SEND', 'android.intent.action.SEND_MULTIPLE'):
+            # Stale SEND intent without fresh ShareProxyActivity nonce -> ignore
+            self._clear_stale_share_intent(_it, clear_bridge=True)
+            return
+        if _it is not None:
+            try: _it.putExtra('_mytube_consumed_v174', True)
+            except Exception: pass
         try:
             return self._orig_handle_cold_intent(*args, **kwargs)
         finally:
             self._clear_stale_share_intent(_it, clear_bridge=True)
     def on_new_intent(self, intent, *args, **kwargs):
+        if intent is not None:
+            try:
+                _on_n = str(intent.getStringExtra('mytube_share_nonce') or '')
+                _on_t = int(intent.getLongExtra('mytube_share_ts', 0) or 0)
+                if _on_n and not _consume_share_nonce_v176(_on_n, _on_t):
+                    self._clear_stale_share_intent(intent, clear_bridge=True)
+                    return
+            except Exception: pass
         if intent is not None:
             try:
                 if bool(intent.getBooleanExtra('_mytube_consumed_v174', False)):
@@ -5399,6 +5520,13 @@ class MyTubeApp(App):
             self._clear_stale_share_intent(intent, clear_bridge=True)
 
     def show_native_overlay(self, *args, **kwargs):
+        if _is_screen_locked_v176():
+            self._overlay_aborted = True
+            self._overlay_fetch_active = False
+            self._ov_is_loading = False
+            try: self._clear_stale_share_intent(None, clear_bridge=True)
+            except Exception: pass
+            return
         import threading as _ov_th
         _title = str(args[0] if args else kwargs.get('title_text', ''))
         _is_ld = (_title == 'Qualities load ho rahi hain...') or bool(kwargs.get('is_loading', False))

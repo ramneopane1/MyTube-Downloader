@@ -40,18 +40,11 @@ public class ShareProxyActivity extends Activity {
         overridePendingTransition(0, 0);
         String url = extractUrl(getIntent());
         if (url != null) {
-            try {
-                Intent svc = new Intent(this, DownloadKeepAliveService.class);
-                svc.setAction(DownloadKeepAliveService.ACTION_UPDATE);
-                svc.putExtra("title", "MyTube Downloader");
-                svc.putExtra("text", "Qualities load ho rahi hain...");
-                svc.putExtra("progress", -1);
-                svc.putExtra("show_stop", false);
-                if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
-                else startService(svc);
-            } catch (Exception ignored) {}
+            // [v17.6] Removed proxy startForegroundService to prevent Android 14/15 crash
 
-            boolean handled = ShareBridge.dispatch(url);
+            long _shareTs = System.currentTimeMillis();
+            String _shareNonce = _shareTs + "_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+            boolean handled = ShareBridge.dispatch(url, _shareNonce, _shareTs);
             if (!handled) {
                 try {
                     Intent launch = new Intent();
@@ -59,6 +52,8 @@ public class ShareProxyActivity extends Activity {
                     launch.setAction(Intent.ACTION_SEND);
                     launch.setType("text/plain");
                     launch.putExtra(Intent.EXTRA_TEXT, url);
+                    launch.putExtra("mytube_share_nonce", _shareNonce);
+                    launch.putExtra("mytube_share_ts", _shareTs);
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                     startActivity(launch);
                 } catch (Exception ignored) {}
