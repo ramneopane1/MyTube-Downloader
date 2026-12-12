@@ -177,7 +177,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "18.1";
+            String curVer = "18.2";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -443,6 +443,7 @@ public class ProAudioPlayer {
 
     public static void seedOnlineThumb(String vid, Bitmap bmp) {
         if (vid == null || vid.length() != 11 || bmp == null || bmp.isRecycled()) return;
+        if (THUMB_MEM_CACHE.size() > 60) THUMB_MEM_CACHE.clear();
         THUMB_MEM_CACHE.putIfAbsent(vid, bmp);
         TrackMeta om = ONLINE_META.get(vid);
         if (om != null && om.art == null) om.art = bmp;
@@ -518,6 +519,7 @@ public class ProAudioPlayer {
         }
         if (src != null && !src.isRecycled()) {
             Bitmap rb = makeRoundedBmp(src, dp(c, 46), dp(c, 7));
+            if (ROUND_THUMB_CACHE.size() > 80) ROUND_THUMB_CACHE.clear();
             if (rb != null && key != null) ROUND_THUMB_CACHE.put(key, rb);
             if (rb != null) return rb;
         }
@@ -1483,6 +1485,7 @@ public class ProAudioPlayer {
 
     // Returns [directUrl, userAgent, proxyUrl, cacheUrl, errMsg]
     private static void prewarmAudioStreamsAround(final int startIdx) {
+        try {
         if (queue == null || queue.isEmpty()) return;
         for (int k = startIdx + 1; k <= startIdx + 2 && k < queue.size(); k++) {
             if (k < 0) continue;
@@ -1496,6 +1499,7 @@ public class ProAudioPlayer {
                 }
             }
         }
+        } catch (Throwable ignored) {}
     }
 
     private static String[] resolveYouTubeAudioStream(String vid) {
@@ -2132,6 +2136,8 @@ public class ProAudioPlayer {
         try { if (bass != null) bass.release(); } catch (Throwable ignored) {} bass = null;
         try { if (virt != null) virt.release(); } catch (Throwable ignored) {} virt = null;
         try { if (loud != null) loud.release(); } catch (Throwable ignored) {} loud = null;
+        try { if (sCustomEq != null) sCustomEq.release(); } catch (Throwable ignored) {} sCustomEq = null;
+        try { if (sCustomBass != null) sCustomBass.release(); } catch (Throwable ignored) {} sCustomBass = null;
     }
 
     private static android.media.audiofx.Equalizer sCustomEq = null;
@@ -3141,21 +3147,35 @@ public class ProAudioPlayer {
         mDlg.show();
     }
 
-    private static void shareFileFallback(Activity act, File f) {
-        if (act == null || f == null || !f.exists()) return;
-        try {
-            Intent it = new Intent(Intent.ACTION_SEND);
-            it.setType("audio/*");
-            Uri u = Uri.fromFile(f);
+    private static void shareFileFallback(final Activity act, final File f) {
+        if (act == null || f == null) return;
+        if (isOnlineFile(f)) {
             try {
-                Class<?> fp = Class.forName("com.clipflowapps.clipflowsaver.UpdateApkProvider");
-                Method m = fp.getMethod("getUriForFile", Context.class, String.class, File.class);
-                u = (Uri) m.invoke(null, act, act.getPackageName() + ".fileprovider", f);
+                Intent it = new Intent(Intent.ACTION_SEND);
+                it.setType("text/plain");
+                it.putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=" + extractOnlineVid(f));
+                act.startActivity(Intent.createChooser(it, "Share Song Link"));
             } catch (Throwable ignored) {}
-            it.putExtra(Intent.EXTRA_STREAM, u);
-            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            act.startActivity(Intent.createChooser(it, "Share Audio"));
-        } catch (Throwable ignored) {}
+            return;
+        }
+        if (!f.exists()) return;
+        android.media.MediaScannerConnection.scanFile(act, new String[]{f.getAbsolutePath()}, new String[]{"audio/*"}, (path, uri) -> MAIN.post(() -> {
+            try {
+                Uri u = uri;
+                if (u == null) {
+                    Uri base = android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                    try (android.database.Cursor c = act.getContentResolver().query(base, new String[]{android.provider.MediaStore.MediaColumns._ID}, android.provider.MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
+                        if (c != null && c.moveToFirst()) u = android.content.ContentUris.withAppendedId(base, c.getLong(0));
+                    } catch (Throwable ignored) {}
+                }
+                if (u == null) { Toast.makeText(act, "Share URI nahi mila", Toast.LENGTH_SHORT).show(); return; }
+                Intent it = new Intent(Intent.ACTION_SEND);
+                it.setType("audio/*");
+                it.putExtra(Intent.EXTRA_STREAM, u);
+                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                act.startActivity(Intent.createChooser(it, "Share Audio"));
+            } catch (Throwable ignored) {}
+        }));
     }
 
     public static void show(final Activity act, final File file, final String titleText, final Runnable onShare) {

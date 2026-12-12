@@ -889,7 +889,12 @@ public class DownloadsLibraryActivity extends Activity {
             .setMessage("Kya aap \"" + it.name + "\" ko hamesha ke liye delete karna chahte hain?\n\nYeh Recycle Bin mein nahi jayega aur wapas nahi aayega.")
             .setPositiveButton("Confirm Delete", (d, w) -> {
                 try {
-                    if (it.file.delete()) {
+                    boolean delOk = it.file.delete();
+                    if (!delOk) {
+                        Uri u = queryMediaStoreUri(it.file);
+                        if (u != null) { try { delOk = getContentResolver().delete(u, null, null) > 0; } catch (Throwable ignored) {} }
+                    }
+                    if (delOk) {
                         try { android.media.MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null); } catch (Throwable ignored) {}
                         android.widget.Toast.makeText(this, "File permanent delete ho gayi!", android.widget.Toast.LENGTH_SHORT).show();
                         scanAndRender();

@@ -571,7 +571,7 @@ public class BrowserSnifferActivity extends Activity {
     }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                try { String _reqU = request.getUrl().toString(); if (isPreRollAdUrl(_reqU)) { return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0])); } } catch (Exception ignored) {}
+                try { String _reqU = request.getUrl().toString(); if (adBlockEnabled && isPreRollAdUrl(_reqU)) { return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0])); } } catch (Exception ignored) {}
                 try {
                     if (request != null && request.getUrl() != null) {
                         String reqUrl = request.getUrl().toString();
@@ -926,6 +926,7 @@ public class BrowserSnifferActivity extends Activity {
 
 
     private void clearBrowserSessionOnly() {
+        try { preserveInstagramCookie(this); } catch (Throwable ignored) {}
         try {
             android.webkit.WebViewDatabase db = android.webkit.WebViewDatabase.getInstance(this);
             if (db != null) {

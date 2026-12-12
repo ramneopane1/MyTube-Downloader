@@ -396,7 +396,7 @@ public class DownloadKeepAliveService extends Service {
 
     @Override public void onDestroy() {
         sLastJobNotifId = 0; sLastJobNotif = null; try { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true); } catch (Exception ignored) {}
-        sInstance = null; sFgJobId = -1;
+        sInstance = null; sFgJobId = -1; sFgStarted = false; sLastNotifSig.clear();
         super.onDestroy();
     }
 

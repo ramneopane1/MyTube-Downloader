@@ -951,20 +951,25 @@ public class DeviceAudioLibraryActivity extends Activity {
             }).show();
     }
 
-    private void shareAudioFile(File f) {
-        try {
-            Intent it = new Intent(Intent.ACTION_SEND);
-            it.setType("audio/*");
-            Uri u = Uri.fromFile(f);
+    private void shareAudioFile(final File f) {
+        if (f == null || !f.exists()) return;
+        android.media.MediaScannerConnection.scanFile(this, new String[]{f.getAbsolutePath()}, new String[]{"audio/*"}, (path, uri) -> MAIN.post(() -> {
             try {
-                Class<?> fp = Class.forName("com.clipflowapps.clipflowsaver.UpdateApkProvider");
-                Method m = fp.getMethod("getUriForFile", Context.class, String.class, File.class);
-                u = (Uri) m.invoke(null, this, getPackageName() + ".fileprovider", f);
+                Uri u = uri;
+                if (u == null) {
+                    Uri base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                    try (Cursor c = getContentResolver().query(base, new String[]{MediaStore.MediaColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
+                        if (c != null && c.moveToFirst()) u = android.content.ContentUris.withAppendedId(base, c.getLong(0));
+                    } catch (Throwable ignored) {}
+                }
+                if (u == null) { Toast.makeText(DeviceAudioLibraryActivity.this, "Share URI nahi mila", Toast.LENGTH_SHORT).show(); return; }
+                Intent it = new Intent(Intent.ACTION_SEND);
+                it.setType("audio/*");
+                it.putExtra(Intent.EXTRA_STREAM, u);
+                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(it, "Share Audio"));
             } catch (Throwable ignored) {}
-            it.putExtra(Intent.EXTRA_STREAM, u);
-            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(it, "Share Audio"));
-        } catch (Throwable ignored) {}
+        }));
     }
 
     private void playSongFromVisible(int pos) {

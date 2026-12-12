@@ -59,7 +59,7 @@ public class ShareBridge {
     }
 
     public static synchronized boolean dispatchBrowserCommand(String payloadJson) {
-        if (sBrowserListener != null) { sBrowserListener.onBrowserCommand(payloadJson); return true; }
+        if (sBrowserListener != null) { try { sBrowserListener.onBrowserCommand(payloadJson); return true; } catch (Throwable ignored) {} }
         sPendingSniffed = payloadJson;
         return false;
     }

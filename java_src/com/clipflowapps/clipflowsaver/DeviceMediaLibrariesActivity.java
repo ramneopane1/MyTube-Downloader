@@ -1097,37 +1097,45 @@ public class DeviceMediaLibrariesActivity extends Activity {
             }).show();
     }
 
-    private void shareFile(File f, String mime) {
+    private Uri queryMediaStoreUriSafe(File f) {
         try {
-            Intent it = new Intent(Intent.ACTION_SEND);
-            it.setType(mime);
-            Uri u = Uri.fromFile(f);
-            try {
-                Class<?> fp = Class.forName("com.clipflowapps.clipflowsaver.UpdateApkProvider");
-                Method m = fp.getMethod("getUriForFile", Context.class, String.class, File.class);
-                u = (Uri) m.invoke(null, this, getPackageName() + ".fileprovider", f);
-            } catch (Throwable ignored) {}
-            it.putExtra(Intent.EXTRA_STREAM, u);
-            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(it, "Share File"));
+            Uri base = MediaStore.Files.getContentUri("external");
+            try (Cursor c = getContentResolver().query(base, new String[]{MediaStore.Files.FileColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
+                if (c != null && c.moveToFirst()) return android.content.ContentUris.withAppendedId(base, c.getLong(0));
+            }
         } catch (Throwable ignored) {}
+        return null;
     }
 
-    private void openExternal(File f, String mime) {
-        try {
-            Intent it = new Intent(Intent.ACTION_VIEW);
-            Uri u = Uri.fromFile(f);
+    private void shareFile(final File f, final String mime) {
+        if (f == null || !f.exists()) return;
+        android.media.MediaScannerConnection.scanFile(this, new String[]{f.getAbsolutePath()}, mime != null ? new String[]{mime} : null, (path, uri) -> MAIN.post(() -> {
             try {
-                Class<?> fp = Class.forName("com.clipflowapps.clipflowsaver.UpdateApkProvider");
-                Method m = fp.getMethod("getUriForFile", Context.class, String.class, File.class);
-                u = (Uri) m.invoke(null, this, getPackageName() + ".fileprovider", f);
+                Uri u = (uri != null) ? uri : queryMediaStoreUriSafe(f);
+                if (u == null) { Toast.makeText(DeviceMediaLibrariesActivity.this, "Share URI nahi mila", Toast.LENGTH_SHORT).show(); return; }
+                Intent it = new Intent(Intent.ACTION_SEND);
+                it.setType(mime);
+                it.putExtra(Intent.EXTRA_STREAM, u);
+                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(it, "Share File"));
             } catch (Throwable ignored) {}
-            it.setDataAndType(u, mime);
-            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(it);
-        } catch (Throwable t) {
-            Toast.makeText(this, "Koi external app nahi mila", Toast.LENGTH_SHORT).show();
-        }
+        }));
+    }
+
+    private void openExternal(final File f, final String mime) {
+        if (f == null || !f.exists()) return;
+        android.media.MediaScannerConnection.scanFile(this, new String[]{f.getAbsolutePath()}, mime != null ? new String[]{mime} : null, (path, uri) -> MAIN.post(() -> {
+            try {
+                Uri u = (uri != null) ? uri : queryMediaStoreUriSafe(f);
+                if (u == null) { Toast.makeText(DeviceMediaLibrariesActivity.this, "File open nahi ho payi", Toast.LENGTH_SHORT).show(); return; }
+                Intent it = new Intent(Intent.ACTION_VIEW);
+                it.setDataAndType(u, mime);
+                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(Intent.createChooser(it, "Open with"));
+            } catch (Throwable t) {
+                Toast.makeText(DeviceMediaLibrariesActivity.this, "Koi external app nahi mila", Toast.LENGTH_SHORT).show();
+            }
+        }));
     }
 
     // === BUILT-IN FULL-SCREEN YMUSIC VIDEO PLAYER ===

@@ -190,6 +190,16 @@ def patch_android_manifests():
                 )
             elif "BrowserSnifferActivity" not in new_txt:
                 new_txt = new_txt.replace("</application>", MANIFEST_COMPONENTS + "\n    </application>", 1)
+            if "<manifest" in new_txt and "</manifest>" in new_txt and "com.whatsapp.w4b" not in new_txt:
+                new_txt = new_txt.replace("</manifest>", '\n    <queries>\n        <package android:name="com.whatsapp" />\n        <package android:name="com.whatsapp.w4b" />\n    </queries>\n</manifest>', 1)
+            if "<application" in new_txt:
+                new_txt = re.sub(r'android:allowBackup="true"', 'android:allowBackup="false"', new_txt)
+                if 'android:allowBackup=' not in new_txt:
+                    new_txt = new_txt.replace("<application ", '<application android:allowBackup="false" ', 1)
+                new_txt = re.sub(r'android:debuggable="true"', 'android:debuggable="false"', new_txt)
+                for _p in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC"):
+                    if _p not in new_txt:
+                        new_txt = new_txt.replace("<application", f'    <uses-permission android:name="{_p}" />\n    <application', 1)
             if new_txt != txt:
                 open(mf, "w", encoding="utf-8").write(new_txt)
                 print(f"[PATCH] Registered components + cleartext in {mf}", flush=True)
@@ -387,53 +397,3 @@ def main():
 if __name__ == "__main__":
     main()
 
-# Auto-inject <queries> for WhatsApp & WA Business visibility on Android 11-15
-try:
-    import glob as _qglob, os as _qos
-    _q_cands = set()
-    for _pat in (
-        "AndroidManifest*.xml",
-        "templates/AndroidManifest*.xml",
-        ".buildozer/android/platform/python-for-android/**/AndroidManifest*.xml",
-        ".buildozer/android/platform/build-*/dists/*/templates/AndroidManifest*.xml",
-        ".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest*.xml",
-    ):
-        for _p in _qglob.glob(_pat, recursive=True):
-            _q_cands.add(_p)
-    _q_xml = '\n    <queries>\n        <package android:name="com.whatsapp" />\n        <package android:name="com.whatsapp.w4b" />\n    </queries>\n</manifest>'
-    for _mf in _q_cands:
-        if _qos.path.isfile(_mf):
-            _mt = open(_mf, encoding="utf-8").read()
-            if "<manifest" in _mt and "</manifest>" in _mt and "com.whatsapp.w4b" not in _mt:
-                open(_mf, "w", encoding="utf-8").write(_mt.replace("</manifest>", _q_xml, 1))
-                print("[ci_patch] Injected WhatsApp <queries> into", _mf)
-except Exception as _qe:
-    print("[ci_patch] <queries> hook skipped:", _qe)
-
-# Security Shield Manifest Hardening (allowBackup=false, debuggable=false)
-try:
-    for _mpath in [os.path.join(root, f) for root, _, fs in os.walk(".") for f in fs if f == "AndroidManifest.xml"]:
-        _mt = open(_mpath, encoding="utf-8").read()
-        if "<application" in _mt:
-            _mt2 = re.sub(r'android:allowBackup="true"', 'android:allowBackup="false"', _mt)
-            if 'android:allowBackup=' not in _mt2:
-                _mt2 = _mt2.replace("<application ", '<application android:allowBackup="false" ', 1)
-            _mt2 = re.sub(r'android:debuggable="true"', 'android:debuggable="false"', _mt2)
-            if _mt2 != _mt:
-                open(_mpath, "w", encoding="utf-8").write(_mt2)
-except Exception:
-    pass
-
-# Ensure Android 14-16 Foreground Service permissions exist in AndroidManifest.xml
-try:
-    for _mpath in [os.path.join(root, f) for root, _, fs in os.walk(".") for f in fs if f == "AndroidManifest.xml"]:
-        _mt = open(_mpath, encoding="utf-8").read()
-        if "<application" in _mt:
-            _mt2 = _mt
-            for _p in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC"):
-                if _p not in _mt2:
-                    _mt2 = _mt2.replace("<application", f'    <uses-permission android:name="{_p}" />\n    <application', 1)
-            if _mt2 != _mt:
-                open(_mpath, "w", encoding="utf-8").write(_mt2)
-except Exception:
-    pass
