@@ -292,7 +292,7 @@ public class DownloadKeepAliveService extends Service {
             android.content.Intent _chV171 = buildMediaChooserIntentV171(ctx, mediaUri, mediaMime, text);
         PendingIntent contentPi = (_chV171 != null)
                 ? PendingIntent.getActivity(ctx, notifId, _chV171, piFlags)
-                : buildOpenAppPi(ctx, notifId);
+                : buildDoneTapPiV178(ctx, notifId, title, text, mediaUri);
             String safeTitle = (title != null && !title.isEmpty()) ? title : "Download Complete!";
             String safeText = (text != null && !text.isEmpty()) ? text : "Tap to Play";
             builder.setContentTitle(safeTitle).setContentText(safeText).setStyle(new Notification.BigTextStyle().bigText(safeText))
@@ -442,9 +442,7 @@ public class DownloadKeepAliveService extends Service {
             startForeground(101, n);
         } catch (Throwable ignored) {}
     }
-
-
-        // [MYTUBE_HOOK:DONE_TAP_V177]
+    // [MYTUBE_HOOK:DONE_TAP_V177]
     private static String inferDoneMimeV177(String title, String text, String pathOrUri) {
         String p = (pathOrUri != null ? pathOrUri : "").toLowerCase(java.util.Locale.US);
         int q = p.indexOf('?');
@@ -453,9 +451,9 @@ public class DownloadKeepAliveService extends Service {
         if (p.endsWith(".mp4") || p.endsWith(".mkv") || p.endsWith(".webm") || p.endsWith(".mov") || p.endsWith(".3gp")) return "video/*";
         if (p.endsWith(".mp3") || p.endsWith(".m4a") || p.endsWith(".aac") || p.endsWith(".opus") || p.endsWith(".wav") || p.endsWith(".ogg")) return "audio/*";
         String meta = ((title != null ? title : "") + " " + (text != null ? text : "")).toLowerCase(java.util.Locale.US);
-        if (meta.contains("photo") || meta.contains("image") || meta.contains("gallery")) return "image/*";
-        if (meta.contains("audio") || meta.contains("song") || meta.contains("mp3") || meta.contains("m4a")) return "audio/*";
-        if (meta.contains("video") || meta.contains("reel") || meta.contains("mp4")) return "video/*";
+        if (meta.contains(".jpg") || meta.contains(".jpeg") || meta.contains(".png") || meta.contains(".webp") || meta.contains("photo") || meta.contains("image") || meta.contains("gallery")) return "image/*";
+        if (meta.contains(".mp3") || meta.contains(".m4a") || meta.contains(".aac") || meta.contains(".opus") || meta.contains("audio") || meta.contains("song")) return "audio/*";
+        if (meta.contains(".mp4") || meta.contains(".mkv") || meta.contains(".webm") || meta.contains("video") || meta.contains("reel")) return "video/*";
         return "*/*";
     }
 
@@ -570,31 +568,54 @@ public class DownloadKeepAliveService extends Service {
             }
         } catch (Throwable ignored) {}
 
-        // Safe Gallery / Downloads fallback (NEVER opens MyTube app)
+        // Safe Gallery / Music / Downloads fallback (NEVER launches MyTube)
+        android.content.pm.PackageManager pm = (ctx != null) ? ctx.getPackageManager() : null;
         try {
-            if (mime.startsWith("image/")) {
-                android.content.Intent gal = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                gal.setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
+            if (mime.startsWith("image/") || mime.startsWith("video/")) {
+                android.content.Intent gal = android.content.Intent.makeMainSelectorActivity(
+                    android.content.Intent.ACTION_MAIN,
+                    android.content.Intent.CATEGORY_APP_GALLERY
+                );
                 gal.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                return gal;
-            }
-            if (mime.startsWith("video/")) {
-                android.content.Intent vid = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                vid.setDataAndType(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video/*");
-                vid.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                return vid;
+                if (pm == null || gal.resolveActivity(pm) != null) return gal;
             }
             if (mime.startsWith("audio/")) {
-                android.content.Intent aud = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                aud.setDataAndType(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "audio/*");
-                aud.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                return aud;
+                android.content.Intent mus = android.content.Intent.makeMainSelectorActivity(
+                    android.content.Intent.ACTION_MAIN,
+                    android.content.Intent.CATEGORY_APP_MUSIC
+                );
+                mus.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (pm == null || mus.resolveActivity(pm) != null) return mus;
             }
+        } catch (Throwable ignored) {}
+        try {
+            android.content.Intent v = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            if (mime.startsWith("image/")) {
+                v.setDataAndType(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*");
+            } else if (mime.startsWith("video/")) {
+                v.setDataAndType(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video/*");
+            } else if (mime.startsWith("audio/")) {
+                v.setDataAndType(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "audio/*");
+            } else {
+                v = new android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+            }
+            v.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (pm == null || v.resolveActivity(pm) != null) return v;
         } catch (Throwable ignored) {}
         android.content.Intent dl = new android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
         dl.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
         return dl;
     }
+
+    private static android.app.PendingIntent buildDoneTapPiV178(android.content.Context ctx, int reqCode, String title, String text, String pathOrUri) {
+        android.content.Intent it = buildDoneTapIntentV177(ctx, title, text, pathOrUri);
+        if (it == null) return null;
+        int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+        if (android.os.Build.VERSION.SDK_INT >= 23) flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
+        return android.app.PendingIntent.getActivity(ctx, reqCode, it, flags);
+    }
+
+
 
     public static void postDoneNotif(android.content.Context ctx, String title, String text) {
         postDoneNotif(ctx, title, text, "");
@@ -631,11 +652,8 @@ public class DownloadKeepAliveService extends Service {
                 .setOngoing(false)
                 .setShowWhen(true);
             try {
-                android.content.Intent targetIntent = buildMediaChooserIntentV171(appCtx, filePath, null, text);
-                if (targetIntent == null) {
-                    targetIntent = appCtx.getPackageManager().getLaunchIntentForPackage(appCtx.getPackageName());
-                }
-                if (targetIntent != null) {
+                android.content.Intent targetIntent = buildDoneTapIntentV177(appCtx, title, text, filePath);
+            if (targetIntent != null) {
                     int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
                     if (android.os.Build.VERSION.SDK_INT >= 23) {
                         flags |= android.app.PendingIntent.FLAG_IMMUTABLE;
