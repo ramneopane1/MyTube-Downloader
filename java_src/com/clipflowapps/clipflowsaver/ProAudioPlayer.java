@@ -177,7 +177,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "18.7";
+            String curVer = "18.8";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -3397,14 +3397,20 @@ public class ProAudioPlayer {
         tvUpNext.setTextColor(Color.WHITE); tvUpNext.setTextSize(14); tvUpNext.setTypeface(null, Typeface.BOLD);
         final GlyphBtn bRep = new GlyphBtn(act, repeatMode == 2 ? "repeat1" : "repeat", repeatMode > 0 ? ORANGE : 0xFFB5B5B5);
         final GlyphBtn bShuf = new GlyphBtn(act, "shuffle", shuffleOn ? ORANGE : 0xFFB5B5B5);
+        final DragQueueListView.LocateIconView bLocate = new DragQueueListView.LocateIconView(act, 0xFFD4D4D4);
         qHdr.addView(tvUpNext, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams locLp = new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34)); locLp.rightMargin = dp(act, 6);
+        qHdr.addView(bLocate, locLp);
         qHdr.addView(bRep, new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36)));
         LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36)); shLp.leftMargin = dp(act, 8);
         qHdr.addView(bShuf, shLp);
         root.addView(qHdr);
 
-        // === 7. UP NEXT QUEUE LIST ===
-        final ListView lvQ = new ListView(act);
+        // === 7. UP NEXT QUEUE LIST (SMOOTH DRAG-AND-DROP) ===
+        final DragQueueListView lvQ = new DragQueueListView(act);
+        bLocate.setOnClickListener(v -> {
+            if (!queue.isEmpty()) lvQ.smoothScrollToPositionFromTop(Math.max(0, curIdx), dp(act, 48), 220);
+        });
         lvQ.setDividerHeight(0);
         lvQ.setDivider(null);
         final BaseAdapter qAdapter = new BaseAdapter() {
@@ -3419,13 +3425,16 @@ public class ProAudioPlayer {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(act, 14), dp(act, 8), dp(act, 8), dp(act, 8));
                 row.setBackgroundColor(active ? 0xFF281B12 : BG_DARK);
+                row.setAlpha(lvQ.getDraggingPos() == i ? 0.15f : 1.0f);
 
-                TextView eqBars = new TextView(act);
-                eqBars.setText("=");
-                eqBars.setTextColor(active ? ORANGE : 0xFF5A5A5A);
-                eqBars.setTextSize(15);
-                eqBars.setWidth(dp(act, 20));
-                row.addView(eqBars);
+                if (active) {
+                    TextView eqBars = new TextView(act);
+                    eqBars.setText("▶");
+                    eqBars.setTextColor(ORANGE);
+                    eqBars.setTextSize(12);
+                    eqBars.setWidth(dp(act, 16));
+                    row.addView(eqBars);
+                }
 
                 final ImageView th = new ImageView(act);
                 th.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -3452,41 +3461,17 @@ public class ProAudioPlayer {
                 info.addView(sub);
                 row.addView(info, ilp);
 
-                if (queue.size() > 1) {
-                    TextView btnUp = new TextView(act);
-                    btnUp.setText("▲");
-                    btnUp.setTextColor(i > 0 ? 0xFFE5E5E5 : 0xFF4B5563);
-                    btnUp.setTextSize(12);
-                    btnUp.setGravity(Gravity.CENTER);
-                    btnUp.setFocusable(false);
-                    btnUp.setFocusableInTouchMode(false);
-                    btnUp.setOnClickListener(v -> { if (i > 0) moveQueueItem(i, i - 1); });
-                    row.addView(btnUp, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
-
-                    TextView btnDn = new TextView(act);
-                    btnDn.setText("▼");
-                    btnDn.setTextColor(i < queue.size() - 1 ? 0xFFE5E5E5 : 0xFF4B5563);
-                    btnDn.setTextSize(12);
-                    btnDn.setGravity(Gravity.CENTER);
-                    btnDn.setFocusable(false);
-                    btnDn.setFocusableInTouchMode(false);
-                    btnDn.setOnClickListener(v -> { if (i < queue.size() - 1) moveQueueItem(i, i + 1); });
-                    row.addView(btnDn, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
-                }
-
                 GlyphBtn rowMore = new GlyphBtn(act, "more", 0xFF9CA3AF);
                 rowMore.setFocusable(false);
                 rowMore.setFocusableInTouchMode(false);
                 rowMore.setOnClickListener(v -> {
                     String[] opts = queue.size() > 1
-                        ? new String[]{"Play now", "Play next (Current ke baad)", "Move up", "Move down", "Remove from queue"}
+                        ? new String[]{"Play now", "Play next (Current ke baad)", "Remove from queue"}
                         : new String[]{"Play now"};
                     new AlertDialog.Builder(act).setItems(opts, (di, w) -> {
                         if (w == 0) playAt(i, null);
                         else if (w == 1 && queue.size() > 1) moveQueueItemToNext(i);
-                        else if (w == 2 && i > 0) moveQueueItem(i, i - 1);
-                        else if (w == 3 && i < queue.size() - 1) moveQueueItem(i, i + 1);
-                        else if (w == 4 && queue.size() > 1) {
+                        else if (w == 2 && queue.size() > 1) {
                             queue.remove(i);
                             if (i < curIdx) curIdx--;
                             else if (i == curIdx) playAt(Math.min(curIdx, queue.size() - 1), null);
@@ -3495,7 +3480,12 @@ public class ProAudioPlayer {
                         }
                     }).show();
                 });
-                row.addView(rowMore, new LinearLayout.LayoutParams(dp(act, 32), dp(act, 34)));
+                row.addView(rowMore, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 36)));
+
+                if (queue.size() > 1) {
+                    DragQueueListView.DragHandleView dragH = new DragQueueListView.DragHandleView(act, active ? ORANGE : 0xFF9CA3AF);
+                    row.addView(dragH, new LinearLayout.LayoutParams(dp(act, 40), dp(act, 44)));
+                }
 
                 String key = (isPrivateMode ? "P:" : "N:") + pth;
                 final TrackMeta _rawTm = META_CACHE.get(key);
@@ -3546,6 +3536,17 @@ public class ProAudioPlayer {
             }
         };
         lvQ.setAdapter(qAdapter);
+        lvQ.setDragListener(new DragQueueListView.DragListener() {
+            @Override public void onSwap(int from, int to) {
+                moveQueueItemQuiet(from, to);
+                qAdapter.notifyDataSetChanged();
+            }
+            @Override public void onDrop() {
+                artSyncVer++;
+                qAdapter.notifyDataSetChanged();
+                notifyUi();
+            }
+        });
         lvQ.setOnItemClickListener((p, v, pos, id) -> playAt(pos, null));
         root.addView(lvQ, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -3666,6 +3667,15 @@ public class ProAudioPlayer {
 
     public static void skipNext() {
         playNext();
+    }
+
+    private static void moveQueueItemQuiet(int from, int to) {
+        if (queue.isEmpty() || from < 0 || from >= queue.size() || to < 0 || to >= queue.size() || from == to) return;
+        File item = queue.remove(from);
+        queue.add(to, item);
+        if (curIdx == from) curIdx = to;
+        else if (from < curIdx && to >= curIdx) curIdx--;
+        else if (from > curIdx && to <= curIdx) curIdx++;
     }
 
     public static void moveQueueItem(int from, int to) {

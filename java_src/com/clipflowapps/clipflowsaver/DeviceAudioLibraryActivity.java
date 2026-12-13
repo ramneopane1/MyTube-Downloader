@@ -746,6 +746,7 @@ public class DeviceAudioLibraryActivity extends Activity {
         tvEmpty.setText("Scanning device audio...");
 
         SCAN_POOL.submit(() -> {
+            final java.util.Set<String> lockedKeys = PrivateLockerActivity.getLockedKeysSnapshot(this);
             final LinkedHashMap<String, SongItem> found = new LinkedHashMap<>();
             // 1. Fast Android MediaStore query
             Cursor c = null;
@@ -812,6 +813,9 @@ public class DeviceAudioLibraryActivity extends Activity {
                 }
             }
 
+            if (!lockedKeys.isEmpty()) {
+                found.values().removeIf(s -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, s.file, false));
+            }
             MAIN.post(() -> {
                 isScanning = false;
                 allSongs.clear();

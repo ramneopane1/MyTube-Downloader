@@ -1035,6 +1035,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         tvEmpty.setText("Discovering device media...");
 
         SCAN_POOL.submit(() -> {
+            final java.util.Set<String> lockedKeys = PrivateLockerActivity.getLockedKeysSnapshot(this);
             final LinkedHashMap<String, MediaItem> vids = new LinkedHashMap<>();
             final LinkedHashMap<String, MediaItem> imgs = new LinkedHashMap<>();
             final LinkedHashMap<String, MediaItem> pdfs = new LinkedHashMap<>();
@@ -1160,6 +1161,11 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 new File("/sdcard/DCIM")
             };
             for (File r : roots) walkFallback(r, 0, vids, imgs, pdfs);
+            if (!lockedKeys.isEmpty()) {
+                vids.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
+                imgs.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
+                pdfs.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
+            }
 
             MAIN.post(() -> {
                 isScanning = false;

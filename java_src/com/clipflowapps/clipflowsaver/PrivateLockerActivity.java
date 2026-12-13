@@ -59,6 +59,7 @@ public class PrivateLockerActivity extends Activity {
     private static final String PREF_LOCKER = "mytube_private_locker_v1";
     private static final String KEY_PIN_HASH = "pin_sha256";
     private static final int REQ_PICK_FILE = 8821;
+    public static final int REQ_DELETE_ORIG = 8822;
 
     private static class LockedItem {
         final File file;
@@ -286,6 +287,136 @@ public class PrivateLockerActivity extends Activity {
         return true;
     }
 
+    public static String normalizeStoragePath(String p) {
+        if (p == null) return "";
+        String s = p.trim();
+        if (s.startsWith("/sdcard/")) s = "/storage/emulated/0/" + s.substring(8);
+        else if (s.startsWith("/mnt/sdcard/")) s = "/storage/emulated/0/" + s.substring(12);
+        return s.toLowerCase(Locale.US);
+    }
+
+    public static java.util.Set<String> getLockedKeysSnapshot(Context ctx) {
+        java.util.HashSet<String> keys = new java.util.HashSet<>();
+        if (ctx == null) return keys;
+        try {
+            File dir = getLockerDir(ctx);
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE);
+            java.util.Map<String, ?> all = sp.getAll();
+            for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+                String k = e.getKey();
+                if (k == null || !k.startsWith("item_") || !(e.getValue() instanceof String)) continue;
+                String vName = k.substring(5);
+                File vf = new File(dir, vName);
+                if (!vf.exists() || vf.length() <= 0) continue;
+                try {
+                    JSONObject o = new JSONObject((String) e.getValue());
+                    String op = o.optString("origPath", "");
+                    String on = o.optString("origName", "");
+                    long osz = o.optLong("origSize", -1L);
+                    if (!op.isEmpty()) keys.add("p:" + normalizeStoragePath(op));
+                    if (!on.isEmpty()) {
+                        keys.add("n:" + on.trim().toLowerCase(Locale.US));
+                        if (osz > 0) keys.add("ns:" + on.trim().toLowerCase(Locale.US) + ":" + osz);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+        return keys;
+    }
+
+    public static boolean matchesLockedKeys(java.util.Set<String> keys, File f, boolean matchNameOnly) {
+        if (keys == null || keys.isEmpty() || f == null) return false;
+        if (keys.contains("p:" + normalizeStoragePath(f.getAbsolutePath()))) return true;
+        String nl = f.getName().trim().toLowerCase(Locale.US);
+        if (keys.contains("ns:" + nl + ":" + f.length())) return true;
+        return matchNameOnly && keys.contains("n:" + nl);
+    }
+
+    private static Uri findTypedMediaStoreUri(Context ctx, File file) {
+        if (ctx == null || file == null) return null;
+        String abs = file.getAbsolutePath();
+        String alt = abs.startsWith("/sdcard/") ? ("/storage/emulated/0/" + abs.substring(8)) : abs;
+        Uri[] bases = {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Files.getContentUri("external")
+        };
+        for (Uri base : bases) {
+            try (Cursor c = ctx.getContentResolver().query(
+                base,
+                new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DATA + "=? OR " + MediaStore.MediaColumns.DATA + "=?",
+                new String[]{abs, alt},
+                null
+            )) {
+                if (c != null && c.moveToFirst()) {
+                    return ContentUris.withAppendedId(base, c.getLong(0));
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    public static void deleteOriginalFileCompletely(Context ctx, File src, Uri pickedUri) {
+        if (ctx == null) return;
+        Uri pendingSysDelUri = null;
+        if (src != null && src.exists()) {
+            boolean del = false;
+            try { del = src.delete(); } catch (Throwable ignored) {}
+            if (!del && src.exists()) {
+                Uri typed = findTypedMediaStoreUri(ctx, src);
+                if (typed != null) {
+                    try {
+                        if (ctx.getContentResolver().delete(typed, null, null) > 0) del = true;
+                    } catch (Throwable t) {
+                        pendingSysDelUri = typed;
+                    }
+                }
+            }
+            if (!del && src.exists()) {
+                try {
+                    new FileOutputStream(src).close();
+                    src.delete();
+                } catch (Throwable ignored) {}
+            }
+            if (src.exists() && pendingSysDelUri == null) {
+                pendingSysDelUri = findTypedMediaStoreUri(ctx, src);
+            }
+        }
+        if (pickedUri != null) {
+            try { ctx.getContentResolver().delete(pickedUri, null, null); } catch (Throwable t) {
+                if (pendingSysDelUri == null && "media".equals(pickedUri.getAuthority())) pendingSysDelUri = pickedUri;
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= 19 && DocumentsContract.isDocumentUri(ctx, pickedUri)) {
+                    DocumentsContract.deleteDocument(ctx.getContentResolver(), pickedUri);
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (src != null) {
+            Uri leftover = queryMediaStoreUriStatic(ctx, src);
+            if (leftover != null) {
+                try { ctx.getContentResolver().delete(leftover, null, null); } catch (Throwable ignored) {}
+            }
+            try { MediaScannerConnection.scanFile(ctx, new String[]{src.getAbsolutePath()}, null, null); } catch (Throwable ignored) {}
+        }
+        if (pendingSysDelUri != null && Build.VERSION.SDK_INT >= 30 && ctx instanceof Activity) {
+            final Activity a = (Activity) ctx;
+            final Uri reqUri = pendingSysDelUri;
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    if (!a.isFinishing()) {
+                        android.app.PendingIntent pi = MediaStore.createDeleteRequest(
+                            a.getContentResolver(), Collections.singletonList(reqUri)
+                        );
+                        a.startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE_ORIG, null, 0, 0, 0);
+                    }
+                } catch (Throwable ignored) {}
+            });
+        }
+    }
+
     public static boolean moveFileToLocker(Context ctx, File src, String origName, String origPath, String type, String mime) {
         if (ctx == null || src == null || !src.exists() || sMasterKey == null) return false;
         File dir = getLockerDir(ctx);
@@ -293,6 +424,7 @@ public class PrivateLockerActivity extends Activity {
         String[] cls = classifyExt(safeName);
         String finalType = (type != null && !type.isEmpty()) ? type : cls[0];
         String finalMime = (mime != null && !mime.isEmpty()) ? mime : cls[1];
+        long origSize = src.length();
 
         String vaultName = "lk_" + System.currentTimeMillis() + ".vault";
         File dst = new File(dir, vaultName);
@@ -301,15 +433,12 @@ public class PrivateLockerActivity extends Activity {
             encOk = encryptStreamToVault(in, dst, sMasterKey);
         } catch (Throwable ignored) {}
         if (!encOk) return false;
-        if (!src.delete()) {
-            Uri du = queryMediaStoreUriStatic(ctx, src);
-            if (du != null) { try { ctx.getContentResolver().delete(du, null, null); } catch (Throwable ignored) {} }
-        }
 
         try {
             JSONObject meta = new JSONObject();
             meta.put("origName", safeName);
             meta.put("origPath", origPath != null ? origPath : src.getAbsolutePath());
+            meta.put("origSize", origSize);
             meta.put("type", finalType);
             meta.put("mime", finalMime);
             meta.put("lockedAt", System.currentTimeMillis());
@@ -317,11 +446,7 @@ public class PrivateLockerActivity extends Activity {
                 .edit().putString("item_" + vaultName, meta.toString()).apply();
         } catch (Throwable ignored) {}
 
-        Uri oldUri = queryMediaStoreUriStatic(ctx, src);
-        if (oldUri != null) {
-            try { ctx.getContentResolver().delete(oldUri, null, null); } catch (Throwable ignored) {}
-        }
-        MediaScannerConnection.scanFile(ctx, new String[]{src.getAbsolutePath()}, null, null);
+        deleteOriginalFileCompletely(ctx, src, null);
         return true;
     }
 
@@ -867,15 +992,29 @@ public class PrivateLockerActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (!isVaultUnlockedV92) { Toast.makeText(this, "Pehle Private Locker PIN daal kar unlock karein!", Toast.LENGTH_SHORT).show(); return; }
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_DELETE_ORIG) return;
+        if (!isVaultUnlockedV92) { Toast.makeText(this, "Pehle Private Locker PIN daal kar unlock karein!", Toast.LENGTH_SHORT).show(); return; }
         if (requestCode == REQ_PICK_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             final Uri uri = data.getData();
             String dispName = "locked_" + System.currentTimeMillis();
-            try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                if (c != null && c.moveToFirst() && c.getString(0) != null) dispName = c.getString(0);
+            String resolvedPath = null;
+            long origSz = -1L;
+            try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    if (c.getString(0) != null) dispName = c.getString(0);
+                    if (c.getColumnCount() > 1) origSz = c.getLong(1);
+                }
+            } catch (Throwable ignored) {}
+            try (Cursor c2 = getContentResolver().query(uri, new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
+                if (c2 != null && c2.moveToFirst()) {
+                    String dpth = c2.getString(0);
+                    if (dpth != null && !dpth.isEmpty()) resolvedPath = dpth;
+                }
             } catch (Throwable ignored) {}
             final String fName = dispName;
+            final String fRealPath = resolvedPath;
+            final long fOrigSz = origSz;
             final String[] cls = classifyExt(fName);
             Toast.makeText(this, "Locker mein import ho raha hai...", Toast.LENGTH_SHORT).show();
             pool.execute(() -> {
@@ -890,20 +1029,24 @@ public class PrivateLockerActivity extends Activity {
                 } catch (Throwable ignored) {}
                 if (ok) {
                     String sub = "video".equals(cls[0]) ? "Video" : ("audio".equals(cls[0]) ? "MP3" : ("pdf".equals(cls[0]) ? "PDF" : "Photos"));
-                    File origRestore = new File(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/" + sub), fName);
+                    File origRestore = (fRealPath != null && !fRealPath.isEmpty())
+                        ? new File(fRealPath)
+                        : new File(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/" + sub), fName);
                     try {
                         JSONObject meta = new JSONObject();
                         meta.put("origName", fName);
                         meta.put("origPath", origRestore.getAbsolutePath());
+                        if (fOrigSz > 0) meta.put("origSize", fOrigSz);
                         meta.put("type", cls[0]);
                         meta.put("mime", cls[1]);
                         meta.put("lockedAt", System.currentTimeMillis());
                         getSharedPreferences(PREF_LOCKER, MODE_PRIVATE)
                             .edit().putString("item_" + vaultName, meta.toString()).apply();
                     } catch (Throwable ignored) {}
+                    deleteOriginalFileCompletely(this, origRestore.exists() ? origRestore : null, uri);
                     mainHandler.post(() -> {
                         if (isFinishing()) return;
-                        Toast.makeText(this, "Locker mein save ho gaya! (Original file aap Gallery se hata sakte hain)", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
                         scanAndRenderVault();
                     });
                 } else {

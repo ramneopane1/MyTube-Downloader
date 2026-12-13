@@ -215,6 +215,20 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (listLayout != null) scanAndRender();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PrivateLockerActivity.REQ_DELETE_ORIG) {
+            scanAndRender();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         try { thumbPool.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
@@ -290,9 +304,10 @@ public class DownloadsLibraryActivity extends Activity {
     private void scanAndRender() {
         allItems.clear();
         binItems.clear();
+        java.util.Set<String> lockedKeys = PrivateLockerActivity.getLockedKeysSnapshot(this);
         File base = getBaseDir();
         if (base.exists() && base.isDirectory()) {
-            collectFiles(base);
+            collectFiles(base, lockedKeys);
         }
         scanBinFiles();
         Collections.sort(allItems, (a, b) -> Long.compare(b.modified, a.modified));
@@ -303,7 +318,7 @@ public class DownloadsLibraryActivity extends Activity {
         renderList();
     }
 
-    private void collectFiles(File dir) {
+    private void collectFiles(File dir, java.util.Set<String> lockedKeys) {
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
@@ -311,8 +326,12 @@ public class DownloadsLibraryActivity extends Activity {
             if (f.isDirectory()) {
                 String dn = f.getName();
                 if (".RecycleBin".equalsIgnoreCase(dn) || ".locker".equalsIgnoreCase(dn)) continue;
-                collectFiles(f);
+                collectFiles(f, lockedKeys);
             } else if (f.isFile() && f.length() > 0) {
+                if (PrivateLockerActivity.matchesLockedKeys(lockedKeys, f, true)) {
+                    try { f.delete(); } catch (Throwable ignored) {}
+                    continue;
+                }
                 String low = f.getName().toLowerCase(Locale.US);
                 if (low.endsWith(".part") || low.endsWith(".tmp") || low.endsWith(".ytdl")) continue;
                 String[] cls = classifyName(f.getName());

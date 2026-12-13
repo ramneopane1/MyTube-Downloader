@@ -1013,14 +1013,21 @@ public class ProVideoPlayer {
             tvQHdr.setTypeface(null, Typeface.BOLD);
             qHdr.addView(tvQHdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            final DragQueueListView lv = new DragQueueListView(act);
+            DragQueueListView.LocateIconView bLoc = new DragQueueListView.LocateIconView(act, Color.WHITE);
+            bLoc.setOnClickListener(v -> {
+                if (!qFiles.isEmpty()) lv.smoothScrollToPositionFromTop(Math.max(0, curIdx[0]), dp(act, 48), 220);
+            });
+            LinearLayout.LayoutParams blLp = new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34));
+            blLp.rightMargin = dp(act, 6);
+            qHdr.addView(bLoc, blLp);
+
             TextView tvQHint = new TextView(act);
-            tvQHint.setText("▲ ▼ se order badlein");
+            tvQHint.setText("= drag");
             tvQHint.setTextColor(VLC_ORANGE);
             tvQHint.setTextSize(11.5f);
             qHdr.addView(tvQHint);
             box.addView(qHdr);
-
-            ListView lv = new ListView(act);
             lv.setDividerHeight(0);
             lv.setDivider(null);
 
@@ -1050,6 +1057,7 @@ public class ProVideoPlayer {
                     row.setGravity(Gravity.CENTER_VERTICAL);
                     row.setPadding(dp(act, 8), dp(act, 9), dp(act, 4), dp(act, 9));
                     row.setBackgroundColor(active ? 0xFF2D1D10 : Color.TRANSPARENT);
+                    row.setAlpha(lv.getDraggingPos() == pos ? 0.15f : 1.0f);
 
                     TextView tvNum = new TextView(act);
                     tvNum.setText(active ? "▶" : String.valueOf(pos + 1));
@@ -1072,26 +1080,6 @@ public class ProVideoPlayer {
                     row.addView(tvNm, nlp);
 
                     if (qFiles.size() > 1) {
-                        TextView bUp = new TextView(act);
-                        bUp.setText("▲");
-                        bUp.setTextColor(pos > 0 ? Color.WHITE : 0xFF4B5563);
-                        bUp.setTextSize(13);
-                        bUp.setGravity(Gravity.CENTER);
-                        bUp.setFocusable(false);
-                        bUp.setFocusableInTouchMode(false);
-                        bUp.setOnClickListener(v -> { if (pos > 0) moveItem.accept(pos, pos - 1); });
-                        row.addView(bUp, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
-
-                        TextView bDn = new TextView(act);
-                        bDn.setText("▼");
-                        bDn.setTextColor(pos < qFiles.size() - 1 ? Color.WHITE : 0xFF4B5563);
-                        bDn.setTextSize(13);
-                        bDn.setGravity(Gravity.CENTER);
-                        bDn.setFocusable(false);
-                        bDn.setFocusableInTouchMode(false);
-                        bDn.setOnClickListener(v -> { if (pos < qFiles.size() - 1) moveItem.accept(pos, pos + 1); });
-                        row.addView(bDn, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
-
                         TextView bOpt = new TextView(act);
                         bOpt.setText("⋮");
                         bOpt.setTextColor(0xFF9CA3AF);
@@ -1126,12 +1114,22 @@ public class ProVideoPlayer {
                                 .show();
                         });
                         row.addView(bOpt, new LinearLayout.LayoutParams(dp(act, 28), dp(act, 34)));
+                        DragQueueListView.DragHandleView vDragH = new DragQueueListView.DragHandleView(act, active ? VLC_ORANGE : 0xFF9CA3AF);
+                        row.addView(vDragH, new LinearLayout.LayoutParams(dp(act, 40), dp(act, 44)));
                     }
                     return row;
                 }
             };
             qAdRef[0] = qAd;
             lv.setAdapter(qAd);
+            lv.setDragListener(new DragQueueListView.DragListener() {
+                @Override public void onSwap(int from, int to) {
+                    moveItem.accept(from, to);
+                }
+                @Override public void onDrop() {
+                    qAd.notifyDataSetChanged();
+                }
+            });
             lv.setOnItemClickListener((p, v, pos, id) -> {
                 loadVideoAt.accept(pos);
                 tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
