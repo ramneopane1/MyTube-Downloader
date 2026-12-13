@@ -648,13 +648,16 @@ public class BrowserSnifferActivity extends Activity {
     private void injectDomScan(WebView view) {
         String js = "(function(){try{"
             + "var seen={};"
-            + "function emit(u){if(!u||typeof u!=='string')return;u=u.split('\\/').join('/').split('\\u002F').join('/').split('\\u002f').join('/').replace(/&amp;/g,'&').trim();if(u.indexOf('https://')!==0)return;if(seen[u])return;seen[u]=1;MyTubeSniffer.onDomMedia(u);}"
+            + "var dq=String.fromCharCode(34),sq=String.fromCharCode(39),bs=String.fromCharCode(92);"
+            + "function clean(u){return u.split(bs+'/').join('/').split(bs+'u002F').join('/').split(bs+'u002f').join('/').replace(/&amp;/g,'&').trim();}"
+            + "function emit(u){if(!u||typeof u!=='string')return;u=clean(u);if(u.indexOf('https://')!==0)return;if(seen[u])return;seen[u]=1;MyTubeSniffer.onDomMedia(u);}"
             + "var els=document.querySelectorAll('video,source');"
             + "for(var i=0;i<els.length;i++){emit(els[i].currentSrc||els[i].src||els[i].getAttribute('src'));}"
-            + "if(window.performance&&performance.getEntriesByType){var rs=performance.getEntriesByType('resource')||[];for(var r=0;r<rs.length;r++){var n=rs[r].name||'';if(/\\.(m3u8|mpd|mp4)(\\?|$)/i.test(n))emit(n);}}"
+            + "if(window.performance&&performance.getEntriesByType){var rs=performance.getEntriesByType('resource')||[];for(var r=0;r<rs.length;r++){var n=rs[r].name||'';if(n.indexOf('.m3u8')!==-1||n.indexOf('.mpd')!==-1||n.indexOf('.mp4')!==-1)emit(n);}}"
+            + "var bad=dq+sq+bs+bs+'<> '+String.fromCharCode(9,10,13);"
+            + "var re=new RegExp('https://[^'+bad+']+?[.](?:m3u8|mpd|mp4)(?:[?][^'+bad+']*)?','gi');"
             + "var scs=document.scripts||[];"
-            + "var re=/https:\/\/[^"'\\s<>\\]+?\\.(?:m3u8|mpd|mp4)(?:\\?[^"'\\s<>\\]*)?/gi;"
-            + "for(var k=0;k<scs.length;k++){var raw=scs[k].textContent||'';if(raw.length<20||raw.length>450000)continue;if(raw.indexOf('m3u8')===-1&&raw.indexOf('2160')===-1&&raw.indexOf('1080')===-1&&raw.indexOf('.mp4')===-1)continue;var t=raw.split('\\/').join('/').split('\\u002F').join('/').split('\\u002f').join('/');re.lastIndex=0;var m;var cnt=0;while((m=re.exec(t))!==null&&cnt<35){cnt++;emit(m[0]);}}"
+            + "for(var k=0;k<scs.length;k++){var raw=scs[k].textContent||'';if(raw.length<20||raw.length>450000)continue;if(raw.indexOf('m3u8')===-1&&raw.indexOf('2160')===-1&&raw.indexOf('1080')===-1&&raw.indexOf('.mp4')===-1)continue;var t=clean(raw);re.lastIndex=0;var m;var cnt=0;while((m=re.exec(t))!==null&&cnt<35){cnt++;emit(m[0]);}}"
             + "}catch(e){}})();";
         try { view.evaluateJavascript(js, null); } catch (Exception ignored) {}
     }
