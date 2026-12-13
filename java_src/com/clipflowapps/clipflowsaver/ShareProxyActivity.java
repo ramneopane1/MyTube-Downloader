@@ -40,7 +40,7 @@ public class ShareProxyActivity extends Activity {
         overridePendingTransition(0, 0);
         String url = extractUrl(getIntent());
         if (url != null) {
-            // [v18.3] Removed proxy startForegroundService to prevent Android 14/15 crash
+            // [v18.4] Removed proxy startForegroundService to prevent Android 14/15 crash
 
             long _shareTs = System.currentTimeMillis();
             String _shareNonce = _shareTs + "_" + java.util.UUID.randomUUID().toString().substring(0, 8);

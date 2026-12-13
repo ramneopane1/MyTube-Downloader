@@ -97,15 +97,145 @@ public class PrivateLockerActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    public static File getLockerDir() {
-        File base = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
-        File dir = new File(base, ".locker");
+    private static final String KEY_WRAPPED_MK = "wrapped_mk_v2";
+    private static final byte[] VAULT_MAGIC = new byte[]{'M', 'T', 'V', '2'};
+    private static volatile byte[] sMasterKey = null;
+
+    public static File getLockerDir(Context ctx) {
+        File dir = new File(ctx.getFilesDir(), "vault_secure");
         if (!dir.exists()) dir.mkdirs();
-        File nomedia = new File(dir, ".nomedia");
-        if (!nomedia.exists()) {
-            try { nomedia.createNewFile(); } catch (Throwable ignored) {}
-        }
         return dir;
+    }
+
+    private static File getLegacyLockerDir() {
+        File base = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
+        return new File(base, ".locker");
+    }
+
+    private static byte[] derivePinKey(String pin) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        return md.digest(("mytube_aes256_v2_" + pin).getBytes("UTF-8"));
+    }
+
+    private static void wrapAndSaveMasterKey(Context ctx, byte[] mk, String pin) {
+        try {
+            byte[] iv = new byte[16];
+            new java.security.SecureRandom().nextBytes(iv);
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(derivePinKey(pin), "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+            byte[] enc = c.doFinal(mk);
+            byte[] combined = new byte[iv.length + enc.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(enc, 0, combined, iv.length, enc.length);
+            String b64 = android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP);
+            ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE).edit().putString(KEY_WRAPPED_MK, b64).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static byte[] unwrapOrCreateMasterKey(Context ctx, String pin) {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE);
+            String b64 = sp.getString(KEY_WRAPPED_MK, "");
+            if (b64 != null && !b64.isEmpty()) {
+                byte[] combined = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP);
+                if (combined.length == 48) {
+                    byte[] iv = java.util.Arrays.copyOfRange(combined, 0, 16);
+                    byte[] enc = java.util.Arrays.copyOfRange(combined, 16, 48);
+                    javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+                    c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(derivePinKey(pin), "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+                    return c.doFinal(enc);
+                }
+            }
+            byte[] mk = new byte[32];
+            new java.security.SecureRandom().nextBytes(mk);
+            wrapAndSaveMasterKey(ctx, mk, pin);
+            return mk;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void wipeMasterKey() {
+        byte[] k = sMasterKey;
+        sMasterKey = null;
+        if (k != null) java.util.Arrays.fill(k, (byte) 0);
+    }
+
+    private static boolean isEncryptedVaultFile(File f) {
+        if (f == null || !f.exists() || f.length() < 20) return false;
+        try (FileInputStream in = new FileInputStream(f)) {
+            byte[] hdr = new byte[4];
+            if (in.read(hdr) == 4) {
+                return hdr[0] == VAULT_MAGIC[0] && hdr[1] == VAULT_MAGIC[1] && hdr[2] == VAULT_MAGIC[2] && hdr[3] == VAULT_MAGIC[3];
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static boolean encryptStreamToVault(InputStream in, File dst, byte[] key) {
+        if (in == null || dst == null || key == null || key.length != 32) return false;
+        try (FileOutputStream fos = new FileOutputStream(dst)) {
+            byte[] iv = new byte[16];
+            new java.security.SecureRandom().nextBytes(iv);
+            fos.write(VAULT_MAGIC);
+            fos.write(iv);
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+            try (javax.crypto.CipherOutputStream cos = new javax.crypto.CipherOutputStream(fos, c)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) cos.write(buf, 0, n);
+            }
+            return dst.exists() && dst.length() > 20;
+        } catch (Throwable t) {
+            try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+            return false;
+        }
+    }
+
+    private static boolean decryptVaultToFile(File src, File dst, byte[] key) {
+        if (src == null || !src.exists() || dst == null) return false;
+        if (!isEncryptedVaultFile(src)) {
+            try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                return dst.exists() && dst.length() > 0;
+            } catch (Throwable t) {
+                try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+                return false;
+            }
+        }
+        if (key == null || key.length != 32) return false;
+        try (FileInputStream fis = new FileInputStream(src); FileOutputStream fos = new FileOutputStream(dst)) {
+            byte[] hdr = new byte[4];
+            byte[] iv = new byte[16];
+            if (fis.read(hdr) != 4 || fis.read(iv) != 16) return false;
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+            try (javax.crypto.CipherInputStream cis = new javax.crypto.CipherInputStream(fis, c)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = cis.read(buf)) > 0) fos.write(buf, 0, n);
+            }
+            return dst.exists() && dst.length() > 0;
+        } catch (Throwable t) {
+            try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+            return false;
+        }
+    }
+
+    private static void cleanVaultTempFiles(Context ctx) {
+        if (ctx == null) return;
+        try {
+            File[] fs = ctx.getCacheDir().listFiles();
+            if (fs == null) return;
+            for (File f : fs) {
+                if (f != null && f.isFile() && f.getName().startsWith("vplay_")) {
+                    try { f.delete(); } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static String[] classifyExt(String name) {
@@ -157,8 +287,8 @@ public class PrivateLockerActivity extends Activity {
     }
 
     public static boolean moveFileToLocker(Context ctx, File src, String origName, String origPath, String type, String mime) {
-        if (ctx == null || src == null || !src.exists()) return false;
-        File dir = getLockerDir();
+        if (ctx == null || src == null || !src.exists() || sMasterKey == null) return false;
+        File dir = getLockerDir(ctx);
         String safeName = (origName != null && !origName.trim().isEmpty()) ? origName.trim() : src.getName();
         String[] cls = classifyExt(safeName);
         String finalType = (type != null && !type.isEmpty()) ? type : cls[0];
@@ -166,7 +296,15 @@ public class PrivateLockerActivity extends Activity {
 
         String vaultName = "lk_" + System.currentTimeMillis() + ".vault";
         File dst = new File(dir, vaultName);
-        if (!moveFileSafeStatic(ctx, src, dst)) return false;
+        boolean encOk = false;
+        try (FileInputStream in = new FileInputStream(src)) {
+            encOk = encryptStreamToVault(in, dst, sMasterKey);
+        } catch (Throwable ignored) {}
+        if (!encOk) return false;
+        if (!src.delete()) {
+            Uri du = queryMediaStoreUriStatic(ctx, src);
+            if (du != null) { try { ctx.getContentResolver().delete(du, null, null); } catch (Throwable ignored) {} }
+        }
 
         try {
             JSONObject meta = new JSONObject();
@@ -212,6 +350,9 @@ public class PrivateLockerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        isVaultUnlockedV92 = false;
+        wipeMasterKey();
+        cleanVaultTempFiles(this);
         try { pool.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
     }
@@ -337,6 +478,11 @@ public class PrivateLockerActivity extends Activity {
                 } else {
                     if (firstSetupPin.equals(enteredPin)) {
                         sp.edit().putString(KEY_PIN_HASH, hashPin(enteredPin)).apply();
+                        if (changingPin && sMasterKey != null) {
+                            wrapAndSaveMasterKey(this, sMasterKey, enteredPin);
+                        } else {
+                            sMasterKey = unwrapOrCreateMasterKey(this, enteredPin);
+                        }
                         Toast.makeText(this, "PIN save ho gaya!", Toast.LENGTH_SHORT).show();
                         showVaultScreen();
                     } else {
@@ -360,6 +506,8 @@ public class PrivateLockerActivity extends Activity {
                 }
                 if (savedHash.equals(hashPin(enteredPin))) {
                     sp.edit().putInt("pin_fail_count", 0).putLong("pin_lock_until", 0L).apply();
+                    sMasterKey = unwrapOrCreateMasterKey(this, enteredPin);
+                    migrateLegacyLockerIfNeeded();
                     showVaultScreen();
                 } else {
                     int fails = sp.getInt("pin_fail_count", 0) + 1;
@@ -731,17 +879,13 @@ public class PrivateLockerActivity extends Activity {
             final String[] cls = classifyExt(fName);
             Toast.makeText(this, "Locker mein import ho raha hai...", Toast.LENGTH_SHORT).show();
             pool.execute(() -> {
-                File dir = getLockerDir();
+                File dir = getLockerDir(this);
                 String vaultName = "lk_" + System.currentTimeMillis() + ".vault";
                 File dst = new File(dir, vaultName);
                 boolean ok = false;
-                try (InputStream in = getContentResolver().openInputStream(uri);
-                     FileOutputStream out = new FileOutputStream(dst)) {
-                    if (in != null) {
-                        byte[] buf = new byte[32768];
-                        int n;
-                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                        ok = dst.length() > 0;
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in != null && sMasterKey != null) {
+                        ok = encryptStreamToVault(in, dst, sMasterKey);
                     }
                 } catch (Throwable ignored) {}
                 if (ok) {
@@ -770,9 +914,51 @@ public class PrivateLockerActivity extends Activity {
         }
     }
 
+    private void migrateLegacyLockerIfNeeded() {
+        if (sMasterKey == null) return;
+        final byte[] keyCopy = java.util.Arrays.copyOf(sMasterKey, sMasterKey.length);
+        pool.execute(() -> {
+            try {
+                File legacyDir = getLegacyLockerDir();
+                if (!legacyDir.exists() || !legacyDir.isDirectory()) return;
+                File[] oldFiles = legacyDir.listFiles();
+                if (oldFiles == null || oldFiles.length == 0) return;
+                File newDir = getLockerDir(this);
+                int moved = 0;
+                for (File lf : oldFiles) {
+                    if (lf == null || !lf.isFile() || lf.getName().startsWith(".")) continue;
+                    File dst = new File(newDir, lf.getName());
+                    boolean ok = false;
+                    try (FileInputStream in = new FileInputStream(lf)) {
+                        ok = encryptStreamToVault(in, dst, keyCopy);
+                    } catch (Throwable ignored) {}
+                    if (ok) {
+                        try { lf.delete(); } catch (Throwable ignored) {}
+                        moved++;
+                    }
+                }
+                if (moved > 0) {
+                    try {
+                        File nom = new File(legacyDir, ".nomedia");
+                        if (nom.exists()) nom.delete();
+                        legacyDir.delete();
+                    } catch (Throwable ignored) {}
+                    mainHandler.post(() -> {
+                        if (!isFinishing()) {
+                            Toast.makeText(this, "Purani " + moved + " files AES-256 hidden vault mein shift ho gayin!", Toast.LENGTH_SHORT).show();
+                            scanAndRenderVault();
+                        }
+                    });
+                }
+            } finally {
+                java.util.Arrays.fill(keyCopy, (byte) 0);
+            }
+        });
+    }
+
     private void scanAndRenderVault() {
         lockedItems.clear();
-        File dir = getLockerDir();
+        File dir = getLockerDir(this);
         File[] list = dir.listFiles();
         SharedPreferences sp = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE);
         if (list != null) {
@@ -875,63 +1061,107 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private void viewLockedItem(final LockedItem it) {
-        if ("video".equals(it.type)) {
-            ProVideoPlayer.show(this, it.file, it.origName, null);
-        } else if ("photo".equals(it.type)) {
-            final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-            LinearLayout root = new LinearLayout(this);
-            root.setOrientation(LinearLayout.VERTICAL);
-            root.setBackgroundColor(Color.BLACK);
-            root.setPadding(dp(10), dp(14), dp(10), dp(12));
-            ImageView iv = new ImageView(this);
-            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            try {
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                o.inJustDecodeBounds = true;
-                BitmapFactory.decodeFile(it.file.getAbsolutePath(), o);
-                int s = 1;
-                while ((o.outWidth / s) > 1600 || (o.outHeight / s) > 1600) s *= 2;
-                BitmapFactory.Options o2 = new BitmapFactory.Options();
-                o2.inSampleSize = s;
-                Bitmap b = BitmapFactory.decodeFile(it.file.getAbsolutePath(), o2);
-                if (b != null) iv.setImageBitmap(b);
-            } catch (Throwable ignored) {}
-            root.addView(iv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-            Button cl = makeBtn("Band Karo", "#37474F");
-            cl.setOnClickListener(v -> dlg.dismiss());
-            root.addView(cl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
-            dlg.setContentView(root);
-            dlg.show();
-        } else if ("audio".equals(it.type)) {
-            ProAudioPlayer.show(this, it.file, it.origName, null);
-        } else {
-            Toast.makeText(this, "Is file ko dekhne ke liye Unhide karein", Toast.LENGTH_SHORT).show();
+        if (sMasterKey == null) {
+            Toast.makeText(this, "Pehle PIN dal kar unlock karein", Toast.LENGTH_SHORT).show();
+            return;
         }
+        if (!"video".equals(it.type) && !"photo".equals(it.type) && !"audio".equals(it.type)) {
+            Toast.makeText(this, "Is file ko dekhne ke liye Unhide karein", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final byte[] keyCopy = java.util.Arrays.copyOf(sMasterKey, sMasterKey.length);
+        Toast.makeText(this, "Unlock ho raha hai...", Toast.LENGTH_SHORT).show();
+        pool.execute(() -> {
+            String ext = ".tmp";
+            int dot = it.origName != null ? it.origName.lastIndexOf('.') : -1;
+            if (dot > 0 && dot < it.origName.length() - 1) ext = it.origName.substring(dot);
+            final File tmp = new File(getCacheDir(), "vplay_" + System.currentTimeMillis() + ext);
+            boolean ok = decryptVaultToFile(it.file, tmp, keyCopy);
+            java.util.Arrays.fill(keyCopy, (byte) 0);
+            if (!ok) {
+                mainHandler.post(() -> {
+                    if (!isFinishing()) Toast.makeText(this, "File decrypt nahi ho payi", Toast.LENGTH_SHORT).show();
+                });
+                return;
+            }
+            if ("photo".equals(it.type)) {
+                Bitmap b = null;
+                try {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(tmp.getAbsolutePath(), o);
+                    int s = 1;
+                    while ((o.outWidth / s) > 1600 || (o.outHeight / s) > 1600) s *= 2;
+                    BitmapFactory.Options o2 = new BitmapFactory.Options();
+                    o2.inSampleSize = s;
+                    b = BitmapFactory.decodeFile(tmp.getAbsolutePath(), o2);
+                } catch (Throwable ignored) {}
+                try { tmp.delete(); } catch (Throwable ignored) {}
+                final Bitmap finalBmp = b;
+                mainHandler.post(() -> {
+                    if (isFinishing()) return;
+                    final Dialog dlg = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+                    LinearLayout root = new LinearLayout(this);
+                    root.setOrientation(LinearLayout.VERTICAL);
+                    root.setBackgroundColor(Color.BLACK);
+                    root.setPadding(dp(10), dp(14), dp(10), dp(12));
+                    ImageView iv = new ImageView(this);
+                    iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    if (finalBmp != null) iv.setImageBitmap(finalBmp);
+                    root.addView(iv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+                    Button cl = makeBtn("Band Karo", "#37474F");
+                    cl.setOnClickListener(v -> dlg.dismiss());
+                    root.addView(cl, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+                    dlg.setContentView(root);
+                    dlg.show();
+                });
+            } else {
+                mainHandler.post(() -> {
+                    if (isFinishing()) { try { tmp.delete(); } catch (Throwable ignored) {} return; }
+                    if ("video".equals(it.type)) ProVideoPlayer.show(this, tmp, it.origName, null);
+                    else ProAudioPlayer.show(this, tmp, it.origName, null);
+                });
+            }
+        });
     }
 
     private void unhideItem(final LockedItem it) {
-        File dst = new File(it.origPath);
-        File parent = dst.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        if (dst.exists()) {
-            String nm = dst.getName();
-            int dot = nm.lastIndexOf('.');
-            String stem = dot > 0 ? nm.substring(0, dot) : nm;
-            String ext = dot > 0 ? nm.substring(dot) : "";
-            int n = 1;
-            while (dst.exists()) {
-                dst = new File(parent, stem + "_unlocked" + n + ext);
-                n++;
+        if (sMasterKey == null) return;
+        final byte[] keyCopy = java.util.Arrays.copyOf(sMasterKey, sMasterKey.length);
+        Toast.makeText(this, "Unhide ho raha hai...", Toast.LENGTH_SHORT).show();
+        pool.execute(() -> {
+            File dst = new File(it.origPath);
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            if (dst.exists()) {
+                String nm = dst.getName();
+                int dot = nm.lastIndexOf('.');
+                String stem = dot > 0 ? nm.substring(0, dot) : nm;
+                String ext = dot > 0 ? nm.substring(dot) : "";
+                int n = 1;
+                while (dst.exists()) {
+                    dst = new File(parent, stem + "_unlocked" + n + ext);
+                    n++;
+                }
             }
-        }
-        if (moveFileSafeStatic(this, it.file, dst)) {
-            getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit().remove("item_" + it.file.getName()).apply();
-            MediaScannerConnection.scanFile(this, new String[]{dst.getAbsolutePath()}, null, null);
-            Toast.makeText(this, "Unhidden: " + dst.getName(), Toast.LENGTH_SHORT).show();
-            scanAndRenderVault();
-        } else {
-            Toast.makeText(this, "Unhide nahi ho paya", Toast.LENGTH_SHORT).show();
-        }
+            boolean ok = decryptVaultToFile(it.file, dst, keyCopy);
+            java.util.Arrays.fill(keyCopy, (byte) 0);
+            final File finalDst = dst;
+            if (ok) {
+                try { it.file.delete(); } catch (Throwable ignored) {}
+                getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit().remove("item_" + it.file.getName()).apply();
+                MediaScannerConnection.scanFile(this, new String[]{finalDst.getAbsolutePath()}, null, null);
+                mainHandler.post(() -> {
+                    if (isFinishing()) return;
+                    Toast.makeText(this, "Unhidden: " + finalDst.getName(), Toast.LENGTH_SHORT).show();
+                    scanAndRenderVault();
+                });
+            } else {
+                mainHandler.post(() -> {
+                    if (!isFinishing()) Toast.makeText(this, "Unhide nahi ho paya", Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
     }
 
     private void confirmDeleteLocked(final LockedItem it) {
@@ -989,7 +1219,13 @@ public class PrivateLockerActivity extends Activity {
             .setPositiveButton("Confirm", (d, w) -> {
                 String pin = et.getText() != null ? et.getText().toString().trim() : "";
                 if (!pin.isEmpty() && hashPinStatic(pin).equals(savedHash)) {
-                    onOk.run();
+                    boolean alreadyOpen = (sMasterKey != null);
+                    if (!alreadyOpen) sMasterKey = unwrapOrCreateMasterKey(ctx, pin);
+                    try {
+                        onOk.run();
+                    } finally {
+                        if (!alreadyOpen) wipeMasterKey();
+                    }
                 } else {
                     android.widget.Toast.makeText(ctx, "Galat PIN! File locker mein move nahi hui.", android.widget.Toast.LENGTH_SHORT).show();
                 }
