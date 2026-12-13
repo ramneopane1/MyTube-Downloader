@@ -123,7 +123,9 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private LinearLayout topBar;
     private LinearLayout selectionBar;
     private TextView tvSelCount;
+    private static final int REQ_MED_DEL = 1005;
     private TextView btnSelAll;
+    private TextView btnTopSelect;
     private LinearLayout botNav;
     private LinearLayout multiActionBar;
     private final TextView[] multiActionBtns = new TextView[5];
@@ -511,6 +513,31 @@ public class DeviceMediaLibrariesActivity extends Activity {
         htlp.leftMargin = dp(10);
         topBar.addView(tvHeaderTitle, htlp);
 
+        btnTopSelect = new TextView(this);
+        btnTopSelect.setText("Select");
+        btnTopSelect.setTextColor(ORANGE);
+        btnTopSelect.setTextSize(12.5f);
+        btnTopSelect.setTypeface(null, Typeface.BOLD);
+        btnTopSelect.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable tsBg = new GradientDrawable();
+        tsBg.setColor(cCard);
+        tsBg.setCornerRadius(dp(14));
+        tsBg.setStroke(dp(1), ORANGE);
+        btnTopSelect.setBackground(tsBg);
+        btnTopSelect.setOnClickListener(v -> {
+            if (isShowingMoreMenu() || isShowingPlaylistsList() || isShowingFolderList() || visibleItems.isEmpty()) {
+                Toast.makeText(this, "Files list mein jakar select karein", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            selectionMode = true;
+            selectedPaths.clear();
+            updateSelectionUi();
+            listAdapter.notifyDataSetChanged();
+        });
+        LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tslp.rightMargin = dp(4);
+        topBar.addView(btnTopSelect, tslp);
+
         GlyphView btnSearch = new GlyphView(this, "search", cText);
         btnSearch.setOnClickListener(v -> toggleSearchBar());
         topBar.addView(btnSearch, new LinearLayout.LayoutParams(dp(40), dp(40)));
@@ -765,8 +792,8 @@ public class DeviceMediaLibrariesActivity extends Activity {
         multiActionBar.setBackgroundColor(0xFF1F1F1F);
         multiActionBar.setPadding(dp(8), dp(8), dp(8), dp(8));
         multiActionBar.setVisibility(View.GONE);
-        String[] maNames = {"Play", "Next", "Playlist", "Share", "Delete"};
-        int[] maCols = {ORANGE, 0xFF333333, 0xFF333333, 0xFF333333, 0xFFB91C1C};
+        String[] maNames = {"Play", "Next", "Share", "Delete", "More"};
+        int[] maCols = {ORANGE, 0xFF333333, 0xFF333333, 0xFFB91C1C, 0xFF333333};
         for (int i = 0; i < maNames.length; i++) {
             final int actIdx = i;
             TextView mb = new TextView(this);
@@ -1263,7 +1290,8 @@ public class DeviceMediaLibrariesActivity extends Activity {
         coneView.setVisibility(showBack ? View.GONE : View.VISIBLE);
         backView.setVisibility(showBack ? View.VISIBLE : View.GONE);
         subTabBar.setVisibility((bottomTab == 0 && drillFolderPath == null && drillPlaylistName == null) ? View.VISIBLE : View.GONE);
-        fabPlay.setVisibility((activeLib == TYPE_VIDEO && !isShowingMoreMenu()) ? View.VISIBLE : View.GONE);
+        fabPlay.setVisibility((activeLib == TYPE_VIDEO && !isShowingMoreMenu() && !selectionMode) ? View.VISIBLE : View.GONE);
+        if (btnTopSelect != null) btnTopSelect.setVisibility((!isShowingMoreMenu() && !isShowingPlaylistsList() && !isShowingFolderList()) ? View.VISIBLE : View.GONE);
 
         if (drillPlaylistName != null) tvHeaderTitle.setText(drillPlaylistName);
         else if (drillFolderName != null) tvHeaderTitle.setText(drillFolderName);
@@ -1474,6 +1502,8 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 dlp.topMargin = dp(2);
                 card.addView(tvDur, dlp);
 
+                card.setClickable(true);
+                card.setLongClickable(true);
                 card.setOnClickListener(v -> {
                     if (selectionMode) toggleItemSelection(item);
                     else openVideoPlayer(item);
@@ -1567,6 +1597,17 @@ public class DeviceMediaLibrariesActivity extends Activity {
             moreBtn.setOnClickListener(v -> showItemMenu(item, pos));
             row.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
         }
+        row.setClickable(true);
+        row.setLongClickable(true);
+        row.setOnClickListener(v -> {
+            if (selectionMode) toggleItemSelection(item);
+            else openVideoPlayer(item);
+        });
+        row.setOnLongClickListener(v -> {
+            if (!selectionMode) selectionMode = true;
+            toggleItemSelection(item);
+            return true;
+        });
         return row;
     }
 
@@ -1753,6 +1794,8 @@ public class DeviceMediaLibrariesActivity extends Activity {
                     clpChk.rightMargin = dp(5);
                     cell.addView(chk, clpChk);
                 }
+                cell.setClickable(true);
+                cell.setLongClickable(true);
                 cell.setOnClickListener(v -> {
                     if (selectionMode) toggleItemSelection(item);
                     else openImageViewer(idx);
@@ -1769,10 +1812,29 @@ public class DeviceMediaLibrariesActivity extends Activity {
     }
 
     private View buildPdfRow(final MediaItem item) {
+        boolean isSel = selectionMode && selectedPaths.contains(item.file.getAbsolutePath());
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(9), dp(6), dp(9));
+        row.setBackgroundColor(isSel ? 0x33FF8800 : Color.TRANSPARENT);
+
+        if (selectionMode) {
+            TextView chk = new TextView(this);
+            chk.setText(isSel ? "✓" : "");
+            chk.setTextColor(Color.WHITE);
+            chk.setTextSize(13);
+            chk.setTypeface(null, Typeface.BOLD);
+            chk.setGravity(Gravity.CENTER);
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setShape(GradientDrawable.OVAL);
+            cbg.setColor(isSel ? ORANGE : Color.TRANSPARENT);
+            cbg.setStroke(dp(2), isSel ? ORANGE : cSub);
+            chk.setBackground(cbg);
+            LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            cklp.rightMargin = dp(10);
+            row.addView(chk, cklp);
+        }
 
         TextView badge = new TextView(this);
         badge.setText("PDF");
@@ -1810,9 +1872,25 @@ public class DeviceMediaLibrariesActivity extends Activity {
         info.addView(tvSub);
         row.addView(info, ilp);
 
-        GlyphView moreBtn = new GlyphView(this, "more", cSub);
-        moreBtn.setOnClickListener(v -> showItemMenu(item, 0));
-        row.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
+        if (!selectionMode) {
+            GlyphView moreBtn = new GlyphView(this, "more", cSub);
+            moreBtn.setFocusable(false);
+            moreBtn.setFocusableInTouchMode(false);
+            moreBtn.setOnClickListener(v -> showItemMenu(item, 0));
+            row.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
+        }
+
+        row.setClickable(true);
+        row.setLongClickable(true);
+        row.setOnClickListener(v -> {
+            if (selectionMode) toggleItemSelection(item);
+            else openPdfViewer(item);
+        });
+        row.setOnLongClickListener(v -> {
+            if (!selectionMode) selectionMode = true;
+            toggleItemSelection(item);
+            return true;
+        });
         return row;
     }
 
@@ -1821,24 +1899,19 @@ public class DeviceMediaLibrariesActivity extends Activity {
         String p = item.file.getAbsolutePath();
         if (selectedPaths.contains(p)) selectedPaths.remove(p);
         else selectedPaths.add(p);
-        if (selectedPaths.isEmpty()) {
-            exitSelectionMode();
-        } else {
-            updateSelectionUi();
-            listAdapter.notifyDataSetChanged();
-        }
+        updateSelectionUi();
+        listAdapter.notifyDataSetChanged();
     }
 
     private void toggleSelectAllItems() {
         if (selectedPaths.size() >= visibleItems.size() && !visibleItems.isEmpty()) {
             selectedPaths.clear();
-            exitSelectionMode();
         } else {
             selectedPaths.clear();
             for (MediaItem m : visibleItems) selectedPaths.add(m.file.getAbsolutePath());
-            updateSelectionUi();
-            listAdapter.notifyDataSetChanged();
         }
+        updateSelectionUi();
+        listAdapter.notifyDataSetChanged();
     }
 
     private void exitSelectionMode() {
@@ -1856,11 +1929,13 @@ public class DeviceMediaLibrariesActivity extends Activity {
         if (fabPlay != null && selectionMode) fabPlay.setVisibility(View.GONE);
         else if (fabPlay != null) fabPlay.setVisibility((activeLib == TYPE_VIDEO && !isShowingMoreMenu()) ? View.VISIBLE : View.GONE);
         if (tvSelCount != null) tvSelCount.setText(selectedPaths.size() + " selected");
-        if (btnSelAll != null) btnSelAll.setText(selectedPaths.size() >= visibleItems.size() && !visibleItems.isEmpty() ? "Clear" : "Select All");
+        if (btnSelAll != null) btnSelAll.setText(selectedPaths.size() >= visibleItems.size() && !visibleItems.isEmpty() ? "Clear All" : "Select All");
         boolean isVid = (activeLib == TYPE_VIDEO);
-        for (int i = 0; i < 3; i++) {
-            if (multiActionBtns[i] != null) multiActionBtns[i].setVisibility(isVid ? View.VISIBLE : View.GONE);
-        }
+        if (multiActionBtns[0] != null) multiActionBtns[0].setVisibility(isVid ? View.VISIBLE : View.GONE);
+        if (multiActionBtns[1] != null) multiActionBtns[1].setVisibility(isVid ? View.VISIBLE : View.GONE);
+        if (multiActionBtns[2] != null) multiActionBtns[2].setVisibility(View.VISIBLE);
+        if (multiActionBtns[3] != null) multiActionBtns[3].setVisibility(View.VISIBLE);
+        if (multiActionBtns[4] != null) multiActionBtns[4].setVisibility(View.VISIBLE);
     }
 
     private List<MediaItem> getSelectedItems() {
@@ -1872,26 +1947,103 @@ public class DeviceMediaLibrariesActivity extends Activity {
     }
 
     private void performMultiAction(int actIdx) {
-        List<MediaItem> sel = getSelectedItems();
-        if (sel.isEmpty()) { exitSelectionMode(); return; }
-        List<File> files = new ArrayList<>(sel.size());
-        List<String> titles = new ArrayList<>(sel.size());
+        final List<MediaItem> sel = getSelectedItems();
+        if (sel.isEmpty()) {
+            Toast.makeText(this, "Pehle kam se kam 1 file select karein", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<File> files = new ArrayList<>(sel.size());
+        final List<String> titles = new ArrayList<>(sel.size());
         for (MediaItem m : sel) { files.add(m.file); titles.add(m.title); }
+        final String mime = activeLib == TYPE_VIDEO ? "video/*" : (activeLib == TYPE_IMAGE ? "image/*" : "application/pdf");
+        final String lockerType = activeLib == TYPE_VIDEO ? "video" : (activeLib == TYPE_IMAGE ? "photo" : "pdf");
+
         if (actIdx == 0 && activeLib == TYPE_VIDEO) {
             exitSelectionMode();
             ProVideoPlayer.showQueue(this, files, titles, 0, f -> shareFile(f, "video/*"));
         } else if (actIdx == 1 && activeLib == TYPE_VIDEO) {
             exitSelectionMode();
             ProVideoPlayer.enqueueNextVideos(this, files, titles);
-        } else if (actIdx == 2 && activeLib == TYPE_VIDEO) {
-            addMultipleToPlaylistDialog(sel);
-        } else if (actIdx == 3) {
-            String mime = activeLib == TYPE_VIDEO ? "video/*" : (activeLib == TYPE_IMAGE ? "image/*" : "application/pdf");
+        } else if (actIdx == 2) {
             exitSelectionMode();
             shareMultipleFiles(files, mime);
-        } else if (actIdx == 4) {
+        } else if (actIdx == 3) {
             confirmDeleteMediaItems(sel);
+        } else if (actIdx == 4) {
+            final List<String> opts = new ArrayList<>();
+            final List<String> keys = new ArrayList<>();
+            if (activeLib == TYPE_VIDEO) {
+                opts.add("Add to Queue (End)"); keys.add("queue");
+                opts.add("Add to Playlist"); keys.add("playlist");
+            }
+            opts.add("Move to Private Locker"); keys.add("lock");
+            if (sel.size() == 1) {
+                opts.add("Rename / Edit"); keys.add("rename");
+            }
+            new AlertDialog.Builder(this)
+                .setTitle(sel.size() + " file(s) selected")
+                .setItems(opts.toArray(new String[0]), (d, w) -> {
+                    String k = keys.get(w);
+                    if ("queue".equals(k)) {
+                        exitSelectionMode();
+                        ProVideoPlayer.enqueueEndVideos(this, files, titles);
+                    } else if ("playlist".equals(k)) {
+                        addMultipleToPlaylistDialog(sel);
+                    } else if ("lock".equals(k)) {
+                        PrivateLockerActivity.verifyPinAndRun(this, sel.size() + " File(s) Lock Karne Ke Liye PIN Dalein", () -> {
+                            int moved = 0;
+                            HashSet<String> removed = new HashSet<>();
+                            for (MediaItem m : sel) {
+                                if (PrivateLockerActivity.moveFileToLocker(this, m.file, m.file.getName(), m.file.getAbsolutePath(), lockerType, mime)) {
+                                    moved++;
+                                    removed.add(m.file.getAbsolutePath());
+                                }
+                            }
+                            if (!removed.isEmpty()) {
+                                allVideos.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                                allImages.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                                allPdfs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                            }
+                            exitSelectionMode();
+                            rebuildFilteredData();
+                            Toast.makeText(this, moved + " file(s) Private Locker mein lock ho gayi!", Toast.LENGTH_SHORT).show();
+                        });
+                    } else if ("rename".equals(k) && sel.size() == 1) {
+                        renameSingleMediaItem(sel.get(0));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
         }
+    }
+
+    private void renameSingleMediaItem(final MediaItem item) {
+        String oldName = item.file.getName();
+        int dot = oldName.lastIndexOf('.');
+        String stem = dot > 0 ? oldName.substring(0, dot) : oldName;
+        final String ext = dot > 0 ? oldName.substring(dot) : "";
+        final EditText et = new EditText(this);
+        et.setText(stem);
+        et.setPadding(dp(16), dp(12), dp(16), dp(12));
+        new AlertDialog.Builder(this)
+            .setTitle("Rename File")
+            .setView(et)
+            .setPositiveButton("Save", (d, w) -> {
+                String clean = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_\- .]", "");
+                if (clean.isEmpty()) return;
+                File dst = new File(item.file.getParentFile(), clean + ext);
+                if (dst.exists()) { Toast.makeText(this, "Is naam ki file pehle se hai", Toast.LENGTH_SHORT).show(); return; }
+                if (item.file.renameTo(dst)) {
+                    android.media.MediaScannerConnection.scanFile(this, new String[]{item.file.getAbsolutePath(), dst.getAbsolutePath()}, null, null);
+                    exitSelectionMode();
+                    scanAllDeviceMedia();
+                    Toast.makeText(this, "Renamed!", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "Rename nahi ho paya", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void addMultipleToPlaylistDialog(final List<MediaItem> items) {
@@ -1982,14 +2134,17 @@ public class DeviceMediaLibrariesActivity extends Activity {
             .setPositiveButton("Delete", (d, w) -> {
                 int del = 0;
                 HashSet<String> removed = new HashSet<>();
-                Uri baseUri = MediaStore.Files.getContentUri("external");
+                ArrayList<Uri> sysDelUris = new ArrayList<>();
                 for (MediaItem m : sel) {
                     boolean ok = false;
                     try { ok = m.file.delete(); } catch (Throwable ignored) {}
-                    try {
-                        int rows = getContentResolver().delete(baseUri, MediaStore.MediaColumns.DATA + "=?", new String[]{m.file.getAbsolutePath()});
-                        if (rows > 0) ok = true;
-                    } catch (Throwable ignored) {}
+                    if (!ok && m.file.exists()) {
+                        Uri u = queryMediaStoreUriSafe(m.file);
+                        if (u != null) {
+                            try { if (getContentResolver().delete(u, null, null) > 0) ok = true; }
+                            catch (Throwable t) { sysDelUris.add(u); }
+                        }
+                    }
                     if (ok || !m.file.exists()) {
                         del++;
                         removed.add(m.file.getAbsolutePath());
@@ -2001,11 +2156,26 @@ public class DeviceMediaLibrariesActivity extends Activity {
                     allPdfs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
                 }
                 exitSelectionMode();
+                if (!sysDelUris.isEmpty() && Build.VERSION.SDK_INT >= 30) {
+                    try {
+                        PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), sysDelUris);
+                        startIntentSenderForResult(pi.getIntentSender(), REQ_MED_DEL, null, 0, 0, 0);
+                        return;
+                    } catch (Throwable ignored) {}
+                }
                 rebuildFilteredData();
                 Toast.makeText(this, del + " file(s) delete ho gayi", Toast.LENGTH_SHORT).show();
             })
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_MED_DEL) {
+            scanAllDeviceMedia();
+        }
     }
 
     private void showItemMenu(final MediaItem item, final int pos) {
@@ -2055,12 +2225,28 @@ public class DeviceMediaLibrariesActivity extends Activity {
     }
 
     private Uri queryMediaStoreUriSafe(File f) {
-        try {
-            Uri base = MediaStore.Files.getContentUri("external");
-            try (Cursor c = getContentResolver().query(base, new String[]{MediaStore.Files.FileColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
+        if (f == null) return null;
+        String abs = f.getAbsolutePath();
+        String alt = abs.startsWith("/sdcard/")
+            ? ("/storage/emulated/0/" + abs.substring(8))
+            : (abs.startsWith("/storage/emulated/0/") ? ("/sdcard/" + abs.substring(20)) : abs);
+        Uri[] bases = {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Files.getContentUri("external")
+        };
+        for (Uri base : bases) {
+            try (Cursor c = getContentResolver().query(
+                base,
+                new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DATA + "=? OR " + MediaStore.MediaColumns.DATA + "=?",
+                new String[]{abs, alt},
+                null
+            )) {
                 if (c != null && c.moveToFirst()) return android.content.ContentUris.withAppendedId(base, c.getLong(0));
-            }
-        } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {}
+        }
         return null;
     }
 

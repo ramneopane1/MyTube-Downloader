@@ -27,6 +27,7 @@ import android.os.Build;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -92,6 +93,14 @@ public class PrivateLockerActivity extends Activity {
     private String firstSetupPin = "";
     private boolean changingPin = false;
     private boolean isVaultUnlockedV92 = false;
+    private boolean vaultSelectMode = false;
+    private final java.util.LinkedHashSet<String> selectedVaultNames = new java.util.LinkedHashSet<>();
+    private LinearLayout vaultHeadBar;
+    private LinearLayout vaultSelBar;
+    private TextView tvVaultSelCount;
+    private Button btnVaultSelAll;
+    private LinearLayout vaultMultiBar;
+    private Button vaultExitBtn;
     private TextView pinTitleTv, pinDotsTv, pinHintTv;
 
     private int dp(int v) {
@@ -653,25 +662,74 @@ public class PrivateLockerActivity extends Activity {
 
     private void showVaultScreen() {
         isVaultUnlockedV92 = true;
+        vaultSelectMode = false;
+        selectedVaultNames.clear();
         rootContainer.removeAllViews();
         rootContainer.setPadding(dp(12), dp(16), dp(12), dp(12));
 
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
+        vaultHeadBar = new LinearLayout(this);
+        vaultHeadBar.setOrientation(LinearLayout.HORIZONTAL);
+        vaultHeadBar.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
         title.setText("Private Locker");
         title.setTextColor(Color.WHITE);
         title.setTextSize(19);
-        head.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        vaultHeadBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button selBtn = makeBtn("Select", "#1565C0");
+        selBtn.setTextSize(11);
+        selBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        selBtn.setOnClickListener(v -> {
+            if (lockedItems.isEmpty()) { Toast.makeText(this, "Locker khali hai", Toast.LENGTH_SHORT).show(); return; }
+            vaultSelectMode = true;
+            selectedVaultNames.clear();
+            scanAndRenderVault();
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        slp.setMargins(0, 0, dp(6), 0);
+        vaultHeadBar.addView(selBtn, slp);
 
         Button pinBtn = makeBtn("Change PIN", "#263238");
         pinBtn.setTextSize(11);
         pinBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         pinBtn.setOnClickListener(v -> showPinScreen(true));
-        head.addView(pinBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
-        rootContainer.addView(head);
+        vaultHeadBar.addView(pinBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+        rootContainer.addView(vaultHeadBar);
+
+        vaultSelBar = new LinearLayout(this);
+        vaultSelBar.setOrientation(LinearLayout.HORIZONTAL);
+        vaultSelBar.setGravity(Gravity.CENTER_VERTICAL);
+        vaultSelBar.setBackgroundColor(Color.parseColor("#2A1D12"));
+        vaultSelBar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        vaultSelBar.setVisibility(View.GONE);
+
+        Button bCloseSel = makeBtn("✕", "#37474F");
+        bCloseSel.setOnClickListener(v -> exitVaultSelectionMode());
+        vaultSelBar.addView(bCloseSel, new LinearLayout.LayoutParams(dp(38), dp(36)));
+
+        tvVaultSelCount = new TextView(this);
+        tvVaultSelCount.setText("0 selected");
+        tvVaultSelCount.setTextColor(Color.WHITE);
+        tvVaultSelCount.setTextSize(16);
+        tvVaultSelCount.setTypeface(null, android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams vclp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        vclp.setMargins(dp(10), 0, dp(6), 0);
+        vaultSelBar.addView(tvVaultSelCount, vclp);
+
+        btnVaultSelAll = makeBtn("Select All", "#E65100");
+        btnVaultSelAll.setTextSize(12);
+        btnVaultSelAll.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnVaultSelAll.setOnClickListener(v -> {
+            if (selectedVaultNames.size() >= lockedItems.size() && !lockedItems.isEmpty()) selectedVaultNames.clear();
+            else {
+                selectedVaultNames.clear();
+                for (LockedItem li : lockedItems) selectedVaultNames.add(li.file.getName());
+            }
+            scanAndRenderVault();
+        });
+        vaultSelBar.addView(btnVaultSelAll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+        rootContainer.addView(vaultSelBar);
 
         infoTxt = new TextView(this);
         infoTxt.setTextColor(Color.parseColor("#9FB0C3"));
@@ -702,11 +760,125 @@ public class PrivateLockerActivity extends Activity {
         sv.addView(listLayout);
         rootContainer.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        Button lockExitBtn = makeBtn("Lock & Band Karo", "#37474F");
-        lockExitBtn.setOnClickListener(v -> finish());
-        rootContainer.addView(lockExitBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+        vaultMultiBar = new LinearLayout(this);
+        vaultMultiBar.setOrientation(LinearLayout.HORIZONTAL);
+        vaultMultiBar.setVisibility(View.GONE);
+
+        Button bUnhideAll = makeBtn("Unhide Selected", "#2E7D32");
+        bUnhideAll.setOnClickListener(v -> unhideSelectedVaultItems());
+        vaultMultiBar.addView(bUnhideAll, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        Button bDelAll = makeBtn("Delete Selected", "#C62828");
+        bDelAll.setOnClickListener(v -> deleteSelectedVaultItems());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        dlp.setMargins(dp(8), 0, 0, 0);
+        vaultMultiBar.addView(bDelAll, dlp);
+        rootContainer.addView(vaultMultiBar);
+
+        vaultExitBtn = makeBtn("Lock & Band Karo", "#37474F");
+        vaultExitBtn.setOnClickListener(v -> finish());
+        rootContainer.addView(vaultExitBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
         scanAndRenderVault();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (vaultSelectMode) {
+            exitVaultSelectionMode();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void exitVaultSelectionMode() {
+        vaultSelectMode = false;
+        selectedVaultNames.clear();
+        scanAndRenderVault();
+    }
+
+    private void updateVaultSelUi() {
+        if (vaultHeadBar != null) vaultHeadBar.setVisibility(vaultSelectMode ? View.GONE : View.VISIBLE);
+        if (vaultSelBar != null) vaultSelBar.setVisibility(vaultSelectMode ? View.VISIBLE : View.GONE);
+        if (vaultMultiBar != null) vaultMultiBar.setVisibility(vaultSelectMode ? View.VISIBLE : View.GONE);
+        if (vaultExitBtn != null) vaultExitBtn.setVisibility(vaultSelectMode ? View.GONE : View.VISIBLE);
+        if (tvVaultSelCount != null) tvVaultSelCount.setText(selectedVaultNames.size() + " selected");
+        if (btnVaultSelAll != null) {
+            btnVaultSelAll.setText(selectedVaultNames.size() >= lockedItems.size() && !lockedItems.isEmpty() ? "Clear All" : "Select All");
+        }
+    }
+
+    private List<LockedItem> getSelectedVaultItems() {
+        List<LockedItem> res = new ArrayList<>();
+        for (LockedItem li : lockedItems) {
+            if (selectedVaultNames.contains(li.file.getName())) res.add(li);
+        }
+        return res;
+    }
+
+    private void unhideSelectedVaultItems() {
+        final List<LockedItem> sel = getSelectedVaultItems();
+        if (sel.isEmpty() || sMasterKey == null) { Toast.makeText(this, "Pehle files select karein", Toast.LENGTH_SHORT).show(); return; }
+        final byte[] keyCopy = java.util.Arrays.copyOf(sMasterKey, sMasterKey.length);
+        Toast.makeText(this, sel.size() + " file(s) unhide ho rahi hain...", Toast.LENGTH_SHORT).show();
+        pool.execute(() -> {
+            int okCnt = 0;
+            SharedPreferences.Editor ed = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit();
+            for (LockedItem it : sel) {
+                File dst = new File(it.origPath);
+                File parent = dst.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                if (dst.exists()) {
+                    String nm = dst.getName();
+                    int dot = nm.lastIndexOf('.');
+                    String stem = dot > 0 ? nm.substring(0, dot) : nm;
+                    String ext = dot > 0 ? nm.substring(dot) : "";
+                    int n = 1;
+                    while (dst.exists()) { dst = new File(parent, stem + "_unlocked" + n + ext); n++; }
+                }
+                if (decryptVaultToFile(it.file, dst, keyCopy)) {
+                    try { it.file.delete(); } catch (Throwable ignored) {}
+                    ed.remove("item_" + it.file.getName());
+                    MediaScannerConnection.scanFile(this, new String[]{dst.getAbsolutePath()}, null, null);
+                    okCnt++;
+                }
+            }
+            ed.apply();
+            java.util.Arrays.fill(keyCopy, (byte) 0);
+            final int finalOk = okCnt;
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                vaultSelectMode = false;
+                selectedVaultNames.clear();
+                Toast.makeText(this, finalOk + " file(s) unhide ho gayi!", Toast.LENGTH_SHORT).show();
+                scanAndRenderVault();
+            });
+        });
+    }
+
+    private void deleteSelectedVaultItems() {
+        final List<LockedItem> sel = getSelectedVaultItems();
+        if (sel.isEmpty()) { Toast.makeText(this, "Pehle files select karein", Toast.LENGTH_SHORT).show(); return; }
+        new AlertDialog.Builder(this)
+            .setTitle("Delete " + sel.size() + " locked file(s)?")
+            .setMessage("Yeh selected files Private Locker se hamesha ke liye delete ho jayengi.")
+            .setPositiveButton("Delete Forever", (d, w) -> {
+                int del = 0;
+                SharedPreferences.Editor ed = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit();
+                for (LockedItem it : sel) {
+                    if (it.file.delete() || !it.file.exists()) {
+                        ed.remove("item_" + it.file.getName());
+                        del++;
+                    }
+                }
+                ed.apply();
+                vaultSelectMode = false;
+                selectedVaultNames.clear();
+                Toast.makeText(this, del + " file(s) delete ho gayi!", Toast.LENGTH_SHORT).show();
+                scanAndRenderVault();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void pickFromMyTubeToLock() {
@@ -743,8 +915,9 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private void showThumbPickerV92(final java.util.List<File> found) {
-        final int limit = Math.min(found.size(), 80);
+        final int limit = Math.min(found.size(), 150);
         final java.util.List<File> list = found.subList(0, limit);
+        final java.util.LinkedHashSet<String> picked = new java.util.LinkedHashSet<>();
         final android.app.Dialog dlg = new android.app.Dialog(this);
         dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
 
@@ -753,16 +926,26 @@ public class PrivateLockerActivity extends Activity {
         box.setBackgroundColor(0xFF0F172A);
         box.setPadding(dp(12), dp(14), dp(12), dp(10));
 
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        hdrRow.setPadding(dp(4), 0, dp(4), dp(10));
+
         android.widget.TextView hdr = new android.widget.TextView(this);
-        hdr.setText("Lock Karne Ke Liye File Chunein (" + limit + ")");
+        hdr.setText("Lock Files (" + limit + ")");
         hdr.setTextColor(android.graphics.Color.WHITE);
         hdr.setTextSize(16);
         hdr.setTypeface(null, android.graphics.Typeface.BOLD);
-        hdr.setPadding(dp(4), 0, dp(4), dp(10));
-        box.addView(hdr);
+        hdrRow.addView(hdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final Button bSelAll = makeBtn("Select All", "#E65100");
+        bSelAll.setTextSize(11.5f);
+        bSelAll.setPadding(dp(10), dp(4), dp(10), dp(4));
+        hdrRow.addView(bSelAll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+        box.addView(hdrRow);
 
         final android.util.LruCache<String, android.graphics.Bitmap> cache = new android.util.LruCache<>(48);
-        final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        final java.util.concurrent.ExecutorService pPool = java.util.concurrent.Executors.newFixedThreadPool(2);
         final android.os.Handler uiH = new android.os.Handler(android.os.Looper.getMainLooper());
         final android.graphics.Bitmap bmpAud = makeBadgeBmpV92("MP3", 0xFF15803D);
         final android.graphics.Bitmap bmpPdf = makeBadgeBmpV92("PDF", 0xFFB91C1C);
@@ -773,26 +956,51 @@ public class PrivateLockerActivity extends Activity {
         lv.setDividerHeight(dp(6));
         lv.setDivider(new android.graphics.drawable.ColorDrawable(0xFF0F172A));
 
-        lv.setAdapter(new android.widget.BaseAdapter() {
+        final Button btnLockSel = makeBtn("Lock Selected (0)", "#2563EB");
+        final android.widget.BaseAdapter[] adRef = {null};
+        final Runnable refreshPickerUi = () -> {
+            btnLockSel.setText("Lock Selected (" + picked.size() + ")");
+            bSelAll.setText(picked.size() >= list.size() && !list.isEmpty() ? "Clear All" : "Select All");
+            if (adRef[0] != null) adRef[0].notifyDataSetChanged();
+        };
+
+        android.widget.BaseAdapter ad = new android.widget.BaseAdapter() {
             @Override public int getCount() { return list.size(); }
             @Override public Object getItem(int i) { return list.get(i); }
             @Override public long getItemId(int i) { return i; }
             @Override public android.view.View getView(int i, android.view.View cv, android.view.ViewGroup parent) {
                 final File f = list.get(i);
+                final String pth = f.getAbsolutePath();
+                final boolean isSel = picked.contains(pth);
                 android.widget.LinearLayout row = new android.widget.LinearLayout(PrivateLockerActivity.this);
                 row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
                 row.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(8), dp(8), dp(10), dp(8));
                 android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-                bg.setColor(0xFF1E293B);
+                bg.setColor(isSel ? 0xFF2E2216 : 0xFF1E293B);
                 bg.setCornerRadius(dp(10));
+                if (isSel) bg.setStroke(dp(2), 0xFFFF8800);
                 row.setBackground(bg);
+
+                TextView chk = new TextView(PrivateLockerActivity.this);
+                chk.setText(isSel ? "✓" : "");
+                chk.setTextColor(Color.WHITE);
+                chk.setTextSize(13);
+                chk.setTypeface(null, android.graphics.Typeface.BOLD);
+                chk.setGravity(Gravity.CENTER);
+                GradientDrawable cbg = new GradientDrawable();
+                cbg.setShape(GradientDrawable.OVAL);
+                cbg.setColor(isSel ? 0xFFFF8800 : Color.TRANSPARENT);
+                cbg.setStroke(dp(2), isSel ? 0xFFFF8800 : 0xFF94A3B8);
+                chk.setBackground(cbg);
+                LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
+                cklp.rightMargin = dp(8);
+                row.addView(chk, cklp);
 
                 final android.widget.ImageView iv = new android.widget.ImageView(PrivateLockerActivity.this);
                 iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-                final String pth = f.getAbsolutePath();
                 iv.setTag(pth);
-                row.addView(iv, new android.widget.LinearLayout.LayoutParams(dp(56), dp(56)));
+                row.addView(iv, new android.widget.LinearLayout.LayoutParams(dp(52), dp(52)));
 
                 String low = f.getName().toLowerCase(java.util.Locale.US);
                 final boolean isVid = low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov") || low.endsWith(".3gp");
@@ -802,17 +1010,13 @@ public class PrivateLockerActivity extends Activity {
                 String typeTag = isVid ? "Video" : (isImg ? "Photo" : (isAud ? "Audio" : (isPdf ? "PDF" : "File")));
 
                 android.graphics.Bitmap cached = cache.get(pth);
-                if (cached != null) {
-                    iv.setImageBitmap(cached);
-                } else if (isAud) {
-                    iv.setImageBitmap(bmpAud);
-                } else if (isPdf) {
-                    iv.setImageBitmap(bmpPdf);
-                } else if (!isImg && !isVid) {
-                    iv.setImageBitmap(bmpFile);
-                } else {
+                if (cached != null) iv.setImageBitmap(cached);
+                else if (isAud) iv.setImageBitmap(bmpAud);
+                else if (isPdf) iv.setImageBitmap(bmpPdf);
+                else if (!isImg && !isVid) iv.setImageBitmap(bmpFile);
+                else {
                     iv.setImageBitmap(bmpLoad);
-                    pool.submit(() -> {
+                    pPool.submit(() -> {
                         android.graphics.Bitmap b = null;
                         try {
                             if (isImg) {
@@ -830,9 +1034,7 @@ public class PrivateLockerActivity extends Activity {
                         } catch (Throwable ignored) {}
                         final android.graphics.Bitmap fb = (b != null) ? b : makeBadgeBmpV92(isVid ? "VID" : "IMG", 0xFF0284C7);
                         cache.put(pth, fb);
-                        uiH.post(() -> {
-                            if (pth.equals(iv.getTag())) iv.setImageBitmap(fb);
-                        });
+                        uiH.post(() -> { if (pth.equals(iv.getTag())) iv.setImageBitmap(fb); });
                     });
                 }
 
@@ -857,52 +1059,67 @@ public class PrivateLockerActivity extends Activity {
                 info.addView(tvM);
                 row.addView(info, ilp);
 
-                android.widget.TextView tag = new android.widget.TextView(PrivateLockerActivity.this);
-                tag.setText("Lock");
-                tag.setTextColor(android.graphics.Color.WHITE);
-                tag.setTextSize(11);
-                tag.setPadding(dp(10), dp(5), dp(10), dp(5));
-                android.graphics.drawable.GradientDrawable tg = new android.graphics.drawable.GradientDrawable();
-                tg.setColor(0xFF2563EB);
-                tg.setCornerRadius(dp(12));
-                tag.setBackground(tg);
-                row.addView(tag);
-
+                row.setClickable(true);
+                row.setOnClickListener(v -> {
+                    if (picked.contains(pth)) picked.remove(pth);
+                    else picked.add(pth);
+                    refreshPickerUi.run();
+                });
                 return row;
             }
-        });
+        };
+        adRef[0] = ad;
+        lv.setAdapter(ad);
 
-        lv.setOnItemClickListener((parent, view, pos, id) -> {
-            File f = list.get(pos);
-                String[] cls = classifyExt(f.getName());
-                if (moveFileToLocker(PrivateLockerActivity.this, f, f.getName(), f.getAbsolutePath(), cls[0], cls[1])) {
-                    Toast.makeText(PrivateLockerActivity.this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
-                    scanAndRenderVault(); dlg.dismiss();
-                } else {
-                    Toast.makeText(PrivateLockerActivity.this, "Lock nahi ho paya", Toast.LENGTH_SHORT).show();
-                }
+        bSelAll.setOnClickListener(v -> {
+            if (picked.size() >= list.size()) picked.clear();
+            else {
+                picked.clear();
+                for (File f : list) picked.add(f.getAbsolutePath());
+            }
+            refreshPickerUi.run();
         });
 
         box.addView(lv, new android.widget.LinearLayout.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
+        LinearLayout botRow = new LinearLayout(this);
+        botRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brlp.topMargin = dp(8);
+
         android.widget.Button btnClose = makeBtn("Band Karo", "#37474F");
         btnClose.setOnClickListener(v -> dlg.dismiss());
-        android.widget.LinearLayout.LayoutParams clp = new android.widget.LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        clp.topMargin = dp(8);
-        box.addView(btnClose, clp);
+        botRow.addView(btnClose, new LinearLayout.LayoutParams(0, dp(42), 1f));
+
+        btnLockSel.setOnClickListener(v -> {
+            if (picked.isEmpty()) { Toast.makeText(PrivateLockerActivity.this, "Pehle files tick karein", Toast.LENGTH_SHORT).show(); return; }
+            int moved = 0;
+            for (File f : list) {
+                if (!picked.contains(f.getAbsolutePath())) continue;
+                String[] cls = classifyExt(f.getName());
+                if (moveFileToLocker(PrivateLockerActivity.this, f, f.getName(), f.getAbsolutePath(), cls[0], cls[1])) {
+                    moved++;
+                }
+            }
+            Toast.makeText(PrivateLockerActivity.this, moved + " file(s) Private Locker mein lock ho gayi!", Toast.LENGTH_SHORT).show();
+            scanAndRenderVault();
+            dlg.dismiss();
+        });
+        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(0, dp(42), 1.4f);
+        lslp.leftMargin = dp(8);
+        botRow.addView(btnLockSel, lslp);
+        box.addView(botRow, brlp);
 
         dlg.setOnDismissListener(d -> {
-            try { pool.shutdownNow(); } catch (Throwable ignored) {}
+            try { pPool.shutdownNow(); } catch (Throwable ignored) {}
         });
         dlg.setContentView(box);
         if (dlg.getWindow() != null) {
             int sw = getResources().getDisplayMetrics().widthPixels;
             int sh = getResources().getDisplayMetrics().heightPixels;
-            dlg.getWindow().setLayout((int) (sw * 0.94), (int) (sh * 0.82));
+            dlg.getWindow().setLayout((int) (sw * 0.94), (int) (sh * 0.84));
         }
         dlg.show();
     }
@@ -1136,13 +1353,16 @@ public class PrivateLockerActivity extends Activity {
         }
         infoTxt.setText(lockedItems.size() + " hidden files locked hain (Gallery se safe)");
 
+        updateVaultSelUi();
         for (final LockedItem it : lockedItems) {
+            final boolean isSel = vaultSelectMode && selectedVaultNames.contains(it.file.getName());
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#1A2233"));
+            bg.setColor(Color.parseColor(isSel ? "#2E2216" : "#1A2233"));
             bg.setCornerRadius(dp(10));
+            if (isSel) bg.setStroke(dp(2), Color.parseColor("#FF8800"));
             card.setBackground(bg);
             card.setPadding(dp(10), dp(10), dp(10), dp(10));
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
@@ -1150,6 +1370,22 @@ public class PrivateLockerActivity extends Activity {
             cp.setMargins(0, 0, 0, dp(8));
             card.setLayoutParams(cp);
 
+            if (vaultSelectMode) {
+                TextView chk = new TextView(this);
+                chk.setText(isSel ? "✓" : "");
+                chk.setTextColor(Color.WHITE);
+                chk.setTextSize(13);
+                chk.setTypeface(null, android.graphics.Typeface.BOLD);
+                chk.setGravity(Gravity.CENTER);
+                GradientDrawable cbg = new GradientDrawable();
+                cbg.setShape(GradientDrawable.OVAL);
+                cbg.setColor(isSel ? Color.parseColor("#FF8800") : Color.TRANSPARENT);
+                cbg.setStroke(dp(2), isSel ? Color.parseColor("#FF8800") : Color.parseColor("#78909C"));
+                chk.setBackground(cbg);
+                LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
+                cklp.setMargins(0, 0, dp(8), 0);
+                card.addView(chk, cklp);
+            }
             TextView badge = new TextView(this);
             badge.setText("video".equals(it.type) ? "▶" : ("audio".equals(it.type) ? "♪" : ("photo".equals(it.type) ? "IMG" : "FILE")));
             badge.setTextColor(Color.WHITE);
@@ -1181,13 +1417,29 @@ public class PrivateLockerActivity extends Activity {
             col.addView(meta);
             card.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            Button unhideBtn = makeBtn("Unhide", "#2E7D32");
-            unhideBtn.setTextSize(11);
-            unhideBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
-            unhideBtn.setOnClickListener(v -> unhideItem(it));
-            card.addView(unhideBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
-
-            card.setOnClickListener(v -> showLockedActions(it));
+            card.setClickable(true);
+            card.setLongClickable(true);
+            if (vaultSelectMode) {
+                card.setOnClickListener(v -> {
+                    String k = it.file.getName();
+                    if (selectedVaultNames.contains(k)) selectedVaultNames.remove(k);
+                    else selectedVaultNames.add(k);
+                    scanAndRenderVault();
+                });
+            } else {
+                Button unhideBtn = makeBtn("Unhide", "#2E7D32");
+                unhideBtn.setTextSize(11);
+                unhideBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+                unhideBtn.setOnClickListener(v -> unhideItem(it));
+                card.addView(unhideBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+                card.setOnClickListener(v -> showLockedActions(it));
+                card.setOnLongClickListener(v -> {
+                    vaultSelectMode = true;
+                    selectedVaultNames.add(it.file.getName());
+                    scanAndRenderVault();
+                    return true;
+                });
+            }
             listLayout.addView(card);
         }
     }

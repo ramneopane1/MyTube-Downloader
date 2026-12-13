@@ -85,7 +85,9 @@ public class DeviceAudioLibraryActivity extends Activity {
     private LinearLayout topBar;
     private LinearLayout selectionBar;
     private TextView tvSelCount;
+    private static final int REQ_AUD_DEL = 9905;
     private TextView btnSelAll;
+    private TextView btnTopSelect;
     private LinearLayout multiActionBar;
 
     private TextView tvHeaderTitle;
@@ -320,6 +322,31 @@ public class DeviceAudioLibraryActivity extends Activity {
         LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         htlp.leftMargin = dp(8);
         topBar.addView(tvHeaderTitle, htlp);
+
+        btnTopSelect = new TextView(this);
+        btnTopSelect.setText("Select");
+        btnTopSelect.setTextColor(ORANGE);
+        btnTopSelect.setTextSize(12.5f);
+        btnTopSelect.setTypeface(null, Typeface.BOLD);
+        btnTopSelect.setPadding(dp(10), dp(5), dp(10), dp(5));
+        GradientDrawable tsBg = new GradientDrawable();
+        tsBg.setColor(0xFF262626);
+        tsBg.setCornerRadius(dp(14));
+        tsBg.setStroke(dp(1), ORANGE);
+        btnTopSelect.setBackground(tsBg);
+        btnTopSelect.setOnClickListener(v -> {
+            if (!isShowingSongList() || visibleSongs.isEmpty()) {
+                Toast.makeText(this, "Songs list mein jakar select karein", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            selectionMode = true;
+            selectedPaths.clear();
+            updateSelectionUi();
+            listAdapter.notifyDataSetChanged();
+        });
+        LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tslp.rightMargin = dp(4);
+        topBar.addView(btnTopSelect, tslp);
 
         GlyphView btnSearch = new GlyphView(this, "search", Color.WHITE);
         btnSearch.setOnClickListener(v -> toggleSearchBar());
@@ -557,8 +584,8 @@ public class DeviceAudioLibraryActivity extends Activity {
         multiActionBar.setBackgroundColor(0xFF1F1F1F);
         multiActionBar.setPadding(dp(8), dp(8), dp(8), dp(8));
         multiActionBar.setVisibility(View.GONE);
-        String[] maNames = {"Play", "Next", "Queue", "Share", "Delete"};
-        int[] maCols = {ORANGE, 0xFF2B2B2B, 0xFF2B2B2B, 0xFF2B2B2B, 0xFFB91C1C};
+        String[] maNames = {"Play", "Next", "Share", "Delete", "More"};
+        int[] maCols = {ORANGE, 0xFF2B2B2B, 0xFF2B2B2B, 0xFFB91C1C, 0xFF2B2B2B};
         for (int i = 0; i < maNames.length; i++) {
             final int actIdx = i;
             TextView mb = new TextView(this);
@@ -892,6 +919,7 @@ public class DeviceAudioLibraryActivity extends Activity {
                 tvEmpty.setVisibility(View.GONE);
             }
         }
+        if (btnTopSelect != null) btnTopSelect.setVisibility((isShowingSongList() && !visibleSongs.isEmpty()) ? View.VISIBLE : View.GONE);
         listAdapter.notifyDataSetChanged();
     }
 
@@ -991,6 +1019,17 @@ public class DeviceAudioLibraryActivity extends Activity {
             moreBtn.setOnClickListener(v -> showSongMenu(s, pos));
             row.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
         }
+        row.setClickable(true);
+        row.setLongClickable(true);
+        row.setOnClickListener(v -> {
+            if (selectionMode) toggleSongSelection(s);
+            else playSongFromVisible(pos);
+        });
+        row.setOnLongClickListener(v -> {
+            if (!selectionMode) selectionMode = true;
+            toggleSongSelection(s);
+            return true;
+        });
         return row;
     }
 
@@ -1039,18 +1078,15 @@ public class DeviceAudioLibraryActivity extends Activity {
         String p = s.file.getAbsolutePath();
         if (selectedPaths.contains(p)) selectedPaths.remove(p);
         else selectedPaths.add(p);
-        if (selectedPaths.isEmpty()) {
-            exitSelectionMode();
-        } else {
-            updateSelectionUi();
-            listAdapter.notifyDataSetChanged();
-        }
+        updateSelectionUi();
+        listAdapter.notifyDataSetChanged();
     }
 
     private void toggleSelectAllSongs() {
         if (selectedPaths.size() >= visibleSongs.size() && !visibleSongs.isEmpty()) {
             selectedPaths.clear();
-            exitSelectionMode();
+            updateSelectionUi();
+            listAdapter.notifyDataSetChanged();
         } else {
             selectedPaths.clear();
             for (SongItem s : visibleSongs) selectedPaths.add(s.file.getAbsolutePath());
@@ -1083,9 +1119,12 @@ public class DeviceAudioLibraryActivity extends Activity {
     }
 
     private void performMultiAction(int actIdx) {
-        List<SongItem> sel = getSelectedSongs();
-        if (sel.isEmpty()) { exitSelectionMode(); return; }
-        List<File> files = new ArrayList<>(sel.size());
+        final List<SongItem> sel = getSelectedSongs();
+        if (sel.isEmpty()) {
+            Toast.makeText(this, "Pehle kam se kam 1 song select karein", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<File> files = new ArrayList<>(sel.size());
         for (SongItem s : sel) files.add(s.file);
         if (actIdx == 0) {
             exitSelectionMode();
@@ -1097,27 +1136,95 @@ public class DeviceAudioLibraryActivity extends Activity {
             updateMiniPlayer();
         } else if (actIdx == 2) {
             exitSelectionMode();
-            ProAudioPlayer.enqueueEndList(this, files);
-            updateMiniPlayer();
-        } else if (actIdx == 3) {
-            exitSelectionMode();
             shareMultipleAudioFiles(files);
-        } else if (actIdx == 4) {
+        } else if (actIdx == 3) {
             confirmDeleteSongs(sel);
+        } else if (actIdx == 4) {
+            List<String> mOpts = new ArrayList<>();
+            mOpts.add("Add to Queue (End)");
+            mOpts.add("Move to Private Locker");
+            if (sel.size() == 1) mOpts.add("Rename / Edit");
+            new AlertDialog.Builder(this)
+                .setTitle(sel.size() + " song(s) selected")
+                .setItems(mOpts.toArray(new String[0]), (d, w) -> {
+                    if (w == 0) {
+                        exitSelectionMode();
+                        ProAudioPlayer.enqueueEndList(this, files);
+                        updateMiniPlayer();
+                    } else if (w == 1) {
+                        PrivateLockerActivity.verifyPinAndRun(this, sel.size() + " Song(s) Lock Karne Ke Liye PIN Dalein", () -> {
+                            int moved = 0;
+                            HashSet<String> removed = new HashSet<>();
+                            for (SongItem s : sel) {
+                                if (PrivateLockerActivity.moveFileToLocker(this, s.file, s.file.getName(), s.file.getAbsolutePath(), "audio", "audio/*")) {
+                                    moved++;
+                                    removed.add(s.file.getAbsolutePath());
+                                }
+                            }
+                            if (!removed.isEmpty()) allSongs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                            exitSelectionMode();
+                            rebuildFilteredData();
+                            Toast.makeText(this, moved + " song(s) Private Locker mein lock ho gaye!", Toast.LENGTH_SHORT).show();
+                        });
+                    } else if (w == 2 && sel.size() == 1) {
+                        renameAudioSong(sel.get(0));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
         }
     }
 
+    private void renameAudioSong(final SongItem s) {
+        String oldName = s.file.getName();
+        int dot = oldName.lastIndexOf('.');
+        String stem = dot > 0 ? oldName.substring(0, dot) : oldName;
+        final String ext = dot > 0 ? oldName.substring(dot) : "";
+        final EditText et = new EditText(this);
+        et.setText(stem);
+        et.setPadding(dp(16), dp(12), dp(16), dp(12));
+        new AlertDialog.Builder(this)
+            .setTitle("Rename Audio")
+            .setView(et)
+            .setPositiveButton("Save", (d, w) -> {
+                String clean = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_\- .]", "");
+                if (clean.isEmpty()) return;
+                File dst = new File(s.file.getParentFile(), clean + ext);
+                if (dst.exists()) { Toast.makeText(this, "Is naam ki file pehle se hai", Toast.LENGTH_SHORT).show(); return; }
+                if (s.file.renameTo(dst)) {
+                    android.media.MediaScannerConnection.scanFile(this, new String[]{s.file.getAbsolutePath(), dst.getAbsolutePath()}, null, null);
+                    exitSelectionMode();
+                    scanDeviceAudio();
+                    Toast.makeText(this, "Renamed!", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "Rename nahi ho paya", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
     private Uri resolveAudioUri(File f) {
-        try {
-            Uri base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
-            try (Cursor c = getContentResolver().query(base, new String[]{MediaStore.MediaColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
+        if (f == null) return null;
+        String abs = f.getAbsolutePath();
+        String alt = abs.startsWith("/sdcard/")
+            ? ("/storage/emulated/0/" + abs.substring(8))
+            : (abs.startsWith("/storage/emulated/0/") ? ("/sdcard/" + abs.substring(20)) : abs);
+        Uri[] bases = {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Files.getContentUri("external")
+        };
+        for (Uri base : bases) {
+            try (Cursor c = getContentResolver().query(
+                base,
+                new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DATA + "=? OR " + MediaStore.MediaColumns.DATA + "=?",
+                new String[]{abs, alt},
+                null
+            )) {
                 if (c != null && c.moveToFirst()) return android.content.ContentUris.withAppendedId(base, c.getLong(0));
-            }
-            Uri fBase = MediaStore.Files.getContentUri("external");
-            try (Cursor c2 = getContentResolver().query(fBase, new String[]{MediaStore.Files.FileColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
-                if (c2 != null && c2.moveToFirst()) return android.content.ContentUris.withAppendedId(fBase, c2.getLong(0));
-            }
-        } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {}
+        }
         return null;
     }
 
@@ -1150,17 +1257,17 @@ public class DeviceAudioLibraryActivity extends Activity {
             .setPositiveButton("Delete", (d, w) -> {
                 int del = 0;
                 HashSet<String> removed = new HashSet<>();
+                ArrayList<Uri> sysDelUris = new ArrayList<>();
                 for (SongItem s : sel) {
                     boolean ok = false;
                     try { ok = s.file.delete(); } catch (Throwable ignored) {}
-                    try {
-                        int rows = getContentResolver().delete(
-                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                            MediaStore.MediaColumns.DATA + "=?",
-                            new String[]{s.file.getAbsolutePath()}
-                        );
-                        if (rows > 0) ok = true;
-                    } catch (Throwable ignored) {}
+                    if (!ok && s.file.exists()) {
+                        Uri u = resolveAudioUri(s.file);
+                        if (u != null) {
+                            try { if (getContentResolver().delete(u, null, null) > 0) ok = true; }
+                            catch (Throwable t) { sysDelUris.add(u); }
+                        }
+                    }
                     if (ok || !s.file.exists()) {
                         del++;
                         removed.add(s.file.getAbsolutePath());
@@ -1170,11 +1277,26 @@ public class DeviceAudioLibraryActivity extends Activity {
                     allSongs.removeIf(item -> removed.contains(item.file.getAbsolutePath()));
                 }
                 exitSelectionMode();
+                if (!sysDelUris.isEmpty() && Build.VERSION.SDK_INT >= 30) {
+                    try {
+                        PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), sysDelUris);
+                        startIntentSenderForResult(pi.getIntentSender(), REQ_AUD_DEL, null, 0, 0, 0);
+                        return;
+                    } catch (Throwable ignored) {}
+                }
                 rebuildFilteredData();
                 Toast.makeText(this, del + " song(s) delete ho gaye", Toast.LENGTH_SHORT).show();
             })
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_AUD_DEL) {
+            scanDeviceAudio();
+        }
     }
 
     private void showSongMenu(final SongItem s, final int pos) {
