@@ -4,7 +4,7 @@ package.name = clipflowsaver
 package.domain = com.clipflowapps
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
-version = 18.4
+version = 18.5
 requirements = python3,kivy,yt-dlp,certifi,urllib3,charset-normalizer==2.1.1,pyjnius
 orientation = portrait
 fullscreen = 0
@@ -13,7 +13,7 @@ android.api = 34
 android.minapi = 24
 android.target_api = 34
 android.enable_androidx = True
-android.gradle_dependencies = androidx.media3:media3-exoplayer:1.3.1
+android.gradle_dependencies = androidx.media3:media3-exoplayer:1.3.1, org.videolan.android:libvlc-all:3.6.0
 android.archs = arm64-v8a
 android.accept_sdk_license = True
 android.add_src = java_src

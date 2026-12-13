@@ -116,7 +116,8 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
 <activity
     android:name="com.clipflowapps.clipflowsaver.DeviceMediaLibrariesActivity"
     android:exported="false"
-    android:configChanges="orientation|screenSize|keyboardHidden"
+    android:supportsPictureInPicture="true"
+    android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
     android:hardwareAccelerated="true"
     android:theme="@android:style/Theme.NoTitleBar" />
 <activity
@@ -363,6 +364,30 @@ def apk_has_libcxx():
     print(f"[PATCH] APK {apks[0]} has libc++_shared.so: {ok}", flush=True)
     return ok
 
+
+def patch_gradle_for_vlc():
+    targets = set(glob.glob(".buildozer/android/platform/**/build.tmpl.gradle", recursive=True))
+    targets.update(glob.glob(".buildozer/android/platform/build-*/dists/*/build.gradle"))
+    block = """
+    packagingOptions {
+        pickFirst '**/libc++_shared.so'
+        exclude 'lib/armeabi-v7a/**'
+        exclude 'lib/x86/**'
+        exclude 'lib/x86_64/**'
+    }
+"""
+    for gf in sorted(targets):
+        try:
+            gtxt = open(gf, encoding="utf-8", errors="ignore").read()
+            if "pickFirst '**/libc++_shared.so'" in gtxt:
+                continue
+            if "android {" in gtxt:
+                new_gtxt = gtxt.replace("android {", "android {" + block, 1)
+                open(gf, "w", encoding="utf-8").write(new_gtxt)
+                print(f"[PATCH] Added LibVLC packagingOptions in {gf}", flush=True)
+        except Exception as e:
+            print(f"[PATCH] Skipped gradle {gf}: {e}", flush=True)
+
 def main():
     os.environ.pop("PIP_NO_BINARY", None)
     ensure_java17()
@@ -371,6 +396,7 @@ def main():
     install_req_sanitizer()
     ensure_libcxx_shared()
     patch_android_manifests()
+    patch_gradle_for_vlc()
     cmd = ["buildozer", "-v", "android", "debug"]
     for attempt in range(1, 5):
         print(f"[PATCH] Starting Buildozer attempt {attempt}...", flush=True)
@@ -378,6 +404,8 @@ def main():
         install_req_sanitizer()
         ensure_libcxx_shared()
         patch_android_manifests()
+        patch_gradle_for_vlc()
+    patch_gradle_for_vlc()
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
             if manifest_has_components() and apk_has_libcxx():
@@ -386,12 +414,16 @@ def main():
             print("[PATCH] Custom components missing in manifest after cold build - patching & repackaging...", flush=True)
             ensure_libcxx_shared()
             patch_android_manifests()
+        patch_gradle_for_vlc()
+    patch_gradle_for_vlc()
             continue
         ensure_android_sdk_tools()
         repair_venvs()
         install_req_sanitizer()
         ensure_libcxx_shared()
         patch_android_manifests()
+        patch_gradle_for_vlc()
+    patch_gradle_for_vlc()
     raise SystemExit(1)
 
 if __name__ == "__main__":
