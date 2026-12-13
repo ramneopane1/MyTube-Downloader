@@ -305,6 +305,7 @@ public class DownloadsLibraryActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == PrivateLockerActivity.REQ_DELETE_ORIG || requestCode == REQ_DL_MULTI_DEL) {
+            MediaDeleteHelper.bumpChangeVersion();
             scanAndRender();
         }
     }
@@ -583,34 +584,14 @@ public class DownloadsLibraryActivity extends Activity {
             // Permanent Delete selected
             new AlertDialog.Builder(this)
                 .setTitle("Permanent Delete " + sel.size() + " file(s)?")
-                .setMessage("Yeh selected files hamesha ke liye delete ho jayengi.")
+                .setMessage("Yeh selected files Gallery, VLC aur My Downloads sab jagah se hamesha ke liye delete ho jayengi.")
                 .setPositiveButton("Delete Forever", (d, w) -> {
-                    int del = 0;
-                    ArrayList<Uri> sysDelUris = new ArrayList<>();
-                    for (MediaItem it : sel) {
-                        boolean ok = false;
-                        try { ok = it.file.delete(); } catch (Throwable ignored) {}
-                        if (!ok && it.file.exists()) {
-                            Uri u = queryMediaStoreUri(it.file);
-                            if (u != null) {
-                                try { if (getContentResolver().delete(u, null, null) > 0) ok = true; }
-                                catch (Throwable t) { sysDelUris.add(u); }
-                            }
-                        }
-                        if (ok || !it.file.exists()) {
-                            del++;
-                            MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null);
-                        }
-                    }
+                    List<File> toDel = new ArrayList<>(sel.size());
+                    for (MediaItem it : sel) toDel.add(it.file);
                     exitSelectionMode();
-                    if (!sysDelUris.isEmpty() && android.os.Build.VERSION.SDK_INT >= 30) {
-                        try {
-                            android.app.PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), sysDelUris);
-                            startIntentSenderForResult(pi.getIntentSender(), REQ_DL_MULTI_DEL, null, 0, 0, 0);
-                            return;
-                        } catch (Throwable ignored) {}
-                    }
-                    Toast.makeText(this, del + " file(s) delete ho gayi!", Toast.LENGTH_SHORT).show();
+                    MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(this, toDel, REQ_DL_MULTI_DEL);
+                    if (r.awaitingSystemConfirm) return;
+                    Toast.makeText(this, r.deletedCount + " file(s) sab jagah se delete ho gayi!", Toast.LENGTH_SHORT).show();
                     scanAndRender();
                 })
                 .setNegativeButton("Cancel", null)
@@ -1105,11 +1086,7 @@ public class DownloadsLibraryActivity extends Activity {
                 meta.put("deletedAt", System.currentTimeMillis());
                 getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit().putString(binName, meta.toString()).apply();
             } catch (Throwable ignored) {}
-            Uri oldUri = queryMediaStoreUri(it.file);
-            if (oldUri != null) {
-                try { getContentResolver().delete(oldUri, null, null); } catch (Throwable ignored) {}
-            }
-            MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null);
+            MediaDeleteHelper.cleanStaleMediaStoreEntry(this, it.file);
             Toast.makeText(this, "Recycle Bin mein move ho gaya!", Toast.LENGTH_SHORT).show();
             scanAndRender();
         } else {
@@ -1345,15 +1322,11 @@ public class DownloadsLibraryActivity extends Activity {
             .setMessage(it.name + "\n\nRecycle Bin se aap ise kabhi bhi wapis Restore kar sakte hain.")
             .setPositiveButton("Recycle Bin", (d, w) -> moveToRecycleBin(it))
             .setNeutralButton("Permanent Delete", (d, w) -> {
-                boolean ok = it.file.delete();
-                if (!ok) {
-                    Uri u = queryMediaStoreUri(it.file);
-                    if (u != null) {
-                        try { ok = getContentResolver().delete(u, null, null) > 0; } catch (Throwable ignored) {}
-                    }
-                }
-                if (ok) {
-                    MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null);
+                MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(
+                    this, Collections.singletonList(it.file), REQ_DL_MULTI_DEL
+                );
+                if (r.awaitingSystemConfirm) return;
+                if (r.deletedCount > 0) {
                     Toast.makeText(this, "Permanently deleted!", Toast.LENGTH_SHORT).show();
                     scanAndRender();
                 } else {
@@ -1368,23 +1341,17 @@ public class DownloadsLibraryActivity extends Activity {
         if (it == null || it.file == null) return;
         new android.app.AlertDialog.Builder(this)
             .setTitle("Permanent Delete?")
-            .setMessage("Kya aap \"" + it.name + "\" ko hamesha ke liye delete karna chahte hain?\n\nYeh Recycle Bin mein nahi jayega aur wapas nahi aayega.")
+            .setMessage("Kya aap \"" + it.name + "\" ko hamesha ke liye delete karna chahte hain?\n\nYeh Gallery, VLC aur My Downloads sab jagah se delete ho jayega.")
             .setPositiveButton("Confirm Delete", (d, w) -> {
-                try {
-                    boolean delOk = it.file.delete();
-                    if (!delOk) {
-                        Uri u = queryMediaStoreUri(it.file);
-                        if (u != null) { try { delOk = getContentResolver().delete(u, null, null) > 0; } catch (Throwable ignored) {} }
-                    }
-                    if (delOk) {
-                        try { android.media.MediaScannerConnection.scanFile(this, new String[]{it.file.getAbsolutePath()}, null, null); } catch (Throwable ignored) {}
-                        android.widget.Toast.makeText(this, "File permanent delete ho gayi!", android.widget.Toast.LENGTH_SHORT).show();
-                        scanAndRender();
-                    } else {
-                        android.widget.Toast.makeText(this, "File delete nahi ho payi", android.widget.Toast.LENGTH_SHORT).show();
-                    }
-                } catch (Throwable t) {
-                    android.widget.Toast.makeText(this, "Delete error: " + t.getMessage(), android.widget.Toast.LENGTH_SHORT).show();
+                MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(
+                    this, Collections.singletonList(it.file), REQ_DL_MULTI_DEL
+                );
+                if (r.awaitingSystemConfirm) return;
+                if (r.deletedCount > 0) {
+                    android.widget.Toast.makeText(this, "File sab jagah se permanent delete ho gayi!", android.widget.Toast.LENGTH_SHORT).show();
+                    scanAndRender();
+                } else {
+                    android.widget.Toast.makeText(this, "File delete nahi ho payi", android.widget.Toast.LENGTH_SHORT).show();
                 }
             })
             .setNegativeButton("Cancel", null)

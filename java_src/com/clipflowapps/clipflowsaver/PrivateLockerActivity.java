@@ -456,6 +456,7 @@ public class PrivateLockerActivity extends Activity {
         } catch (Throwable ignored) {}
 
         deleteOriginalFileCompletely(ctx, src, null);
+        MediaDeleteHelper.bumpChangeVersion();
         return true;
     }
 

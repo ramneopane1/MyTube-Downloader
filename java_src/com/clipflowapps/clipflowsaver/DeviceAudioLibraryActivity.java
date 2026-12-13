@@ -80,6 +80,7 @@ public class DeviceAudioLibraryActivity extends Activity {
     private int sortBy = 0; // 0=Name, 1=Date, 2=Duration
     private boolean sortAsc = true;
     private boolean isScanning = false;
+    private long lastMediaSyncVer = -1L;
     private boolean selectionMode = false;
     private final LinkedHashSet<String> selectedPaths = new LinkedHashSet<>();
     private LinearLayout topBar;
@@ -673,6 +674,16 @@ public class DeviceAudioLibraryActivity extends Activity {
         updateMiniPlayer();
         MAIN.removeCallbacks(miniTicker);
         MAIN.post(miniTicker);
+        if (!allSongs.isEmpty()) {
+            allSongs.removeIf(s -> s.file == null || !s.file.exists());
+            long ver = MediaDeleteHelper.getChangeVersion();
+            if (ver != lastMediaSyncVer) {
+                lastMediaSyncVer = ver;
+                scanDeviceAudio();
+            } else {
+                rebuildFilteredData();
+            }
+        }
     }
 
     @Override
@@ -845,6 +856,7 @@ public class DeviceAudioLibraryActivity extends Activity {
             }
             MAIN.post(() -> {
                 isScanning = false;
+                lastMediaSyncVer = MediaDeleteHelper.getChangeVersion();
                 allSongs.clear();
                 allSongs.addAll(found.values());
                 rebuildFilteredData();
@@ -1253,39 +1265,21 @@ public class DeviceAudioLibraryActivity extends Activity {
     private void confirmDeleteSongs(final List<SongItem> sel) {
         new AlertDialog.Builder(this)
             .setTitle("Delete " + sel.size() + " song(s)?")
-            .setMessage("Yeh selected audio files phone se permanently delete ho jayengi.")
+            .setMessage("Yeh selected audio files sab jagah se permanently delete ho jayengi.")
             .setPositiveButton("Delete", (d, w) -> {
-                int del = 0;
+                List<File> files = new ArrayList<>(sel.size());
                 HashSet<String> removed = new HashSet<>();
-                ArrayList<Uri> sysDelUris = new ArrayList<>();
                 for (SongItem s : sel) {
-                    boolean ok = false;
-                    try { ok = s.file.delete(); } catch (Throwable ignored) {}
-                    if (!ok && s.file.exists()) {
-                        Uri u = resolveAudioUri(s.file);
-                        if (u != null) {
-                            try { if (getContentResolver().delete(u, null, null) > 0) ok = true; }
-                            catch (Throwable t) { sysDelUris.add(u); }
-                        }
-                    }
-                    if (ok || !s.file.exists()) {
-                        del++;
-                        removed.add(s.file.getAbsolutePath());
-                    }
-                }
-                if (!removed.isEmpty()) {
-                    allSongs.removeIf(item -> removed.contains(item.file.getAbsolutePath()));
+                    files.add(s.file);
+                    removed.add(s.file.getAbsolutePath());
                 }
                 exitSelectionMode();
-                if (!sysDelUris.isEmpty() && Build.VERSION.SDK_INT >= 30) {
-                    try {
-                        PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), sysDelUris);
-                        startIntentSenderForResult(pi.getIntentSender(), REQ_AUD_DEL, null, 0, 0, 0);
-                        return;
-                    } catch (Throwable ignored) {}
-                }
+                MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(this, files, REQ_AUD_DEL);
+                if (r.awaitingSystemConfirm) return;
+                allSongs.removeIf(item -> removed.contains(item.file.getAbsolutePath()) || !item.file.exists());
+                lastMediaSyncVer = MediaDeleteHelper.getChangeVersion();
                 rebuildFilteredData();
-                Toast.makeText(this, del + " song(s) delete ho gaye", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, r.deletedCount + " song(s) sab jagah se delete ho gaye!", Toast.LENGTH_SHORT).show();
             })
             .setNegativeButton("Cancel", null)
             .show();
@@ -1295,12 +1289,13 @@ public class DeviceAudioLibraryActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_AUD_DEL) {
+            MediaDeleteHelper.bumpChangeVersion();
             scanDeviceAudio();
         }
     }
 
     private void showSongMenu(final SongItem s, final int pos) {
-        String[] opts = {"Play now", "Play next", "Add to queue", "Select multiple", "Share", "Song details"};
+        String[] opts = {"Play now", "Play next", "Add to queue", "Select multiple", "Share", "Delete", "Song details"};
         new AlertDialog.Builder(this)
             .setTitle(s.title)
             .setItems(opts, (d, w) -> {
@@ -1320,6 +1315,8 @@ public class DeviceAudioLibraryActivity extends Activity {
                 } else if (w == 4) {
                     shareAudioFile(s.file);
                 } else if (w == 5) {
+                    confirmDeleteSongs(Collections.singletonList(s));
+                } else if (w == 6) {
                     double mb = s.sizeBytes / 1048576.0;
                     new AlertDialog.Builder(this)
                         .setTitle("Audio Details")

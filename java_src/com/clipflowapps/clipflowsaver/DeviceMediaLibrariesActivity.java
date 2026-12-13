@@ -144,6 +144,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private boolean videoGridMode = true;
     private boolean isScanning = false;
     private boolean scanDone = false;
+    private long lastMediaSyncVer = -1L;
     private boolean selectionMode = false;
     private final LinkedHashSet<String> selectedPaths = new LinkedHashSet<>();
     private LinearLayout topBar;
@@ -750,6 +751,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
             TextView tv = new TextView(this);
             tv.setText(subNames[i]);
+            tv.setSingleLine(true);
             tv.setTextSize(13.5f);
             tv.setTypeface(null, Typeface.BOLD);
             tv.setPadding(0, dp(4), 0, dp(9));
@@ -759,7 +761,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             subTabLines[i] = line;
 
             col.addView(tv);
-            col.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+            col.addView(line, new LinearLayout.LayoutParams(dp(76), dp(3)));
             col.setOnClickListener(v -> {
                 videoSubTab = idx;
                 drillFolderPath = null;
@@ -965,7 +967,18 @@ public class DeviceMediaLibrariesActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (scanDone) rebuildFilteredData();
+        if (scanDone) {
+            allVideos.removeIf(x -> x.file == null || !x.file.exists());
+            allImages.removeIf(x -> x.file == null || !x.file.exists());
+            allPdfs.removeIf(x -> x.file == null || !x.file.exists());
+            long ver = MediaDeleteHelper.getChangeVersion();
+            if (ver != lastMediaSyncVer) {
+                lastMediaSyncVer = ver;
+                scanAllDeviceMedia();
+            } else {
+                rebuildFilteredData();
+            }
+        }
     }
 
     @Override
@@ -1317,6 +1330,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             MAIN.post(() -> {
                 isScanning = false;
                 scanDone = true;
+                lastMediaSyncVer = MediaDeleteHelper.getChangeVersion();
                 allVideos.clear(); allVideos.addAll(vids.values());
                 allImages.clear(); allImages.addAll(imgs.values());
                 allPdfs.clear(); allPdfs.addAll(pdfs.values());
@@ -2406,41 +2420,23 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private void confirmDeleteMediaItems(final List<MediaItem> sel) {
         new AlertDialog.Builder(this)
             .setTitle("Delete " + sel.size() + " file(s)?")
-            .setMessage("Yeh selected files phone se permanently delete ho jayengi.")
+            .setMessage("Yeh selected files Gallery, VLC aur My Downloads sab jagah se permanently delete ho jayengi.")
             .setPositiveButton("Delete", (d, w) -> {
-                int del = 0;
+                List<File> files = new ArrayList<>(sel.size());
                 HashSet<String> removed = new HashSet<>();
-                ArrayList<Uri> sysDelUris = new ArrayList<>();
                 for (MediaItem m : sel) {
-                    boolean ok = false;
-                    try { ok = m.file.delete(); } catch (Throwable ignored) {}
-                    if (!ok && m.file.exists()) {
-                        Uri u = queryMediaStoreUriSafe(m.file);
-                        if (u != null) {
-                            try { if (getContentResolver().delete(u, null, null) > 0) ok = true; }
-                            catch (Throwable t) { sysDelUris.add(u); }
-                        }
-                    }
-                    if (ok || !m.file.exists()) {
-                        del++;
-                        removed.add(m.file.getAbsolutePath());
-                    }
-                }
-                if (!removed.isEmpty()) {
-                    allVideos.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
-                    allImages.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
-                    allPdfs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                    files.add(m.file);
+                    removed.add(m.file.getAbsolutePath());
                 }
                 exitSelectionMode();
-                if (!sysDelUris.isEmpty() && Build.VERSION.SDK_INT >= 30) {
-                    try {
-                        PendingIntent pi = MediaStore.createDeleteRequest(getContentResolver(), sysDelUris);
-                        startIntentSenderForResult(pi.getIntentSender(), REQ_MED_DEL, null, 0, 0, 0);
-                        return;
-                    } catch (Throwable ignored) {}
-                }
+                MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(this, files, REQ_MED_DEL);
+                if (r.awaitingSystemConfirm) return;
+                allVideos.removeIf(x -> removed.contains(x.file.getAbsolutePath()) || !x.file.exists());
+                allImages.removeIf(x -> removed.contains(x.file.getAbsolutePath()) || !x.file.exists());
+                allPdfs.removeIf(x -> removed.contains(x.file.getAbsolutePath()) || !x.file.exists());
+                lastMediaSyncVer = MediaDeleteHelper.getChangeVersion();
                 rebuildFilteredData();
-                Toast.makeText(this, del + " file(s) delete ho gayi", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, r.deletedCount + " file(s) sab jagah se delete ho gayi!", Toast.LENGTH_SHORT).show();
             })
             .setNegativeButton("Cancel", null)
             .show();
@@ -2450,14 +2446,15 @@ public class DeviceMediaLibrariesActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_MED_DEL) {
+            MediaDeleteHelper.bumpChangeVersion();
             scanAllDeviceMedia();
         }
     }
 
     private void showItemMenu(final MediaItem item, final int pos) {
         String[] opts = (item.type == TYPE_VIDEO)
-            ? new String[]{"Play", "Play next", "Add to queue", "Select multiple", "Play as audio", "Share", "Video information"}
-            : new String[]{"Open", "Select multiple", "Share", "File details"};
+            ? new String[]{"Play", "Play next", "Add to queue", "Select multiple", "Play as audio", "Share", "Delete", "Video information"}
+            : new String[]{"Open", "Select multiple", "Share", "Delete", "File details"};
         new AlertDialog.Builder(this)
             .setTitle(item.title)
             .setItems(opts, (d, w) -> {
@@ -2465,9 +2462,10 @@ public class DeviceMediaLibrariesActivity extends Activity {
                     if (w == 0) openVideoPlayer(item);
                     else if (w == 1) ProVideoPlayer.enqueueNextVideos(this, Collections.singletonList(item.file), Collections.singletonList(item.title));
                     else if (w == 2) ProVideoPlayer.enqueueEndVideos(this, Collections.singletonList(item.file), Collections.singletonList(item.title));
-                    else if (w == 3) { selectionMode = true; selectedPaths.add(item.file.getAbsolutePath()); updateSelectionUi(); listAdapter.notifyDataSetChanged(); }
+                    else if (w == 3) { selectionMode = true; selectedPaths.add(item.file.getAbsolutePath()); buildVideoGridEntries(); updateSelectionUi(); listAdapter.notifyDataSetChanged(); }
                     else if (w == 4) ProAudioPlayer.show(this, item.file, item.title, () -> shareFile(item.file, "video/*"));
                     else if (w == 5) shareFile(item.file, "video/*");
+                    else if (w == 6) confirmDeleteMediaItems(Collections.singletonList(item));
                     else showFileDetails(item);
                 } else {
                     if (w == 0) {
@@ -2480,6 +2478,8 @@ public class DeviceMediaLibrariesActivity extends Activity {
                         listAdapter.notifyDataSetChanged();
                     } else if (w == 2) {
                         shareFile(item.file, item.type == TYPE_IMAGE ? "image/*" : "application/pdf");
+                    } else if (w == 3) {
+                        confirmDeleteMediaItems(Collections.singletonList(item));
                     } else {
                         showFileDetails(item);
                     }
