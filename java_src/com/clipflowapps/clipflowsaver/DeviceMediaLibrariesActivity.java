@@ -2029,7 +2029,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             .setTitle("Rename File")
             .setView(et)
             .setPositiveButton("Save", (d, w) -> {
-                String clean = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_\- .]", "");
+                String clean = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
                 if (clean.isEmpty()) return;
                 File dst = new File(item.file.getParentFile(), clean + ext);
                 if (dst.exists()) { Toast.makeText(this, "Is naam ki file pehle se hai", Toast.LENGTH_SHORT).show(); return; }

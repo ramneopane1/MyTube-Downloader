@@ -481,7 +481,7 @@ public class DownloadsLibraryActivity extends Activity {
                     .setTitle("Batch Rename (" + sel.size() + " files)")
                     .setView(et)
                     .setPositiveButton("Rename All", (d, w) -> {
-                        String pref = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_\- .]", "");
+                        String pref = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
                         if (pref.isEmpty()) return;
                         int okCnt = 0;
                         int idx = 1;
