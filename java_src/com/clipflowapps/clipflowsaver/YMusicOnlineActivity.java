@@ -122,11 +122,11 @@ public class YMusicOnlineActivity extends Activity {
     private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(4);
     private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(140);
     private static final LruCache<String, Bitmap> RAW_THUMB_CACHE = new LruCache<String, Bitmap>(65);
-    private static final Map<String, List<TrackItem>> FEED_MEM_CACHE = new HashMap<>();
-    private static final Map<String, String> FEED_CID_CACHE = new HashMap<>();
-    private static final Map<String, String> KNOWN_TITLE_VID_MAP = new HashMap<>();
-    private static final Map<String, String> RESOLVED_PL_THUMBS = new HashMap<>();
-    private static final Map<String, String> RESOLVED_PL_IDS = new HashMap<>();
+    private static final Map<String, List<TrackItem>> FEED_MEM_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, String> FEED_CID_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, String> KNOWN_TITLE_VID_MAP = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, String> RESOLVED_PL_THUMBS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, String> RESOLVED_PL_IDS = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final String[] TAB_TITLES = {"Home", "Trending music", "Recommended", "Top Charts", "Library"};
 
@@ -1476,9 +1476,9 @@ public class YMusicOnlineActivity extends Activity {
                 ytLoginPillView.setPadding(dp(11), dp(5), dp(11), dp(5));
                 ytLoginPillView.setBackground(roundBg(
                     android.graphics.Color.parseColor("#261B12"),
-                    dp(14),
-                    dp(1),
-                    android.graphics.Color.parseColor("#FF6D00")
+                    14,
+                    android.graphics.Color.parseColor("#FF6D00"),
+                    1
                 ));
                 android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
                     android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -3689,7 +3689,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v18.2");
+        dSub.setText("Audio & Video Hub  ·  v18.3");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3810,7 +3810,7 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (ytBetaCtrl != null) { super.onDestroy(); ytBetaCtrl.onDestroy(); return; }
+        if (ytBetaCtrl != null) { ytBetaCtrl.onDestroy(); super.onDestroy(); return; }
         tickerRunning = false;
         mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();

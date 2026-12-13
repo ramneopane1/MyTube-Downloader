@@ -758,6 +758,7 @@ public class PrivateLockerActivity extends Activity {
                             .edit().putString("item_" + vaultName, meta.toString()).apply();
                     } catch (Throwable ignored) {}
                     mainHandler.post(() -> {
+                        if (isFinishing()) return;
                         Toast.makeText(this, "Locker mein save ho gaya! (Original file aap Gallery se hata sakte hain)", Toast.LENGTH_LONG).show();
                         scanAndRenderVault();
                     });
@@ -885,7 +886,14 @@ public class PrivateLockerActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             try {
-                Bitmap b = BitmapFactory.decodeFile(it.file.getAbsolutePath());
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(it.file.getAbsolutePath(), o);
+                int s = 1;
+                while ((o.outWidth / s) > 1600 || (o.outHeight / s) > 1600) s *= 2;
+                BitmapFactory.Options o2 = new BitmapFactory.Options();
+                o2.inSampleSize = s;
+                Bitmap b = BitmapFactory.decodeFile(it.file.getAbsolutePath(), o2);
                 if (b != null) iv.setImageBitmap(b);
             } catch (Throwable ignored) {}
             root.addView(iv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));

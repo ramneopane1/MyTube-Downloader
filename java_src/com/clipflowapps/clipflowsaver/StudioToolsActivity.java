@@ -1051,6 +1051,7 @@ public class StudioToolsActivity extends Activity {
             final boolean fOk = ok;
             mainHandler.post(() -> {
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
+                if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 if (fOk) handleSelectedFile(tmp, dispName, true, 0L, -1L);
                 else handleSelectedFile(src, dispName, false, 0L, -1L);
             });
@@ -1075,6 +1076,7 @@ public class StudioToolsActivity extends Activity {
             final boolean fOk = ok;
             mainHandler.post(() -> {
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
+                if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 if (fOk) handleSelectedFile(tmp, dispName, true, 0L, -1L);
                 else Toast.makeText(this, "File read nahi ho payi", Toast.LENGTH_SHORT).show();
             });
@@ -1148,18 +1150,27 @@ public class StudioToolsActivity extends Activity {
                 cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
                 Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
                 if (uri != null) {
+                    boolean wrote = false;
                     try (InputStream in = new FileInputStream(tempFile);
                          OutputStream out = getContentResolver().openOutputStream(uri)) {
                         if (out != null) {
                             byte[] buf = new byte[32768];
                             int n;
                             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                            wrote = true;
                         }
+                    } catch (Throwable wErr) {
+                        try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored2) {}
+                        throw wErr;
                     }
-                    ContentValues done = new ContentValues();
-                    done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                    getContentResolver().update(uri, done, null, null);
-                    return "Download/MyTube/" + subFolder + "/" + outName;
+                    if (!wrote) {
+                        try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored2) {}
+                    } else {
+                        ContentValues done = new ContentValues();
+                        done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                        getContentResolver().update(uri, done, null, null);
+                        return "Download/MyTube/" + subFolder + "/" + outName;
+                    }
                 }
             } catch (Throwable ignored) {}
         }
@@ -1665,6 +1676,7 @@ public class StudioToolsActivity extends Activity {
             final String fErr = lastFfmpegErr;
             mainHandler.post(() -> {
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
+                if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 if (finalCount > 0) {
                     new AlertDialog.Builder(this)
                         .setTitle("Status Clips Ready!")

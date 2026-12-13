@@ -413,9 +413,14 @@ public class ProVideoPlayer {
                 if (vw > 0 && vh > 0 && (vw * 2.35f >= vh) && (vh * 2.35f >= vw)) {
                     pb.setAspectRatio(new android.util.Rational(vw, vh));
                 }
-                if (!act.enterPictureInPictureMode(pb.build())) {
+                try {
+                    if (!act.enterPictureInPictureMode(pb.build())) {
+                        restoreFull.run();
+                        flashOsd.accept("PiP start nahi ho paya");
+                    }
+                } catch (Throwable pe) {
                     restoreFull.run();
-                    flashOsd.accept("PiP start nahi ho paya");
+                    flashOsd.accept("PiP error: " + pe.getMessage());
                 }
             } catch (Throwable e) {
                 try { dlg.show(); } catch (Throwable ignored) {}

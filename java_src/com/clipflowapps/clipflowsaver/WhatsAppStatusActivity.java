@@ -631,16 +631,50 @@ public class WhatsAppStatusActivity extends Activity {
     private void saveStatusFile(StatusItem it, String outFileName, Button btn) {
         try {
             String sub = currentIsBiz ? "MyTube/WA_Business_Status" : "MyTube/WhatsAppStatus";
-            File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), sub);
-            if (!outDir.exists()) outDir.mkdirs();
-            File outFile = new File(outDir, outFileName);
-            try (InputStream in = getContentResolver().openInputStream(it.uri);
-                 FileOutputStream out = new FileOutputStream(outFile)) {
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            String mime = it.isVideo ? "video/mp4" : ("png".equals(it.ext) ? "image/png" : ("webp".equals(it.ext) ? "image/webp" : "image/jpeg"));
+            boolean saved = false;
+            if (Build.VERSION.SDK_INT >= 29) {
+                Uri inserted = null;
+                try {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, outFileName);
+                    cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                    cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + sub);
+                    cv.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+                    inserted = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (inserted != null) {
+                        try (InputStream in = getContentResolver().openInputStream(it.uri);
+                             java.io.OutputStream out = getContentResolver().openOutputStream(inserted)) {
+                            if (in == null || out == null) throw new Exception("Stream open failed");
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                        android.content.ContentValues done = new android.content.ContentValues();
+                        done.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                        getContentResolver().update(inserted, done, null, null);
+                        saved = true;
+                    }
+                } catch (Throwable t) {
+                    if (inserted != null) { try { getContentResolver().delete(inserted, null, null); } catch (Throwable ignored) {} }
+                }
             }
-            MediaScannerConnection.scanFile(this, new String[]{outFile.getAbsolutePath()}, null, null);
+            if (!saved) {
+                File outDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), sub);
+                if (!outDir.exists()) outDir.mkdirs();
+                File outFile = new File(outDir, outFileName);
+                try (InputStream in = getContentResolver().openInputStream(it.uri);
+                     FileOutputStream out = new FileOutputStream(outFile)) {
+                    if (in == null) throw new Exception("Status file nahi mila");
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                } catch (Exception ex) {
+                    try { if (outFile.exists() && outFile.length() == 0) outFile.delete(); } catch (Throwable ignored) {}
+                    throw ex;
+                }
+                MediaScannerConnection.scanFile(this, new String[]{outFile.getAbsolutePath()}, new String[]{mime}, null);
+            }
             markSaved(it.rawName);
             if (btn != null) {
                 btn.setText("Saved ✓");

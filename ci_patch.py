@@ -77,7 +77,7 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             android:hardwareAccelerated="true"
             android:theme="@android:style/Theme.NoTitleBar" />
         <activity android:name="com.clipflowapps.clipflowsaver.WhatsAppStatusActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
-        <activity android:name="com.clipflowapps.clipflowsaver.DownloadsLibraryActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <activity android:name="com.clipflowapps.clipflowsaver.DownloadsLibraryActivity" android:exported="false" android:supportsPictureInPicture="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:theme="@android:style/Theme.Black.NoTitleBar" />
         <provider android:name="com.clipflowapps.clipflowsaver.UpdateApkProvider" android:authorities="com.clipflowapps.clipflowsaver.updateprovider" android:exported="false" android:grantUriPermissions="true" />
         <receiver android:name="com.clipflowapps.clipflowsaver.UpdateInstallReceiver" android:exported="false">
             <intent-filter>
@@ -85,7 +85,7 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             </intent-filter>
         </receiver>
         <activity android:name="com.clipflowapps.clipflowsaver.StudioToolsActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
-        <activity android:name="com.clipflowapps.clipflowsaver.PrivateLockerActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <activity android:name="com.clipflowapps.clipflowsaver.PrivateLockerActivity" android:exported="false" android:supportsPictureInPicture="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:theme="@android:style/Theme.Black.NoTitleBar" />
         <service android:name="com.clipflowapps.clipflowsaver.UpdateCheckJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name="com.clipflowapps.clipflowsaver.UpdateActionReceiver" android:exported="false" />
         <activity

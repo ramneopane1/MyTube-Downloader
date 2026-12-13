@@ -422,6 +422,7 @@ public class YouTubeBetaController {
     }
 
     private void updateVideoContext(String vid, String title, String author) {
+        if (act == null || act.isFinishing()) return;
         String cleanVid = (vid != null && vid.length() == 11) ? vid : "";
         currentVid = cleanVid;
         if (title != null && !title.trim().isEmpty()) currentTitle = title.trim();
@@ -746,9 +747,18 @@ public class YouTubeBetaController {
     }
 
     public void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        try { if (customView != null) exitFullscreen(); } catch (Throwable ignored) {}
         try {
             if (webView != null) {
                 webView.stopLoading();
+                webView.loadUrl("about:blank");
+                try {
+                    if (webView.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) webView.getParent()).removeView(webView);
+                    }
+                } catch (Throwable ignored) {}
+                webView.removeAllViews();
                 webView.destroy();
                 webView = null;
             }

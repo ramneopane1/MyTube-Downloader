@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class YMusicDownloadSheet {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final AtomicInteger NOTIF_SEQ = new AtomicInteger(4200);
+    private static final AtomicInteger NOTIF_SEQ = new AtomicInteger(5200);
     private static final String PREF_NAME = "mytube_ym_dl_v114";
     private static final int ORANGE = 0xFFD97226;
     private static final int ORANGE_BTN = 0xFFC5611B;
@@ -473,7 +473,7 @@ public class YMusicDownloadSheet {
                     }
                 }
                 MAIN.post(() -> {
-                    if (!dlg.isShowing()) return;
+                    if (act.isFinishing() || (Build.VERSION.SDK_INT >= 17 && act.isDestroyed()) || !dlg.isShowing()) return;
                     if (!durStr.isEmpty()) {
                         tvDurBadge.setText(durStr);
                         tvDurBadge.setVisibility(View.VISIBLE);
@@ -580,9 +580,17 @@ public class YMusicDownloadSheet {
                 String jobId = st.optString("job", "");
                 postNotif(ctx, nm, chId, nid, "Downloading " + fmt.toUpperCase() + "...", name, 5, true, false);
 
+                int pollErrs = 0;
                 for (int tries = 0; tries < 900; tries++) {
                     Thread.sleep(700);
-                    String js = httpGet("http://127.0.0.1:" + port + "/dl_status?job=" + jobId, 8000);
+                    String js;
+                    try {
+                        js = httpGet("http://127.0.0.1:" + port + "/dl_status?job=" + jobId, 8000);
+                        pollErrs = 0;
+                    } catch (Throwable pe) {
+                        if (++pollErrs >= 6) throw pe;
+                        continue;
+                    }
                     if (js == null || js.isEmpty()) continue;
                     JSONObject j = new JSONObject(js);
                     int pct = j.optInt("pct", 0);
@@ -604,6 +612,7 @@ public class YMusicDownloadSheet {
                         postNotif(ctx, nm, chId, nid, stage + " (" + pct + "%)", name, pct, pct <= 0, false);
                     }
                 }
+                postNotif(ctx, nm, chId, nid, "Download timeout", name, 0, false, true);
             } catch (Throwable t) {
                 postNotif(ctx, nm, chId, nid, "Download error", String.valueOf(t.getMessage()), 0, false, true);
             }
