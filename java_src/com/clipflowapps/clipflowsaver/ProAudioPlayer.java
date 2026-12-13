@@ -177,7 +177,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "19.3";
+            String curVer = "19.4";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -2091,21 +2091,26 @@ public class ProAudioPlayer {
         LinkedHashMap<String, File> map = new LinkedHashMap<>();
         List<File> dirs = new ArrayList<>();
         if (target.getParentFile() != null) dirs.add(target.getParentFile());
-        File mtMp3 = new File("/sdcard/Download/MyTube/MP3");
+        File mtMp3 = new File("/storage/emulated/0/Download/MyTube/MP3");
         if (mtMp3.isDirectory()) dirs.add(mtMp3);
+        String targetNorm = target.getAbsolutePath().replaceFirst("^(/mnt)?/sdcard/", "/storage/emulated/0/");
         for (File d : dirs) {
             File[] fs = d.listFiles();
             if (fs == null) continue;
             for (File f : fs) {
-                if (f.isFile() && f.length() > 1000 && isAudioFile(f.getName())) map.put(f.getAbsolutePath(), f);
+                if (f == null || !f.isFile() || f.length() <= 1000 || f.getName().startsWith(".")) continue;
+                if (isAudioFile(f.getName())) {
+                    String np = f.getAbsolutePath().replaceFirst("^(/mnt)?/sdcard/", "/storage/emulated/0/");
+                    if (!map.containsKey(np)) map.put(np, new File(np));
+                }
             }
         }
-        map.put(target.getAbsolutePath(), target);
+        map.put(targetNorm, new File(targetNorm));
         queue.addAll(map.values());
         Collections.sort(queue, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
         curIdx = 0;
         for (int i = 0; i < queue.size(); i++) {
-            if (queue.get(i).getAbsolutePath().equals(target.getAbsolutePath())) { curIdx = i; break; }
+            if (queue.get(i).getAbsolutePath().equals(targetNorm)) { curIdx = i; break; }
         }
     }
 

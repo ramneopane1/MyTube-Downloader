@@ -824,7 +824,11 @@ public class DeviceAudioLibraryActivity extends Activity {
                         long dur = (iDur >= 0) ? c.getLong(iDur) : 0L;
                         long dt = (iDate >= 0) ? c.getLong(iDate) : (f.lastModified() / 1000L);
                         long sz = (iSize >= 0) ? c.getLong(iSize) : f.length();
-                        found.put(f.getAbsolutePath(), new SongItem(f, t.trim(), ar.trim(), al.trim(), dur, dt, sz));
+                        String np = normAudioPath(f);
+                        SongItem prev = found.get(np);
+                        if (prev == null || (prev.durationMs <= 0 && dur > 0)) {
+                            found.put(np, new SongItem(new File(np), t.trim(), ar.trim(), al.trim(), dur, dt, sz));
+                        }
                     }
                 }
             } catch (Throwable ignored) {
@@ -834,19 +838,21 @@ public class DeviceAudioLibraryActivity extends Activity {
 
             // 2. Fallback directory scan for MyTube / Download / Music
             File[] extraDirs = {
-                new File("/sdcard/Download/MyTube/MP3"),
-                new File("/sdcard/Download"),
-                new File("/sdcard/Music")
+                new File("/storage/emulated/0/Download/MyTube/MP3"),
+                new File("/storage/emulated/0/Download"),
+                new File("/storage/emulated/0/Music")
             };
             for (File d : extraDirs) {
                 if (!d.isDirectory()) continue;
                 File[] fs = d.listFiles();
                 if (fs == null) continue;
                 for (File f : fs) {
-                    if (!f.isFile() || f.length() < 4096 || found.containsKey(f.getAbsolutePath())) continue;
+                    if (f == null || !f.isFile() || f.length() < 4096) continue;
+                    String np = normAudioPath(f);
+                    if (found.containsKey(np)) continue;
                     String l = f.getName().toLowerCase(Locale.US);
                     if (l.endsWith(".mp3") || l.endsWith(".m4a") || l.endsWith(".aac") || l.endsWith(".opus") || l.endsWith(".flac") || l.endsWith(".wav") || l.endsWith(".ogg")) {
-                        found.put(f.getAbsolutePath(), new SongItem(f, cleanName(f.getName()), "MyTube Music", "Downloads", 0L, f.lastModified() / 1000L, f.length()));
+                        found.put(np, new SongItem(new File(np), cleanName(f.getName()), "MyTube Music", "Downloads", 0L, f.lastModified() / 1000L, f.length()));
                     }
                 }
             }
@@ -855,6 +861,21 @@ public class DeviceAudioLibraryActivity extends Activity {
             if (!lockedKeys.isEmpty()) {
                 found.values().removeIf(s -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, s.file, false));
             }
+            LinkedHashMap<String, SongItem> deduped = new LinkedHashMap<>();
+            HashSet<String> seenFp = new HashSet<>();
+            for (Map.Entry<String, SongItem> en : found.entrySet()) {
+                SongItem si = en.getValue();
+                String fpName = si.file.getName().toLowerCase(Locale.US) + "|" + si.sizeBytes;
+                String fpTag = (si.durationMs > 0)
+                    ? (si.title.toLowerCase(Locale.US) + "|" + si.durationMs + "|" + si.sizeBytes)
+                    : "";
+                if (seenFp.contains(fpName) || (!fpTag.isEmpty() && seenFp.contains(fpTag))) continue;
+                seenFp.add(fpName);
+                if (!fpTag.isEmpty()) seenFp.add(fpTag);
+                deduped.put(en.getKey(), si);
+            }
+            found.clear();
+            found.putAll(deduped);
             MAIN.post(() -> {
                 isScanning = false;
                 lastMediaSyncVer = MediaDeleteHelper.getChangeVersion();
@@ -879,6 +900,15 @@ public class DeviceAudioLibraryActivity extends Activity {
         File parent = f.getParentFile();
         if (parent != null && new File(parent, ".nomedia").exists()) return true;
         return false;
+    }
+
+    private static String normAudioPath(File f) {
+        if (f == null) return "";
+        String p = f.getAbsolutePath();
+        try { p = f.getCanonicalPath(); } catch (Throwable ignored) {}
+        if (p.startsWith("/sdcard/")) p = "/storage/emulated/0/" + p.substring(8);
+        else if (p.startsWith("/mnt/sdcard/")) p = "/storage/emulated/0/" + p.substring(12);
+        return p;
     }
 
     private void rebuildFilteredData() {
