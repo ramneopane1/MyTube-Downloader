@@ -37,7 +37,8 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService SCAN_POOL = Executors.newSingleThreadExecutor();
     private static final ExecutorService THUMB_POOL = Executors.newFixedThreadPool(3);
-    private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<>(140);
+    private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<>(240);
+    private static final LruCache<String, Bitmap> ROUND_CACHE = new LruCache<>(240);
 
     private static class MediaItem {
         final int type;
@@ -172,6 +173,15 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private static String fmtDate(long sec) {
         if (sec <= 0) return "";
         return new SimpleDateFormat("dd MMM yyyy", Locale.US).format(new Date(sec * 1000L));
+    }
+
+    private static Bitmap getCachedRoundBmp(String key, Bitmap src, int wPx, int hPx, int radPx) {
+        String rk = key + ":" + wPx + "x" + hPx;
+        Bitmap hit = ROUND_CACHE.get(rk);
+        if (hit != null && !hit.isRecycled()) return hit;
+        Bitmap rb = roundBmp(src, wPx, hPx, radPx);
+        if (rb != null) ROUND_CACHE.put(rk, rb);
+        return rb;
     }
 
     private static Bitmap roundBmp(Bitmap src, int wPx, int hPx, int radPx) {
@@ -1401,12 +1411,12 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
                 Bitmap cached = THUMB_CACHE.get(key);
                 if (cached != null) {
-                    iv.setImageBitmap(roundBmp(cached, cardW, thumbH, dp(8)));
+                    iv.setImageBitmap(getCachedRoundBmp(key, cached, cardW, thumbH, dp(8)));
                 } else {
                     iv.setImageBitmap(roundBmp(makePlaceholderBmp(TYPE_VIDEO), cardW, thumbH, dp(8)));
                     THUMB_POOL.submit(() -> {
                         final Bitmap bmp = loadThumbSync(item);
-                        final Bitmap rb = roundBmp(bmp, cardW, thumbH, dp(8));
+                        final Bitmap rb = getCachedRoundBmp(key, bmp, cardW, thumbH, dp(8));
                         MAIN.post(() -> {
                             if (key.equals(iv.getTag())) iv.setImageBitmap(rb);
                         });
@@ -1553,12 +1563,12 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
         Bitmap cached = THUMB_CACHE.get(key);
         if (cached != null) {
-            iv.setImageBitmap(roundBmp(cached, dp(102), dp(60), dp(8)));
+            iv.setImageBitmap(getCachedRoundBmp(key, cached, dp(102), dp(60), dp(8)));
         } else {
             iv.setImageBitmap(roundBmp(makePlaceholderBmp(TYPE_VIDEO), dp(102), dp(60), dp(8)));
             THUMB_POOL.submit(() -> {
                 final Bitmap bmp = loadThumbSync(item);
-                final Bitmap rb = roundBmp(bmp, dp(102), dp(60), dp(8));
+                final Bitmap rb = getCachedRoundBmp(key, bmp, dp(102), dp(60), dp(8));
                 MAIN.post(() -> {
                     if (key.equals(iv.getTag())) iv.setImageBitmap(rb);
                 });
@@ -1765,12 +1775,12 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
                 Bitmap cached = THUMB_CACHE.get(key);
                 if (cached != null) {
-                    iv.setImageBitmap(roundBmp(cached, cellSize, cellSize, dp(8)));
+                    iv.setImageBitmap(getCachedRoundBmp(key, cached, cellSize, cellSize, dp(8)));
                 } else {
                     iv.setImageBitmap(roundBmp(makePlaceholderBmp(TYPE_IMAGE), cellSize, cellSize, dp(8)));
                     THUMB_POOL.submit(() -> {
                         final Bitmap bmp = loadThumbSync(item);
-                        final Bitmap rb = roundBmp(bmp, cellSize, cellSize, dp(8));
+                        final Bitmap rb = getCachedRoundBmp(key, bmp, cellSize, cellSize, dp(8));
                         MAIN.post(() -> {
                             if (key.equals(iv.getTag())) iv.setImageBitmap(rb);
                         });

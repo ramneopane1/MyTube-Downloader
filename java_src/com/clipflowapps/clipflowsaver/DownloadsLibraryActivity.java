@@ -106,6 +106,9 @@ public class DownloadsLibraryActivity extends Activity {
     private Button btnAll, btnVid, btnAud, btnPho, btnPdf;
     private final List<MediaItem> allItems = new ArrayList<>();
     private final List<MediaItem> binItems = new ArrayList<>();
+    private static final android.util.LruCache<String, Bitmap> DL_THUMB_CACHE = new android.util.LruCache<>(180);
+    private final java.util.HashMap<String, LinearLayout> rowCardMap = new java.util.HashMap<>();
+    private final java.util.HashMap<String, TextView> rowChkMap = new java.util.HashMap<>();
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(3);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -315,12 +318,34 @@ public class DownloadsLibraryActivity extends Activity {
         super.onBackPressed();
     }
 
+    private void refreshSingleDlRowVisual(String key) {
+        boolean isSel = selectionMode && selectedPaths.contains(key);
+        LinearLayout card = rowCardMap.get(key);
+        if (card != null) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor(isSel ? "#2E2216" : (inBinMode ? "#261B1D" : "#1C2331")));
+            bg.setCornerRadius(dp(10));
+            if (isSel) bg.setStroke(dp(2), Color.parseColor("#FF8800"));
+            card.setBackground(bg);
+        }
+        TextView chk = rowChkMap.get(key);
+        if (chk != null) {
+            chk.setText(isSel ? "✓" : "");
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setShape(GradientDrawable.OVAL);
+            cbg.setColor(isSel ? Color.parseColor("#FF8800") : Color.TRANSPARENT);
+            cbg.setStroke(dp(2), isSel ? Color.parseColor("#FF8800") : Color.parseColor("#78909C"));
+            chk.setBackground(cbg);
+        }
+    }
+
     private void toggleDlSelection(MediaItem it) {
         if (it == null) return;
         String k = it.file.getAbsolutePath();
         if (selectedPaths.contains(k)) selectedPaths.remove(k);
         else selectedPaths.add(k);
-        renderList();
+        refreshSingleDlRowVisual(k);
+        updateSelectionUi();
     }
 
     private void toggleSelectAllDl() {
@@ -331,7 +356,10 @@ public class DownloadsLibraryActivity extends Activity {
             selectedPaths.clear();
             for (MediaItem m : currentDisplayed) selectedPaths.add(m.file.getAbsolutePath());
         }
-        renderList();
+        for (MediaItem m : currentDisplayed) {
+            refreshSingleDlRowVisual(m.file.getAbsolutePath());
+        }
+        updateSelectionUi();
     }
 
     private void exitSelectionMode() {
@@ -741,6 +769,8 @@ public class DownloadsLibraryActivity extends Activity {
 
     private void renderList() {
         listLayout.removeAllViews();
+        rowCardMap.clear();
+        rowChkMap.clear();
         currentDisplayed.clear();
         if (inBinMode) {
             currentDisplayed.addAll(binItems);
@@ -836,7 +866,9 @@ public class DownloadsLibraryActivity extends Activity {
             LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
             cklp.setMargins(0, 0, dp(8), 0);
             card.addView(chk, cklp);
+            rowChkMap.put(key, chk);
         }
+        rowCardMap.put(key, card);
 
         FrameLayout thumbBox = new FrameLayout(this);
         GradientDrawable tbg = new GradientDrawable();
@@ -862,14 +894,24 @@ public class DownloadsLibraryActivity extends Activity {
         card.addView(thumbBox, new LinearLayout.LayoutParams(dp(58), dp(58)));
 
         if (!TAB_PDF.equals(it.type)) {
-            thumbPool.execute(() -> {
-                Bitmap bmp = decodeThumb(it, 180);
-                if (bmp != null && !isFinishing()) {
-                    mainHandler.post(() -> {
-                        if (!isFinishing()) iv.setImageBitmap(bmp);
-                    });
-                }
-            });
+            final String tKey = it.file.getAbsolutePath() + "_" + it.modified;
+            Bitmap cached = DL_THUMB_CACHE.get(tKey);
+            if (cached != null && !cached.isRecycled()) {
+                iv.setImageBitmap(cached);
+            } else {
+                iv.setTag(tKey);
+                thumbPool.execute(() -> {
+                    Bitmap bmp = decodeThumb(it, 180);
+                    if (bmp != null) {
+                        DL_THUMB_CACHE.put(tKey, bmp);
+                        if (!isFinishing()) {
+                            mainHandler.post(() -> {
+                                if (!isFinishing() && tKey.equals(iv.getTag())) iv.setImageBitmap(bmp);
+                            });
+                        }
+                    }
+                });
+            }
         }
 
         LinearLayout infoCol = new LinearLayout(this);
