@@ -630,7 +630,7 @@ public class YMusicDownloadSheet {
             b.setContentText(text);
             if (pct < 100 && !isErr) {
                 b.setOngoing(true);
-                b.setProgress(100, Math.max(0, Math.min(100, pct)), indet);
+                b.setProgress(100, Math.max(0, Math.min(100, pct).setContentIntent(android.app.PendingIntent.getActivity(ctx, 9911, new android.content.Intent().setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity").setAction(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER).addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_NEW_TASK), android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0)))), indet);
             } else {
                 b.setOngoing(false);
                 b.setAutoCancel(true);
