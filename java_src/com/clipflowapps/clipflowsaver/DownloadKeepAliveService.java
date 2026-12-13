@@ -176,33 +176,76 @@ public class DownloadKeepAliveService extends Service {
         return null;
     }
 
-    private static android.content.Intent buildMediaChooserIntentV171(
-            android.content.Context ctx, String mediaUriOrPath, String mediaMime, String hintText) {
-        String target = mediaUriOrPath;
-        android.net.Uri uri = resolveContentUriV171(ctx, target);
-        if (uri == null) {
-            java.io.File rf = findRecentMediaFileV171(hintText);
-            if (rf != null) {
-                target = rf.getAbsolutePath();
-                uri = resolveContentUriV171(ctx, target);
-            }
+    private static android.net.Uri resolveMediaStoreUriV195(Context ctx, String pathOrUri, String mime) {
+        if (ctx == null || pathOrUri == null) return null;
+        String s = pathOrUri.trim();
+        if (s.isEmpty()) return null;
+        if (s.startsWith("content://")) {
+            try { return Uri.parse(s); } catch (Throwable ignored) { return null; }
         }
-        if (uri == null) return null;
-        String chooserMime = inferMediaMimeV171(target, mediaMime);
-        android.content.Intent viewIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-        viewIntent.setDataAndTypeAndNormalize(uri, chooserMime);
-        viewIntent.addCategory(android.content.Intent.CATEGORY_DEFAULT);
-        viewIntent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-        String chooserTitle = "File Kis App Mein Kholen?";
-        if (chooserMime.startsWith("image/")) chooserTitle = "Photo Kis App Mein Kholen?";
-        else if (chooserMime.startsWith("video/")) chooserTitle = "Video Kis App Mein Kholen?";
-        else if (chooserMime.startsWith("audio/")) chooserTitle = "Audio Kis App Mein Kholen?";
-        android.content.Intent chooser = android.content.Intent.createChooser(viewIntent, chooserTitle);
-        chooser.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        String abs = s.startsWith("file://") ? s.substring(7) : s;
+        String alt = abs.startsWith("/sdcard/")
+            ? "/storage/emulated/0/" + abs.substring(8)
+            : (abs.startsWith("/storage/emulated/0/") ? "/sdcard/" + abs.substring(20) : abs);
+        android.net.Uri[] cols = new android.net.Uri[]{
+            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            android.provider.MediaStore.Files.getContentUri("external")
+        };
+        if (mime != null && mime.startsWith("video/")) {
+            cols = new android.net.Uri[]{
+                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Files.getContentUri("external")
+            };
+        } else if (mime != null && mime.startsWith("image/")) {
+            cols = new android.net.Uri[]{
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                android.provider.MediaStore.Files.getContentUri("external")
+            };
+        }
+        for (android.net.Uri col : cols) {
+            try (android.database.Cursor c = ctx.getContentResolver().query(
+                col,
+                new String[]{android.provider.MediaStore.MediaColumns._ID},
+                android.provider.MediaStore.MediaColumns.DATA + "=? OR " + android.provider.MediaStore.MediaColumns.DATA + "=?",
+                new String[]{abs, alt},
+                null
+            )) {
+                if (c != null && c.moveToFirst()) {
+                    return android.content.ContentUris.withAppendedId(col, c.getLong(0));
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static Intent buildMediaChooserIntentV171(Context ctx, String mediaUri, String mediaMime, String fallbackText) {
         try {
-            chooser.setClipData(android.content.ClipData.newRawUri("", uri));
-        } catch (Throwable ignored) {}
-        return chooser;
+            if (ctx == null) return null;
+            String raw = (mediaUri != null) ? mediaUri.trim() : "";
+            if (raw.isEmpty()) return null;
+            String mime = inferMediaMimeV171(raw, mediaMime);
+            if (mime == null || mime.isEmpty() || "*/*".equals(mime)) {
+                String low = raw.toLowerCase(java.util.Locale.US);
+                if (low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".opus") || low.endsWith(".wav") || low.endsWith(".aac")) mime = "audio/*";
+                else if (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm")) mime = "video/*";
+                else if (low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".webp")) mime = "image/*";
+                else if (low.endsWith(".pdf")) mime = "application/pdf";
+                else mime = "*/*";
+            }
+            Uri contentUri = resolveMediaStoreUriV195(ctx, raw, mime);
+            if (contentUri == null) return null;
+            Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(contentUri, mime);
+            view.setClipData(ClipData.newRawUri("media", contentUri));
+            view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            Intent chooser = Intent.createChooser(view, "Open with");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return chooser;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static Intent buildMediaChooserIntent(String mediaUri, String mediaMime) {
