@@ -93,6 +93,27 @@ public class DeviceMediaLibrariesActivity extends Activity {
         PlaylistGroup(String n) { this.name = n; }
     }
 
+    private static class VideoGridEntry {
+        final boolean isGroup;
+        final String groupTitle;
+        final MediaItem singleItem;
+        final List<MediaItem> groupItems;
+
+        VideoGridEntry(MediaItem single) {
+            this.isGroup = false;
+            this.groupTitle = null;
+            this.singleItem = single;
+            this.groupItems = null;
+        }
+
+        VideoGridEntry(String title, List<MediaItem> items) {
+            this.isGroup = true;
+            this.groupTitle = title;
+            this.singleItem = null;
+            this.groupItems = items;
+        }
+    }
+
     private final List<MediaItem> allVideos = new ArrayList<>();
     private final List<MediaItem> allImages = new ArrayList<>();
     private final List<MediaItem> allPdfs = new ArrayList<>();
@@ -100,6 +121,10 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private final List<MediaItem> visibleItems = new ArrayList<>();
     private final List<FolderGroup> visibleFolders = new ArrayList<>();
     private final List<PlaylistGroup> visiblePlaylists = new ArrayList<>();
+    private final List<VideoGridEntry> visibleGridEntries = new ArrayList<>();
+    private String drillVideoGroupTitle = null;
+    private final List<MediaItem> drillVideoGroupItems = new ArrayList<>();
+    private boolean groupVideosEnabled = true;
 
     // Theme palette (Light VLC by default matching screenshot, toggleable to Dark)
     private boolean darkTheme = false;
@@ -184,18 +209,86 @@ public class DeviceMediaLibrariesActivity extends Activity {
         return rb;
     }
 
+    private static String normPath(String p) {
+        if (p == null) return "";
+        if (p.startsWith("/sdcard/")) return "/storage/emulated/0/" + p.substring(8);
+        if (p.startsWith("/mnt/sdcard/")) return "/storage/emulated/0/" + p.substring(12);
+        return p;
+    }
+
+    private static String cleanVideoTitle(String raw) {
+        if (raw == null) return "";
+        return raw.replaceFirst("(?i)\\.(mp4|mkv|webm|mov|avi|m4v|3gp)$", "").trim();
+    }
+
+    private static Bitmap centerCropBitmap(Bitmap src, int wPx, int hPx) {
+        if (src == null || wPx <= 0 || hPx <= 0) return null;
+        int sw = src.getWidth(), sh = src.getHeight();
+        if (sw <= 0 || sh <= 0) return src;
+        float scale = Math.max((float) wPx / sw, (float) hPx / sh);
+        float dx = (wPx - sw * scale) * 0.5f;
+        float dy = (hPx - sh * scale) * 0.5f;
+        Bitmap out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(out);
+        Matrix m = new Matrix();
+        m.setScale(scale, scale);
+        m.postTranslate(dx, dy);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        cv.drawBitmap(src, m, p);
+        return out;
+    }
+
     private static Bitmap roundBmp(Bitmap src, int wPx, int hPx, int radPx) {
         if (src == null || wPx <= 0 || hPx <= 0) return null;
         try {
-            Bitmap sc = Bitmap.createScaledBitmap(src, wPx, hPx, true);
+            Bitmap cropped = centerCropBitmap(src, wPx, hPx);
+            if (cropped == null) return src;
             Bitmap out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(out);
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setShader(new BitmapShader(sc, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+            p.setShader(new BitmapShader(cropped, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
             cv.drawRoundRect(new RectF(0, 0, wPx, hPx), radPx, radPx, p);
+            if (cropped != src) cropped.recycle();
             return out;
         } catch (Throwable t) {
             return src;
+        }
+    }
+
+    private static Bitmap makeCollageBmp(List<Bitmap> bmps, int wPx, int hPx, int radPx) {
+        if (bmps == null || bmps.isEmpty() || wPx <= 0 || hPx <= 0) return null;
+        try {
+            Bitmap canvasBmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(canvasBmp);
+            cv.drawColor(0xFF141414);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            int n = bmps.size();
+            if (n == 1) {
+                Bitmap c = centerCropBitmap(bmps.get(0), wPx, hPx);
+                if (c != null) { cv.drawBitmap(c, 0, 0, p); if (c != bmps.get(0)) c.recycle(); }
+            } else if (n == 2 || n == 3) {
+                int hw = wPx / 2;
+                Bitmap c1 = centerCropBitmap(bmps.get(0), hw, hPx);
+                Bitmap c2 = centerCropBitmap(bmps.get(1), wPx - hw, hPx);
+                if (c1 != null) { cv.drawBitmap(c1, 0, 0, p); if (c1 != bmps.get(0)) c1.recycle(); }
+                if (c2 != null) { cv.drawBitmap(c2, hw, 0, p); if (c2 != bmps.get(1)) c2.recycle(); }
+            } else {
+                int hw = wPx / 2, hh = hPx / 2;
+                int[][] rects = {{0, 0, hw, hh}, {hw, 0, wPx - hw, hh}, {0, hh, hw, hPx - hh}, {hw, hh, wPx - hw, hPx - hh}};
+                for (int i = 0; i < 4; i++) {
+                    Bitmap c = centerCropBitmap(bmps.get(i), rects[i][2], rects[i][3]);
+                    if (c != null) { cv.drawBitmap(c, rects[i][0], rects[i][1], p); if (c != bmps.get(i)) c.recycle(); }
+                }
+            }
+            Bitmap out = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888);
+            Canvas outCv = new Canvas(out);
+            Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            rp.setShader(new BitmapShader(canvasBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+            outCv.drawRoundRect(new RectF(0, 0, wPx, hPx), radPx, radPx, rp);
+            canvasBmp.recycle();
+            return out;
+        } catch (Throwable t) {
+            return roundBmp(bmps.get(0), wPx, hPx, radPx);
         }
     }
 
@@ -437,6 +530,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         SharedPreferences sp = getSharedPreferences(PREF_UI, MODE_PRIVATE);
         darkTheme = sp.getBoolean("dark_theme", false);
         videoGridMode = sp.getBoolean("grid_mode", true);
+        groupVideosEnabled = sp.getBoolean("group_videos", true);
         if (darkTheme) {
             cBg = 0xFF121212;
             cSurface = 0xFF1B1B1B;
@@ -541,6 +635,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             }
             selectionMode = true;
             selectedPaths.clear();
+            buildVideoGridEntries();
             updateSelectionUi();
             listAdapter.notifyDataSetChanged();
         });
@@ -664,7 +759,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             subTabLines[i] = line;
 
             col.addView(tv);
-            col.addView(line, new LinearLayout.LayoutParams(dp(64), dp(3)));
+            col.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
             col.setOnClickListener(v -> {
                 videoSubTab = idx;
                 drillFolderPath = null;
@@ -700,7 +795,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 if (isShowingPlaylistsList()) return visiblePlaylists.size();
                 if (isShowingFolderList()) return visibleFolders.size();
                 if (activeLib == TYPE_IMAGE) return (visibleItems.size() + 2) / 3;
-                if (activeLib == TYPE_VIDEO && videoGridMode) return (visibleItems.size() + 1) / 2;
+                if (activeLib == TYPE_VIDEO && videoGridMode) return (visibleGridEntries.size() + 1) / 2;
                 return visibleItems.size();
             }
             @Override public Object getItem(int pos) { return pos; }
@@ -886,6 +981,12 @@ public class DeviceMediaLibrariesActivity extends Activity {
             rebuildFilteredData();
             return;
         }
+        if (drillVideoGroupTitle != null) {
+            drillVideoGroupTitle = null;
+            drillVideoGroupItems.clear();
+            rebuildFilteredData();
+            return;
+        }
         if (drillPlaylistName != null) {
             drillPlaylistName = null;
             rebuildFilteredData();
@@ -932,6 +1033,8 @@ public class DeviceMediaLibrariesActivity extends Activity {
         drillFolderPath = null;
         drillFolderName = null;
         drillPlaylistName = null;
+        drillVideoGroupTitle = null;
+        drillVideoGroupItems.clear();
         if (idx == 0) {
             activeLib = TYPE_VIDEO;
             videoSubTab = 0;
@@ -972,6 +1075,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private void showTopOptionsMenu() {
         String sortName = sortBy == 0 ? "Date" : (sortBy == 1 ? "Name" : "Size");
         String[] opts = {
+            "Group videos: " + (groupVideosEnabled ? "ON (VLC Style)" : "OFF (All Flat)"),
             "View mode: " + (videoGridMode ? "Switch to List" : "Switch to Grid"),
             "Sort by: " + sortName + (sortAsc ? " (Asc)" : " (Desc)"),
             "Theme: " + (darkTheme ? "Switch to Light (VLC)" : "Switch to Dark"),
@@ -981,10 +1085,16 @@ public class DeviceMediaLibrariesActivity extends Activity {
             .setTitle("VLC Options")
             .setItems(opts, (d, w) -> {
                 if (w == 0) {
+                    groupVideosEnabled = !groupVideosEnabled;
+                    getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("group_videos", groupVideosEnabled).apply();
+                    drillVideoGroupTitle = null;
+                    drillVideoGroupItems.clear();
+                    rebuildFilteredData();
+                } else if (w == 1) {
                     videoGridMode = !videoGridMode;
                     getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("grid_mode", videoGridMode).apply();
                     listAdapter.notifyDataSetChanged();
-                } else if (w == 1) {
+                } else if (w == 2) {
                     String[] sOpts = {"Date (Newest)", "Name (A-Z)", "Size (Largest)"};
                     new AlertDialog.Builder(this)
                         .setTitle("Sort by")
@@ -994,10 +1104,10 @@ public class DeviceMediaLibrariesActivity extends Activity {
                             rebuildFilteredData();
                         })
                         .show();
-                } else if (w == 2) {
+                } else if (w == 3) {
                     getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("dark_theme", !darkTheme).apply();
                     recreate();
-                } else if (w == 3) {
+                } else if (w == 4) {
                     scanAllDeviceMedia();
                 }
             })
@@ -1112,7 +1222,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
                         long sz = iSize >= 0 ? cv.getLong(iSize) : f.length();
                         int vw = iW >= 0 ? cv.getInt(iW) : 0;
                         int vh = iH >= 0 ? cv.getInt(iH) : 0;
-                        vids.put(f.getAbsolutePath(), new MediaItem(TYPE_VIDEO, id, f, nm, dur, dt, sz, vw, vh));
+                        vids.put(normPath(f.getAbsolutePath()), new MediaItem(TYPE_VIDEO, id, f, nm, dur, dt, sz, vw, vh));
                     }
                 }
             } catch (Throwable ignored) {
@@ -1146,7 +1256,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
                         String nm = (iName >= 0 && cv_str(ci, iName) != null) ? ci.getString(iName) : f.getName();
                         long dt = iDate >= 0 ? ci.getLong(iDate) : (f.lastModified() / 1000L);
                         long sz = iSize >= 0 ? ci.getLong(iSize) : f.length();
-                        imgs.put(f.getAbsolutePath(), new MediaItem(TYPE_IMAGE, id, f, nm, 0L, dt, sz, 0, 0));
+                        imgs.put(normPath(f.getAbsolutePath()), new MediaItem(TYPE_IMAGE, id, f, nm, 0L, dt, sz, 0, 0));
                     }
                 }
             } catch (Throwable ignored) {
@@ -1182,7 +1292,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
                         String nm = (iName >= 0 && cp.getString(iName) != null) ? cp.getString(iName) : f.getName();
                         long dt = iDate >= 0 ? cp.getLong(iDate) : (f.lastModified() / 1000L);
                         long sz = iSize >= 0 ? cp.getLong(iSize) : f.length();
-                        pdfs.put(f.getAbsolutePath(), new MediaItem(TYPE_PDF, id, f, nm, 0L, dt, sz, 0, 0));
+                        pdfs.put(normPath(f.getAbsolutePath()), new MediaItem(TYPE_PDF, id, f, nm, 0L, dt, sz, 0, 0));
                     }
                 }
             } catch (Throwable ignored) {
@@ -1229,7 +1339,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             if (f.isDirectory()) {
                 walkFallback(f, depth + 1, vids, imgs, pdfs);
             } else if (f.isFile() && f.length() > 256) {
-                String p = f.getAbsolutePath();
+                String p = normPath(f.getAbsolutePath());
                 String l = f.getName().toLowerCase(Locale.US);
                 long dt = f.lastModified() / 1000L;
                 if (l.endsWith(".pdf")) {
@@ -1296,14 +1406,15 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private void rebuildFilteredData() {
         updateNavStyles();
 
-        boolean showBack = (drillFolderPath != null) || (drillPlaylistName != null) || (bottomTab == 4 && activeLib != TYPE_VIDEO);
+        boolean showBack = (drillFolderPath != null) || (drillPlaylistName != null) || (drillVideoGroupTitle != null) || (bottomTab == 4 && activeLib != TYPE_VIDEO);
         coneView.setVisibility(showBack ? View.GONE : View.VISIBLE);
         backView.setVisibility(showBack ? View.VISIBLE : View.GONE);
-        subTabBar.setVisibility((bottomTab == 0 && drillFolderPath == null && drillPlaylistName == null) ? View.VISIBLE : View.GONE);
+        subTabBar.setVisibility((bottomTab == 0 && drillFolderPath == null && drillPlaylistName == null && drillVideoGroupTitle == null) ? View.VISIBLE : View.GONE);
         fabPlay.setVisibility((activeLib == TYPE_VIDEO && !isShowingMoreMenu() && !selectionMode) ? View.VISIBLE : View.GONE);
         if (btnTopSelect != null) btnTopSelect.setVisibility((!isShowingMoreMenu() && !isShowingPlaylistsList() && !isShowingFolderList()) ? View.VISIBLE : View.GONE);
 
-        if (drillPlaylistName != null) tvHeaderTitle.setText(drillPlaylistName);
+        if (drillVideoGroupTitle != null) tvHeaderTitle.setText(drillVideoGroupTitle);
+        else if (drillPlaylistName != null) tvHeaderTitle.setText(drillPlaylistName);
         else if (drillFolderName != null) tvHeaderTitle.setText(drillFolderName);
         else if (bottomTab == 0) tvHeaderTitle.setText("VLC");
         else if (bottomTab == 2) tvHeaderTitle.setText("Browse");
@@ -1373,7 +1484,14 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 else cmp = Long.compare(a.dateSec, b.dateSec);
                 return sortAsc ? cmp : -cmp;
             });
-            visibleItems.addAll(matched);
+            if (drillVideoGroupTitle != null && !drillVideoGroupItems.isEmpty()) {
+                for (MediaItem gm : drillVideoGroupItems) {
+                    if (gm.file != null && gm.file.exists()) visibleItems.add(gm);
+                }
+            } else {
+                visibleItems.addAll(matched);
+            }
+            buildVideoGridEntries();
             tvEmpty.setVisibility(visibleItems.isEmpty() ? View.VISIBLE : View.GONE);
             if (visibleItems.isEmpty()) {
                 tvEmpty.setText(isScanning && !scanDone ? "Discovering device media..." : "Koi file nahi mili");
@@ -1382,14 +1500,80 @@ public class DeviceMediaLibrariesActivity extends Activity {
         listAdapter.notifyDataSetChanged();
     }
 
-    // === EXACT VLC 2-COLUMN VIDEO GRID CARD ===
+    private static String extractVlcGroupKey(String rawTitle) {
+        String clean = cleanVideoTitle(rawTitle);
+        if (clean.isEmpty()) return "";
+        String norm = clean.replaceAll("[_\\-]+", " ").replaceAll("\\s+", " ").trim();
+        String[] toks = norm.split(" ");
+        if (toks.length >= 2) {
+            String t0 = toks[0], t1 = toks[1];
+            if (t0.equalsIgnoreCase("VID") && t1.matches("\\d{6,8}")) {
+                return "VID " + t1.substring(0, 4);
+            }
+            if (t0.equalsIgnoreCase("Screenrecorder") && t1.matches("\\d{4}")) {
+                return "Screenrecorder " + t1;
+            }
+            if (t0.equalsIgnoreCase("Video") && t1.equalsIgnoreCase("by")) {
+                return "Video by";
+            }
+            if (t0.length() >= 3 && t1.matches("\\d{4,}")) {
+                return t0 + " " + t1.substring(0, 4);
+            }
+            if (t0.length() >= 4 && !t0.matches("\\d+")) {
+                return t0 + " " + t1;
+            }
+        }
+        return "";
+    }
+
+    private void buildVideoGridEntries() {
+        visibleGridEntries.clear();
+        if (activeLib != TYPE_VIDEO) return;
+        boolean shouldGroup = groupVideosEnabled && !selectionMode && bottomTab == 0 && videoSubTab == 0
+            && drillFolderPath == null && drillPlaylistName == null && drillVideoGroupTitle == null && searchQuery.isEmpty();
+        if (!shouldGroup) {
+            for (MediaItem m : visibleItems) visibleGridEntries.add(new VideoGridEntry(m));
+            return;
+        }
+        LinkedHashMap<String, List<MediaItem>> gmap = new LinkedHashMap<>();
+        List<String> orderKeys = new ArrayList<>();
+        for (MediaItem m : visibleItems) {
+            String gk = extractVlcGroupKey(m.title);
+            if (gk.isEmpty()) {
+                String solo = "__solo__" + m.file.getAbsolutePath();
+                List<MediaItem> sl = new ArrayList<>(1);
+                sl.add(m);
+                gmap.put(solo, sl);
+                orderKeys.add(solo);
+            } else {
+                List<MediaItem> list = gmap.get(gk);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    gmap.put(gk, list);
+                    orderKeys.add(gk);
+                }
+                list.add(m);
+            }
+        }
+        for (String k : orderKeys) {
+            List<MediaItem> list = gmap.get(k);
+            if (list == null || list.isEmpty()) continue;
+            if (k.startsWith("__solo__") || list.size() < 2) {
+                for (MediaItem m : list) visibleGridEntries.add(new VideoGridEntry(m));
+            } else {
+                visibleGridEntries.add(new VideoGridEntry(k, list));
+            }
+        }
+    }
+
+    // === EXACT VLC 2-COLUMN VIDEO GRID CARD (GROUPS + SINGLE VIDEOS) ===
     private View buildVlcVideoGridRow(int rowIdx) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(12), dp(6), dp(12), dp(6));
         int sw = getResources().getDisplayMetrics().widthPixels;
         int cardW = Math.max(dp(120), (sw - dp(36)) / 2);
-        int thumbH = Math.round(cardW * 0.58f);
+        int thumbH = Math.round(cardW * 0.60f);
         SharedPreferences rsp = getSharedPreferences(ProVideoPlayer.PREF_RESUME, MODE_PRIVATE);
 
         for (int c = 0; c < 2; c++) {
@@ -1399,130 +1583,211 @@ public class DeviceMediaLibrariesActivity extends Activity {
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             if (c > 0) clp.leftMargin = dp(12);
 
-            if (idx < visibleItems.size()) {
-                final MediaItem item = visibleItems.get(idx);
-
+            if (idx < visibleGridEntries.size()) {
+                final VideoGridEntry entry = visibleGridEntries.get(idx);
                 FrameLayout tBox = new FrameLayout(this);
                 final ImageView iv = new ImageView(this);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                final String key = item.type + ":" + item.file.getAbsolutePath();
-                iv.setTag(key);
                 tBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, thumbH));
 
-                Bitmap cached = THUMB_CACHE.get(key);
-                if (cached != null) {
-                    iv.setImageBitmap(getCachedRoundBmp(key, cached, cardW, thumbH, dp(8)));
-                } else {
-                    iv.setImageBitmap(roundBmp(makePlaceholderBmp(TYPE_VIDEO), cardW, thumbH, dp(8)));
-                    THUMB_POOL.submit(() -> {
-                        final Bitmap bmp = loadThumbSync(item);
-                        final Bitmap rb = getCachedRoundBmp(key, bmp, cardW, thumbH, dp(8));
-                        MAIN.post(() -> {
-                            if (key.equals(iv.getTag())) iv.setImageBitmap(rb);
+                if (entry.isGroup && entry.groupItems != null && !entry.groupItems.isEmpty()) {
+                    // === VLC GROUP CARD WITH 2-TILE / 4-TILE COLLAGE ===
+                    final String gKey = "grp:" + entry.groupTitle + ":" + entry.groupItems.size();
+                    iv.setTag(gKey);
+                    Bitmap cachedCol = ROUND_CACHE.get(gKey + ":" + cardW + "x" + thumbH);
+                    if (cachedCol != null && !cachedCol.isRecycled()) {
+                        iv.setImageBitmap(cachedCol);
+                    } else {
+                        iv.setImageBitmap(getCachedRoundBmp("ph_vid", makePlaceholderBmp(TYPE_VIDEO), cardW, thumbH, dp(8)));
+                        THUMB_POOL.submit(() -> {
+                            List<Bitmap> tiles = new ArrayList<>();
+                            int take = Math.min(4, entry.groupItems.size());
+                            for (int ti = 0; ti < take; ti++) {
+                                Bitmap tb = loadThumbSync(entry.groupItems.get(ti));
+                                if (tb != null) tiles.add(tb);
+                            }
+                            final Bitmap colBmp = makeCollageBmp(tiles, cardW, thumbH, dp(8));
+                            if (colBmp != null) ROUND_CACHE.put(gKey + ":" + cardW + "x" + thumbH, colBmp);
+                            MAIN.post(() -> {
+                                if (gKey.equals(iv.getTag()) && colBmp != null) iv.setImageBitmap(colBmp);
+                            });
                         });
-                    });
-                }
-
-                // Top-left resolution badge (720p / 1080p / 4K / SD)
-                String res = item.resBadge();
-                if (!res.isEmpty()) {
-                    TextView resBadge = new TextView(this);
-                    resBadge.setText(res);
-                    resBadge.setTextColor(Color.WHITE);
-                    resBadge.setTextSize(10);
-                    resBadge.setTypeface(null, Typeface.BOLD);
-                    resBadge.setPadding(dp(5), dp(1), dp(5), dp(1));
-                    GradientDrawable rbg = new GradientDrawable();
-                    rbg.setColor(0x99000000);
-                    rbg.setCornerRadius(dp(4));
-                    resBadge.setBackground(rbg);
-                    FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-                    rlp.leftMargin = dp(6);
-                    rlp.topMargin = dp(6);
-                    tBox.addView(resBadge, rlp);
-                }
-
-                boolean isSel = selectionMode && selectedPaths.contains(item.file.getAbsolutePath());
-                if (selectionMode) {
-                    if (isSel) {
-                        View selBorder = new View(this);
-                        GradientDrawable sbd = new GradientDrawable();
-                        sbd.setColor(0x33FF8800);
-                        sbd.setCornerRadius(dp(8));
-                        sbd.setStroke(dp(2), ORANGE);
-                        selBorder.setBackground(sbd);
-                        tBox.addView(selBorder, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     }
-                    TextView chk = new TextView(this);
-                    chk.setText(isSel ? "✓" : "");
-                    chk.setTextColor(Color.WHITE);
-                    chk.setTextSize(13);
-                    chk.setTypeface(null, Typeface.BOLD);
-                    chk.setGravity(Gravity.CENTER);
-                    GradientDrawable cbg = new GradientDrawable();
-                    cbg.setShape(GradientDrawable.OVAL);
-                    cbg.setColor(isSel ? ORANGE : 0x88000000);
-                    cbg.setStroke(dp(2), isSel ? ORANGE : Color.WHITE);
-                    chk.setBackground(cbg);
-                    FrameLayout.LayoutParams clpChk = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END);
-                    clpChk.topMargin = dp(6);
-                    clpChk.rightMargin = dp(6);
-                    tBox.addView(chk, clpChk);
-                } else {
+
                     GlyphView moreOver = new GlyphView(this, "more", Color.WHITE);
-                    moreOver.setOnClickListener(v -> showItemMenu(item, idx));
+                    moreOver.setOnClickListener(v -> {
+                        String[] gOpts = {"Play all (" + entry.groupItems.size() + ")", "Open group"};
+                        new AlertDialog.Builder(this)
+                            .setTitle(entry.groupTitle)
+                            .setItems(gOpts, (di, w) -> {
+                                if (w == 0) {
+                                    List<File> fs = new ArrayList<>();
+                                    List<String> ts = new ArrayList<>();
+                                    for (MediaItem gm : entry.groupItems) { fs.add(gm.file); ts.add(cleanVideoTitle(gm.title)); }
+                                    ProVideoPlayer.showQueue(this, fs, ts, 0, f -> shareFile(f, "video/*"));
+                                } else {
+                                    drillVideoGroupTitle = entry.groupTitle;
+                                    drillVideoGroupItems.clear();
+                                    drillVideoGroupItems.addAll(entry.groupItems);
+                                    rebuildFilteredData();
+                                }
+                            }).show();
+                    });
                     FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP | Gravity.END);
                     mlp.topMargin = dp(4);
                     mlp.rightMargin = dp(2);
                     tBox.addView(moreOver, mlp);
+
+                    card.addView(tBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, thumbH));
+
+                    TextView tvT = new TextView(this);
+                    tvT.setText(entry.groupTitle);
+                    tvT.setTextColor(cText);
+                    tvT.setTextSize(14);
+                    tvT.setTypeface(null, Typeface.BOLD);
+                    tvT.setMaxLines(1);
+                    tvT.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    tlp.topMargin = dp(6);
+                    card.addView(tvT, tlp);
+
+                    TextView tvCnt = new TextView(this);
+                    tvCnt.setText(entry.groupItems.size() + " videos");
+                    tvCnt.setTextColor(cSub);
+                    tvCnt.setTextSize(12);
+                    tvCnt.setMaxLines(1);
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    dlp.topMargin = dp(2);
+                    card.addView(tvCnt, dlp);
+
+                    card.setClickable(true);
+                    card.setOnClickListener(v -> {
+                        drillVideoGroupTitle = entry.groupTitle;
+                        drillVideoGroupItems.clear();
+                        drillVideoGroupItems.addAll(entry.groupItems);
+                        rebuildFilteredData();
+                    });
+                } else if (entry.singleItem != null) {
+                    // === SINGLE VIDEO CARD ===
+                    final MediaItem item = entry.singleItem;
+                    final String key = item.type + ":" + item.file.getAbsolutePath();
+                    iv.setTag(key);
+
+                    Bitmap cached = THUMB_CACHE.get(key);
+                    if (cached != null) {
+                        iv.setImageBitmap(getCachedRoundBmp(key, cached, cardW, thumbH, dp(8)));
+                    } else {
+                        iv.setImageBitmap(getCachedRoundBmp("ph_vid", makePlaceholderBmp(TYPE_VIDEO), cardW, thumbH, dp(8)));
+                        THUMB_POOL.submit(() -> {
+                            final Bitmap bmp = loadThumbSync(item);
+                            final Bitmap rb = getCachedRoundBmp(key, bmp, cardW, thumbH, dp(8));
+                            MAIN.post(() -> {
+                                if (key.equals(iv.getTag())) iv.setImageBitmap(rb);
+                            });
+                        });
+                    }
+
+                    String res = item.resBadge();
+                    if (!res.isEmpty()) {
+                        TextView resBadge = new TextView(this);
+                        resBadge.setText(res);
+                        resBadge.setTextColor(Color.WHITE);
+                        resBadge.setTextSize(10);
+                        resBadge.setTypeface(null, Typeface.BOLD);
+                        resBadge.setPadding(dp(5), dp(1), dp(5), dp(1));
+                        GradientDrawable rbg = new GradientDrawable();
+                        rbg.setColor(0x99000000);
+                        rbg.setCornerRadius(dp(4));
+                        resBadge.setBackground(rbg);
+                        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+                        rlp.leftMargin = dp(6);
+                        rlp.topMargin = dp(6);
+                        tBox.addView(resBadge, rlp);
+                    }
+
+                    boolean isSel = selectionMode && selectedPaths.contains(item.file.getAbsolutePath());
+                    if (selectionMode) {
+                        if (isSel) {
+                            View selBorder = new View(this);
+                            GradientDrawable sbd = new GradientDrawable();
+                            sbd.setColor(0x33FF8800);
+                            sbd.setCornerRadius(dp(8));
+                            sbd.setStroke(dp(2), ORANGE);
+                            selBorder.setBackground(sbd);
+                            tBox.addView(selBorder, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                        }
+                        TextView chk = new TextView(this);
+                        chk.setText(isSel ? "✓" : "");
+                        chk.setTextColor(Color.WHITE);
+                        chk.setTextSize(13);
+                        chk.setTypeface(null, Typeface.BOLD);
+                        chk.setGravity(Gravity.CENTER);
+                        GradientDrawable cbg = new GradientDrawable();
+                        cbg.setShape(GradientDrawable.OVAL);
+                        cbg.setColor(isSel ? ORANGE : 0x88000000);
+                        cbg.setStroke(dp(2), isSel ? ORANGE : Color.WHITE);
+                        chk.setBackground(cbg);
+                        FrameLayout.LayoutParams clpChk = new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP | Gravity.END);
+                        clpChk.topMargin = dp(6);
+                        clpChk.rightMargin = dp(6);
+                        tBox.addView(chk, clpChk);
+                    } else {
+                        GlyphView moreOver = new GlyphView(this, "more", Color.WHITE);
+                        moreOver.setOnClickListener(v -> showItemMenu(item, idx));
+                        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP | Gravity.END);
+                        mlp.topMargin = dp(4);
+                        mlp.rightMargin = dp(2);
+                        tBox.addView(moreOver, mlp);
+                    }
+
+                    long savedMs = rsp.getLong(ProVideoPlayer.resumeKeyFor(item.file), 0L);
+                    if (savedMs > 3000L && item.durationMs > 5000L) {
+                        float pct = Math.max(0.04f, Math.min(1f, (float) savedMs / (float) item.durationMs));
+                        View progBg = new View(this);
+                        progBg.setBackgroundColor(0x66000000);
+                        tBox.addView(progBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.BOTTOM));
+                        View progFg = new View(this);
+                        progFg.setBackgroundColor(ORANGE);
+                        tBox.addView(progFg, new FrameLayout.LayoutParams(Math.round(cardW * pct), dp(3), Gravity.BOTTOM | Gravity.START));
+                    }
+
+                    card.addView(tBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, thumbH));
+
+                    TextView tvT = new TextView(this);
+                    tvT.setText(cleanVideoTitle(item.title));
+                    tvT.setTextColor(cText);
+                    tvT.setTextSize(14);
+                    tvT.setTypeface(null, Typeface.BOLD);
+                    tvT.setMaxLines(1);
+                    tvT.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    tlp.topMargin = dp(6);
+                    card.addView(tvT, tlp);
+
+                    TextView tvDur = new TextView(this);
+                    tvDur.setText(item.durationMs > 0 ? fmtDur(item.durationMs) : fmtSize(item.sizeBytes));
+                    tvDur.setTextColor(cSub);
+                    tvDur.setTextSize(12);
+                    tvDur.setMaxLines(1);
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    dlp.topMargin = dp(2);
+                    card.addView(tvDur, dlp);
+
+                    card.setClickable(true);
+                    card.setLongClickable(true);
+                    card.setOnClickListener(v -> {
+                        if (selectionMode) toggleItemSelection(item);
+                        else openVideoPlayer(item);
+                    });
+                    card.setOnLongClickListener(v -> {
+                        if (!selectionMode) {
+                            selectionMode = true;
+                            buildVideoGridEntries();
+                        }
+                        toggleItemSelection(item);
+                        return true;
+                    });
                 }
-
-                // Orange Resume Progress Bar at bottom of thumbnail
-                long savedMs = rsp.getLong(ProVideoPlayer.resumeKeyFor(item.file), 0L);
-                if (savedMs > 3000L && item.durationMs > 5000L) {
-                    float pct = Math.max(0.04f, Math.min(1f, (float) savedMs / (float) item.durationMs));
-                    View progBg = new View(this);
-                    progBg.setBackgroundColor(0x66000000);
-                    tBox.addView(progBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.BOTTOM));
-                    View progFg = new View(this);
-                    progFg.setBackgroundColor(ORANGE);
-                    tBox.addView(progFg, new FrameLayout.LayoutParams(Math.round(cardW * pct), dp(3), Gravity.BOTTOM | Gravity.START));
-                }
-
-                card.addView(tBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, thumbH));
-
-                // Title (1 line bold) + Duration underneath (exact VLC layout)
-                TextView tvT = new TextView(this);
-                tvT.setText(item.title);
-                tvT.setTextColor(cText);
-                tvT.setTextSize(13.5f);
-                tvT.setTypeface(null, Typeface.BOLD);
-                tvT.setMaxLines(1);
-                tvT.setEllipsize(TextUtils.TruncateAt.END);
-                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                tlp.topMargin = dp(6);
-                card.addView(tvT, tlp);
-
-                TextView tvDur = new TextView(this);
-                tvDur.setText(item.durationMs > 0 ? fmtDur(item.durationMs) : fmtSize(item.sizeBytes));
-                tvDur.setTextColor(cSub);
-                tvDur.setTextSize(12);
-                tvDur.setMaxLines(1);
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                dlp.topMargin = dp(2);
-                card.addView(tvDur, dlp);
-
-                card.setClickable(true);
-                card.setLongClickable(true);
-                card.setOnClickListener(v -> {
-                    if (selectionMode) toggleItemSelection(item);
-                    else openVideoPlayer(item);
-                });
-                card.setOnLongClickListener(v -> {
-                    if (!selectionMode) selectionMode = true;
-                    toggleItemSelection(item);
-                    return true;
-                });
             }
             row.addView(card, clp);
         }
@@ -1927,6 +2192,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private void exitSelectionMode() {
         selectionMode = false;
         selectedPaths.clear();
+        buildVideoGridEntries();
         updateSelectionUi();
         if (listAdapter != null) listAdapter.notifyDataSetChanged();
     }
