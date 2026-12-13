@@ -851,6 +851,7 @@ public class DeviceAudioLibraryActivity extends Activity {
                 }
             }
 
+            found.values().removeIf(s -> isHiddenOrTrashedAudio(s.file));
             if (!lockedKeys.isEmpty()) {
                 found.values().removeIf(s -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, s.file, false));
             }
@@ -862,6 +863,22 @@ public class DeviceAudioLibraryActivity extends Activity {
                 rebuildFilteredData();
             });
         });
+    }
+
+    private static boolean isHiddenOrTrashedAudio(File f) {
+        if (f == null || !f.exists() || !f.isFile()) return true;
+        String nm = f.getName();
+        if (nm == null || nm.isEmpty()) return true;
+        String low = nm.toLowerCase(Locale.US);
+        if (nm.startsWith(".") || low.contains(".trashed") || low.contains(".pending")
+            || low.endsWith(".tmp") || low.endsWith(".part") || low.endsWith(".ytdl")) {
+            return true;
+        }
+        String p = f.getAbsolutePath();
+        if (p.contains("/.")) return true;
+        File parent = f.getParentFile();
+        if (parent != null && new File(parent, ".nomedia").exists()) return true;
+        return false;
     }
 
     private void rebuildFilteredData() {

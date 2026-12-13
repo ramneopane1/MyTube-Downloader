@@ -1321,6 +1321,9 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 new File("/sdcard/DCIM")
             };
             for (File r : roots) walkFallback(r, 0, vids, imgs, pdfs);
+            vids.values().removeIf(m -> isHiddenOrTrashedFile(m.file));
+            imgs.values().removeIf(m -> isHiddenOrTrashedFile(m.file));
+            pdfs.values().removeIf(m -> isHiddenOrTrashedFile(m.file));
             if (!lockedKeys.isEmpty()) {
                 vids.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
                 imgs.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
@@ -1343,25 +1346,50 @@ public class DeviceMediaLibrariesActivity extends Activity {
         try { return c.getString(idx); } catch (Throwable t) { return null; }
     }
 
+    private static boolean isHiddenOrTrashedFile(File f) {
+        if (f == null || !f.exists() || !f.isFile()) return true;
+        String nm = f.getName();
+        if (nm == null || nm.isEmpty()) return true;
+        String low = nm.toLowerCase(Locale.US);
+        if (nm.startsWith(".") || low.contains(".trashed") || low.contains(".pending")
+            || low.endsWith(".tmp") || low.endsWith(".part") || low.endsWith(".ytdl")) {
+            return true;
+        }
+        String p = f.getAbsolutePath();
+        if (p.contains("/.")) return true;
+        String pl = p.toLowerCase(Locale.US);
+        if (pl.contains("/android/data/") || pl.contains("/android/obb/")
+            || pl.contains("/miui/bugreportcache/") || pl.contains("/miui/debug_log/")) {
+            return true;
+        }
+        File parent = f.getParentFile();
+        if (parent != null && new File(parent, ".nomedia").exists()) return true;
+        return false;
+    }
+
     private static void walkFallback(File dir, int depth, Map<String, MediaItem> vids, Map<String, MediaItem> imgs, Map<String, MediaItem> pdfs) {
         if (dir == null || depth > 4 || !dir.isDirectory()) return;
         String dn = dir.getName();
         if (dn != null && (dn.startsWith(".") || "Android".equals(dn))) return;
+        if (new File(dir, ".nomedia").exists()) return;
         File[] fs = dir.listFiles();
         if (fs == null) return;
         for (File f : fs) {
+            if (f == null) continue;
+            String fn = f.getName();
+            if (fn == null || fn.startsWith(".")) continue;
             if (f.isDirectory()) {
                 walkFallback(f, depth + 1, vids, imgs, pdfs);
-            } else if (f.isFile() && f.length() > 256) {
+            } else if (f.isFile() && f.length() > 256 && !isHiddenOrTrashedFile(f)) {
                 String p = normPath(f.getAbsolutePath());
-                String l = f.getName().toLowerCase(Locale.US);
+                String l = fn.toLowerCase(Locale.US);
                 long dt = f.lastModified() / 1000L;
                 if (l.endsWith(".pdf")) {
-                    if (!pdfs.containsKey(p)) pdfs.put(p, new MediaItem(TYPE_PDF, 0L, f, f.getName(), 0L, dt, f.length(), 0, 0));
+                    if (!pdfs.containsKey(p)) pdfs.put(p, new MediaItem(TYPE_PDF, 0L, f, fn, 0L, dt, f.length(), 0, 0));
                 } else if (l.endsWith(".mp4") || l.endsWith(".mkv") || l.endsWith(".webm") || l.endsWith(".avi") || l.endsWith(".mov")) {
-                    if (!vids.containsKey(p)) vids.put(p, new MediaItem(TYPE_VIDEO, 0L, f, f.getName(), 0L, dt, f.length(), 0, 0));
+                    if (!vids.containsKey(p)) vids.put(p, new MediaItem(TYPE_VIDEO, 0L, f, fn, 0L, dt, f.length(), 0, 0));
                 } else if (l.endsWith(".jpg") || l.endsWith(".jpeg") || l.endsWith(".png") || l.endsWith(".webp")) {
-                    if (!imgs.containsKey(p)) imgs.put(p, new MediaItem(TYPE_IMAGE, 0L, f, f.getName(), 0L, dt, f.length(), 0, 0));
+                    if (!imgs.containsKey(p)) imgs.put(p, new MediaItem(TYPE_IMAGE, 0L, f, fn, 0L, dt, f.length(), 0, 0));
                 }
             }
         }

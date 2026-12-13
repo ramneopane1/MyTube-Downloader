@@ -705,7 +705,7 @@ public class DownloadsLibraryActivity extends Activity {
                     continue;
                 }
                 String low = f.getName().toLowerCase(Locale.US);
-                if (low.endsWith(".part") || low.endsWith(".tmp") || low.endsWith(".ytdl")) continue;
+                if (low.endsWith(".part") || low.endsWith(".tmp") || low.endsWith(".ytdl") || low.contains(".trashed") || low.contains(".pending")) continue;
                 String[] cls = classifyName(f.getName());
                 if (cls != null) {
                     String fTag = f.getParentFile() != null ? f.getParentFile().getName() : "MyTube";
