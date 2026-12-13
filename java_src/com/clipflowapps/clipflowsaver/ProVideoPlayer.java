@@ -31,10 +31,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.BaseAdapter;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -49,6 +51,7 @@ import org.videolan.libvlc.util.VLCVideoLayout;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -62,9 +65,87 @@ public class ProVideoPlayer {
     public static final String KEY_LAST_TITLE = "last_video_title";
     private static final int VLC_ORANGE = 0xFFFF8800;
 
+    private static final List<File> sQueueFiles = new ArrayList<>();
+    private static final List<String> sQueueTitles = new ArrayList<>();
+    private static int sQueueIdx = 0;
+
     public static String resumeKeyFor(File f) {
         if (f == null) return "";
         return "p_" + f.getAbsolutePath().hashCode() + "_" + f.length();
+    }
+
+    public static boolean hasActiveQueue() {
+        return !sQueueFiles.isEmpty();
+    }
+
+    public static void enqueueNextVideos(Context c, List<File> files, List<String> titles) {
+        if (files == null || files.isEmpty()) return;
+        List<File> vf = new ArrayList<>();
+        List<String> vt = new ArrayList<>();
+        for (int i = 0; i < files.size(); i++) {
+            File f = files.get(i);
+            if (f != null && f.exists()) {
+                vf.add(f);
+                String t = (titles != null && i < titles.size() && titles.get(i) != null && !titles.get(i).isEmpty())
+                    ? titles.get(i) : f.getName();
+                vt.add(t);
+            }
+        }
+        if (vf.isEmpty()) return;
+        if (sQueueFiles.isEmpty()) {
+            sQueueFiles.addAll(vf);
+            sQueueTitles.addAll(vt);
+            sQueueIdx = 0;
+        } else {
+            int ins = Math.max(0, Math.min(sQueueFiles.size(), sQueueIdx + 1));
+            sQueueFiles.addAll(ins, vf);
+            sQueueTitles.addAll(ins, vt);
+        }
+        if (c != null) Toast.makeText(c, vf.size() + " video Play Next mein add ho gaya", Toast.LENGTH_SHORT).show();
+    }
+
+    public static void enqueueEndVideos(Context c, List<File> files, List<String> titles) {
+        if (files == null || files.isEmpty()) return;
+        int added = 0;
+        for (int i = 0; i < files.size(); i++) {
+            File f = files.get(i);
+            if (f != null && f.exists()) {
+                sQueueFiles.add(f);
+                String t = (titles != null && i < titles.size() && titles.get(i) != null && !titles.get(i).isEmpty())
+                    ? titles.get(i) : f.getName();
+                sQueueTitles.add(t);
+                added++;
+            }
+        }
+        if (added > 0 && c != null) {
+            Toast.makeText(c, added + " video Queue mein add ho gaya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    public static void show(final Activity act, final File file, final String titleText, final Runnable onShare) {
+        if (act == null || file == null || !file.exists()) return;
+        boolean priv = (onShare == null) || file.getName().startsWith("vplay_");
+        String t = (titleText != null && !titleText.trim().isEmpty()) ? titleText.trim() : file.getName();
+        showInternal(act, Collections.singletonList(file), Collections.singletonList(t), 0, priv, onShare, null);
+    }
+
+    public static void showQueue(final Activity act, final List<File> files, final List<String> titles, final int startIdx, final java.util.function.Consumer<File> onShareFile) {
+        if (act == null || files == null || files.isEmpty()) return;
+        List<File> vf = new ArrayList<>();
+        List<String> vt = new ArrayList<>();
+        int mappedStart = 0;
+        for (int i = 0; i < files.size(); i++) {
+            File f = files.get(i);
+            if (f != null && f.exists()) {
+                if (i == startIdx) mappedStart = vf.size();
+                vf.add(f);
+                String t = (titles != null && i < titles.size() && titles.get(i) != null && !titles.get(i).trim().isEmpty())
+                    ? titles.get(i).trim() : f.getName();
+                vt.add(t);
+            }
+        }
+        if (vf.isEmpty()) return;
+        showInternal(act, vf, vt, mappedStart, false, null, onShareFile);
     }
 
     private static int dp(Context c, int v) {
@@ -218,6 +299,36 @@ public class ProVideoPlayer {
                     cv.drawRoundRect(new RectF(cx - gap - bw, cy - u * 0.52f, cx - gap, cy + u * 0.52f), 3f, 3f, p);
                     cv.drawRoundRect(new RectF(cx + gap, cy - u * 0.52f, cx + gap + bw, cy + u * 0.52f), 3f, 3f, p);
                 }
+            } else if ("prev".equals(icon)) {
+                p.setStyle(Paint.Style.FILL);
+                cv.drawRect(cx - u * 0.85f, cy - u * 0.68f, cx - u * 0.58f, cy + u * 0.68f, p);
+                Path pt = new Path();
+                pt.moveTo(cx - u * 0.45f, cy);
+                pt.lineTo(cx + u * 0.78f, cy - u * 0.68f);
+                pt.lineTo(cx + u * 0.78f, cy + u * 0.68f);
+                pt.close();
+                cv.drawPath(pt, p);
+            } else if ("next".equals(icon)) {
+                p.setStyle(Paint.Style.FILL);
+                cv.drawRect(cx + u * 0.58f, cy - u * 0.68f, cx + u * 0.85f, cy + u * 0.68f, p);
+                Path pt = new Path();
+                pt.moveTo(cx + u * 0.45f, cy);
+                pt.lineTo(cx - u * 0.78f, cy - u * 0.68f);
+                pt.lineTo(cx - u * 0.78f, cy + u * 0.68f);
+                pt.close();
+                cv.drawPath(pt, p);
+            } else if ("queue".equals(icon)) {
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw);
+                cv.drawLine(cx - u * 0.85f, cy - u * 0.50f, cx + u * 0.45f, cy - u * 0.50f, p);
+                cv.drawLine(cx - u * 0.85f, cy, cx + u * 0.45f, cy, p);
+                cv.drawLine(cx - u * 0.85f, cy + u * 0.50f, cx - u * 0.05f, cy + u * 0.50f, p);
+                p.setStyle(Paint.Style.FILL);
+                Path pt = new Path();
+                pt.moveTo(cx + u * 0.25f, cy + u * 0.16f);
+                pt.lineTo(cx + u * 0.88f, cy + u * 0.50f);
+                pt.lineTo(cx + u * 0.25f, cy + u * 0.84f);
+                pt.close();
+                cv.drawPath(pt, p);
             } else if ("tracks".equals(icon)) {
                 p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw);
                 cv.drawRoundRect(new RectF(cx - u * 0.95f, cy - u * 0.65f, cx + u * 0.95f, cy + u * 0.65f), u * 0.2f, u * 0.2f, p);
@@ -370,21 +481,48 @@ public class ProVideoPlayer {
         }
     }
 
-    public static void show(final Activity act, final File file, final String titleText, final Runnable onShare) {
-        if (act == null || file == null || !file.exists()) return;
+    private static void showInternal(
+        final Activity act,
+        final List<File> initFiles,
+        final List<String> initTitles,
+        final int startIdx,
+        final boolean isPrivateTemp,
+        final Runnable singleShare,
+        final java.util.function.Consumer<File> multiShare
+    ) {
+        if (act == null || initFiles == null || initFiles.isEmpty()) return;
 
-        final boolean isPrivateTemp = (onShare == null) || file.getName().startsWith("vplay_");
-        final String displayTitle = (titleText != null && !titleText.trim().isEmpty()) ? titleText.trim() : file.getName();
-        final String resumeKey = resumeKeyFor(file);
+        final List<File> qFiles;
+        final List<String> qTitles;
+        final int[] curIdx = {0};
+        if (isPrivateTemp) {
+            qFiles = new ArrayList<>(initFiles);
+            qTitles = new ArrayList<>(initTitles);
+            curIdx[0] = Math.max(0, Math.min(startIdx, qFiles.size() - 1));
+        } else {
+            sQueueFiles.clear();
+            sQueueTitles.clear();
+            sQueueFiles.addAll(initFiles);
+            sQueueTitles.addAll(initTitles);
+            sQueueIdx = Math.max(0, Math.min(startIdx, sQueueFiles.size() - 1));
+            qFiles = sQueueFiles;
+            qTitles = sQueueTitles;
+            curIdx[0] = sQueueIdx;
+        }
+
         final SharedPreferences resumeSp = act.getSharedPreferences(PREF_RESUME, Context.MODE_PRIVATE);
         final SharedPreferences setSp = act.getSharedPreferences(PREF_SETTINGS, Context.MODE_PRIVATE);
         final SharedPreferences bmSp = act.getSharedPreferences(PREF_BOOKMARKS, Context.MODE_PRIVATE);
         final SharedPreferences plSp = act.getSharedPreferences(PREF_PLAYLISTS, Context.MODE_PRIVATE);
 
+        final File[] activeFileRef = {qFiles.get(curIdx[0])};
+        final String[] activeTitleRef = {qTitles.get(curIdx[0])};
+        final String[] activeResumeKeyRef = {resumeKeyFor(activeFileRef[0])};
+
         if (!isPrivateTemp) {
             resumeSp.edit()
-                .putString(KEY_LAST_PATH, file.getAbsolutePath())
-                .putString(KEY_LAST_TITLE, displayTitle)
+                .putString(KEY_LAST_PATH, activeFileRef[0].getAbsolutePath())
+                .putString(KEY_LAST_TITLE, activeTitleRef[0])
                 .apply();
         }
 
@@ -488,18 +626,18 @@ public class ProVideoPlayer {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // Top Gradient Title Bar (exact VLC style)
+        // Top Gradient Title Bar
         LinearLayout topBar = new LinearLayout(act);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xC0000000, 0x00000000}));
-        topBar.setPadding(dp(act, 10), dp(act, 16), dp(act, 14), dp(act, 26));
+        topBar.setPadding(dp(act, 10), dp(act, 16), dp(act, 12), dp(act, 26));
 
         VlcIconView btnBack = new VlcIconView(act, "back", Color.WHITE);
         topBar.addView(btnBack, new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38)));
 
-        TextView tvTitle = new TextView(act);
-        tvTitle.setText(displayTitle);
+        final TextView tvTitle = new TextView(act);
+        tvTitle.setText(activeTitleRef[0]);
         tvTitle.setTextColor(Color.WHITE);
         tvTitle.setTextSize(16);
         tvTitle.setMaxLines(1);
@@ -518,19 +656,30 @@ public class ProVideoPlayer {
         ablp.rightMargin = dp(act, 6);
         topBar.addView(btnAbBadge, ablp);
 
-        if (onShare != null) {
+        final VlcIconView btnQueueTop = new VlcIconView(act, "queue", Color.WHITE);
+        if (!isPrivateTemp) {
+            LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36));
+            qlp.rightMargin = dp(act, 4);
+            topBar.addView(btnQueueTop, qlp);
+        }
+
+        final Runnable shareCurrentAction = () -> {
+            try {
+                if (multiShare != null) multiShare.accept(activeFileRef[0]);
+                else if (singleShare != null) singleShare.run();
+            } catch (Throwable ignored) {}
+        };
+        if (singleShare != null || multiShare != null) {
             VlcIconView btnShare = new VlcIconView(act, "share", Color.WHITE);
             topBar.addView(btnShare, new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36)));
-            btnShare.setOnClickListener(v -> {
-                try { onShare.run(); } catch (Throwable ignored) {}
-            });
+            btnShare.setOnClickListener(v -> shareCurrentAction.run());
         }
 
         hud.addView(topBar, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
         ));
 
-        // Bottom Gradient Controls (exact VLC layout: Timestamps above thin orange SeekBar, 5 crisp white icons below)
+        // Bottom Gradient Controls
         LinearLayout botBar = new LinearLayout(act);
         botBar.setOrientation(LinearLayout.VERTICAL);
         botBar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xD8000000, 0x00000000}));
@@ -572,22 +721,30 @@ public class ProVideoPlayer {
 
         final VlcIconView btnTracks = new VlcIconView(act, "tracks", Color.WHITE);
         final VlcIconView btnRot = new VlcIconView(act, "rotate", Color.WHITE);
+        final VlcIconView btnPrev = new VlcIconView(act, "prev", Color.WHITE);
         final VlcIconView btnPlay = new VlcIconView(act, "pause_circle", Color.WHITE);
+        final VlcIconView btnNext = new VlcIconView(act, "next", Color.WHITE);
         final VlcIconView btnFit = new VlcIconView(act, "aspect", Color.WHITE);
         final VlcIconView btnMore = new VlcIconView(act, "more_h", Color.WHITE);
 
-        iconsRow.addView(btnTracks, new LinearLayout.LayoutParams(dp(act, 42), dp(act, 42)));
-        LinearLayout.LayoutParams rotLp = new LinearLayout.LayoutParams(dp(act, 42), dp(act, 42));
-        rotLp.leftMargin = dp(act, 14);
+        iconsRow.addView(btnTracks, new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40)));
+        LinearLayout.LayoutParams rotLp = new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40));
+        rotLp.leftMargin = dp(act, 10);
         iconsRow.addView(btnRot, rotLp);
 
         iconsRow.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
-        iconsRow.addView(btnPlay, new LinearLayout.LayoutParams(dp(act, 56), dp(act, 56)));
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36));
+        pvLp.rightMargin = dp(act, 10);
+        iconsRow.addView(btnPrev, pvLp);
+        iconsRow.addView(btnPlay, new LinearLayout.LayoutParams(dp(act, 54), dp(act, 54)));
+        LinearLayout.LayoutParams nxLp = new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36));
+        nxLp.leftMargin = dp(act, 10);
+        iconsRow.addView(btnNext, nxLp);
         iconsRow.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
 
-        iconsRow.addView(btnFit, new LinearLayout.LayoutParams(dp(act, 42), dp(act, 42)));
-        LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(dp(act, 42), dp(act, 42));
-        moreLp.leftMargin = dp(act, 14);
+        iconsRow.addView(btnFit, new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40)));
+        LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40));
+        moreLp.leftMargin = dp(act, 10);
         iconsRow.addView(btnMore, moreLp);
 
         botBar.addView(iconsRow);
@@ -595,7 +752,7 @@ public class ProVideoPlayer {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
         ));
 
-        // 6. Floating Unlock Icon (when screen is locked)
+        // 6. Floating Unlock Icon
         final LinearLayout btnUnlock = new LinearLayout(act);
         btnUnlock.setOrientation(LinearLayout.HORIZONTAL);
         btnUnlock.setGravity(Gravity.CENTER_VERTICAL);
@@ -622,7 +779,7 @@ public class ProVideoPlayer {
         ulp.topMargin = dp(act, 24);
         root.addView(btnUnlock, ulp);
 
-        // 7. Exact VLC Right-Side Sliding Drawer (14 official items)
+        // 7. Exact VLC Right-Side Sliding Drawer
         final FrameLayout drawerScrim = new FrameLayout(act);
         drawerScrim.setBackgroundColor(0x55000000);
         drawerScrim.setVisibility(View.GONE);
@@ -677,11 +834,11 @@ public class ProVideoPlayer {
         final boolean[] sleepEndOfVid = {false};
         final boolean[] isHolding2x = {false};
         final boolean[] resumedOnce = {false};
-        final int[] rotMode = {0}; // 0=Auto, 1=Landscape, 2=Portrait
+        final int[] rotMode = {0};
         final int[] fitMode = {0};
-        final int[] boostPct = {0}; // 0..100 (VLC native 100..200%)
+        final int[] boostPct = {0};
         final int[] eqPreset = {-1};
-        final int[] sleepMinsActive = {0}; // 0=off, -1=end, >0=mins
+        final int[] sleepMinsActive = {0};
         final float[] curSpeed = {1.0f};
         final long[] abStart = {-1L};
         final long[] abEnd = {-1L};
@@ -721,6 +878,13 @@ public class ProVideoPlayer {
             h.postDelayed(hideHud, 3600);
         };
 
+        final Runnable syncQueueNavVis = () -> {
+            boolean multi = qFiles.size() > 1;
+            btnPrev.setVisibility(multi ? View.VISIBLE : View.GONE);
+            btnNext.setVisibility(multi ? View.VISIBLE : View.GONE);
+        };
+        syncQueueNavVis.run();
+
         final java.util.function.Consumer<int[]> showLevelBar = args -> {
             boolean isVol = args[0] == 1;
             int pct = Math.max(0, Math.min(isVol ? 200 : 100, args[1]));
@@ -740,9 +904,7 @@ public class ProVideoPlayer {
         };
 
         final Runnable applyVlcVolume = () -> {
-            try {
-                vlcPlayer.setVolume(isMuted[0] ? 0 : (100 + boostPct[0]));
-            } catch (Throwable ignored) {}
+            try { vlcPlayer.setVolume(isMuted[0] ? 0 : (100 + boostPct[0])); } catch (Throwable ignored) {}
         };
 
         final Runnable sleepPauseTask = () -> {
@@ -768,11 +930,240 @@ public class ProVideoPlayer {
             }
         };
 
+        final Runnable saveCurrentResume = () -> {
+            if (!isPrivateTemp) {
+                long p = lastPosCache[0];
+                long dur = lastDurCache[0];
+                if (dur > 10000L && p > 3000L && p < dur - 5000L) {
+                    resumeSp.edit().putLong(activeResumeKeyRef[0], p).apply();
+                } else if (dur > 0L) {
+                    resumeSp.edit().remove(activeResumeKeyRef[0]).apply();
+                }
+            }
+        };
+
+        // Load any track from the live queue cleanly
+        final java.util.function.Consumer<Integer> loadVideoAt = targetIdx -> {
+            if (qFiles.isEmpty()) return;
+            int ni = Math.max(0, Math.min(targetIdx, qFiles.size() - 1));
+            saveCurrentResume.run();
+            curIdx[0] = ni;
+            if (!isPrivateTemp) sQueueIdx = ni;
+            activeFileRef[0] = qFiles.get(ni);
+            activeTitleRef[0] = qTitles.get(ni);
+            activeResumeKeyRef[0] = resumeKeyFor(activeFileRef[0]);
+
+            abStart[0] = -1L;
+            abEnd[0] = -1L;
+            updateAbUi.run();
+            resumedOnce[0] = false;
+            lastPosCache[0] = 0L;
+            lastDurCache[0] = 0L;
+
+            tvTitle.setText(activeTitleRef[0]);
+            seek.setProgress(0);
+            tvCur.setText("0:00");
+            tvDur.setText("0:00");
+            syncQueueNavVis.run();
+
+            if (!isPrivateTemp) {
+                resumeSp.edit()
+                    .putString(KEY_LAST_PATH, activeFileRef[0].getAbsolutePath())
+                    .putString(KEY_LAST_TITLE, activeTitleRef[0])
+                    .apply();
+            }
+
+            try {
+                Media m = new Media(libVLC, activeFileRef[0].getAbsolutePath());
+                m.setHWDecoderEnabled(hwAccel, false);
+                vlcPlayer.setMedia(m);
+                m.release();
+                File sub = findMatchingSrt(activeFileRef[0]);
+                if (sub != null) {
+                    try { vlcPlayer.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(sub), true); } catch (Throwable ignored) {}
+                }
+                vlcPlayer.play();
+                vlcPlayer.setRate(curSpeed[0]);
+                applyVlcVolume.run();
+            } catch (Throwable ignored) {}
+        };
+
+        // --- LIVE VIDEO PLAY QUEUE DIALOG (UP/DOWN REORDER + PLAY NEXT) ---
+        final Runnable showVideoQueueDialog = () -> {
+            final Dialog qDlg = new Dialog(act);
+            qDlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+            LinearLayout box = new LinearLayout(act);
+            box.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable qbg = new GradientDrawable();
+            qbg.setColor(0xFF1C1C1C);
+            qbg.setCornerRadius(dp(act, 14));
+            box.setBackground(qbg);
+            box.setPadding(dp(act, 12), dp(act, 14), dp(act, 12), dp(act, 10));
+
+            LinearLayout qHdr = new LinearLayout(act);
+            qHdr.setOrientation(LinearLayout.HORIZONTAL);
+            qHdr.setGravity(Gravity.CENTER_VERTICAL);
+            qHdr.setPadding(dp(act, 4), 0, dp(act, 4), dp(act, 10));
+
+            final TextView tvQHdr = new TextView(act);
+            tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
+            tvQHdr.setTextColor(Color.WHITE);
+            tvQHdr.setTextSize(16);
+            tvQHdr.setTypeface(null, Typeface.BOLD);
+            qHdr.addView(tvQHdr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvQHint = new TextView(act);
+            tvQHint.setText("▲ ▼ se order badlein");
+            tvQHint.setTextColor(VLC_ORANGE);
+            tvQHint.setTextSize(11.5f);
+            qHdr.addView(tvQHint);
+            box.addView(qHdr);
+
+            ListView lv = new ListView(act);
+            lv.setDividerHeight(0);
+            lv.setDivider(null);
+
+            final BaseAdapter[] qAdRef = {null};
+            final java.util.function.BiConsumer<Integer, Integer> moveItem = (from, to) -> {
+                if (from < 0 || from >= qFiles.size() || to < 0 || to >= qFiles.size() || from.equals(to)) return;
+                File mf = qFiles.remove((int) from);
+                String mt = qTitles.remove((int) from);
+                qFiles.add(to, mf);
+                qTitles.add(to, mt);
+                if (curIdx[0] == from) curIdx[0] = to;
+                else if (from < curIdx[0] && to >= curIdx[0]) curIdx[0]--;
+                else if (from > curIdx[0] && to <= curIdx[0]) curIdx[0]++;
+                if (!isPrivateTemp) sQueueIdx = curIdx[0];
+                tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
+                if (qAdRef[0] != null) qAdRef[0].notifyDataSetChanged();
+            };
+
+            BaseAdapter qAd = new BaseAdapter() {
+                @Override public int getCount() { return qFiles.size(); }
+                @Override public Object getItem(int pos) { return qFiles.get(pos); }
+                @Override public long getItemId(int pos) { return pos; }
+                @Override public View getView(final int pos, View cv, ViewGroup parent) {
+                    boolean active = (pos == curIdx[0]);
+                    LinearLayout row = new LinearLayout(act);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(act, 8), dp(act, 9), dp(act, 4), dp(act, 9));
+                    row.setBackgroundColor(active ? 0xFF2D1D10 : Color.TRANSPARENT);
+
+                    TextView tvNum = new TextView(act);
+                    tvNum.setText(active ? "▶" : String.valueOf(pos + 1));
+                    tvNum.setTextColor(active ? VLC_ORANGE : 0xFF9CA3AF);
+                    tvNum.setTextSize(12.5f);
+                    tvNum.setTypeface(null, Typeface.BOLD);
+                    tvNum.setGravity(Gravity.CENTER);
+                    row.addView(tvNum, new LinearLayout.LayoutParams(dp(act, 26), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                    TextView tvNm = new TextView(act);
+                    tvNm.setText(qTitles.get(pos));
+                    tvNm.setTextColor(active ? VLC_ORANGE : Color.WHITE);
+                    tvNm.setTextSize(13.5f);
+                    tvNm.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+                    tvNm.setMaxLines(2);
+                    tvNm.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    nlp.leftMargin = dp(act, 6);
+                    nlp.rightMargin = dp(act, 4);
+                    row.addView(tvNm, nlp);
+
+                    if (qFiles.size() > 1) {
+                        TextView bUp = new TextView(act);
+                        bUp.setText("▲");
+                        bUp.setTextColor(pos > 0 ? Color.WHITE : 0xFF4B5563);
+                        bUp.setTextSize(13);
+                        bUp.setGravity(Gravity.CENTER);
+                        bUp.setFocusable(false);
+                        bUp.setFocusableInTouchMode(false);
+                        bUp.setOnClickListener(v -> { if (pos > 0) moveItem.accept(pos, pos - 1); });
+                        row.addView(bUp, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
+
+                        TextView bDn = new TextView(act);
+                        bDn.setText("▼");
+                        bDn.setTextColor(pos < qFiles.size() - 1 ? Color.WHITE : 0xFF4B5563);
+                        bDn.setTextSize(13);
+                        bDn.setGravity(Gravity.CENTER);
+                        bDn.setFocusable(false);
+                        bDn.setFocusableInTouchMode(false);
+                        bDn.setOnClickListener(v -> { if (pos < qFiles.size() - 1) moveItem.accept(pos, pos + 1); });
+                        row.addView(bDn, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
+
+                        TextView bOpt = new TextView(act);
+                        bOpt.setText("⋮");
+                        bOpt.setTextColor(0xFF9CA3AF);
+                        bOpt.setTextSize(16);
+                        bOpt.setGravity(Gravity.CENTER);
+                        bOpt.setFocusable(false);
+                        bOpt.setFocusableInTouchMode(false);
+                        bOpt.setOnClickListener(v -> {
+                            String[] opts = {"Play now", "Play next (Current ke baad)", "Remove from queue"};
+                            new AlertDialog.Builder(act)
+                                .setTitle(qTitles.get(pos))
+                                .setItems(opts, (di, w) -> {
+                                    if (w == 0) {
+                                        loadVideoAt.accept(pos);
+                                        tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
+                                        if (qAdRef[0] != null) qAdRef[0].notifyDataSetChanged();
+                                    } else if (w == 1 && pos != curIdx[0]) {
+                                        int target = (pos < curIdx[0]) ? curIdx[0] : Math.min(qFiles.size() - 1, curIdx[0] + 1);
+                                        moveItem.accept(pos, target);
+                                        flashOsd.accept("Agla video set ho gaya!");
+                                    } else if (w == 2 && qFiles.size() > 1) {
+                                        qFiles.remove(pos);
+                                        qTitles.remove(pos);
+                                        if (pos < curIdx[0]) curIdx[0]--;
+                                        else if (pos == curIdx[0]) loadVideoAt.accept(Math.min(curIdx[0], qFiles.size() - 1));
+                                        if (!isPrivateTemp) sQueueIdx = curIdx[0];
+                                        syncQueueNavVis.run();
+                                        tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
+                                        if (qAdRef[0] != null) qAdRef[0].notifyDataSetChanged();
+                                    }
+                                })
+                                .show();
+                        });
+                        row.addView(bOpt, new LinearLayout.LayoutParams(dp(act, 28), dp(act, 34)));
+                    }
+                    return row;
+                }
+            };
+            qAdRef[0] = qAd;
+            lv.setAdapter(qAd);
+            lv.setOnItemClickListener((p, v, pos, id) -> {
+                loadVideoAt.accept(pos);
+                tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
+                qAd.notifyDataSetChanged();
+            });
+            lv.setSelection(Math.max(0, curIdx[0] - 2));
+            box.addView(lv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            TextView bClose = new TextView(act);
+            bClose.setText("Close");
+            bClose.setTextColor(VLC_ORANGE);
+            bClose.setTextSize(14);
+            bClose.setTypeface(null, Typeface.BOLD);
+            bClose.setGravity(Gravity.END);
+            bClose.setPadding(dp(act, 12), dp(act, 10), dp(act, 8), dp(act, 4));
+            bClose.setOnClickListener(v -> qDlg.dismiss());
+            box.addView(bClose);
+
+            qDlg.setContentView(box);
+            if (qDlg.getWindow() != null) {
+                int sw = act.getResources().getDisplayMetrics().widthPixels;
+                int sh = act.getResources().getDisplayMetrics().heightPixels;
+                qDlg.getWindow().setLayout((int) (sw * 0.90), (int) (sh * 0.68));
+                qDlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            }
+            qDlg.show();
+        };
+
         final Runnable closeDrawer = () -> {
             drawerScrim.setVisibility(View.GONE);
             bumpHud.run();
         };
-
         drawerScrim.setOnClickListener(v -> closeDrawer.run());
 
         // --- DRAWER ACTIONS ---
@@ -859,7 +1250,7 @@ public class ProVideoPlayer {
             box.addView(tvSp);
 
             final SeekBar spSeek = new SeekBar(act);
-            spSeek.setMax(225); // 0.25x .. 2.50x
+            spSeek.setMax(225);
             spSeek.setProgress(Math.max(0, Math.min(225, Math.round((curSpeed[0] - 0.25f) * 100f))));
             styleVlcSeekBar(act, spSeek);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -920,7 +1311,8 @@ public class ProVideoPlayer {
 
         final Runnable showBookmarksDialog = () -> {
             try {
-                final JSONArray arr = new JSONArray(bmSp.getString(resumeKey, "[]"));
+                final String rk = activeResumeKeyRef[0];
+                final JSONArray arr = new JSONArray(bmSp.getString(rk, "[]"));
                 final List<String> items = new ArrayList<>();
                 items.add("+ Add bookmark at " + fmtTime(Math.max(0L, vlcPlayer.getTime())));
                 for (int i = 0; i < arr.length(); i++) {
@@ -938,10 +1330,10 @@ public class ProVideoPlayer {
                                 nb.put("t", nowMs);
                                 nb.put("n", "Bookmark " + (arr.length() + 1));
                                 arr.put(nb);
-                                bmSp.edit().putString(resumeKey, arr.toString()).apply();
+                                bmSp.edit().putString(rk, arr.toString()).apply();
                                 flashOsd.accept("Bookmark saved: " + fmtTime(nowMs));
                             } else if (arr.length() > 0 && which == items.size() - 1) {
-                                bmSp.edit().remove(resumeKey).apply();
+                                bmSp.edit().remove(rk).apply();
                                 flashOsd.accept("Bookmarks cleared");
                             } else {
                                 long targetMs = arr.getJSONObject(which - 1).optLong("t", 0L);
@@ -971,7 +1363,7 @@ public class ProVideoPlayer {
                     try {
                         JSONArray arr = rootPl.optJSONArray(plName);
                         if (arr == null) arr = new JSONArray();
-                        String abs = file.getAbsolutePath();
+                        String abs = activeFileRef[0].getAbsolutePath();
                         boolean exists = false;
                         for (int i = 0; i < arr.length(); i++) {
                             if (abs.equals(arr.getJSONObject(i).optString("path"))) { exists = true; break; }
@@ -979,7 +1371,7 @@ public class ProVideoPlayer {
                         if (!exists) {
                             JSONObject entry = new JSONObject();
                             entry.put("path", abs);
-                            entry.put("title", displayTitle);
+                            entry.put("title", activeTitleRef[0]);
                             arr.put(entry);
                             rootPl.put(plName, arr);
                             plSp.edit().putString("playlists_json", rootPl.toString()).apply();
@@ -1061,7 +1453,7 @@ public class ProVideoPlayer {
                 + "• Double-tap Left / Right: -10s / +10s\n"
                 + "• Double-tap Center: Play / Pause\n"
                 + "• Press & Hold screen: 2.0x Fast Forward\n"
-                + "• Tap duration (right): Toggle remaining time";
+                + "• Top Queue icon: Reorder upcoming videos (▲ ▼)";
             new AlertDialog.Builder(act)
                 .setTitle("Video player tips")
                 .setMessage(tips)
@@ -1069,7 +1461,6 @@ public class ProVideoPlayer {
                 .show();
         };
 
-        // Helper to build exact VLC drawer row
         final java.util.function.Consumer<Object[]> addDrawerRow = args -> {
             String ic = (String) args[0];
             String title = (String) args[1];
@@ -1125,7 +1516,10 @@ public class ProVideoPlayer {
             }
             String abBadge = (abStart[0] >= 0 && abEnd[0] > abStart[0]) ? "ON" : (abStart[0] >= 0 ? "Set B" : "");
 
-            // Exact 14 items from official VLC menu
+            if (!isPrivateTemp) {
+                addDrawerRow.accept(new Object[]{"queue", "Play queue", (curIdx[0] + 1) + "/" + qFiles.size(), showVideoQueueDialog});
+            }
+
             addDrawerRow.accept(new Object[]{"lock", "Lock", "", (Runnable) () -> {
                 isLocked[0] = true;
                 hud.setVisibility(View.GONE);
@@ -1210,8 +1604,10 @@ public class ProVideoPlayer {
             }});
 
             addDrawerRow.accept(new Object[]{"audio", "Play as audio", "", (Runnable) () -> {
+                File fNow = activeFileRef[0];
+                String tNow = activeTitleRef[0];
                 dlg.dismiss();
-                ProAudioPlayer.show(act, file, displayTitle, onShare);
+                ProAudioPlayer.show(act, fNow, tNow, (singleShare != null || multiShare != null) ? shareCurrentAction : null);
             }});
 
             addDrawerRow.accept(new Object[]{"pip", "Pop-Up player", "", enterPipAction});
@@ -1225,11 +1621,12 @@ public class ProVideoPlayer {
                 IMedia.VideoTrack vt = null;
                 try { vt = vlcPlayer.getCurrentVideoTrack(); } catch (Throwable ignored) {}
                 String resStr = (vt != null && vt.width > 0) ? (vt.width + " x " + vt.height + " (" + vt.codec + ")") : "Unknown";
-                String infoMsg = "Engine: Official LibVLC\nName: " + displayTitle
+                File fNow = activeFileRef[0];
+                String infoMsg = "Engine: Official LibVLC\nName: " + activeTitleRef[0]
                     + "\nVideo: " + resStr
                     + "\nDuration: " + fmtTime(lastDurCache[0])
-                    + "\nSize: " + fmtSize(file.length())
-                    + "\nPath: " + file.getAbsolutePath();
+                    + "\nSize: " + fmtSize(fNow.length())
+                    + "\nPath: " + fNow.getAbsolutePath();
                 new AlertDialog.Builder(act)
                     .setTitle("Video information")
                     .setMessage(infoMsg)
@@ -1282,7 +1679,7 @@ public class ProVideoPlayer {
                         if (pos >= 0) lastPosCache[0] = pos;
                         if (!resumedOnce[0] && !isPrivateTemp && setSp.getBoolean("auto_resume", true)) {
                             resumedOnce[0] = true;
-                            long savedPos = resumeSp.getLong(resumeKey, 0L);
+                            long savedPos = resumeSp.getLong(activeResumeKeyRef[0], 0L);
                             if (savedPos > 3000L && savedPos < dur - 5000L) {
                                 vlcPlayer.setTime(savedPos);
                                 pos = savedPos;
@@ -1306,8 +1703,31 @@ public class ProVideoPlayer {
             }
         };
 
-        // --- BOTTOM & TOP BAR ACTIONS ---
+        // --- BAR ACTIONS ---
         btnBack.setOnClickListener(v -> dlg.dismiss());
+        btnQueueTop.setOnClickListener(v -> showVideoQueueDialog.run());
+
+        btnPrev.setOnClickListener(v -> {
+            if (qFiles.size() <= 1) return;
+            long pos = Math.max(0L, vlcPlayer.getTime());
+            if (pos > 4000L) {
+                vlcPlayer.setTime(0L);
+                flashOsd.accept("Restarted");
+            } else {
+                int pi = (curIdx[0] - 1 + qFiles.size()) % qFiles.size();
+                loadVideoAt.accept(pi);
+                flashOsd.accept("Previous: " + activeTitleRef[0]);
+            }
+            bumpHud.run();
+        });
+
+        btnNext.setOnClickListener(v -> {
+            if (qFiles.size() <= 1) return;
+            int ni = (curIdx[0] + 1) % qFiles.size();
+            loadVideoAt.accept(ni);
+            flashOsd.accept("Next: " + activeTitleRef[0]);
+            bumpHud.run();
+        });
 
         tvDur.setOnClickListener(v -> {
             showRemaining[0] = !showRemaining[0];
@@ -1458,7 +1878,7 @@ public class ProVideoPlayer {
         final int[] lastTapDir = {0};
         final long[] lastTapAt = {0L};
         final int[] accumSec = {0};
-        final int[] dragMode = {0}; // 0=none, 1=bright, 2=vol, 3=seek
+        final int[] dragMode = {0};
 
         final GestureDetector gd = new GestureDetector(act, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
@@ -1612,7 +2032,8 @@ public class ProVideoPlayer {
             if (ev.type == org.videolan.libvlc.MediaPlayer.Event.EndReached) {
                 h.post(() -> {
                     if (closed[0]) return;
-                    if (!isPrivateTemp) resumeSp.edit().remove(resumeKey).apply();
+                    if (!isPrivateTemp) resumeSp.edit().remove(activeResumeKeyRef[0]).apply();
+                    lastPosCache[0] = 0L;
                     if (sleepEndOfVid[0]) {
                         sleepEndOfVid[0] = false;
                         sleepMinsActive[0] = 0;
@@ -1623,13 +2044,10 @@ public class ProVideoPlayer {
                         return;
                     }
                     if (isLoop[0]) {
-                        try {
-                            Media m2 = new Media(libVLC, file.getAbsolutePath());
-                            m2.setHWDecoderEnabled(hwAccel, false);
-                            vlcPlayer.setMedia(m2);
-                            m2.release();
-                            vlcPlayer.play();
-                        } catch (Throwable ignored) {}
+                        loadVideoAt.accept(curIdx[0]);
+                    } else if (curIdx[0] + 1 < qFiles.size()) {
+                        loadVideoAt.accept(curIdx[0] + 1);
+                        flashOsd.accept("Next: " + activeTitleRef[0]);
                     } else {
                         btnPlay.setIcon("play_circle", Color.WHITE);
                         hud.setVisibility(View.VISIBLE);
@@ -1645,15 +2063,7 @@ public class ProVideoPlayer {
 
         dlg.setOnDismissListener(d -> {
             closed[0] = true;
-            if (!isPrivateTemp) {
-                long p = lastPosCache[0];
-                long dur = lastDurCache[0];
-                if (dur > 10000L && p > 3000L && p < dur - 5000L) {
-                    resumeSp.edit().putLong(resumeKey, p).apply();
-                } else {
-                    resumeSp.edit().remove(resumeKey).apply();
-                }
-            }
+            saveCurrentResume.run();
             h.removeCallbacksAndMessages(null);
             try { vlcPlayer.stop(); } catch (Throwable ignored) {}
             try { vlcPlayer.detachViews(); } catch (Throwable ignored) {}
@@ -1668,12 +2078,12 @@ public class ProVideoPlayer {
         // Start playback
         vlcPlayer.attachViews(videoLayout, null, true, false);
         vlcPlayer.setVideoScale(scaleTypes[0]);
-        Media media = new Media(libVLC, file.getAbsolutePath());
+        Media media = new Media(libVLC, activeFileRef[0].getAbsolutePath());
         media.setHWDecoderEnabled(hwAccel, false);
         vlcPlayer.setMedia(media);
         media.release();
 
-        File sub = findMatchingSrt(file);
+        File sub = findMatchingSrt(activeFileRef[0]);
         if (sub != null) {
             try { vlcPlayer.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(sub), true); } catch (Throwable ignored) {}
         }

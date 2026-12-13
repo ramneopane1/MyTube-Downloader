@@ -80,6 +80,13 @@ public class DeviceAudioLibraryActivity extends Activity {
     private int sortBy = 0; // 0=Name, 1=Date, 2=Duration
     private boolean sortAsc = true;
     private boolean isScanning = false;
+    private boolean selectionMode = false;
+    private final LinkedHashSet<String> selectedPaths = new LinkedHashSet<>();
+    private LinearLayout topBar;
+    private LinearLayout selectionBar;
+    private TextView tvSelCount;
+    private TextView btnSelAll;
+    private LinearLayout multiActionBar;
 
     private TextView tvHeaderTitle;
     private LinearLayout searchBarBox;
@@ -294,7 +301,7 @@ public class DeviceAudioLibraryActivity extends Activity {
         root.setBackgroundColor(BG_DARK);
 
         // === 1. TOP APP BAR ===
-        LinearLayout topBar = new LinearLayout(this);
+        topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(8), dp(8), dp(10), dp(6));
@@ -318,6 +325,37 @@ public class DeviceAudioLibraryActivity extends Activity {
         btnSearch.setOnClickListener(v -> toggleSearchBar());
         topBar.addView(btnSearch, new LinearLayout.LayoutParams(dp(42), dp(42)));
         root.addView(topBar);
+
+        // === 1B. MULTI-SELECT TOP BAR ===
+        selectionBar = new LinearLayout(this);
+        selectionBar.setOrientation(LinearLayout.HORIZONTAL);
+        selectionBar.setGravity(Gravity.CENTER_VERTICAL);
+        selectionBar.setBackgroundColor(0xFF261A10);
+        selectionBar.setPadding(dp(8), dp(8), dp(12), dp(8));
+        selectionBar.setVisibility(View.GONE);
+
+        GlyphView btnSelClose = new GlyphView(this, "close", Color.WHITE);
+        btnSelClose.setOnClickListener(v -> exitSelectionMode());
+        selectionBar.addView(btnSelClose, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        tvSelCount = new TextView(this);
+        tvSelCount.setText("0 selected");
+        tvSelCount.setTextColor(Color.WHITE);
+        tvSelCount.setTextSize(17);
+        tvSelCount.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        sclp.leftMargin = dp(8);
+        selectionBar.addView(tvSelCount, sclp);
+
+        btnSelAll = new TextView(this);
+        btnSelAll.setText("Select All");
+        btnSelAll.setTextColor(ORANGE);
+        btnSelAll.setTextSize(13.5f);
+        btnSelAll.setTypeface(null, Typeface.BOLD);
+        btnSelAll.setPadding(dp(12), dp(6), dp(12), dp(6));
+        btnSelAll.setOnClickListener(v -> toggleSelectAllSongs());
+        selectionBar.addView(btnSelAll);
+        root.addView(selectionBar);
 
         // === 2. COLLAPSIBLE SEARCH BAR ===
         searchBarBox = new LinearLayout(this);
@@ -490,7 +528,11 @@ public class DeviceAudioLibraryActivity extends Activity {
         listView.setAdapter(listAdapter);
         listView.setOnItemClickListener((p, v, pos, id) -> {
             if (isShowingSongList()) {
-                playSongFromVisible(pos);
+                if (selectionMode) {
+                    if (pos >= 0 && pos < visibleSongs.size()) toggleSongSelection(visibleSongs.get(pos));
+                } else {
+                    playSongFromVisible(pos);
+                }
             } else if (pos >= 0 && pos < visibleGroups.size()) {
                 GroupItem g = visibleGroups.get(pos);
                 drillGroupKey = g.key;
@@ -498,7 +540,44 @@ public class DeviceAudioLibraryActivity extends Activity {
                 rebuildFilteredData();
             }
         });
+        listView.setOnItemLongClickListener((p, v, pos, id) -> {
+            if (isShowingSongList() && pos >= 0 && pos < visibleSongs.size()) {
+                if (!selectionMode) selectionMode = true;
+                toggleSongSelection(visibleSongs.get(pos));
+                return true;
+            }
+            return false;
+        });
         root.addView(listView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // === 5B. MULTI-ACTION BOTTOM BAR ===
+        multiActionBar = new LinearLayout(this);
+        multiActionBar.setOrientation(LinearLayout.HORIZONTAL);
+        multiActionBar.setGravity(Gravity.CENTER);
+        multiActionBar.setBackgroundColor(0xFF1F1F1F);
+        multiActionBar.setPadding(dp(8), dp(8), dp(8), dp(8));
+        multiActionBar.setVisibility(View.GONE);
+        String[] maNames = {"Play", "Next", "Queue", "Share", "Delete"};
+        int[] maCols = {ORANGE, 0xFF2B2B2B, 0xFF2B2B2B, 0xFF2B2B2B, 0xFFB91C1C};
+        for (int i = 0; i < maNames.length; i++) {
+            final int actIdx = i;
+            TextView mb = new TextView(this);
+            mb.setText(maNames[i]);
+            mb.setTextColor(Color.WHITE);
+            mb.setTextSize(12);
+            mb.setTypeface(null, Typeface.BOLD);
+            mb.setGravity(Gravity.CENTER);
+            mb.setPadding(dp(4), dp(9), dp(4), dp(9));
+            GradientDrawable mbg = new GradientDrawable();
+            mbg.setColor(maCols[i]);
+            mbg.setCornerRadius(dp(14));
+            mb.setBackground(mbg);
+            mb.setOnClickListener(v -> performMultiAction(actIdx));
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) mlp.leftMargin = dp(6);
+            multiActionBar.addView(mb, mlp);
+        }
+        root.addView(multiActionBar);
 
         // === 6. STICKY BOTTOM YMUSIC MINI-PLAYER ===
         miniPlayerBar = new LinearLayout(this);
@@ -577,6 +656,10 @@ public class DeviceAudioLibraryActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (selectionMode) {
+            exitSelectionMode();
+            return;
+        }
         if (searchBarBox.getVisibility() == View.VISIBLE) {
             etSearch.setText("");
             searchQuery = "";
@@ -610,6 +693,7 @@ public class DeviceAudioLibraryActivity extends Activity {
     }
 
     private void selectTab(int idx) {
+        if (selectionMode) exitSelectionMode();
         activeTab = idx;
         drillGroupKey = null;
         drillGroupTitle = null;
@@ -808,10 +892,29 @@ public class DeviceAudioLibraryActivity extends Activity {
     }
 
     private View buildSongRow(final SongItem s, final int pos) {
+        boolean isSel = selectionMode && selectedPaths.contains(s.file.getAbsolutePath());
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(14), dp(8), dp(6), dp(8));
+        row.setBackgroundColor(isSel ? 0xFF2D1E12 : Color.TRANSPARENT);
+
+        if (selectionMode) {
+            TextView chk = new TextView(this);
+            chk.setText(isSel ? "✓" : "");
+            chk.setTextColor(Color.WHITE);
+            chk.setTextSize(13);
+            chk.setTypeface(null, Typeface.BOLD);
+            chk.setGravity(Gravity.CENTER);
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setShape(GradientDrawable.OVAL);
+            cbg.setColor(isSel ? ORANGE : Color.TRANSPARENT);
+            cbg.setStroke(dp(2), isSel ? ORANGE : 0xFF737373);
+            chk.setBackground(cbg);
+            LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            cklp.rightMargin = dp(10);
+            row.addView(chk, cklp);
+        }
 
         // Cover Art + Bottom-Right Dark Duration Pill (exact YMusic style)
         FrameLayout thumbBox = new FrameLayout(this);
@@ -877,9 +980,13 @@ public class DeviceAudioLibraryActivity extends Activity {
         info.addView(tvSub, subLp);
         row.addView(info, ilp);
 
-        GlyphView moreBtn = new GlyphView(this, "more", 0xFF9CA3AF);
-        moreBtn.setOnClickListener(v -> showSongMenu(s, pos));
-        row.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
+        if (!selectionMode) {
+            GlyphView moreBtn = new GlyphView(this, "more", 0xFF9CA3AF);
+            moreBtn.setFocusable(false);
+            moreBtn.setFocusableInTouchMode(false);
+            moreBtn.setOnClickListener(v -> showSongMenu(s, pos));
+            row.addView(moreBtn, new LinearLayout.LayoutParams(dp(38), dp(42)));
+        }
         return row;
     }
 
@@ -923,8 +1030,151 @@ public class DeviceAudioLibraryActivity extends Activity {
         return row;
     }
 
+    private void toggleSongSelection(SongItem s) {
+        if (s == null) return;
+        String p = s.file.getAbsolutePath();
+        if (selectedPaths.contains(p)) selectedPaths.remove(p);
+        else selectedPaths.add(p);
+        if (selectedPaths.isEmpty()) {
+            exitSelectionMode();
+        } else {
+            updateSelectionUi();
+            listAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void toggleSelectAllSongs() {
+        if (selectedPaths.size() >= visibleSongs.size() && !visibleSongs.isEmpty()) {
+            selectedPaths.clear();
+            exitSelectionMode();
+        } else {
+            selectedPaths.clear();
+            for (SongItem s : visibleSongs) selectedPaths.add(s.file.getAbsolutePath());
+            updateSelectionUi();
+            listAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void exitSelectionMode() {
+        selectionMode = false;
+        selectedPaths.clear();
+        updateSelectionUi();
+        if (listAdapter != null) listAdapter.notifyDataSetChanged();
+    }
+
+    private void updateSelectionUi() {
+        if (topBar != null) topBar.setVisibility(selectionMode ? View.GONE : View.VISIBLE);
+        if (selectionBar != null) selectionBar.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
+        if (multiActionBar != null) multiActionBar.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
+        if (tvSelCount != null) tvSelCount.setText(selectedPaths.size() + " selected");
+        if (btnSelAll != null) btnSelAll.setText(selectedPaths.size() >= visibleSongs.size() && !visibleSongs.isEmpty() ? "Clear" : "Select All");
+    }
+
+    private List<SongItem> getSelectedSongs() {
+        List<SongItem> res = new ArrayList<>();
+        for (SongItem s : visibleSongs) {
+            if (selectedPaths.contains(s.file.getAbsolutePath())) res.add(s);
+        }
+        return res;
+    }
+
+    private void performMultiAction(int actIdx) {
+        List<SongItem> sel = getSelectedSongs();
+        if (sel.isEmpty()) { exitSelectionMode(); return; }
+        List<File> files = new ArrayList<>(sel.size());
+        for (SongItem s : sel) files.add(s.file);
+        if (actIdx == 0) {
+            exitSelectionMode();
+            ProAudioPlayer.playCustomList(this, files, 0, false);
+            MAIN.postDelayed(this::updateMiniPlayer, 250);
+        } else if (actIdx == 1) {
+            exitSelectionMode();
+            ProAudioPlayer.enqueueNextList(this, files);
+            updateMiniPlayer();
+        } else if (actIdx == 2) {
+            exitSelectionMode();
+            ProAudioPlayer.enqueueEndList(this, files);
+            updateMiniPlayer();
+        } else if (actIdx == 3) {
+            exitSelectionMode();
+            shareMultipleAudioFiles(files);
+        } else if (actIdx == 4) {
+            confirmDeleteSongs(sel);
+        }
+    }
+
+    private Uri resolveAudioUri(File f) {
+        try {
+            Uri base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+            try (Cursor c = getContentResolver().query(base, new String[]{MediaStore.MediaColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
+                if (c != null && c.moveToFirst()) return android.content.ContentUris.withAppendedId(base, c.getLong(0));
+            }
+            Uri fBase = MediaStore.Files.getContentUri("external");
+            try (Cursor c2 = getContentResolver().query(fBase, new String[]{MediaStore.Files.FileColumns._ID}, MediaStore.MediaColumns.DATA + "=?", new String[]{f.getAbsolutePath()}, null)) {
+                if (c2 != null && c2.moveToFirst()) return android.content.ContentUris.withAppendedId(fBase, c2.getLong(0));
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private void shareMultipleAudioFiles(List<File> files) {
+        if (files.size() == 1) { shareAudioFile(files.get(0)); return; }
+        ArrayList<Uri> uris = new ArrayList<>();
+        for (File f : files) {
+            Uri u = resolveAudioUri(f);
+            if (u != null) uris.add(u);
+        }
+        if (uris.isEmpty()) {
+            Toast.makeText(this, "Share URI nahi mila", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent it = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            it.setType("audio/*");
+            it.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(it, "Share " + uris.size() + " Songs"));
+        } catch (Throwable t) {
+            Toast.makeText(this, "Share fail: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmDeleteSongs(final List<SongItem> sel) {
+        new AlertDialog.Builder(this)
+            .setTitle("Delete " + sel.size() + " song(s)?")
+            .setMessage("Yeh selected audio files phone se permanently delete ho jayengi.")
+            .setPositiveButton("Delete", (d, w) -> {
+                int del = 0;
+                HashSet<String> removed = new HashSet<>();
+                for (SongItem s : sel) {
+                    boolean ok = false;
+                    try { ok = s.file.delete(); } catch (Throwable ignored) {}
+                    try {
+                        int rows = getContentResolver().delete(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                            MediaStore.MediaColumns.DATA + "=?",
+                            new String[]{s.file.getAbsolutePath()}
+                        );
+                        if (rows > 0) ok = true;
+                    } catch (Throwable ignored) {}
+                    if (ok || !s.file.exists()) {
+                        del++;
+                        removed.add(s.file.getAbsolutePath());
+                    }
+                }
+                if (!removed.isEmpty()) {
+                    allSongs.removeIf(item -> removed.contains(item.file.getAbsolutePath()));
+                }
+                exitSelectionMode();
+                rebuildFilteredData();
+                Toast.makeText(this, del + " song(s) delete ho gaye", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
     private void showSongMenu(final SongItem s, final int pos) {
-        String[] opts = {"Play now", "Play next", "Share", "Song details"};
+        String[] opts = {"Play now", "Play next", "Add to queue", "Select multiple", "Share", "Song details"};
         new AlertDialog.Builder(this)
             .setTitle(s.title)
             .setItems(opts, (d, w) -> {
@@ -934,8 +1184,16 @@ public class DeviceAudioLibraryActivity extends Activity {
                     ProAudioPlayer.enqueueNext(this, s.file);
                     updateMiniPlayer();
                 } else if (w == 2) {
-                    shareAudioFile(s.file);
+                    ProAudioPlayer.enqueueEndList(this, Collections.singletonList(s.file));
+                    updateMiniPlayer();
                 } else if (w == 3) {
+                    selectionMode = true;
+                    selectedPaths.add(s.file.getAbsolutePath());
+                    updateSelectionUi();
+                    listAdapter.notifyDataSetChanged();
+                } else if (w == 4) {
+                    shareAudioFile(s.file);
+                } else if (w == 5) {
                     double mb = s.sizeBytes / 1048576.0;
                     new AlertDialog.Builder(this)
                         .setTitle("Audio Details")

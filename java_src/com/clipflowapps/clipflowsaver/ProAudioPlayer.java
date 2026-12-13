@@ -177,7 +177,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "18.6";
+            String curVer = "18.7";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -3452,20 +3452,50 @@ public class ProAudioPlayer {
                 info.addView(sub);
                 row.addView(info, ilp);
 
+                if (queue.size() > 1) {
+                    TextView btnUp = new TextView(act);
+                    btnUp.setText("▲");
+                    btnUp.setTextColor(i > 0 ? 0xFFE5E5E5 : 0xFF4B5563);
+                    btnUp.setTextSize(12);
+                    btnUp.setGravity(Gravity.CENTER);
+                    btnUp.setFocusable(false);
+                    btnUp.setFocusableInTouchMode(false);
+                    btnUp.setOnClickListener(v -> { if (i > 0) moveQueueItem(i, i - 1); });
+                    row.addView(btnUp, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
+
+                    TextView btnDn = new TextView(act);
+                    btnDn.setText("▼");
+                    btnDn.setTextColor(i < queue.size() - 1 ? 0xFFE5E5E5 : 0xFF4B5563);
+                    btnDn.setTextSize(12);
+                    btnDn.setGravity(Gravity.CENTER);
+                    btnDn.setFocusable(false);
+                    btnDn.setFocusableInTouchMode(false);
+                    btnDn.setOnClickListener(v -> { if (i < queue.size() - 1) moveQueueItem(i, i + 1); });
+                    row.addView(btnDn, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 34)));
+                }
+
                 GlyphBtn rowMore = new GlyphBtn(act, "more", 0xFF9CA3AF);
+                rowMore.setFocusable(false);
+                rowMore.setFocusableInTouchMode(false);
                 rowMore.setOnClickListener(v -> {
-                    String[] opts = queue.size() > 1 ? new String[]{"Play now", "Remove from queue"} : new String[]{"Play now"};
+                    String[] opts = queue.size() > 1
+                        ? new String[]{"Play now", "Play next (Current ke baad)", "Move up", "Move down", "Remove from queue"}
+                        : new String[]{"Play now"};
                     new AlertDialog.Builder(act).setItems(opts, (di, w) -> {
                         if (w == 0) playAt(i, null);
-                        else if (w == 1 && queue.size() > 1) {
+                        else if (w == 1 && queue.size() > 1) moveQueueItemToNext(i);
+                        else if (w == 2 && i > 0) moveQueueItem(i, i - 1);
+                        else if (w == 3 && i < queue.size() - 1) moveQueueItem(i, i + 1);
+                        else if (w == 4 && queue.size() > 1) {
                             queue.remove(i);
                             if (i < curIdx) curIdx--;
                             else if (i == curIdx) playAt(Math.min(curIdx, queue.size() - 1), null);
+                            artSyncVer++;
                             notifyUi();
                         }
                     }).show();
                 });
-                row.addView(rowMore, new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34)));
+                row.addView(rowMore, new LinearLayout.LayoutParams(dp(act, 32), dp(act, 34)));
 
                 String key = (isPrivateMode ? "P:" : "N:") + pth;
                 final TrackMeta _rawTm = META_CACHE.get(key);
@@ -3638,6 +3668,24 @@ public class ProAudioPlayer {
         playNext();
     }
 
+    public static void moveQueueItem(int from, int to) {
+        if (queue.isEmpty() || from < 0 || from >= queue.size() || to < 0 || to >= queue.size() || from == to) return;
+        File item = queue.remove(from);
+        queue.add(to, item);
+        if (curIdx == from) curIdx = to;
+        else if (from < curIdx && to >= curIdx) curIdx--;
+        else if (from > curIdx && to <= curIdx) curIdx++;
+        artSyncVer++;
+        notifyUi();
+    }
+
+    public static void moveQueueItemToNext(int from) {
+        if (queue.size() <= 1 || from < 0 || from >= queue.size() || from == curIdx) return;
+        int target = (from < curIdx) ? curIdx : Math.min(queue.size() - 1, curIdx + 1);
+        moveQueueItem(from, target);
+        if (appCtx != null) Toast.makeText(appCtx, "Agla song set ho gaya!", Toast.LENGTH_SHORT).show();
+    }
+
     public static void enqueueNext(Context c, File f) {
         if (f == null || !f.exists()) return;
         ensureInit(c);
@@ -3650,10 +3698,56 @@ public class ProAudioPlayer {
         } else {
             int ins = Math.min(queue.size(), curIdx + 1);
             queue.add(ins, f);
+            artSyncVer++;
             notifyUi();
         }
         if (appCtx != null) {
             Toast.makeText(appCtx, "Play next mein add kar diya", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    public static void enqueueNextList(Context c, List<File> files) {
+        if (files == null || files.isEmpty()) return;
+        ensureInit(c);
+        List<File> valid = new ArrayList<>();
+        for (File f : files) { if (f != null && f.exists()) valid.add(f); }
+        if (valid.isEmpty()) return;
+        if (queue.isEmpty() || mp == null) {
+            isPrivateMode = false;
+            queue.clear();
+            queue.addAll(valid);
+            curIdx = 0;
+            playAt(0, null);
+        } else {
+            int ins = Math.min(queue.size(), curIdx + 1);
+            queue.addAll(ins, valid);
+            artSyncVer++;
+            notifyUi();
+        }
+        if (appCtx != null) {
+            Toast.makeText(appCtx, valid.size() + " song(s) Play Next mein add ho gaye", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    public static void enqueueEndList(Context c, List<File> files) {
+        if (files == null || files.isEmpty()) return;
+        ensureInit(c);
+        List<File> valid = new ArrayList<>();
+        for (File f : files) { if (f != null && f.exists()) valid.add(f); }
+        if (valid.isEmpty()) return;
+        if (queue.isEmpty() || mp == null) {
+            isPrivateMode = false;
+            queue.clear();
+            queue.addAll(valid);
+            curIdx = 0;
+            playAt(0, null);
+        } else {
+            queue.addAll(valid);
+            artSyncVer++;
+            notifyUi();
+        }
+        if (appCtx != null) {
+            Toast.makeText(appCtx, valid.size() + " song(s) Queue mein add ho gaye", Toast.LENGTH_SHORT).show();
         }
     }
 
