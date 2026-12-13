@@ -943,9 +943,10 @@ public class PrivateLockerActivity extends Activity {
                         if (nom.exists()) nom.delete();
                         legacyDir.delete();
                     } catch (Throwable ignored) {}
+                    final int finalMoved = moved;
                     mainHandler.post(() -> {
                         if (!isFinishing()) {
-                            Toast.makeText(this, "Purani " + moved + " files AES-256 hidden vault mein shift ho gayin!", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Purani " + finalMoved + " files AES-256 hidden vault mein shift ho gayin!", Toast.LENGTH_SHORT).show();
                             scanAndRenderVault();
                         }
                     });
