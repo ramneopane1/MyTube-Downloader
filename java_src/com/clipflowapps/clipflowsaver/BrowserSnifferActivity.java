@@ -60,7 +60,56 @@ public class BrowserSnifferActivity extends Activity {
     private static final String PREF_NAME = "mytube_browser_prefs";
     private static final String KEY_LAST_URL = "last_url";
     private static final String KEY_ADBLOCK = "adblock_enabled";
-    private static final Pattern RES_PATTERN = Pattern.compile("(?i)(?:^|[^0-9])(2160|1440|1080|720|540|480|360)p(?![a-z0-9])");
+    private static final Pattern RES_PATTERN = Pattern.compile("(?i)(?:^|[^0-9])(2160|1440|1080|720|540|480|360|240|144)p(?![a-z0-9])");
+    private static final Pattern DIM_PATTERN = Pattern.compile("(?i)(?:^|[^0-9])(\\d{3,4})x(\\d{3,4})(?![0-9])");
+    private static final Pattern M3U8_RES_PATTERN = Pattern.compile("(?i)RESOLUTION=(\\d{3,4})x(\\d{3,4})");
+
+    private static int normalizeHeight(int w, int h) {
+        int small = Math.min(w, h);
+        int big = Math.max(w, h);
+        if (big >= 3800 || small >= 2100) return 2160;
+        if (big >= 2500 || small >= 1400) return 1440;
+        if (big >= 1900 || small >= 1050) return 1080;
+        if (big >= 1260 || small >= 700) return 720;
+        if (small >= 520) return 540;
+        if (small >= 460) return 480;
+        if (small >= 340) return 360;
+        return small > 0 ? small : 0;
+    }
+
+    private static int extractMaxResHeight(String u) {
+        if (u == null || u.isEmpty()) return 0;
+        int maxH = 0;
+        Matcher rm = RES_PATTERN.matcher(u);
+        while (rm.find()) {
+            try {
+                int v = Integer.parseInt(rm.group(1));
+                if (v > maxH) maxH = v;
+            } catch (Exception ignored) {}
+        }
+        Matcher dm = DIM_PATTERN.matcher(u);
+        while (dm.find()) {
+            try {
+                int w = Integer.parseInt(dm.group(1));
+                int h = Integer.parseInt(dm.group(2));
+                if (w >= 256 && h >= 144 && w <= 7680 && h <= 4320) {
+                    int nh = normalizeHeight(w, h);
+                    if (nh > maxH) maxH = nh;
+                }
+            } catch (Exception ignored) {}
+        }
+        String low = u.toLowerCase(Locale.US);
+        if (maxH < 2160 && (low.contains("_4k") || low.contains("-4k") || low.contains("/4k") || low.contains("2160p"))) {
+            maxH = 2160;
+        }
+        return maxH;
+    }
+
+    private static String formatResTag(int h, boolean upTo) {
+        if (h <= 0) return "";
+        String core = (h >= 2160) ? "4K 2160p" : (h >= 1440 ? "2K 1440p" : (h + "p"));
+        return upTo ? ("Up to " + core) : core;
+    }
     private static final Pattern CR_PATTERN = Pattern.compile("/(\\d+)$");
 
     private static final Set<String> AD_DOMAINS = new HashSet<>(Arrays.asList(
@@ -97,6 +146,9 @@ public class BrowserSnifferActivity extends Activity {
         int basePriority;
         volatile long sizeBytes = -1;
         volatile boolean probed = false;
+        volatile boolean isMaster = false;
+        volatile int maxHeight = 0;
+        volatile String qualitiesSummary = "";
 
         SniffedMedia(String url, String kind, String ext, String resHint, String referer, String userAgent, String cookie, boolean isStream, int basePriority) {
             this.url = url; this.kind = kind; this.ext = ext; this.resHint = resHint;
@@ -594,7 +646,16 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     private void injectDomScan(WebView view) {
-        String js = "(function(){try{var els=document.querySelectorAll('video,source');for(var i=0;i<els.length;i++){var s=els[i].currentSrc||els[i].src||els[i].getAttribute('src');if(s&&s.indexOf('https://')===0){MyTubeSniffer.onDomMedia(s);}}}catch(e){}})();";
+        String js = "(function(){try{"
+            + "var seen={};"
+            + "function emit(u){if(!u||typeof u!=='string')return;u=u.split('\\/').join('/').split('\\u002F').join('/').split('\\u002f').join('/').replace(/&amp;/g,'&').trim();if(u.indexOf('https://')!==0)return;if(seen[u])return;seen[u]=1;MyTubeSniffer.onDomMedia(u);}"
+            + "var els=document.querySelectorAll('video,source');"
+            + "for(var i=0;i<els.length;i++){emit(els[i].currentSrc||els[i].src||els[i].getAttribute('src'));}"
+            + "if(window.performance&&performance.getEntriesByType){var rs=performance.getEntriesByType('resource')||[];for(var r=0;r<rs.length;r++){var n=rs[r].name||'';if(/\\.(m3u8|mpd|mp4)(\\?|$)/i.test(n))emit(n);}}"
+            + "var scs=document.scripts||[];"
+            + "var re=/https:\/\/[^"'\\s<>\\]+?\\.(?:m3u8|mpd|mp4)(?:\\?[^"'\\s<>\\]*)?/gi;"
+            + "for(var k=0;k<scs.length;k++){var raw=scs[k].textContent||'';if(raw.length<20||raw.length>450000)continue;if(raw.indexOf('m3u8')===-1&&raw.indexOf('2160')===-1&&raw.indexOf('1080')===-1&&raw.indexOf('.mp4')===-1)continue;var t=raw.split('\\/').join('/').split('\\u002F').join('/').split('\\u002f').join('/');re.lastIndex=0;var m;var cnt=0;while((m=re.exec(t))!==null&&cnt<35){cnt++;emit(m[0]);}}"
+            + "}catch(e){}})();";
         try { view.evaluateJavascript(js, null); } catch (Exception ignored) {}
     }
 
@@ -628,7 +689,78 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     private void probeSizeAsync(final SniffedMedia m) {
-        if (m.isStream || probePool == null || probePool.isShutdown()) { m.probed = true; return; }
+        if (probePool == null || probePool.isShutdown()) { m.probed = true; return; }
+        if (m.isStream) {
+            probePool.submit(new Runnable() {
+                @Override public void run() {
+                    try {
+                        String lowU = m.url.toLowerCase(Locale.US);
+                        if (lowU.contains(".m3u8") || lowU.contains("format=m3u8")) {
+                            HttpURLConnection conn = (HttpURLConnection) new URL(m.url).openConnection();
+                            conn.setRequestMethod("GET");
+                            conn.setConnectTimeout(3500);
+                            conn.setReadTimeout(4000);
+                            conn.setInstanceFollowRedirects(true);
+                            if (m.userAgent != null && !m.userAgent.isEmpty()) conn.setRequestProperty("User-Agent", m.userAgent);
+                            if (m.referer != null && !m.referer.isEmpty()) conn.setRequestProperty("Referer", m.referer);
+                            if (m.cookie != null && !m.cookie.isEmpty()) conn.setRequestProperty("Cookie", m.cookie);
+                            java.io.InputStream is = conn.getInputStream();
+                            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(is, "UTF-8"));
+                            StringBuilder sb = new StringBuilder();
+                            String line;
+                            int total = 0;
+                            while ((line = br.readLine()) != null && total < 131072) {
+                                sb.append(line).append('\n');
+                                total += line.length() + 1;
+                            }
+                            try { br.close(); } catch (Exception ignored) {}
+                            conn.disconnect();
+                            String body = sb.toString();
+                            if (body.contains("#EXT-X-STREAM-INF")) {
+                                m.isMaster = true;
+                                m.basePriority = Math.max(m.basePriority, 145);
+                                java.util.TreeSet<Integer> heights = new java.util.TreeSet<>(Collections.reverseOrder());
+                                Matcher mm = M3U8_RES_PATTERN.matcher(body);
+                                while (mm.find()) {
+                                    try {
+                                        int w = Integer.parseInt(mm.group(1));
+                                        int h = Integer.parseInt(mm.group(2));
+                                        int nh = normalizeHeight(w, h);
+                                        if (nh >= 144) heights.add(nh);
+                                    } catch (Exception ignored) {}
+                                }
+                                if (heights.isEmpty()) {
+                                    for (String ln : body.split("\n")) {
+                                        int nh = extractMaxResHeight(ln);
+                                        if (nh >= 144) heights.add(nh);
+                                    }
+                                }
+                                if (!heights.isEmpty()) {
+                                    int topH = heights.first();
+                                    if (topH > m.maxHeight) m.maxHeight = topH;
+                                    m.resHint = formatResTag(m.maxHeight, heights.size() > 1);
+                                    StringBuilder qsb = new StringBuilder();
+                                    int shown = 0;
+                                    for (Integer qh : heights) {
+                                        if (shown >= 4) break;
+                                        if (shown > 0) qsb.append(", ");
+                                        qsb.append(qh >= 2160 ? "4K" : (qh >= 1440 ? "2K" : (qh + "p")));
+                                        shown++;
+                                    }
+                                    m.qualitiesSummary = qsb.toString();
+                                }
+                            } else {
+                                m.isMaster = false;
+                                if (m.basePriority >= 90) m.basePriority = 82;
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                    m.probed = true;
+                    updateSniffButton();
+                }
+            });
+            return;
+        }
         probePool.submit(new Runnable() {
             @Override public void run() {
                 long found = -1;
@@ -704,9 +836,9 @@ public class BrowserSnifferActivity extends Activity {
         else if (fromDom) { kind = "Web Video"; prio = 78; }
         if (kind == null) return;
 
-        String resHint = "";
-        Matcher rm = RES_PATTERN.matcher(reqUrl);
-        if (rm.find()) resHint = rm.group(1) + "p";
+        int detectedMaxH = extractMaxResHeight(reqUrl);
+        boolean urlLooksMulti = lower.contains("master") || lower.contains("multi=") || lower.contains("playlist");
+        String resHint = formatResTag(detectedMaxH, isStream && urlLooksMulti && detectedMaxH >= 720);
 
         String ref = currentPageUrl, ua = browserUserAgent;
         if (headers != null) {
@@ -727,22 +859,44 @@ public class BrowserSnifferActivity extends Activity {
         SniffedMedia added = null;
         synchronized (sniffLock) {
             if (!sniffedMap.containsKey(reqUrl)) {
-                if (sniffedMap.size() >= 25) sniffedMap.remove(sniffedMap.keySet().iterator().next());
+                if (sniffedMap.size() >= 60) {
+                    String evictKey = null;
+                    for (Map.Entry<String, SniffedMedia> ent : sniffedMap.entrySet()) {
+                        if (!ent.getValue().isMaster) { evictKey = ent.getKey(); break; }
+                    }
+                    if (evictKey == null) evictKey = sniffedMap.keySet().iterator().next();
+                    sniffedMap.remove(evictKey);
+                }
                 added = new SniffedMedia(reqUrl, kind, ext, resHint, ref, ua, cookie, isStream, prio);
+                added.maxHeight = detectedMaxH;
+                if (isStream && urlLooksMulti) added.isMaster = true;
                 sniffedMap.put(reqUrl, added);
             }
         }
         if (added != null) { updateSniffButton(); probeSizeAsync(added); }
     }
 
+    private int mediaRankTier(SniffedMedia m) {
+        if (!m.isStream && m.sizeBytes > 0 && m.sizeBytes < 1536 * 1024) return 1;
+        if (m.isMaster) return 5;
+        if (!m.isStream && m.sizeBytes >= 1536 * 1024) return 4;
+        if (m.isStream) return 3;
+        return 2;
+    }
+
     private String formatMediaChoice(int idx, SniffedMedia m) {
         StringBuilder sb = new StringBuilder();
-        sb.append(idx).append(". ").append(m.kind);
+        String labelKind = m.isMaster ? (m.kind.contains("DASH") ? "DASH Master" : "HLS Master") : m.kind;
+        sb.append(idx).append(". ").append(labelKind);
         if (m.resHint != null && !m.resHint.isEmpty()) sb.append(" (").append(m.resHint).append(")");
-        if (m.isStream) sb.append("  •  Multi-Quality");
-        else if (m.sizeBytes > 0) {
+        if (m.isMaster) {
+            if (m.qualitiesSummary != null && !m.qualitiesSummary.isEmpty()) sb.append("  •  ").append(m.qualitiesSummary);
+            else sb.append("  •  All Qualities");
+        } else if (m.isStream) {
+            sb.append(m.probed ? "  •  Single Quality" : "  •  Checking Qualities...");
+        } else if (m.sizeBytes > 0) {
             sb.append("  •  ").append(formatBytes(m.sizeBytes));
-            if (m.sizeBytes < 350 * 1024) sb.append(" (Chhota clip/Ad)");
+            if (m.sizeBytes < 1024 * 1024) sb.append(" (Chhota clip/Preview)");
         } else if (!m.probed) sb.append("  •  Size check...");
         else sb.append("  •  Direct File");
         return sb.toString();
@@ -752,15 +906,15 @@ public class BrowserSnifferActivity extends Activity {
         injectDomScan(webView);
         final List<SniffedMedia> list = new ArrayList<>();
         synchronized (sniffLock) { list.addAll(sniffedMap.values()); }
-        if (list.isEmpty()) { Toast.makeText(this, "Abhi koi video nahi mila — video play karo ya 'Page' dabao.", Toast.LENGTH_SHORT).show(); return; }
+        if (list.isEmpty()) { Toast.makeText(this, "Abhi koi video nahi mila — video play karo ya 'Link' dabao.", Toast.LENGTH_SHORT).show(); return; }
 
         Collections.sort(list, new Comparator<SniffedMedia>() {
             @Override public int compare(SniffedMedia a, SniffedMedia b) {
-                boolean aSmall = (!a.isStream && a.sizeBytes > 0 && a.sizeBytes < 350 * 1024);
-                boolean bSmall = (!b.isStream && b.sizeBytes > 0 && b.sizeBytes < 350 * 1024);
-                if (aSmall != bSmall) return aSmall ? 1 : -1;
-                if (a.sizeBytes != b.sizeBytes) return Long.compare(b.sizeBytes, a.sizeBytes);
-                return Integer.compare(b.basePriority, a.basePriority);
+                int ta = mediaRankTier(a), tb = mediaRankTier(b);
+                if (ta != tb) return Integer.compare(tb, ta);
+                if (a.maxHeight != b.maxHeight) return Integer.compare(b.maxHeight, a.maxHeight);
+                if (a.basePriority != b.basePriority) return Integer.compare(b.basePriority, a.basePriority);
+                return Long.compare(b.sizeBytes, a.sizeBytes);
             }
         });
 

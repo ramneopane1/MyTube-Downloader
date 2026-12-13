@@ -405,7 +405,6 @@ def main():
         ensure_libcxx_shared()
         patch_android_manifests()
         patch_gradle_for_vlc()
-    patch_gradle_for_vlc()
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode == 0:
             if manifest_has_components() and apk_has_libcxx():
@@ -414,8 +413,7 @@ def main():
             print("[PATCH] Custom components missing in manifest after cold build - patching & repackaging...", flush=True)
             ensure_libcxx_shared()
             patch_android_manifests()
-        patch_gradle_for_vlc()
-    patch_gradle_for_vlc()
+            patch_gradle_for_vlc()
             continue
         ensure_android_sdk_tools()
         repair_venvs()
@@ -423,7 +421,6 @@ def main():
         ensure_libcxx_shared()
         patch_android_manifests()
         patch_gradle_for_vlc()
-    patch_gradle_for_vlc()
     raise SystemExit(1)
 
 if __name__ == "__main__":
