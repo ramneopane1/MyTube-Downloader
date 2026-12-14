@@ -177,7 +177,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "19.9";
+            String curVer = "20.0";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -3540,6 +3540,32 @@ public class ProAudioPlayer {
                 return row;
             }
         };
+        final android.widget.LinearLayout qLoadMoreWrap = new android.widget.LinearLayout(act);
+        qLoadMoreWrap.setOrientation(android.widget.LinearLayout.VERTICAL);
+        qLoadMoreWrap.setLayoutParams(new android.widget.AbsListView.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        qLoadMoreWrap.setPadding(dp(act, 14), dp(act, 10), dp(act, 14), dp(act, 18));
+        final android.widget.TextView tvQLoadMore = new android.widget.TextView(act);
+        tvQLoadMore.setText("Load more  \u2304");
+        tvQLoadMore.setTextColor(0xFFEAEAEA);
+        tvQLoadMore.setTextSize(14f);
+        tvQLoadMore.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvQLoadMore.setGravity(android.view.Gravity.CENTER);
+        tvQLoadMore.setPadding(dp(act, 16), dp(act, 11), dp(act, 16), dp(act, 11));
+        android.graphics.drawable.GradientDrawable lmBg = new android.graphics.drawable.GradientDrawable();
+        lmBg.setColor(0xFF1E1E1E);
+        lmBg.setCornerRadius(dp(act, 20));
+        lmBg.setStroke(dp(act, 1), 0xFF3E3E3E);
+        tvQLoadMore.setBackground(lmBg);
+        tvQLoadMore.setOnClickListener(v -> {
+            if (!isCurrentOnline()) return;
+            tvQLoadMore.setText("Loading more...");
+            maybeExtendEndlessQueue(Math.max(0, queue.size() - 1));
+            android.widget.Toast.makeText(act, "Loading more songs...", android.widget.Toast.LENGTH_SHORT).show();
+            MAIN.postDelayed(() -> tvQLoadMore.setText("Load more  \u2304"), 2500);
+        });
+        qLoadMoreWrap.addView(tvQLoadMore, new android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        tvQLoadMore.setVisibility(isCurrentOnline() ? android.view.View.VISIBLE : android.view.View.GONE);
+        lvQ.addFooterView(qLoadMoreWrap, null, false);
         lvQ.setAdapter(qAdapter);
         lvQ.setDragListener(new DragQueueListView.DragListener() {
             @Override public void onSwap(int from, int to) {
@@ -3604,7 +3630,8 @@ public class ProAudioPlayer {
             if (dlgClosed[0]) return;
             tvTitle.setText(curTitle.isEmpty() ? cleanFileName(file.getName()) : curTitle);
             tvArtist.setText(((!prepared && onlineStage > 0) ? ("Loading... • " + (curArtist)) : (curArtist)));
-            tvUpNext.setText("Up next  " + (curIdx + 1) + " / " + Math.max(1, queue.size()));
+            tvUpNext.setText("Up next  " + (curIdx + 1) + " / " + (isCurrentOnline() ? "\u221E" : String.valueOf(Math.max(1, queue.size()))));
+            tvQLoadMore.setVisibility(isCurrentOnline() ? android.view.View.VISIBLE : android.view.View.GONE);
             boolean playing = (mp != null && prepared && mp.isPlaying());
             bPlay.setState(playing ? "pause" : "play", 0xFF141414);
             btnTimer.setState("timer", (sleepMinsActive > 0 || sleepEndOfTrack) ? ORANGE : 0xFFE5E5E5);
