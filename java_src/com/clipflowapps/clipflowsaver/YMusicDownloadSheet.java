@@ -603,8 +603,38 @@ public class YMusicDownloadSheet {
                             postNotif(ctx, nm, chId, nid, "Download failed", err.isEmpty() ? "Unknown error" : err, 0, false, true);
                             MAIN.post(() -> Toast.makeText(ctx, "Download fail: " + err, Toast.LENGTH_LONG).show());
                         } else {
-                            try { MediaScannerConnection.scanFile(ctx, new String[]{file}, null, null); } catch (Throwable ignored) {}
-                            postNotif(ctx, nm, chId, nid, "Saved " + fmt.toUpperCase(), name, 100, false, false);
+                            final String fTitle = "Saved " + fmt.toUpperCase();
+                            final String fName = name;
+                            final String fFile = file;
+                            postNotif(ctx, nm, chId, nid, fTitle, fName, 100, false, false);
+                            try {
+                                MediaScannerConnection.scanFile(ctx, new String[]{fFile}, null, (scanPath, scanUri) -> {
+                                    try {
+                                        if (scanUri == null) return;
+                                        String low = fFile.toLowerCase(java.util.Locale.US);
+                                        String mime = (low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm")) ? "video/*" : "audio/*";
+                                        android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                                        view.setDataAndType(scanUri, mime);
+                                        view.setClipData(android.content.ClipData.newRawUri("media", scanUri));
+                                        view.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                                        android.content.Intent chooser = android.content.Intent.createChooser(view, "Open with");
+                                        chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                        int piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);
+                                        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(ctx, nid + 500, chooser, piFlags);
+                                        android.app.Notification.Builder nb = (android.os.Build.VERSION.SDK_INT >= 26)
+                                            ? new android.app.Notification.Builder(ctx, chId)
+                                            : new android.app.Notification.Builder(ctx);
+                                        nb.setContentTitle(fTitle)
+                                          .setContentText(fName)
+                                          .setSmallIcon(ctx.getApplicationInfo().icon)
+                                          .setContentIntent(pi)
+                                          .setAutoCancel(true)
+                                          .setOngoing(false)
+                                          .setOnlyAlertOnce(true);
+                                        nm.notify(nid, nb.build());
+                                    } catch (Throwable ignored) {}
+                                });
+                            } catch (Throwable ignored) {}
                             MAIN.post(() -> Toast.makeText(ctx, "Saved: " + new java.io.File(file).getName(), Toast.LENGTH_SHORT).show());
                         }
                         return;
