@@ -57,7 +57,7 @@ must("AD_BLOCK_PATTERNS" in ytc and "launchNativeBgAudio" in ytc and "launchNati
 
 ym = read_text("java_src/com/clipflowapps/clipflowsaver/YMusicOnlineActivity.java") or ""
 must("setNextLaunchYouTubeMode" in ym and "consumeLaunchYouTubeMode" in ym and "void onNewIntent" in ym, "YMusicOnlineActivity YouTube static mode switch missing")
-must("Bollywood love mashup nonstop mix 2026" in ym, "YT Music pure songs/mixes Home feed missing")
+must("Fresh Hindi Bollywood Punjabi official video song" in ym, "YT Music pure songs/mixes Home feed missing")
 must("touchSlop * 1.5f" in ym and "touchSlop * 1.35f" in ym, "YMusicOnlineActivity tightened touch slop missing")
 must("open_youtube_beta_hub" in mp and "setNextLaunchYouTubeMode(bool(yt_beta))" in mp, "main.py YouTube launcher static switch missing")
 

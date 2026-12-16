@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v20.1_click_guard]
+            try:  # [v20.2_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2789,7 +2789,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="20.1"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="20.2"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2813,7 +2813,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "20.1")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "20.2")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3014,6 +3014,278 @@ def _start_ytm_socket_bridge():
                 return found[0] or "YouTube Account"
             except Exception:
                 return "YouTube Account"
+
+        _YTM_SUGGEST_CACHE_V186 = {}
+        _DIVERSE_MUSIC_POOLS_V186 = [
+            "Latest Bollywood hit official video song 2026",
+            "New Punjabi hit official music video 2026",
+            "Shreya Ghoshal Bollywood official video song",
+            "Atif Aslam romantic official video song",
+            "KK Bollywood evergreen official song",
+            "Sonu Nigam hit official video song",
+            "Diljit Dosanjh official music video",
+            "AP Dhillon official music video song",
+            "Vishal Mishra Bollywood official video song",
+            "Darshan Raval romantic official video song",
+            "Jubin Nautiyal official video song",
+            "Mohit Chauhan Bollywood official video song",
+            "A R Rahman Hindi official video song",
+            "Pritam Bollywood hit official song",
+            "Rahat Fateh Ali Khan Sufi official song",
+            "Nusrat Fateh Ali Khan qawwali song",
+            "Coke Studio India official song",
+            "90s Bollywood Kumar Sanu Udit Narayan official song",
+            "2000s Bollywood romantic hit official video song",
+            "Indian Indie pop official music video",
+            "Armaan Malik romantic official video song",
+            "Sunidhi Chauhan Bollywood official video song",
+            "Kishore Kumar evergreen Hindi official song",
+            "B Praak Hindi Punjabi official video song",
+        ]
+        _SONG_NOISE_V186 = {
+            "official", "video", "audio", "song", "songs", "full", "hd", "4k", "8k", "uhd",
+            "lyrical", "lyric", "lyrics", "with", "new", "latest", "hit", "hits", "hindi",
+            "bollywood", "punjabi", "best", "top", "slowed", "reverb", "lofi", "lo", "fi",
+            "remix", "dj", "cover", "unplugged", "acoustic", "version", "female", "male",
+            "reprise", "live", "status", "whatsapp", "ringtone", "bgm", "instrumental",
+            "karaoke", "8d", "3d", "bass", "boosted", "ft", "feat", "featuring", "prod",
+            "by", "from", "the", "movie", "film", "music", "tseries", "series", "zee",
+            "sony", "tips", "saregama", "yrf", "speed", "records", "originals", "studio",
+            "2020", "2021", "2022", "2023", "2024", "2025", "2026", "2027", "x", "vs",
+            "and", "ki", "ka", "ke", "se", "me", "mein", "hai", "ho", "a", "an", "of", "in",
+            "on", "to", "for", "track", "single", "musicvideo", "mv", "teaser", "promo",
+        }
+        _MIX_BAD_V186 = (
+            "mashup", "jukebox", "nonstop", "non-stop", "non stop", "megamix", "mega mix",
+            "full album", "back to back", "best of ", "top 10", "top 15", "top 20", "top 25",
+            "top 30", "top 50", "top 100", "all songs", "songs collection", "hit songs",
+            "1 hour", "2 hour", "30 min", "dj mix", "party mix", "love mix", "romantic mix",
+            "sad mix", "lofi mix", "slowed mix", "medley", "unplugged mix", "evergreen hits",
+            "superhit songs", "hits of ", "playlist", "continuous mix", "audio jukebox",
+        )
+
+        def _parse_dur_sec_v186(dur_str):
+            try:
+                parts = [int(p) for p in str(dur_str or "").strip().split(":") if p.isdigit()]
+                if len(parts) == 3:
+                    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+                if len(parts) == 2:
+                    return parts[0] * 60 + parts[1]
+            except Exception:
+                pass
+            return 0
+
+        def _song_sig_v186(title):
+            import re as _r186
+            raw = str(title or "").strip().lower()
+            if not raw:
+                return "", set()
+            clean_all = _r186.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}|【[^】]*】", " ", raw)
+            segs = [s.strip() for s in _r186.split(r"\||\s[-–—]\s|//|:", clean_all) if s.strip()]
+            primary_src = segs[0] if segs else clean_all
+            p_words = [w for w in _r186.findall(r"[a-z0-9\u0900-\u097f]+", primary_src) if len(w) >= 2 and w not in _SONG_NOISE_V186]
+            if not p_words and len(segs) > 1:
+                p_words = [w for w in _r186.findall(r"[a-z0-9\u0900-\u097f]+", segs[1]) if len(w) >= 2 and w not in _SONG_NOISE_V186]
+            a_words = [w for w in _r186.findall(r"[a-z0-9\u0900-\u097f]+", clean_all) if len(w) >= 2 and w not in _SONG_NOISE_V186]
+            pkey = " ".join(p_words[:3]) if p_words else " ".join(a_words[:3])
+            return pkey, set(p_words[:6] or a_words[:6])
+
+        def _is_same_song_v186(pk1, ts1, pk2, ts2):
+            if not pk1 or not pk2:
+                return False
+            if pk1 == pk2:
+                return True
+            w1 = pk1.split()
+            w2 = pk2.split()
+            if len(w1) >= 2 and len(w2) >= 2 and w1[0] == w2[0] and w1[1] == w2[1]:
+                return True
+            if len(w1) == 1 and len(w1[0]) >= 5 and w2 and w1[0] == w2[0]:
+                return True
+            if len(w2) == 1 and len(w2[0]) >= 5 and w1 and w1[0] == w2[0]:
+                return True
+            if ts1 and ts2:
+                inter = len(ts1 & ts2)
+                uni = len(ts1 | ts2)
+                if uni > 0 and (inter / float(uni)) >= 0.55:
+                    return True
+                if min(len(ts1), len(ts2)) >= 2 and (inter / float(min(len(ts1), len(ts2)))) >= 0.75:
+                    return True
+            return False
+
+        def _norm_artist_v186(artist):
+            import re as _r186
+            s = str(artist or "").strip().lower()
+            s = _r186.sub(r"\b(topic|official|music|vevo|records|channel|india|entertainment|studios?)\b", " ", s)
+            s = _r186.sub(r"[^a-z0-9\u0900-\u097f]+", " ", s).strip()
+            return s or "unknown"
+
+        def _diversify_music_items_v186(items, query="", max_per_artist=2, allow_mix=None, seed_title="", seed_artist="", limit=28):
+            if not items:
+                return []
+            ql = str(query or "").lower()
+            if allow_mix is None:
+                allow_mix = any(k in ql for k in ("mashup", "jukebox", "nonstop", "non-stop", "megamix", " mix", "mix ", "playlist", "medley", "full album", "1 hour"))
+            allow_long = allow_mix or any(k in ql for k in ("qawwali", "bhajan", "classical", "raag", "concert", "live", "katha", "hanuman", "sunderkand", "aarti", "podcast", "ghazal"))
+            allow_short = any(k in ql for k in ("status", "ringtone", "shorts", "teaser", "promo"))
+
+            seed_pk, seed_ts = _song_sig_v186(seed_title) if seed_title else ("", set())
+            seed_art_n = _norm_artist_v186(seed_artist) if seed_artist else ""
+
+            kept = []
+            backup = []
+            seen_ids = set()
+            seen_sigs = []
+            if seed_pk:
+                seen_sigs.append((seed_pk, seed_ts))
+            artist_counts = {}
+
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                vid = str(it.get("id") or "").strip()
+                title = str(it.get("title") or "").strip()
+                artist = str(it.get("artist") or "YouTube Music").strip()
+                dur = str(it.get("duration") or "").strip()
+                if len(vid) != 11 or not title or vid in seen_ids:
+                    continue
+                tl = title.lower()
+                dsec = _parse_dur_sec_v186(dur)
+
+                if not allow_mix and any(b in tl for b in _MIX_BAD_V186):
+                    continue
+                if not allow_long and dsec >= 600:
+                    continue
+                if not allow_short and 0 < dsec < 45:
+                    continue
+
+                pk, ts = _song_sig_v186(title)
+                if any(_is_same_song_v186(pk, ts, spk, sts) for spk, sts in seen_sigs):
+                    continue
+
+                art_n = _norm_artist_v186(artist)
+                art_explicit = bool(art_n and len(art_n) >= 4 and art_n in ql)
+                cap = 99 if art_explicit else max_per_artist
+                if seed_art_n and art_n == seed_art_n and not art_explicit:
+                    cap = min(cap, 1)
+
+                seen_ids.add(vid)
+                seen_sigs.append((pk, ts))
+                it_copy = dict(it)
+                if not allow_mix:
+                    it_copy["isMix"] = False
+
+                if artist_counts.get(art_n, 0) < cap:
+                    artist_counts[art_n] = artist_counts.get(art_n, 0) + 1
+                    kept.append((art_n, it_copy))
+                else:
+                    backup.append((art_n, it_copy))
+
+            if len(kept) < min(10, limit) and backup:
+                for pair in backup:
+                    kept.append(pair)
+                    if len(kept) >= limit:
+                        break
+
+            # Round-robin interleave by artist so same singer/channel NEVER appears back-to-back
+            buckets = []
+            bmap = {}
+            for art_n, obj in kept:
+                if art_n not in bmap:
+                    bmap[art_n] = []
+                    buckets.append(bmap[art_n])
+                bmap[art_n].append(obj)
+
+            out = []
+            while buckets and len(out) < limit:
+                next_buckets = []
+                for b in buckets:
+                    if b and len(out) < limit:
+                        out.append(b.pop(0))
+                    if b:
+                        next_buckets.append(b)
+                buckets = next_buckets
+            return out
+
+        def _fetch_multi_diverse_v186(rev=0, n_pools=4, limit=30):
+            import random as _rnd186
+            from concurrent.futures import ThreadPoolExecutor as _TPE186
+            pools = list(_DIVERSE_MUSIC_POOLS_V186)
+            if rev > 0:
+                _rnd186.shuffle(pools)
+            else:
+                shift = (int(time.time() // 900) * 3) % len(pools)
+                pools = pools[shift:] + pools[:shift]
+                _rnd186.shuffle(pools[:12])
+            chosen = pools[:n_pools]
+            batches = []
+            with _TPE186(max_workers=n_pools) as ex:
+                futs = [ex.submit(_innertube_search_ex, pq, 14) for pq in chosen]
+                first_tok = ""
+                for fu in futs:
+                    try:
+                        b_items, b_tok = fu.result(timeout=7)
+                        if b_items:
+                            batches.append(b_items)
+                        if not first_tok and b_tok:
+                            first_tok = b_tok
+                    except Exception:
+                        pass
+            merged = []
+            max_len = max((len(b) for b in batches), default=0)
+            for idx in range(max_len):
+                for b in batches:
+                    if idx < len(b):
+                        merged.append(b[idx])
+            div = _diversify_music_items_v186(merged, query="", max_per_artist=1, allow_mix=False, limit=limit)
+            return div, first_tok
+
+        def _fetch_yt_suggestions_v186(q):
+            import json as _j186, ssl as _ssl186, urllib.request as _ur186, urllib.parse as _up186, re as _r186
+            qk = str(q or "").strip()
+            if not qk:
+                return []
+            kl = qk.lower()
+            now = time.time()
+            cached = _YTM_SUGGEST_CACHE_V186.get(kl)
+            if cached and now < cached[1]:
+                return cached[0]
+            ctx = _ssl186._create_unverified_context()
+            enc = _up186.quote(qk)
+            ua = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            out = []
+            for ep in (
+                f"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&gl=IN&q={enc}",
+                f"https://suggestqueries-clients6.youtube.com/complete/search?client=firefox&ds=yt&hl=en&gl=IN&q={enc}",
+            ):
+                try:
+                    req = _ur186.Request(ep, headers={"User-Agent": ua, "Accept": "application/json,*/*"})
+                    with _ur186.urlopen(req, timeout=3, context=ctx) as resp:
+                        raw = resp.read(65536).decode("utf-8", errors="ignore").strip()
+                    if not raw:
+                        continue
+                    if not raw.startswith("["):
+                        m_j = _r186.search(r"(\[.*\])", raw, _r186.S)
+                        if m_j:
+                            raw = m_j.group(1)
+                    arr = _j186.loads(raw)
+                    if isinstance(arr, list) and len(arr) >= 2 and isinstance(arr[1], list):
+                        seen_s = set()
+                        for el in arr[1]:
+                            s = str(el[0] if isinstance(el, list) and el else el).strip()
+                            if s and s.lower() not in seen_s:
+                                seen_s.add(s.lower())
+                                out.append(s)
+                            if len(out) >= 8:
+                                break
+                    if out:
+                        break
+                except Exception:
+                    continue
+            if out:
+                if len(_YTM_SUGGEST_CACHE_V186) > 120:
+                    _YTM_SUGGEST_CACHE_V186.clear()
+                _YTM_SUGGEST_CACHE_V186[kl] = (out, now + 300)
+            return out
 
         def _extract_videos_from_tree(data, limit=25, skip_ids=None):
             items = []
@@ -3453,7 +3725,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "20.1.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "20.2.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -3525,7 +3797,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v20.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v20.2: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4169,6 +4441,13 @@ def _start_ytm_socket_bridge():
                     last_id = (qs.get("last_id", [""])[0] or "").strip()
                     seed_q = (qs.get("q", [""])[0] or "").strip()
                     items, new_cid = _load_more_items(cid, last_id, seed_q)
+                    items = _diversify_music_items_v186(items, query=seed_q, max_per_artist=1, limit=24)
+                    if len(items) < 8:
+                        try:
+                            extra_m, _ = _fetch_multi_diverse_v186(rev=int(time.time()) % 97, n_pools=2, limit=18)
+                            items = _diversify_music_items_v186(items + extra_m, query="", max_per_artist=1, allow_mix=False, limit=24)
+                        except Exception:
+                            pass
                     return _reply_json(conn, 200, {"ok": True, "items": items, "cid": new_cid})
 
                 elif parsed.path == "/yt_auth":
@@ -4207,6 +4486,14 @@ def _start_ytm_socket_bridge():
                     rev_s = (qs.get("rev", ["0"])[0] or "0").strip()
                     rev = int(rev_s) if rev_s.isdigit() else 0
                     items, cid, err = _innertube_browse_ex(btype, force=force, rev=rev)
+                    if btype == "home" and items:
+                        items = _diversify_music_items_v186(items, query="", max_per_artist=1, allow_mix=False, limit=30)
+                        if len(items) < 12:
+                            try:
+                                extra_h, _ = _fetch_multi_diverse_v186(rev=rev + 1, n_pools=3, limit=24)
+                                items = _diversify_music_items_v186(items + extra_h, query="", max_per_artist=1, allow_mix=False, limit=30)
+                            except Exception:
+                                pass
                     return _reply_json(conn, 200, {"ok": (err == ""), "items": items, "cid": cid, "err": err, "signed_in": bool(_YTM_AUTH_COOKIE)})
 
                 elif parsed.path == "/yt_action":
@@ -4476,6 +4763,13 @@ def _start_ytm_socket_bridge():
                         _prewarm_vids([it["id"] for it in items[:4]])
                     return _reply_json(conn, 200, {"ok": True, "items": items})
 
+                elif parsed.path == "/suggest":
+                    q = (qs.get("q", [""])[0] or "").strip()
+                    if not q:
+                        return _reply_json(conn, 200, {"ok": True, "items": []})
+                    sugs = _fetch_yt_suggestions_v186(q)
+                    return _reply_json(conn, 200, {"ok": True, "items": sugs})
+
                 elif parsed.path == "/search":
                     q = (qs.get("q", [""])[0] or "").strip()
                     if not q:
@@ -4483,31 +4777,76 @@ def _start_ytm_socket_bridge():
                     ref = (qs.get("refresh", ["0"])[0] == "1")
                     rev_s = (qs.get("rev", ["0"])[0] or "0").strip()
                     rev = int(rev_s) if rev_s.isdigit() else 0
+                    ql_s = q.lower().strip()
+                    if ql_s in ("fresh hindi bollywood punjabi official video song", "best indian soulful hit official song"):
+                        sc_d = _YTM_SEARCH_CACHE.get(ql_s)
+                        if not ref and rev == 0 and sc_d and time.time() < sc_d[2]:
+                            items, cid = sc_d[0], sc_d[1]
+                        else:
+                            items, tok_d = _fetch_multi_diverse_v186(rev=(rev + (1 if ref else 0)), n_pools=4, limit=30)
+                            cid = ""
+                            if items:
+                                cid = f"div_{int(time.time() * 1000)}"
+                                _YTM_CONT_CACHE[cid] = {"ep": "search", "token": tok_d, "seen": {x["id"] for x in items}, "seed_q": "", "auth": False}
+                                _YTM_SEARCH_CACHE[ql_s] = (items, cid, time.time() + 180)
+                        return _reply_json(conn, 200, {"ok": True, "items": items, "cid": cid})
                     items, cid = _do_fast_search(q, refresh=ref, rev=rev)
+                    items = _diversify_music_items_v186(items, query=q, max_per_artist=2, limit=28)
+                    if 1 <= len(items) < 12:
+                        try:
+                            rel_top = _innertube_related(items[0]["id"], limit=24, skip_ids={x["id"] for x in items})
+                            rel_div = _diversify_music_items_v186(
+                                rel_top, query="", max_per_artist=1, allow_mix=False,
+                                seed_title=items[0].get("title", ""), seed_artist=items[0].get("artist", ""), limit=18
+                            )
+                            items = _diversify_music_items_v186(items + rel_div, query=q, max_per_artist=2, limit=26)
+                        except Exception:
+                            pass
                     return _reply_json(conn, 200, {"ok": True, "items": items, "cid": cid})
 
                 elif parsed.path == "/related":
                     vid = (qs.get("id", [""])[0] or "").strip()
                     hint = (qs.get("q", [""])[0] or "").strip()
+                    cur_t = (qs.get("t", [""])[0] or "").strip()
                     if len(vid) != 11:
                         return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
-                    rc = _YTM_REL_CACHE.get(vid)
+                    rkey = f"{vid}:{cur_t.lower()[:24]}"
+                    rc = _YTM_REL_CACHE.get(rkey)
                     if rc and time.time() < rc[1]:
                         return _reply_json(conn, 200, {"ok": True, "items": rc[0]})
-                    items = []
-                    try:
-                        items = _innertube_related(vid, limit=20)
-                    except Exception:
-                        items = []
-                    if len(items) < 5:
-                        fb_q = (hint + " songs mix").strip() if hint else "Bollywood romantic mashup songs mix"
+                    from concurrent.futures import ThreadPoolExecutor as _TPE186R
+                    rel_raw = []
+                    fresh_raw = []
+                    with _TPE186R(max_workers=2) as ex_r:
+                        f_rel = ex_r.submit(_innertube_related, vid, 36)
+                        f_fr = ex_r.submit(_fetch_multi_diverse_v186, int(time.time()) % 997, 2, 16)
                         try:
-                            items, _ = _do_fast_search(fb_q)
-                            items = items[:18]
+                            rel_raw = f_rel.result(timeout=7) or []
                         except Exception:
-                            pass
+                            rel_raw = []
+                        try:
+                            fresh_raw, _ = f_fr.result(timeout=7)
+                        except Exception:
+                            fresh_raw = []
+                    rel_div = _diversify_music_items_v186(
+                        rel_raw, query="", max_per_artist=1, allow_mix=False,
+                        seed_title=cur_t, seed_artist=hint, limit=18
+                    )
+                    # Blend 2 related + 1 fresh diverse track so Up Next never repeats same vibe/artist
+                    blended = []
+                    ri, fi = 0, 0
+                    while (ri < len(rel_div) or fi < len(fresh_raw)) and len(blended) < 28:
+                        for _ in range(2):
+                            if ri < len(rel_div):
+                                blended.append(rel_div[ri]); ri += 1
+                        if fi < len(fresh_raw):
+                            blended.append(fresh_raw[fi]); fi += 1
+                    items = _diversify_music_items_v186(
+                        blended, query="", max_per_artist=1, allow_mix=False,
+                        seed_title=cur_t, seed_artist=hint, limit=22
+                    )
                     if items:
-                        _YTM_REL_CACHE[vid] = (items, time.time() + 900)
+                        _YTM_REL_CACHE[rkey] = (items, time.time() + 600)
                         _prewarm_vids([it["id"] for it in items[:3]])
                     return _reply_json(conn, 200, {"ok": True, "items": items})
 
@@ -4823,9 +5162,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v20.1"
+        self.title = "MyTube Downloader v20.2"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v20.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v20.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -5132,7 +5471,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v20.1[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v20.2[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

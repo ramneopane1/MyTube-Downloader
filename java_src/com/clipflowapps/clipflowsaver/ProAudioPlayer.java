@@ -177,7 +177,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "20.1";
+            String curVer = "20.2";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -461,12 +461,14 @@ public class ProAudioPlayer {
         final String hint = (curArtist != null && !curArtist.isEmpty() && !"YouTube Music".equals(curArtist))
             ? curArtist
             : (curTitle != null ? curTitle : "");
+        final String seedTitle = (curTitle != null ? curTitle : "");
         endlessLoading = true;
         STREAM_POOL.submit(() -> {
             HttpURLConnection c = null;
             try {
                 String qEnc = java.net.URLEncoder.encode(hint, "UTF-8");
-                URL u = new URL("http://127.0.0.1:" + port + "/related?id=" + seedVid + "&q=" + qEnc);
+                String tEnc = java.net.URLEncoder.encode(seedTitle, "UTF-8");
+                URL u = new URL("http://127.0.0.1:" + port + "/related?id=" + seedVid + "&q=" + qEnc + "&t=" + tEnc);
                 c = (HttpURLConnection) u.openConnection();
                 c.setConnectTimeout(5000);
                 c.setReadTimeout(12000);
@@ -477,8 +479,20 @@ public class ProAudioPlayer {
                         MAIN.post(() -> {
                             try {
                                 HashSet<String> existing = new HashSet<>();
+                                HashSet<String> existingKeys = new HashSet<>();
                                 for (File qf : queue) {
-                                    if (isOnlineFile(qf)) existing.add(extractOnlineVid(qf));
+                                    if (isOnlineFile(qf)) {
+                                        String qv = extractOnlineVid(qf);
+                                        existing.add(qv);
+                                        TrackMeta qm = ONLINE_META.get(qv);
+                                        if (qm != null && qm.title != null) {
+                                            String tk = qm.title.toLowerCase().replaceAll("\\([^)]*\\)|\\[[^\\]]*\\]", " ").replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+                                            String[] wp = tk.split("\\s+");
+                                            if (wp.length > 0 && wp[0].length() >= 3) {
+                                                existingKeys.add(wp.length >= 2 ? (wp[0] + " " + wp[1]) : wp[0]);
+                                            }
+                                        }
+                                    }
                                 }
                                 int added = 0;
                                 for (int i = 0; i < arr.length() && added < 18; i++) {
@@ -486,9 +500,15 @@ public class ProAudioPlayer {
                                     if (it == null) continue;
                                     String nvid = it.optString("id", "");
                                     if (nvid.length() != 11 || existing.contains(nvid)) continue;
+                                    String ntitle = it.optString("title", "YouTube Video");
+                                    String ntk = ntitle.toLowerCase().replaceAll("\\([^)]*\\)|\\[[^\\]]*\\]", " ").replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+                                    String[] nwp = ntk.split("\\s+");
+                                    String nkey = (nwp.length >= 2) ? (nwp[0] + " " + nwp[1]) : (nwp.length == 1 ? nwp[0] : "");
+                                    if (nkey.length() >= 4 && existingKeys.contains(nkey)) continue;
                                     existing.add(nvid);
+                                    if (nkey.length() >= 4) existingKeys.add(nkey);
                                     TrackMeta ntm = new TrackMeta();
-                                    ntm.title = it.optString("title", "YouTube Video");
+                                    ntm.title = ntitle;
                                     ntm.artist = it.optString("artist", "YouTube Music");
                                     Bitmap pre = THUMB_MEM_CACHE.get(nvid);
                                     if (pre != null && !pre.isRecycled()) ntm.art = pre;

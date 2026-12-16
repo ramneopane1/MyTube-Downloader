@@ -239,40 +239,40 @@ public class YMusicOnlineActivity extends Activity {
     private Bitmap lastMiniBmp;
 
     private static final String[] HOME_CHIPS = {
-        "All", "Music", "Mixes", "Arijit Singh", "Mashups", "Sufi", "Punjabi", "Lo-Fi", "Bhajan", "Gaming"
+        "All", "Bollywood", "Romantic", "Arijit Singh", "90s Hits", "Sufi", "Punjabi", "Lo-Fi", "Bhajan", "Indie"
     };
     private static final String[] HOME_QUERIES = {
-        "Bollywood love mashup nonstop mix 2026",
-        "Trending Hindi songs 2026 official",
-        "Bollywood romantic mix jukebox playlist",
-        "Arijit Singh best songs mix jukebox",
-        "Instagram viral love mashup nonstop 2026",
-        "Sufi qawwali Rahat Fateh Ali Khan mix",
-        "Latest Punjabi hit songs 2026 mix",
-        "Hindi lofi slowed reverb songs mix",
-        "Morning Hindi bhajan peaceful devotional",
-        "NCS gaming music copyright free mix"
+        "Fresh Hindi Bollywood Punjabi official video song",
+        "Latest Bollywood official video song 2026",
+        "Hindi romantic hit official video song",
+        "Arijit Singh official video song",
+        "90s Bollywood evergreen official video song",
+        "Sufi qawwali official song Nusrat Rahat",
+        "Latest Punjabi official music video song 2026",
+        "Hindi lofi official single song",
+        "Hindi devotional bhajan official song",
+        "Indian indie pop official music video song"
     };
 
     private static final String[] REC_CHIPS = {
-        "Recommended", "My Favorites", "Soulful Mix", "2010s Bollywood"
+        "Recommended", "My Favorites", "Soulful", "2010s Hits"
     };
     private static final String[] REC_QUERIES = {
-        "Hindi soulful lofi romantic mashup songs mix",
+        "Best Indian soulful hit official song",
         "",
-        "Indian film music romantic lyrical songs mix",
-        "2010s Bollywood nostalgic romantic songs jukebox"
+        "Bollywood heart touching official video song",
+        "2010s Bollywood hit official video song"
     };
 
     private static final String[] TREND_CHIPS = {
         "Top India", "Bollywood", "Punjabi", "Viral Reels", "90s Evergreen"
     };
     private static final String[] TREND_QUERIES = {
-        "Top trending Hindi songs India 2026",
-        "Latest Bollywood new songs 2026",
-        "Trending Punjabi songs 2026 official",
-        "Instagram trending reels songs Hindi 2026",
-        "90s Bollywood evergreen romantic songs jukebox"
+        "Top trending Hindi official video song India 2026",
+        "Latest Bollywood new official song 2026",
+        "Trending Punjabi official music video 2026",
+        "Trending Instagram viral Hindi official song 2026",
+        "90s Bollywood evergreen official video song"
     };
 
     // Library Tab Chips (Offline My Music + YouTube Account Feeds)
@@ -282,6 +282,187 @@ public class YMusicOnlineActivity extends Activity {
     private static final String[] LIB_ACCOUNT_TYPES = {
         "subs", "history", "liked", "watchlater", "playlists", "recent_online"
     };
+
+    private android.widget.PopupWindow suggestPopup;
+    private ListView suggestListView;
+    private final List<String> suggestItems = new ArrayList<>();
+    private BaseAdapter suggestAdapter;
+    private Runnable suggestDebounceRun;
+    private boolean suppressSuggest = false;
+    private volatile int suggestSeq = 0;
+
+    private void dismissSuggestPopup() {
+        try {
+            if (suggestDebounceRun != null) mainHandler.removeCallbacks(suggestDebounceRun);
+        } catch (Throwable ignored) {}
+        try {
+            if (suggestPopup != null && suggestPopup.isShowing()) suggestPopup.dismiss();
+        } catch (Throwable ignored) {}
+    }
+
+    private void ensureSuggestPopup() {
+        if (suggestPopup != null) return;
+        suggestListView = new ListView(this);
+        suggestListView.setBackgroundColor(0xFF1A1A1A);
+        suggestListView.setDivider(new android.graphics.drawable.ColorDrawable(0x22FFFFFF));
+        suggestListView.setDividerHeight(dp(1));
+        suggestListView.setVerticalScrollBarEnabled(false);
+        suggestAdapter = new BaseAdapter() {
+            @Override public int getCount() { return suggestItems.size(); }
+            @Override public Object getItem(int i) { return suggestItems.get(i); }
+            @Override public long getItemId(int i) { return i; }
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                final String s = suggestItems.get(pos);
+                LinearLayout row = new LinearLayout(YMusicOnlineActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(14), dp(11), dp(8), dp(11));
+
+                TextView ic = new TextView(YMusicOnlineActivity.this);
+                ic.setText("⌕");
+                ic.setTextColor(0xFF9E9E9E);
+                ic.setTextSize(18f);
+                ic.setPadding(0, 0, dp(12), 0);
+                row.addView(ic);
+
+                TextView tv = new TextView(YMusicOnlineActivity.this);
+                tv.setText(s);
+                tv.setTextColor(TXT_PRI);
+                tv.setTextSize(15.2f);
+                tv.setSingleLine(true);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView fillBtn = new TextView(YMusicOnlineActivity.this);
+                fillBtn.setText("↖");
+                fillBtn.setTextColor(0xFF9E9E9E);
+                fillBtn.setTextSize(18f);
+                fillBtn.setPadding(dp(12), dp(2), dp(10), dp(2));
+                fillBtn.setOnClickListener(v -> {
+                    if (etSearch != null) {
+                        suppressSuggest = true;
+                        etSearch.setText(s + " ");
+                        etSearch.setSelection(etSearch.getText().length());
+                        suppressSuggest = false;
+                        fetchSearchSuggestions(s);
+                    }
+                });
+                row.addView(fillBtn);
+
+                row.setOnClickListener(v -> {
+                    if (etSearch != null) {
+                        suppressSuggest = true;
+                        etSearch.setText(s);
+                        etSearch.setSelection(s.length());
+                        suppressSuggest = false;
+                    }
+                    dismissSuggestPopup();
+                    runSearch();
+                });
+                return row;
+            }
+        };
+        suggestListView.setAdapter(suggestAdapter);
+        suggestPopup = new android.widget.PopupWindow(
+            suggestListView,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            false
+        );
+        suggestPopup.setOutsideTouchable(true);
+        suggestPopup.setInputMethodMode(android.widget.PopupWindow.INPUT_METHOD_NEEDED);
+        suggestPopup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF1A1A1A));
+        if (android.os.Build.VERSION.SDK_INT >= 21) suggestPopup.setElevation(dp(14));
+    }
+
+    private void fetchSearchSuggestions(final String rawQ) {
+        final String q = (rawQ != null) ? rawQ.trim() : "";
+        if (q.isEmpty()) {
+            dismissSuggestPopup();
+            return;
+        }
+        final int seq = ++suggestSeq;
+        final int pBridge = resolveLiveBridgePort();
+        NET_POOL.submit(() -> {
+            final List<String> found = new ArrayList<>();
+            HttpURLConnection c = null;
+            try {
+                String enc = URLEncoder.encode(q, "UTF-8");
+                if (pBridge > 0) {
+                    try {
+                        c = (HttpURLConnection) new URL("http://127.0.0.1:" + pBridge + "/suggest?q=" + enc).openConnection();
+                        c.setConnectTimeout(2000);
+                        c.setReadTimeout(3500);
+                        if (c.getResponseCode() == 200) {
+                            BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                            StringBuilder sb = new StringBuilder();
+                            String ln;
+                            while ((ln = br.readLine()) != null) sb.append(ln);
+                            br.close();
+                            JSONArray arr = new JSONObject(sb.toString()).optJSONArray("items");
+                            if (arr != null) {
+                                for (int i = 0; i < arr.length() && found.size() < 8; i++) {
+                                    String s = arr.optString(i, "").trim();
+                                    if (!s.isEmpty()) found.add(s);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        if (c != null) { c.disconnect(); c = null; }
+                    }
+                }
+                if (found.isEmpty()) {
+                    c = (HttpURLConnection) new URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&gl=IN&q=" + enc).openConnection();
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                    c.setConnectTimeout(2500);
+                    c.setReadTimeout(3500);
+                    if (c.getResponseCode() == 200) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                        StringBuilder sb = new StringBuilder();
+                        String ln;
+                        while ((ln = br.readLine()) != null) sb.append(ln);
+                        br.close();
+                        JSONArray root = new JSONArray(sb.toString());
+                        JSONArray arr = root.optJSONArray(1);
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length() && found.size() < 8; i++) {
+                                String s = arr.optString(i, "").trim();
+                                if (!s.isEmpty()) found.add(s);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            mainHandler.post(() -> {
+                try {
+                    if (seq != suggestSeq || isFinishing() || searchHeader == null || searchHeader.getVisibility() != View.VISIBLE || etSearch == null || !etSearch.isShown()) {
+                        return;
+                    }
+                    if (found.isEmpty()) {
+                        dismissSuggestPopup();
+                        return;
+                    }
+                    ensureSuggestPopup();
+                    suggestItems.clear();
+                    suggestItems.addAll(found);
+                    suggestAdapter.notifyDataSetChanged();
+                    int w = searchHeader.getWidth() > 0 ? searchHeader.getWidth() : ViewGroup.LayoutParams.MATCH_PARENT;
+                    int h = Math.min(dp(360), found.size() * dp(46) + dp(8));
+                    suggestPopup.setWidth(w);
+                    suggestPopup.setHeight(h);
+                    if (!suggestPopup.isShowing()) {
+                        suggestPopup.showAsDropDown(searchHeader, 0, 0);
+                    } else {
+                        suggestPopup.update(searchHeader, w, h);
+                    }
+                } catch (Throwable ignored) {}
+            });
+        });
+    }
 
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
@@ -3223,7 +3404,7 @@ public class YMusicOnlineActivity extends Activity {
             if (page.selectedChip == 0 && isSignedIn()) {
                 fetchAuthenticatedBrowse(page, "home", force, fromPull, HOME_QUERIES[0]);
             } else {
-                fetchOnlineFeed(page, HOME_QUERIES[page.selectedChip], page.selectedChip == 0 || page.selectedChip == 2, force, fromPull);
+                fetchOnlineFeed(page, HOME_QUERIES[page.selectedChip], false, force, fromPull);
             }
         } else if (page.pageIdx == 1) {
             page.chipScroll.setVisibility(View.GONE);
@@ -3315,7 +3496,7 @@ public class YMusicOnlineActivity extends Activity {
         }
     }
 
-    private void runSearch() {
+    private void runSearch() { dismissSuggestPopup();
         String q = etSearch.getText().toString().trim();
         if (q.isEmpty() || searchPage == null) return;
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -3539,15 +3720,31 @@ public class YMusicOnlineActivity extends Activity {
         searchHeader.addView(btnSearchBack, new LinearLayout.LayoutParams(dp(44), dp(48)));
 
         etSearch = new EditText(this);
-        etSearch.setHint("Search songs, mixes, artists...");
+        etSearch.setHint("Search any song, singer, movie...");
         etSearch.setHintTextColor(0xFF7D7D7D);
         etSearch.setTextColor(TXT_PRI);
         etSearch.setTextSize(16.2f);
         etSearch.setBackground(null);
         etSearch.setSingleLine(true);
         etSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        etSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (suppressSuggest) return;
+                if (suggestDebounceRun != null) mainHandler.removeCallbacks(suggestDebounceRun);
+                final String qNow = (s != null) ? s.toString().trim() : "";
+                if (qNow.isEmpty()) {
+                    dismissSuggestPopup();
+                    return;
+                }
+                suggestDebounceRun = () -> fetchSearchSuggestions(qNow);
+                mainHandler.postDelayed(suggestDebounceRun, 170);
+            }
+        });
         etSearch.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                dismissSuggestPopup();
                 runSearch();
                 return true;
             }
@@ -3556,7 +3753,7 @@ public class YMusicOnlineActivity extends Activity {
         searchHeader.addView(etSearch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         NavIconView btnGoSearch = new NavIconView(this, 6);
-        btnGoSearch.setOnClickListener(v -> runSearch());
+        btnGoSearch.setOnClickListener(v -> { dismissSuggestPopup(); runSearch(); });
         searchHeader.addView(btnGoSearch, new LinearLayout.LayoutParams(dp(40), dp(44)));
         headerWrap.addView(searchHeader, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
 
@@ -3689,7 +3886,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v20.1");
+        dSub.setText("Audio & Video Hub  ·  v20.2");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3809,7 +4006,7 @@ public class YMusicOnlineActivity extends Activity {
     }
 
     @Override
-    protected void onDestroy() {
+    protected void onDestroy() { dismissSuggestPopup();
         if (ytBetaCtrl != null) { ytBetaCtrl.onDestroy(); super.onDestroy(); return; }
         tickerRunning = false;
         mainHandler.removeCallbacksAndMessages(null);
