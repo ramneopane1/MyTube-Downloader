@@ -1,7 +1,7 @@
 # MyTube-Downloader PROJECT MAP (Auto-Generated)
-Updated : 2026-12-17 18:48
+Updated : 2026-12-17 18:57
 Version : 20.7
-LastGit : 848d36f v20.6: replace missing BiometricPrompt.ERROR_NEGATIVE_BUTTON constant
+LastGit : c42a60b v20.7: visible PillToggle switches, full-row tap and HyperOS settings fallback
 
 ## 1. KEY REPO FILES
 - .github/workflows/build.yml (208 lines)
