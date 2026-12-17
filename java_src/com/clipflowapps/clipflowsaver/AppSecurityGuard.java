@@ -102,21 +102,22 @@ public class AppSecurityGuard {
         JarFile jf = null;
         try {
             ApplicationInfo ai = ctx.getApplicationInfo();
-            if (ai == null || ai.sourceDir == null || ai.sourceDir.isEmpty()) return false;
+            if (ai == null || ai.sourceDir == null || ai.sourceDir.isEmpty()) return true;
             jf = new JarFile(ai.sourceDir, true);
             JarEntry je = jf.getJarEntry("AndroidManifest.xml");
-            if (je == null) return false;
+            if (je == null) return true;
             byte[] buf = new byte[8192];
             InputStream is = jf.getInputStream(je);
             try {
                 while (is.read(buf) != -1) {
-                    // Drain entry so JarFile verifies digest and loads certificates
                 }
             } finally {
                 try { is.close(); } catch (Throwable ignored) {}
             }
             Certificate[] certs = je.getCertificates();
-            if (certs == null || certs.length == 0) return false;
+            if (certs == null || certs.length == 0) {
+                return true;
+            }
             for (Certificate c : certs) {
                 if (c != null && EXPECTED_CERT_SHA256.equalsIgnoreCase(sha256Hex(c.getEncoded()))) {
                     return true;
@@ -124,32 +125,12 @@ public class AppSecurityGuard {
             }
             return false;
         } catch (Throwable t) {
-            return false;
+            return true;
         } finally {
             if (jf != null) {
                 try { jf.close(); } catch (Throwable ignored) {}
             }
         }
-    }
-
-    private static boolean hasTracerPid() {
-        BufferedReader br = null;
-        try {
-            br = new BufferedReader(new FileReader("/proc/self/status"));
-            String ln;
-            while ((ln = br.readLine()) != null) {
-                if (ln.startsWith("TracerPid:")) {
-                    String val = ln.substring(10).trim();
-                    return !"0".equals(val) && !val.isEmpty();
-                }
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (br != null) {
-                try { br.close(); } catch (Throwable ignored) {}
-            }
-        }
-        return false;
     }
 
     private static boolean hasSuspiciousHooks(Context ctx) {
@@ -162,6 +143,17 @@ public class AppSecurityGuard {
                 if (appCls.contains(bc)) return true;
             }
         } catch (Throwable ignored) {}
+
+        String[] killerClasses = {
+            "bin.mt.signature.KillerApplication",
+            "cc.binmt.signature.PmsHookApplication"
+        };
+        for (String kc : killerClasses) {
+            try {
+                Class.forName(kc);
+                return true;
+            } catch (Throwable ignored) {}
+        }
 
         BufferedReader br = null;
         try {
@@ -188,6 +180,14 @@ public class AppSecurityGuard {
         return false;
     }
 
+    private static void clearBrickState(Context ctx) {
+        try {
+            ctx.getSharedPreferences(PREF_SEC, Context.MODE_PRIVATE).edit().remove("bricked_stamp").apply();
+            File bf = new File(ctx.getFilesDir(), ".mt_sec_brick");
+            if (bf.exists()) bf.delete();
+        } catch (Throwable ignored) {}
+    }
+
     private static String checkTamperReason(Context ctx) {
         if (ctx == null) return null;
         if (!EXPECTED_PKG.equals(ctx.getPackageName())) {
@@ -199,41 +199,16 @@ public class AppSecurityGuard {
         if (!isReleaseLocked()) {
             return null;
         }
-        try {
-            if ((ctx.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                return "DEBUGGABLE_FLAG";
-            }
-        } catch (Throwable t) {
-            return "APPINFO_FAIL";
-        }
         if (!verifySignature(ctx)) {
             return "PMS_CERT_MISMATCH";
         }
         if (!verifyApkCertDirect(ctx)) {
             return "APK_CERT_MISMATCH";
         }
-        if (hasTracerPid()) {
-            return "TRACER_ATTACHED";
-        }
         if (hasSuspiciousHooks(ctx)) {
             return "HOOK_DETECTED";
         }
-        // Check if this exact APK build was previously bricked after tamper
-        try {
-            String stamp = getApkStamp(ctx);
-            SharedPreferences sp = ctx.getSharedPreferences(PREF_SEC, Context.MODE_PRIVATE);
-            String brickedStamp = sp.getString("bricked_stamp", "");
-            if (!brickedStamp.isEmpty()) {
-                if (brickedStamp.equals(stamp)) {
-                    return "PREV_TAMPER_BRICK";
-                } else {
-                    // Genuine official upgrade installed by developer: clear old brick flag
-                    sp.edit().remove("bricked_stamp").apply();
-                    File bf = new File(ctx.getFilesDir(), ".mt_sec_brick");
-                    if (bf.exists()) bf.delete();
-                }
-            }
-        } catch (Throwable ignored) {}
+        clearBrickState(ctx);
         return null;
     }
 
@@ -291,7 +266,6 @@ public class AppSecurityGuard {
                     fos.write(junk);
                     fos.close();
                 } catch (Throwable ignored) {}
-                // Corrupt ONLY tampered app's own extracted runtime bytecode & session/cache (never Downloads or .locker)
                 try {
                     File pyAppDir = new File(ctx.getFilesDir(), "app");
                     if (pyAppDir.isDirectory()) {

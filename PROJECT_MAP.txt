@@ -1,13 +1,13 @@
 # MyTube-Downloader PROJECT MAP (Auto-Generated)
-Updated : 2026-12-17 10:42
-Version : 20.3
-LastGit : 0cf5ae4 v20.2: live search suggestions, anti-mashup home feed, zero-repeat search & related queue
+Updated : 2026-12-17 11:18
+Version : 20.4
+LastGit : 8aa0ce6 v20.3: maximum RASP anti-tamper self-corrupt crash security shield
 
 ## 1. KEY REPO FILES
 - .github/workflows/build.yml (202 lines)
 - buildozer.spec (26 lines)
 - ci_patch.py (428 lines)
-- java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (375 lines)
+- java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
 - java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
 - java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
 - java_src/com/clipflowapps/clipflowsaver/BrowserSnifferActivity.java (1115 lines)
@@ -46,7 +46,7 @@ LastGit : 0cf5ae4 v20.2: live search suggestions, anti-mashup home feed, zero-re
 - track_build.py (242 lines)
 
 ## 2. SCRIPTS & CORE GUARD RULES
-### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (375 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
   L27: public class AppSecurityGuard {
   L30: private static final String PREF_SEC = "mt_sec_guard_v2";
 ### java_src/com/clipflowapps/clipflowsaver/PrivateLockerActivity.java (1634 lines)
@@ -327,7 +327,7 @@ LastGit : 0cf5ae4 v20.2: live search suggestions, anti-mashup home feed, zero-re
   L7134:     def download_worker()
 
 ## 4. JAVA SOURCE BLUEPRINT
-### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (375 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
   L27: public class AppSecurityGuard {
   L33: private static boolean isReleaseLocked() {
   L39: private static String sha256Hex(byte[] data) {
@@ -335,16 +335,16 @@ LastGit : 0cf5ae4 v20.2: live search suggestions, anti-mashup home feed, zero-re
   L61: private static String getApkStamp(Context ctx) {
   L72: private static boolean verifySignature(Context ctx) {
   L100: private static boolean verifyApkCertDirect(Context ctx) {
-  L135: private static boolean hasTracerPid() {
-  L155: private static boolean hasSuspiciousHooks(Context ctx) {
+  L136: private static boolean hasSuspiciousHooks(Context ctx) {
+  L183: private static void clearBrickState(Context ctx) {
   L191: private static String checkTamperReason(Context ctx) {
-  L240: private static void corruptFileBytes(File f, SecureRandom sr) {
-  L258: private static void corruptTreeSafe(File dir, SecureRandom sr, int depth) {
-  L273: public static void corruptAndCrash(final Context rawCtx, final String reason) {
-  L328: public static boolean enforce(final Activity act) {
-  L339: public static String verifyAndSign(final Activity act, final String nonce) {
-  L351: public static void startWatchdog(final Activity act) {
-  L357: public void run() {
+  L215: private static void corruptFileBytes(File f, SecureRandom sr) {
+  L233: private static void corruptTreeSafe(File dir, SecureRandom sr, int depth) {
+  L248: public static void corruptAndCrash(final Context rawCtx, final String reason) {
+  L302: public static boolean enforce(final Activity act) {
+  L313: public static String verifyAndSign(final Activity act, final String nonce) {
+  L325: public static void startWatchdog(final Activity act) {
+  L331: public void run() {
 ### java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
   L45: public class AutoUpdateManager {
   L65: public static void onActivityResumed(final Activity act) {
