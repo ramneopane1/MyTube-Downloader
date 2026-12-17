@@ -29,6 +29,7 @@ public class AppLockActivity extends Activity {
     private CancellationSignal cancelSig;
     private boolean authInFlight = false;
     private boolean autoPromptAttempted = false;
+    private boolean unlockedDone = false;
 
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(
@@ -89,8 +90,7 @@ public class AppLockActivity extends Activity {
 
         if (!AppLockManager.canAuthenticateAny(this)) {
             Toast.makeText(this, "Phone lock hataya hua mila — MyTube unlock kiya gaya.", Toast.LENGTH_LONG).show();
-            AppLockManager.markUnlocked();
-            finishNoAnim();
+            completeUnlock();
             return;
         }
 
@@ -117,7 +117,7 @@ public class AppLockActivity extends Activity {
         root.addView(tvTitle);
 
         TextView tvSub = new TextView(this);
-        tvSub.setText("Fingerprint, Face ID ya Phone Lock se app kholein");
+        tvSub.setText("Fingerprint ya Phone Lock se app kholein");
         tvSub.setTextColor(Color.parseColor("#A0A8B8"));
         tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tvSub.setGravity(Gravity.CENTER);
@@ -140,7 +140,7 @@ public class AppLockActivity extends Activity {
         root.addView(tvStatus, stLp);
 
         btnUnlock = new Button(this);
-        btnUnlock.setText("Fingerprint / Face se Unlock Karein");
+        btnUnlock.setText("Fingerprint se Unlock Karein");
         btnUnlock.setAllCaps(false);
         btnUnlock.setTextColor(Color.WHITE);
         btnUnlock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
@@ -189,7 +189,7 @@ public class AppLockActivity extends Activity {
     protected void onResume() {
         super.onResume();
         AppLockManager.applySecureWindowFlag(this);
-        if (!AppLockManager.isEnabled(this) || !AppLockManager.isLocked()) {
+        if (unlockedDone || !AppLockManager.isEnabled(this) || !AppLockManager.isLocked()) {
             finishNoAnim();
         }
     }
@@ -197,7 +197,8 @@ public class AppLockActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && AppLockManager.isLocked() && !authInFlight && !autoPromptAttempted) {
+        if (hasFocus && !unlockedDone && AppLockManager.isLocked()
+            && !authInFlight && !autoPromptAttempted && !AppLockManager.isDeviceCredInFlight()) {
             autoPromptAttempted = true;
             startAuthPrompt();
         }
@@ -213,11 +214,19 @@ public class AppLockActivity extends Activity {
         authInFlight = false;
     }
 
+    private void completeUnlock() {
+        if (unlockedDone) return;
+        unlockedDone = true;
+        authInFlight = false;
+        cancelSig = null;
+        AppLockManager.markUnlocked();
+        finishNoAnim();
+    }
+
     private void startAuthPrompt() {
-        if (isFinishing()) return;
+        if (isFinishing() || unlockedDone) return;
         if (!AppLockManager.canAuthenticateAny(this)) {
-            AppLockManager.markUnlocked();
-            finishNoAnim();
+            completeUnlock();
             return;
         }
         cancelPrompt();
@@ -229,44 +238,61 @@ public class AppLockActivity extends Activity {
         cancelSig = AppLockManager.authenticate(
             this,
             "Unlock MyTube",
-            "Fingerprint, Face ID ya Phone Lock se verify karein",
+            "Fingerprint ya Phone Lock se verify karein",
             "Cancel",
             allowCred,
             new AppLockManager.AuthListener() {
                 @Override
                 public void onSuccess() {
-                    authInFlight = false;
-                    cancelSig = null;
-                    AppLockManager.markUnlocked();
-                    finishNoAnim();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            completeUnlock();
+                        }
+                    });
                 }
 
                 @Override
                 public void onFailedAttempt() {
-                    if (tvStatus != null) tvStatus.setText("Match nahi hua — dobara try karein");
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (tvStatus != null) tvStatus.setText("Match nahi hua — dobara try karein");
+                        }
+                    });
                 }
 
                 @Override
-                public void onError(int code, String message) {
-                    authInFlight = false;
-                    cancelSig = null;
-                    if (tvStatus != null) {
-                        tvStatus.setText(message != null ? message : "Unlock cancel ho gaya");
-                    }
+                public void onError(int code, final String message) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            authInFlight = false;
+                            cancelSig = null;
+                            if (tvStatus != null) {
+                                tvStatus.setText(message != null ? message : "Unlock cancel ho gaya");
+                            }
+                        }
+                    });
                 }
 
                 @Override
                 public void onRequestLegacyDeviceCred() {
-                    authInFlight = false;
-                    cancelSig = null;
-                    boolean ok = AppLockManager.launchDeviceCredential(
-                        AppLockActivity.this,
-                        "Unlock MyTube",
-                        "Apna phone PIN, Pattern ya Password daalein"
-                    );
-                    if (!ok && tvStatus != null) {
-                        tvStatus.setText("Phone screen lock available nahi hai");
-                    }
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            authInFlight = false;
+                            cancelSig = null;
+                            boolean ok = AppLockManager.launchDeviceCredential(
+                                AppLockActivity.this,
+                                "Unlock MyTube",
+                                "Apna phone PIN, Pattern ya Password daalein"
+                            );
+                            if (!ok && tvStatus != null) {
+                                tvStatus.setText("Phone screen lock available nahi hai");
+                            }
+                        }
+                    });
                 }
             }
         );
@@ -276,9 +302,9 @@ public class AppLockActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == AppLockManager.REQ_DEVICE_CRED) {
+            AppLockManager.setDeviceCredInFlight(false);
             if (resultCode == RESULT_OK) {
-                AppLockManager.markUnlocked();
-                finishNoAnim();
+                completeUnlock();
             } else if (tvStatus != null) {
                 tvStatus.setText("PIN verification cancel ho gaya");
             }
@@ -287,7 +313,6 @@ public class AppLockActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Block bypassing lock screen with Back button
         try {
             moveTaskToBack(true);
         } catch (Throwable ignored) {}
@@ -301,6 +326,7 @@ public class AppLockActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        AppLockManager.setDeviceCredInFlight(false);
         cancelPrompt();
         super.onDestroy();
     }

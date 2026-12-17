@@ -1,14 +1,14 @@
 # MyTube-Downloader PROJECT MAP (Auto-Generated)
-Updated : 2026-12-17 18:57
-Version : 20.7
-LastGit : c42a60b v20.7: visible PillToggle switches, full-row tap and HyperOS settings fallback
+Updated : 2026-12-17 20:02
+Version : 20.8
+LastGit : 45f95a5 v20.7: sync build.yml release tag and version files
 
 ## 1. KEY REPO FILES
 - .github/workflows/build.yml (208 lines)
 - buildozer.spec (26 lines)
 - ci_patch.py (430 lines)
-- java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
-- java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (468 lines)
+- java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (333 lines)
+- java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (530 lines)
 - java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
 - java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
 - java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
@@ -49,11 +49,11 @@ LastGit : c42a60b v20.7: visible PillToggle switches, full-row tap and HyperOS s
 - track_build.py (242 lines)
 
 ## 2. SCRIPTS & CORE GUARD RULES
-### java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
-### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (468 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (333 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (530 lines)
   L5: import android.app.KeyguardManager;
-  L131: KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
-  L331: KeyguardManager km = (KeyguardManager) act.getSystemService(Context.KEYGUARD_SERVICE);
+  L149: KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+  L390: KeyguardManager km = (KeyguardManager) act.getSystemService(Context.KEYGUARD_SERVICE);
 ### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
   L27: public class AppSecurityGuard {
   L30: private static final String PREF_SEC = "mt_sec_guard_v2";
@@ -336,65 +336,73 @@ LastGit : c42a60b v20.7: visible PillToggle switches, full-row tap and HyperOS s
   L7164:     def download_worker()
 
 ## 4. JAVA SOURCE BLUEPRINT
-### java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (333 lines)
   L25: public class AppLockActivity extends Activity {
-  L33: private int dp(int v) {
-  L39: private GradientDrawable roundBg(String hex, int radDp, String strokeHex, int strokeDp) {
-  L49: private class PadlockIconView extends View {
-  L53: protected void onDraw(Canvas cv) {
-  L73: protected void onCreate(Bundle savedInstanceState) {
+  L34: private int dp(int v) {
+  L40: private GradientDrawable roundBg(String hex, int radDp, String strokeHex, int strokeDp) {
+  L50: private class PadlockIconView extends View {
+  L54: protected void onDraw(Canvas cv) {
+  L74: protected void onCreate(Bundle savedInstanceState) {
   L151: public void onClick(View v) {
   L172: public void onClick(View v) {
   L189: protected void onResume() {
   L198: public void onWindowFocusChanged(boolean hasFocus) {
-  L206: private void cancelPrompt() {
-  L216: private void startAuthPrompt() {
-  L237: public void onSuccess() {
-  L245: public void onFailedAttempt() {
-  L250: public void onError(int code, String message) {
-  L259: public void onRequestLegacyDeviceCred() {
-  L276: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-  L289: public void onBackPressed() {
-  L296: private void finishNoAnim() {
-  L303: protected void onDestroy() {
-### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (468 lines)
-  L26: public class AppLockManager {
-  L48: public interface AuthListener {
-  L55: private static SharedPreferences prefs(Context ctx) {
-  L59: public static boolean isEnabled(Context ctx) {
-  L63: public static void setEnabled(Context ctx, boolean enabled) {
-  L74: public static boolean isAllowDeviceCred(Context ctx) {
-  L78: public static void setAllowDeviceCred(Context ctx, boolean allow) {
-  L82: public static boolean isFlagSecure(Context ctx) {
-  L86: public static void setFlagSecure(Context ctx, boolean secure) {
-  L90: public static int getTimeoutSeconds(Context ctx) {
-  L94: public static void setTimeoutSeconds(Context ctx, int sec) {
-  L98: public static String getTimeoutLabel(int sec) {
-  L106: public static boolean isLocked() {
-  L110: public static void markUnlocked() {
-  L115: public static void applySecureWindowFlag(Activity act) {
-  L128: public static boolean isDeviceSecure(Context ctx) {
-  L138: public static boolean hasFingerprintHardware(Context ctx) {
-  L147: public static boolean hasFaceHardware(Context ctx) {
-  L157: public static int getBiometricStatus(Context ctx) {
-  L184: public static boolean canAuthenticateAny(Context ctx) {
-  L189: public static boolean isSilentColdShare(Activity act) {
-  L201: private static boolean isExemptActivity(Activity act) {
-  L207: public static void registerCallbacksIfNeeded(Activity act) {
-  L214: public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
-  L221: public void onActivityStarted(Activity activity) {
-  L245: public void onActivityResumed(Activity activity) {
-  L254: public void onActivityStopped(Activity activity) {
-  L274: public static void onMainAppStart(Activity act) {
-  L292: public static void ensureLockedIfNeeded(Activity act) {
-  L310: public static void launchLockScreen(Activity act) {
-  L328: public static boolean launchDeviceCredential(Activity act, String title, String subtitle) {
-  L362: public void execute(Runnable command) {
-  L394: public void onClick(DialogInterface dialog, int which) {
-  L408: public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-  L413: public void onAuthenticationFailed() {
-  L418: public void onAuthenticationError(int errorCode, CharSequence errString) {
-  L443: public static void openBiometricSettings(Activity act) {
+  L207: private void cancelPrompt() {
+  L217: private void completeUnlock() {
+  L226: private void startAuthPrompt() {
+  L246: public void onSuccess() {
+  L249: public void run() {
+  L256: public void onFailedAttempt() {
+  L259: public void run() {
+  L266: public void onError(int code, final String message) {
+  L269: public void run() {
+  L280: public void onRequestLegacyDeviceCred() {
+  L283: public void run() {
+  L302: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L315: public void onBackPressed() {
+  L321: private void finishNoAnim() {
+  L328: protected void onDestroy() {
+### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (530 lines)
+  L28: public class AppLockManager {
+  L55: public interface AuthListener {
+  L62: private static SharedPreferences prefs(Context ctx) {
+  L66: public static boolean isEnabled(Context ctx) {
+  L70: public static void setEnabled(Context ctx, boolean enabled) {
+  L80: public static boolean isAllowDeviceCred(Context ctx) {
+  L84: public static void setAllowDeviceCred(Context ctx, boolean allow) {
+  L88: public static boolean isFlagSecure(Context ctx) {
+  L92: public static void setFlagSecure(Context ctx, boolean secure) {
+  L96: public static int getTimeoutSeconds(Context ctx) {
+  L100: public static void setTimeoutSeconds(Context ctx, int sec) {
+  L104: public static String getTimeoutLabel(int sec) {
+  L112: public static boolean isLocked() {
+  L116: public static void setDeviceCredInFlight(boolean inFlight) {
+  L120: public static boolean isDeviceCredInFlight() {
+  L124: public static void markUnlocked() {
+  L133: public static void applySecureWindowFlag(Activity act) {
+  L146: public static boolean isDeviceSecure(Context ctx) {
+  L156: public static boolean hasFingerprintHardware(Context ctx) {
+  L165: public static boolean hasFaceHardware(Context ctx) {
+  L175: public static int getBiometricStatus(Context ctx) {
+  L202: public static boolean canAuthenticateAny(Context ctx) {
+  L207: public static boolean isSilentColdShare(Activity act) {
+  L219: private static boolean isShareProxy(Activity act) {
+  L223: private static boolean isLockActivity(Activity act) {
+  L227: public static void registerCallbacksIfNeeded(Activity act) {
+  L240: public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+  L247: public void onActivityStarted(Activity activity) {
+  L287: public void onActivityResumed(Activity activity) {
+  L297: public void onActivityStopped(Activity activity) {
+  L333: public static void onMainAppStart(Activity act) {
+  L351: public static void ensureLockedIfNeeded(Activity act) {
+  L369: public static void launchLockScreen(Activity act) {
+  L387: public static boolean launchDeviceCredential(Activity act, String title, String subtitle) {
+  L424: public void execute(Runnable command) {
+  L456: public void onClick(DialogInterface dialog, int which) {
+  L470: public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+  L475: public void onAuthenticationFailed() {
+  L480: public void onAuthenticationError(int errorCode, CharSequence errString) {
+  L505: public static void openBiometricSettings(Activity act) {
 ### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
   L27: public class AppSecurityGuard {
   L33: private static boolean isReleaseLocked() {

@@ -21,6 +21,8 @@ import android.provider.Settings;
 import android.view.Window;
 import android.view.WindowManager;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.Executor;
 
 public class AppLockManager {
@@ -37,12 +39,17 @@ public class AppLockManager {
 
     public static final int REQ_DEVICE_CRED = 7041;
 
+    private static final long UNLOCK_GRACE_MS = 2500L;
+
     private static volatile boolean sCallbacksRegistered = false;
     private static volatile boolean sInitialLaunchDone = false;
     private static volatile boolean sLocked = false;
     private static volatile boolean sInConfigChange = false;
-    private static volatile int sStartedCount = 0;
+    private static volatile boolean sBackgrounded = false;
+    private static volatile boolean sDeviceCredInFlight = false;
+    private static final Set<Integer> sStartedIds = new HashSet<>();
     private static volatile long sLastBgElapsed = 0L;
+    private static volatile long sJustUnlockedAtElapsed = 0L;
     private static volatile long sLastLaunchMs = 0L;
 
     public interface AuthListener {
@@ -63,12 +70,11 @@ public class AppLockManager {
     public static void setEnabled(Context ctx, boolean enabled) {
         if (ctx == null) return;
         prefs(ctx).edit().putBoolean(KEY_ENABLED, enabled).apply();
-        if (!enabled) {
-            sLocked = false;
-        } else {
-            sInitialLaunchDone = true;
-            sLocked = false;
-        }
+        sInitialLaunchDone = true;
+        sLocked = false;
+        sBackgrounded = false;
+        sLastBgElapsed = 0L;
+        sJustUnlockedAtElapsed = SystemClock.elapsedRealtime();
     }
 
     public static boolean isAllowDeviceCred(Context ctx) {
@@ -107,9 +113,21 @@ public class AppLockManager {
         return sLocked;
     }
 
+    public static void setDeviceCredInFlight(boolean inFlight) {
+        sDeviceCredInFlight = inFlight;
+    }
+
+    public static boolean isDeviceCredInFlight() {
+        return sDeviceCredInFlight;
+    }
+
     public static void markUnlocked() {
         sLocked = false;
+        sBackgrounded = false;
+        sInConfigChange = false;
+        sDeviceCredInFlight = false;
         sLastBgElapsed = 0L;
+        sJustUnlockedAtElapsed = SystemClock.elapsedRealtime();
     }
 
     public static void applySecureWindowFlag(Activity act) {
@@ -198,10 +216,12 @@ public class AppLockManager {
         }
     }
 
-    private static boolean isExemptActivity(Activity act) {
-        if (act == null) return true;
-        String nm = act.getClass().getName();
-        return nm.endsWith(".AppLockActivity") || nm.endsWith(".ShareProxyActivity");
+    private static boolean isShareProxy(Activity act) {
+        return act == null || act.getClass().getName().endsWith(".ShareProxyActivity");
+    }
+
+    private static boolean isLockActivity(Activity act) {
+        return act != null && act.getClass().getName().endsWith(".AppLockActivity");
     }
 
     public static void registerCallbacksIfNeeded(Activity act) {
@@ -209,42 +229,65 @@ public class AppLockManager {
         Application app = act.getApplication();
         if (app == null) return;
         sCallbacksRegistered = true;
+        if (!isShareProxy(act)) {
+            synchronized (sStartedIds) {
+                sStartedIds.add(System.identityHashCode(act));
+            }
+            sBackgrounded = false;
+        }
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
-                if (!isExemptActivity(activity)) {
+                if (!isShareProxy(activity) && !isLockActivity(activity)) {
                     applySecureWindowFlag(activity);
                 }
             }
 
             @Override
             public void onActivityStarted(Activity activity) {
-                if (isExemptActivity(activity)) return;
-                applySecureWindowFlag(activity);
+                if (isShareProxy(activity)) return;
+                if (!isLockActivity(activity)) {
+                    applySecureWindowFlag(activity);
+                }
 
-                boolean returningFromBg = (sStartedCount == 0 && sInitialLaunchDone && !sInConfigChange);
+                boolean returningFromBg = (sBackgrounded && !sInConfigChange);
                 sInConfigChange = false;
-                sStartedCount++;
+                sBackgrounded = false;
+                synchronized (sStartedIds) {
+                    sStartedIds.add(System.identityHashCode(activity));
+                }
 
-                if (returningFromBg && isEnabled(activity) && !isSilentColdShare(activity)) {
+                if (isLockActivity(activity)) return;
+
+                long now = SystemClock.elapsedRealtime();
+                boolean outsideGrace = (sJustUnlockedAtElapsed == 0L)
+                    || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
+
+                if (returningFromBg && outsideGrace && !sDeviceCredInFlight
+                    && isEnabled(activity) && !isSilentColdShare(activity)) {
                     int timeoutSec = getTimeoutSeconds(activity);
-                    if (timeoutSec >= 0) {
-                        long elapsed = (sLastBgElapsed > 0L) ? (SystemClock.elapsedRealtime() - sLastBgElapsed) : Long.MAX_VALUE;
+                    if (timeoutSec == 0) {
+                        if (canAuthenticateAny(activity)) {
+                            sLocked = true;
+                        }
+                    } else if (timeoutSec > 0 && sLastBgElapsed > 0L) {
+                        long elapsed = now - sLastBgElapsed;
                         if (elapsed >= timeoutSec * 1000L && canAuthenticateAny(activity)) {
                             sLocked = true;
                         }
                     }
                 }
 
-                if (sLocked && isEnabled(activity) && !isSilentColdShare(activity)) {
+                if (sLocked && isEnabled(activity) && !isSilentColdShare(activity) && canAuthenticateAny(activity)) {
                     launchLockScreen(activity);
                 }
             }
 
             @Override
             public void onActivityResumed(Activity activity) {
-                if (isExemptActivity(activity)) return;
-                applySecureWindowFlag(activity);
+                if (!isShareProxy(activity) && !isLockActivity(activity)) {
+                    applySecureWindowFlag(activity);
+                }
             }
 
             @Override
@@ -252,22 +295,38 @@ public class AppLockManager {
 
             @Override
             public void onActivityStopped(Activity activity) {
-                if (isExemptActivity(activity)) return;
-                if (sStartedCount > 0) sStartedCount--;
+                if (isShareProxy(activity)) return;
+                boolean allStopped;
+                synchronized (sStartedIds) {
+                    sStartedIds.remove(System.identityHashCode(activity));
+                    allStopped = sStartedIds.isEmpty();
+                }
                 if (activity.isChangingConfigurations()) {
                     sInConfigChange = true;
                     return;
                 }
-                if (sStartedCount == 0) {
-                    sLastBgElapsed = SystemClock.elapsedRealtime();
-                    if (isEnabled(activity) && getTimeoutSeconds(activity) == 0 && canAuthenticateAny(activity)) {
+                if (allStopped) {
+                    long now = SystemClock.elapsedRealtime();
+                    sBackgrounded = true;
+                    sLastBgElapsed = now;
+                    boolean outsideGrace = (sJustUnlockedAtElapsed == 0L)
+                        || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
+                    if (outsideGrace && !sDeviceCredInFlight
+                        && isEnabled(activity) && getTimeoutSeconds(activity) == 0
+                        && canAuthenticateAny(activity)) {
                         sLocked = true;
                     }
                 }
             }
 
             @Override public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
-            @Override public void onActivityDestroyed(Activity activity) {}
+            @Override public void onActivityDestroyed(Activity activity) {
+                if (activity != null) {
+                    synchronized (sStartedIds) {
+                        sStartedIds.remove(System.identityHashCode(activity));
+                    }
+                }
+            }
         });
     }
 
@@ -308,7 +367,7 @@ public class AppLockManager {
     }
 
     public static void launchLockScreen(Activity act) {
-        if (act == null || act.isFinishing() || isExemptActivity(act)) return;
+        if (act == null || act.isFinishing() || isShareProxy(act) || isLockActivity(act)) return;
         long now = SystemClock.elapsedRealtime();
         if (now - sLastLaunchMs < 550L) return;
         sLastLaunchMs = now;
@@ -335,10 +394,13 @@ public class AppLockManager {
                 subtitle != null ? subtitle : "Phone PIN, Pattern ya Password daalein"
             );
             if (it != null) {
+                sDeviceCredInFlight = true;
                 act.startActivityForResult(it, REQ_DEVICE_CRED);
                 return true;
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            sDeviceCredInFlight = false;
+        }
         return false;
     }
 
@@ -365,7 +427,7 @@ public class AppLockManager {
                 };
                 BiometricPrompt.Builder b = new BiometricPrompt.Builder(act)
                     .setTitle(title != null ? title : "Unlock MyTube")
-                    .setSubtitle(subtitle != null ? subtitle : "Fingerprint ya Face ID se verify karein");
+                    .setSubtitle(subtitle != null ? subtitle : "Fingerprint ya Phone Lock se verify karein");
 
                 boolean useSystemCred = false;
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -436,7 +498,7 @@ public class AppLockManager {
             listener.onRequestLegacyDeviceCred();
             return null;
         }
-        listener.onError(-2, "Phone mein Fingerprint, Face ID ya Screen Lock set nahi hai.");
+        listener.onError(-2, "Phone mein Fingerprint ya Screen Lock set nahi hai.");
         return null;
     }
 
