@@ -115,6 +115,7 @@ jobs:
           echo "KS_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
           echo "CERT_SHA=$CERT_SHA" >> "$GITHUB_ENV"
           sed -i "s/__CERT_SHA256_PLACEHOLDER__/$CERT_SHA/g" java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java
+          sed -i "s/__CERT_SHA256_PLACEHOLDER__/$CERT_SHA/g" main.py
           echo "Locked Permanent Keystore | Alias: $KS_ALIAS | Cert: ${CERT_SHA:0:16}..."
 
       - name: Build and Patch APK
@@ -175,9 +176,9 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v20.2.apk"
-          "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
-            "$APKSIGNER" sign --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
+          OUT_APK="bin/MyTube_v20.3.apk"
+          "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
+            "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
           echo "$VERIFY_OUT"
           ACTUAL_SHA=$(echo "$VERIFY_OUT" | grep -i "certificate SHA-256 digest:" | head -n 1 | awk '{print toupper($NF)}')
@@ -193,7 +194,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v20.2"
+          TAG="v20.3"
           REL_APK="bin/MyTube_${TAG}.apk"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true

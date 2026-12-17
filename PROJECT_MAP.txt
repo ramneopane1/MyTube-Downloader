@@ -1,0 +1,1084 @@
+# MyTube-Downloader PROJECT MAP (Auto-Generated)
+Updated : 2026-12-17 10:42
+Version : 20.3
+LastGit : 0cf5ae4 v20.2: live search suggestions, anti-mashup home feed, zero-repeat search & related queue
+
+## 1. KEY REPO FILES
+- .github/workflows/build.yml (202 lines)
+- buildozer.spec (26 lines)
+- ci_patch.py (428 lines)
+- java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (375 lines)
+- java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
+- java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
+- java_src/com/clipflowapps/clipflowsaver/BrowserSnifferActivity.java (1115 lines)
+- java_src/com/clipflowapps/clipflowsaver/DeviceAudioLibraryActivity.java (1420 lines)
+- java_src/com/clipflowapps/clipflowsaver/DeviceMediaLibrariesActivity.java (2865 lines)
+- java_src/com/clipflowapps/clipflowsaver/DownloadKeepAliveService.java (736 lines)
+- java_src/com/clipflowapps/clipflowsaver/DownloadsLibraryActivity.java (1380 lines)
+- java_src/com/clipflowapps/clipflowsaver/DragQueueListView.java (274 lines)
+- java_src/com/clipflowapps/clipflowsaver/EasySetupHelper.java (285 lines)
+- java_src/com/clipflowapps/clipflowsaver/FastMediaPlayer.java (1011 lines)
+- java_src/com/clipflowapps/clipflowsaver/HiddenIgExtractor.java (158 lines)
+- java_src/com/clipflowapps/clipflowsaver/MediaDeleteHelper.java (200 lines)
+- java_src/com/clipflowapps/clipflowsaver/OverlayContainerView.java (176 lines)
+- java_src/com/clipflowapps/clipflowsaver/PrivateLockerActivity.java (1634 lines)
+- java_src/com/clipflowapps/clipflowsaver/ProAudioPlayer.java (4002 lines)
+- java_src/com/clipflowapps/clipflowsaver/ProVideoPlayer.java (2093 lines)
+- java_src/com/clipflowapps/clipflowsaver/ShareBridge.java (93 lines)
+- java_src/com/clipflowapps/clipflowsaver/ShareProxyActivity.java (66 lines)
+- java_src/com/clipflowapps/clipflowsaver/ShareUrlListener.java (5 lines)
+- java_src/com/clipflowapps/clipflowsaver/StudioToolsActivity.java (1796 lines)
+- java_src/com/clipflowapps/clipflowsaver/UpdateActionReceiver.java (10 lines)
+- java_src/com/clipflowapps/clipflowsaver/UpdateApkProvider.java (71 lines)
+- java_src/com/clipflowapps/clipflowsaver/UpdateCheckJobService.java (23 lines)
+- java_src/com/clipflowapps/clipflowsaver/UpdateInstallReceiver.java (67 lines)
+- java_src/com/clipflowapps/clipflowsaver/WhatsAppStatusActivity.java (688 lines)
+- java_src/com/clipflowapps/clipflowsaver/YMusicDownloadSheet.java (672 lines)
+- java_src/com/clipflowapps/clipflowsaver/YMusicOnlineActivity.java (4052 lines)
+- java_src/com/clipflowapps/clipflowsaver/YouTubeBetaController.java (1060 lines)
+- main.py (7410 lines)
+- scripts/bump_version.py (31 lines)
+- scripts/gen_project_map.py (171 lines)
+- scripts/safe_patch.py (33 lines)
+- scripts/verify_core_guards.py (50 lines)
+- scripts/verify_stable_lock.py (70 lines)
+- scripts/verify_v159_lock.py (91 lines)
+- track_build.py (242 lines)
+
+## 2. SCRIPTS & CORE GUARD RULES
+### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (375 lines)
+  L27: public class AppSecurityGuard {
+  L30: private static final String PREF_SEC = "mt_sec_guard_v2";
+### java_src/com/clipflowapps/clipflowsaver/PrivateLockerActivity.java (1634 lines)
+### scripts/bump_version.py (31 lines)
+### scripts/gen_project_map.py (171 lines)
+  L13: def read_lines(path):
+  L20: def get_version():
+  L30: def get_git_info():
+  L43: def build_map():
+  L64: # 2. Core Guards & Automation Scripts
+  L66: out.append("## 2. SCRIPTS & CORE GUARD RULES")
+  L70: if rel.startswith("scripts/") or "guard" in low or "lock" in low or "stable" in low:
+  L78: or "missing" in s.lower()
+  L79: or "guard" in s.lower()
+  L80: or "stable lock" in s.lower()
+  L154: def main():
+### scripts/safe_patch.py (33 lines)
+  L5: class SafePatch:
+  L6: def __init__(self, repo_dir):
+  L10: def __enter__(self):
+  L13: def commit(self):
+  L16: def __exit__(self, exc_type, exc_val, exc_tb):
+  L22: def insert_after_regex(text, pattern, snippet, marker, label):
+### scripts/verify_core_guards.py (50 lines)
+  L3: # [MYTUBE_HOOK:STABLE_LOCK_GUARD]
+  L18: def read_f(name): return open(os.path.join(JD, name), encoding="utf-8").read()
+  L23: ("YoutubeRangeDataSourceFactory", "Range DataSourceFactory missing"),
+  L24: ("YoutubeRangeDataSource", "Range DataSource missing"),
+  L25: ('"Range", "bytes="', "Range header chunking missing"),
+  L32: ("fetchVisitorDataFast", "visitorData fetcher missing"),
+  L33: ("resolveDirectInnertubeFast", "Fast direct IOS Innertube resolver missing"),
+  L34: ('"visitorData"', "visitorData payload field missing"),
+  L40: ("mytube_update.apk.part", "Separate .part temp APK missing"),
+  L41: ("!tmpApk.equals(finalApk)", "Self-delete protection missing"),
+  L42: ("mkdirs()", "Update directory mkdirs() missing"),
+  L47: print("!!! CORE STABILITY GUARD FAILED !!!")
+  L50: print("[PASS] All v15.3 core playback & in-app updater guards verified OK!")
+### scripts/verify_stable_lock.py (70 lines)
+  L4: def read_text(path):
+  L12: def must(cond, msg):
+  L18: must(bs is not None, "buildozer.spec missing")
+  L20: must(m_ver is not None, "version line missing in buildozer.spec")
+  L35: must("launchApkInstallerView(act != null ? act : appCtx);" in aum, "AutoUpdateManager 1-arg launchApkInstaller
+  L40: must("fmpBufSeq.incrementAndGet();" in fmp and "fmpSeekSeq.incrementAndGet();" in fmp and "fmpTransientRetries
+  L43: must("PAP_V162_VIDEO_AND_WATCHDOG" in pap, "ProAudioPlayer v16.2 watchdog hook missing")
+  L44: must("fetchVideoStreamDirectSync(" in pap, "ProAudioPlayer /video_stream fallback missing")
+  L45: must("scheduleAudioStuckWatchdog(" in pap, "ProAudioPlayer stuck-audio watchdog missing")
+  L46: must("vBox.setAlpha(videoFirstFrameReady ? 1.0f : 0.01f);" in pap, "ProAudioPlayer 0.01f TextureView alpha fix
+  L50: # 4) Accidental touch guard lock
+  L51: must("PY_V163_ACCIDENTAL_TOUCH_GUARD" in mp and "_mt_guard_move" in mp and "_mt_guard_up" in mp, "main.py acci
+  L55: must(bool(ytc), "YouTubeBetaController.java missing")
+  L56: must("AD_BLOCK_PATTERNS" in ytc and "launchNativeBgAudio" in ytc and "launchNativeDownload" in ytc, "YouTubeBe
+  L59: must("setNextLaunchYouTubeMode" in ym and "consumeLaunchYouTubeMode" in ym and "void onNewIntent" in ym, "YMus
+  L60: must("Fresh Hindi Bollywood Punjabi official video song" in ym, "YT Music pure songs/mixes Home feed missing")
+  L61: must("touchSlop * 1.5f" in ym and "touchSlop * 1.35f" in ym, "YMusicOnlineActivity tightened touch slop missin
+  L62: must("open_youtube_beta_hub" in mp and "setNextLaunchYouTubeMode(bool(yt_beta))" in mp, "main.py YouTube launc
+  L65: print("[STABLE LOCK FAILED]")
+  L70: print(f"[STABLE LOCK VERIFIED] v{ver} YouTube/YT-Music split, touch guard, watchdog, video switch & updater in
+### scripts/verify_v159_lock.py (91 lines)
+  L30: "MYTUBE_HOOK:PAP_STALE_ERR_GUARD",
+  L67: errors.append(f"MISSING FILE: {name}")
+  L72: errors.append(f"LOCK BROKEN in {name}: missing `{req}`")
+
+## 3. main.py BLUEPRINT (7410 lines)
+### Local Bridge HTTP Routes
+  L4432: /prewarm
+  L4439: /more
+  L4453: /yt_auth
+  L4483: /yt_browse
+  L4499: /yt_action
+  L4515: /playlist_thumbs
+  L4678: /playlist_search
+  L4733: /playlist_tracks
+  L4766: /suggest
+  L4773: /search
+  L4807: /related
+  L4853: /stream
+  L4870: /formats
+  L4879: /video_stream
+  L4913: /dl_start
+  L4930: /dl_status
+  L4937: /cache
+  L4946: /proxy
+### MYTUBE Hooks
+  L427: # [MYTUBE_HOOK:PY_PHOTO_DEDUP_V171]
+  L491: # [MYTUBE_HOOK:IG_FALLBACK_V174]
+  L848: # [MYTUBE_HOOK:SHARE_NONCE_V176]
+  L1968: # [MYTUBE_HOOK:PY_V163_ACCIDENTAL_TOUCH_GUARD]
+  L1969: # [MYTUBE_HOOK:PY_V168_SCREENSHOT_MULTITOUCH_GUARD]
+  L2791: # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
+  L3781: # [MYTUBE_HOOK:FORMATS_LOCK]
+  L5224: # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB_BTN]
+  L5330: # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB]
+  L5829: # [MYTUBE_HOOK:PY_STALE_SHARE_OVERLAY_FIX]
+  L5830: # [MYTUBE_HOOK:PY_V170_BG_WATCHDOG_AND_INTENT_WIPE]
+### Key Functions & Methods
+  L9:     def debug()
+  L10:     def warning()
+  L11:     def error()
+  L13: def _fyt_vid_from_url()
+  L17: def _fyt_make_opts()
+  L32: def _fyt_get_warm_ydl()
+  L39: def _extract_yt_fast_reused_v179()
+  L65: def _prewarm_ytdlp_v179()
+  L182:     class OverlayClickListener()
+  L196:     class PyShareListener()
+  L205:     class PyBrowserListener()
+  L210:         def onBrowserCommand()
+  L215: class DownloadCancelled()
+  L217:     def debug()
+  L218:     def warning()
+  L219:     def error()
+  L222: class ScrollSafeButton()
+  L223:     def on_touch_up()
+  L232: def build_strict_ssl_context()
+  L236: def get_app_context()
+  L245: def show_toast()
+  L248:     def _t()
+  L256: def can_draw_overlays()
+  L264: def open_overlay_permission_settings()
+  L275: def open_sniffer_browser()
+  L290: def get_webview_cookie_header()
+  L338: def get_ffmpeg_bin()
+  L349: def write_instagram_cookiefile()
+  L373: def resolve_instagram_share_url()
+  L396: def urlopen_media_safe()
+  L428: def _dedup_photo_key_v171()
+  L452: def _photo_res_score_v171()
+  L465: def _dedup_photo_entries_v171()
+  L492: def _extract_instagram_fallback_v174()
+  L522:     def _clean()
+  L529:     def _bad_img()
+  L540:     def _ext_of()
+  L547:     def _http_fetch()
+  L571:     def _add_v()
+  L580:     def _add_i()
+  L585:     def _add_a()
+  L590:     def _pick_best_res()
+  L609:     def _pick_best_vid()
+  L625:     def _parse_media_node()
+  L657:     def _build_out()
+  L851: def _share_nonce_file_v176()
+  L866: def _consume_share_nonce_v176()
+  L896: def _is_screen_locked_v176()
+  L914: def _build_headless_js_v85()
+  L1024: def _parse_headless_ig_payload_v85()
+  L1109: def _extract_ig_via_headless_v85()
+  L1132: def _decode_snapsave_v86()
+  L1173: def _unwrap_snapsave_jwt_v88()
+  L1193: def _extract_ig_via_snapsave_v86()
+  L1285: def _post_done_notif_v87()
+  L1304: def _clean_clip_v89()
+  L1320: def _clear_progress_v89()
+  L1344: def _fmt_size_v84()
+  L1356: def _probe_media_size_v84()
+  L1399: def _build_media_meta_v84()
+  L1439: def extract_instagram_photos()
+  L1571:         def _extract_music_from_obj()
+  L1902: def is_supported_media_url()
+  L1930: def _install_safe_click_patch()
+  L2113: def extract_yt_thumb_fallback()
+  L2123: def embed_mp3_cover()
+  L2176: def auto_sort_mytube_file()
+  L2228: def run_ffmpeg_cmd()
+  L2256: def guess_mime()
+  L2265: def save_to_public_downloads()
+  L2329: def open_downloaded_media()
+  L2339: def show_done_notification()
+  L2348: def notify_job_progress()
+  L2357: def cancel_job_notif()
+  L2365: def update_fg_download_notification()
+  L2387: def stop_fg_download_service()
+  L2399: def cancel_notification()
+  L2407: def extract_url_from_intent()
+  L2443: def merge_video_audio_fallback()
+  L2487: def download_direct_http()
+  L2506: def res_label()
+  L2515: def safe_filename()
+  L2519: def fmt_size()
+  L2527: def probe_url_size()
+  L2554: def parse_formats()
+  L2689: def probe_photo_or_pdf()
+  L2730:     def _add()
+  L2781: def _start_ytm_socket_bridge()
+  L2945:         def _extract_cont_token()
+  L3122:         def _diversify_music_items_v186()
+  L3242:         def _fetch_yt_suggestions_v186()
+  L3290:         def _extract_videos_from_tree()
+  L3358:         def _prewarm_vids()
+  L3377:         def _innertube_search_ex()
+  L3394:         def _innertube_related()
+  L3411:         def _innertube_browse_ex()
+  L3514:         def _load_more_items()
+  L3605:         def _probe_stream_url()
+  L3617:         def _build_formats_result()
+  L3785:         def _extract_formats_info()
+  L3793:         def _extract_formats_info_impl()
+  L3847:         def _resolve_stream_info()
+  L4236:         def _do_fast_search()
+  L5057: class MyTubeApp()
+  L5058:     def __init__()
+  L5069:     def active_download_count()
+  L5072:     def get_safe_data_dir()
+  L5082:     def state_file_path()
+  L5083:     def work_dir()
+  L5086:     def save_app_state()
+  L5092:     def load_app_state()
+  L5099:     def clear_session_ui()
+  L5139:     def build()
+  L5298:     def open_device_audio_library()
+  L5312:     def open_device_media_library()
+  L5329:     def open_media_library_popup()
+  L5384:     def open_youtube_beta_hub()
+  L5387:     def open_ymusic_online_hub()
+  L5415:     def _ym_paint_box()
+  L5439:     def _ym_style_btn()
+  L5458:     def _apply_ymusic_home_theme()
+  L5538:     def on_url_text_change()
+  L5540:     def update_overlay_button()
+  L5547:     def refresh_multi_dl_ui()
+  L5565:     def stop_all_downloads()
+  L5574:     def is_job_cancelled()
+  L5582:     def start_overlay_fetch()
+  L5597:     def on_bridge_share_url()
+  L5623:     def on_browser_command()
+  L5644:     def check_pending_sniffed()
+  L5660:     def _orig_dismiss_native_overlay()
+  L5679:     def _orig_show_native_overlay()
+  L5803:     def clear_link()
+  L5805:     def reopen_last_popup()
+  L5809:     def show_complete_popup()
+  L5823:     def paste_link()
+  L5831:     def _get_android_activity()
+  L5843:     def _clear_stale_share_intent()
+  L5897:     def _is_history_intent()
+  L5905:     def _cancel_ov_timers()
+  L5913:     def handle_cold_intent()
+  L5988:     def on_new_intent()
+  L6013:     def show_native_overlay()
+  L6051:     def dismiss_native_overlay()
+  L6061:     def fetch_formats()
+  L6085:     def _orig_handle_cold_intent()
+  L6129:     def request_needed_permissions()
+  L6144:     def on_start()
+  L6220:     def on_pause()
+  L6226:     def _sync_mini_player()
+  L6248:     def _mini_toggle_play()
+  L6256:     def _mini_skip_next()
+  L6265:     def _open_eq_sound_popup()
+  L6329:     def on_resume()
+  L6358:     def on_stop()
+  L6365:     def _orig_on_new_intent()
+  L6371:     def start_fetch_in_app()
+  L6389:     def check_easy_setup()
+  L6401:     def refresh_easy_setup()
+  L6408:     def open_whatsapp_status()
+  L6419:     def open_downloads_library()
+  L6429:     def _read_clipboard_url()
+  L6441:     def check_clipboard_banner()
+  L6470:     def use_clipboard_banner()
+  L6480:     def dismiss_clipboard_banner()
+  L6496:     def safe_paste_link()
+  L6515:     def _show_clipboard_detect_popup()
+  L6582:     def open_studio_tools()
+  L6599:     def open_private_locker()
+  L6609:     def cancel_playlist_queue()
+  L6616:     def maybe_handle_playlist_url()
+  L6658:     def open_playlist_picker()
+  L6798:     def start_playlist_queue()
+  L6885:     def check_app_update()
+  L6894:     def init_auto_updater()
+  L6901:     def _show_update_popup()
+  L6947:     def _orig_fetch_formats()
+  L7089:     def set_status()
+  L7093:     def show_quality_popup()
+  L7114:     def start_download_bg()
+  L7129:     def cleanup_job_files()
+  L7134:     def download_worker()
+
+## 4. JAVA SOURCE BLUEPRINT
+### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (375 lines)
+  L27: public class AppSecurityGuard {
+  L33: private static boolean isReleaseLocked() {
+  L39: private static String sha256Hex(byte[] data) {
+  L53: private static String sha256Str(String s) {
+  L61: private static String getApkStamp(Context ctx) {
+  L72: private static boolean verifySignature(Context ctx) {
+  L100: private static boolean verifyApkCertDirect(Context ctx) {
+  L135: private static boolean hasTracerPid() {
+  L155: private static boolean hasSuspiciousHooks(Context ctx) {
+  L191: private static String checkTamperReason(Context ctx) {
+  L240: private static void corruptFileBytes(File f, SecureRandom sr) {
+  L258: private static void corruptTreeSafe(File dir, SecureRandom sr, int depth) {
+  L273: public static void corruptAndCrash(final Context rawCtx, final String reason) {
+  L328: public static boolean enforce(final Activity act) {
+  L339: public static String verifyAndSign(final Activity act, final String nonce) {
+  L351: public static void startWatchdog(final Activity act) {
+  L357: public void run() {
+### java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
+  L45: public class AutoUpdateManager {
+  L65: public static void onActivityResumed(final Activity act) {
+  L82: public static boolean hasUpdateActive() {
+  L91: public static String getInstalledVersion(Context ctx) {
+  L101: private static List<Integer> parseNums(String s) {
+  L120: public static boolean isNewer(String remoteVer, String localVer) {
+  L132: private static void cancelOldBackgroundJob(Context ctx) {
+  L140: public static void initAndCheck(final Activity act) {
+  L158: public static void checkManual(final Activity act) {
+  L166: private static void postToast(final Context ctx, final String msg) {
+  L172: private static void checkReleaseSync(final Activity act, final boolean manual) {
+  L286: private static int dp(Context ctx, int v) {
+  L290: private static String formatReleaseNotes(String rawBody) {
+  L309: private static void showForceUpdatePopup(final Activity act, final String tag, final String apkUrl, 
+  L419: private static void setUiState(final boolean spinVisible, final boolean barVisible, final int pct, f
+  L439: public static void onInstallRetryReady(final String statusMsg) {
+  L495: private static void startInPopupDownload(final Activity act, final String tag, final String apkUrl) 
+  L694: private static void triggerInstallFromPopup(final Activity act, final File apkFile) {
+  L751: public static void launchApkInstallerView(Context ctx) {
+  L764: private static void showWhatsNewIfNeeded(final Activity act) {
+  L793: private static String fetchReleaseNotesForTag(String rawTag) {
+### java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
+  L3: public interface BrowserCommandListener {
+### java_src/com/clipflowapps/clipflowsaver/BrowserSnifferActivity.java (1115 lines)
+  L59: public class BrowserSnifferActivity extends Activity {
+  L67: private static int normalizeHeight(int w, int h) {
+  L80: private static int extractMaxResHeight(String u) {
+  L108: private static String formatResTag(int h, boolean upTo) {
+  L143: private static class SniffedMedia {
+  L163: private class DomSniffBridge {
+  L165: public void onDomMedia(String mediaUrl) {
+  L171: public static void showBrowserToast(final String msg) {
+  L179: public static void showFetchedQualities(final String title, final String meta, final String labelsJs
+  L212: private GradientDrawable roundBg(String hex, int radiusDp) {
+  L241: private String rootDomV90(String raw) {
+  L262: private boolean isPopunderOrRedirectV90(String fromUrl, String toUrl, boolean mainFrame) {
+  L280: private void showBlockHintV90() {
+  L291: private void injectAntiPopJsV90(android.webkit.WebView v) {
+  L297: private boolean isAdUrl(String reqUrl) {
+  L315: private void saveLastUrl(String u) {
+  L322: private String loadSavedLastUrl() {
+  L333: private void wipeBrowserDataSilently() {
+  L358: private void clearBrowserData() {
+  L377: private void showPrivacyDialog() {
+  L401: protected void onCreate(Bundle savedInstanceState) {
+  L515: protected void onStop() {
+  L523: private void setupWebView() {
+  L610: private boolean isPreRollAdUrl(String u) {
+  L642: private String stripFragment(String u) {
+  L648: private void injectDomScan(WebView view) {
+  L665: private void loadInputUrl(String raw) {
+  L678: private void hideKeyboard() {
+  L687: private String formatBytes(long bytes) {
+  L694: private void probeSizeAsync(final SniffedMedia m) {
+  L799: private void updateSniffButton() {
+  L816: private void considerMediaUrl(String reqUrl, Map<String, String> headers, boolean fromDom) {
+  L882: private int mediaRankTier(SniffedMedia m) {
+  L890: private String formatMediaChoice(int idx, SniffedMedia m) {
+  L908: private void showDetectedDialog() {
+  L944: private void showDirectFormatDialog(final SniffedMedia m) {
+  L976: private void fetchStreamInBrowser(SniffedMedia m) {
+  L989: private void fetchPageInBrowser() {
+  L1022: public static void preserveInstagramCookie(android.content.Context ctx) {
+  L1052: public static String getSavedInstagramCookie(android.content.Context ctx) {
+  L1085: private void clearBrowserSessionOnly() {
+### java_src/com/clipflowapps/clipflowsaver/DeviceAudioLibraryActivity.java (1420 lines)
+  L23: public class DeviceAudioLibraryActivity extends Activity {
+  L34: private static class SongItem {
+  L59: private static class GroupItem {
+  L120: private int dp(int v) {
+  L124: private static String fmtDur(long ms) {
+  L134: private static String cleanName(String raw) {
+  L140: private static Bitmap makeDefaultThumb(String seed) {
+  L158: private static Bitmap roundBmp(Bitmap src, int sizePx, int radPx) {
+  L169: private static Bitmap loadSongThumbSync(File f) {
+  L197: private static class GlyphView extends View {
+  L291: protected void onCreate(Bundle savedInstanceState) {
+  L672: protected void onResume() {
+  L690: protected void onPause() {
+  L696: public void onBackPressed() {
+  L717: private boolean isShowingSongList() {
+  L721: private void toggleSearchBar() {
+  L733: private void selectTab(int idx) {
+  L746: private void updateMiniPlayer() {
+  L761: private void checkPermAndScan() {
+  L775: public void onRequestPermissionsResult(int rc, String[] perms, int[] res) {
+  L780: private void scanDeviceAudio() {
+  L889: private static boolean isHiddenOrTrashedAudio(File f) {
+  L905: private static String normAudioPath(File f) {
+  L914: private void rebuildFilteredData() {
+  L985: private View buildSongRow(final SongItem s, final int pos) {
+  L1095: private View buildGroupRow(final GroupItem g) {
+  L1135: private void toggleSongSelection(SongItem s) {
+  L1144: private void toggleSelectAllSongs() {
+  L1157: private void exitSelectionMode() {
+  L1164: private void updateSelectionUi() {
+  L1172: private List<SongItem> getSelectedSongs() {
+  L1180: private void performMultiAction(int actIdx) {
+  L1237: private void renameAudioSong(final SongItem s) {
+  L1266: private Uri resolveAudioUri(File f) {
+  L1290: private void shareMultipleAudioFiles(List<File> files) {
+  L1312: private void confirmDeleteSongs(final List<SongItem> sel) {
+  L1336: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L1344: private void showSongMenu(final SongItem s, final int pos) {
+  L1382: private void shareAudioFile(final File f) {
+  L1403: private void playSongFromVisible(int pos) {
+  L1411: private void shuffleAllVisible() {
+### java_src/com/clipflowapps/clipflowsaver/DeviceMediaLibrariesActivity.java (2865 lines)
+  L28: public class DeviceMediaLibrariesActivity extends Activity {
+  L43: private static class MediaItem {
+  L83: private static class FolderGroup {
+  L90: private static class PlaylistGroup {
+  L96: private static class VideoGridEntry {
+  L176: private int dp(int v) {
+  L180: private static String fmtDur(long ms) {
+  L190: private static String fmtSize(long bytes) {
+  L199: private static String fmtDate(long sec) {
+  L204: private static Bitmap getCachedRoundBmp(String key, Bitmap src, int wPx, int hPx, int radPx) {
+  L213: private static String normPath(String p) {
+  L220: private static String cleanVideoTitle(String raw) {
+  L225: private static Bitmap centerCropBitmap(Bitmap src, int wPx, int hPx) {
+  L242: private static Bitmap roundBmp(Bitmap src, int wPx, int hPx, int radPx) {
+  L259: private static Bitmap makeCollageBmp(List<Bitmap> bmps, int wPx, int hPx, int radPx) {
+  L296: private static Bitmap makePlaceholderBmp(int type) {
+  L309: private Bitmap loadThumbSync(MediaItem item) {
+  L347: private static class VlcConeView extends View {
+  L403: private static class GlyphView extends View {
+  L530: private void applyPalette() {
+  L553: protected void onCreate(Bundle savedInstanceState) {
+  L948: protected void onNewIntent(Intent intent) {
+  L968: protected void onResume() {
+  L985: public void onBackPressed() {
+  L1022: private boolean isShowingMoreMenu() {
+  L1026: private boolean isShowingPlaylistsList() {
+  L1030: private boolean isShowingFolderList() {
+  L1034: private void selectBottomTab(int idx) {
+  L1061: private void updateNavStyles() {
+  L1076: private void toggleSearchBar() {
+  L1088: private void showTopOptionsMenu() {
+  L1130: private void resumeLastOrFirstVideo() {
+  L1162: private void checkPermAndScan() {
+  L1186: public void onRequestPermissionsResult(int rc, String[] perms, int[] res) {
+  L1191: private void scanAllDeviceMedia() {
+  L1345: private static String cv_str(Cursor c, int idx) {
+  L1349: private static boolean isHiddenOrTrashedFile(File f) {
+  L1370: private static void walkFallback(File dir, int depth, Map<String, MediaItem> vids, Map<String, Media
+  L1398: private void loadPlaylistsData() {
+  L1442: private List<MediaItem> currentSourceList() {
+  L1448: private void rebuildFilteredData() {
+  L1545: private static String extractVlcGroupKey(String rawTitle) {
+  L1571: private void buildVideoGridEntries() {
+  L1612: private View buildVlcVideoGridRow(int rowIdx) {
+  L1839: private View buildVideoRow(final MediaItem item, final int pos) {
+  L1931: private View buildFolderRow(final FolderGroup fg) {
+  L1970: private View buildPlaylistRow(final PlaylistGroup pg) {
+  L2005: private View buildMoreMenuRow(int pos) {
+  L2041: private void handleMoreMenuClick(int pos) {
+  L2063: private View buildImageGridRow(int rowIdx) {
+  L2131: private View buildPdfRow(final MediaItem item) {
+  L2214: private void toggleItemSelection(MediaItem item) {
+  L2223: private void toggleSelectAllItems() {
+  L2234: private void exitSelectionMode() {
+  L2242: private void updateSelectionUi() {
+  L2259: private List<MediaItem> getSelectedItems() {
+  L2267: private void performMultiAction(int actIdx) {
+  L2338: private void renameSingleMediaItem(final MediaItem item) {
+  L2367: private void addMultipleToPlaylistDialog(final List<MediaItem> items) {
+  L2426: private void shareMultipleFiles(List<File> files, String mime) {
+  L2448: private void confirmDeleteMediaItems(final List<MediaItem> sel) {
+  L2474: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L2482: private void showItemMenu(final MediaItem item, final int pos) {
+  L2518: private void showFileDetails(MediaItem item) {
+  L2531: private Uri queryMediaStoreUriSafe(File f) {
+  ... (more methods in file)
+### java_src/com/clipflowapps/clipflowsaver/DownloadKeepAliveService.java (736 lines)
+  L16: public class DownloadKeepAliveService extends Service {
+  L35: private static void ensureChannels(Context ctx, NotificationManager nm) {
+  L44: private static PendingIntent buildOpenAppPi(Context ctx, int reqCode) {
+  L56: private static String inferMediaMimeV171(String pathOrUri, String mimeHint) {
+  L223: private static Intent buildMediaChooserIntentV171(Context ctx, String mediaUri, String mediaMime, St
+  L251: private static Intent buildMediaChooserIntent(String mediaUri, String mediaMime) {
+  L265: public static boolean openMedia(Context ctx, String mediaUri, String mediaMime) {
+  L270: public static void notifyJobProgress(Context ctx, int jobId, String title, String text, int progress
+  L326: public static void notifyComplete(Context ctx, String title, String text, String mediaUri, String me
+  L348: private Notification buildFgNotif(String title, String text, int progress, boolean showStop) {
+  L362: private void showForegroundWithId(int id, Notification notif) {
+  L370: private void showForeground(Notification notif) {
+  L393: public int onStartCommand(Intent intent, int flags, int startId) {
+  L447: public void onCreate() {
+  L452: private void ensureForegroundSafe() {
+  L489: private static String inferDoneMimeV177(String title, String text, String pathOrUri) {
+  L663: public static void postDoneNotif(android.content.Context ctx, String title, String text) {
+  L667: public static void postDoneNotif(android.content.Context ctx, String title, String text, String file
+  L717: public static void clearProgressNotif(android.content.Context ctx, int jobId, boolean clearFg) {
+### java_src/com/clipflowapps/clipflowsaver/DownloadsLibraryActivity.java (1380 lines)
+  L53: public class DownloadsLibraryActivity extends Activity {
+  L61: private static class MediaItem {
+  L83: private interface UriCallback {
+  L115: private int dp(int v) {
+  L119: private File getBaseDir() {
+  L123: private File getBinDir() {
+  L134: protected void onCreate(Bundle savedInstanceState) {
+  L299: protected void onResume() {
+  L305: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L314: public void onBackPressed() {
+  L322: private void refreshSingleDlRowVisual(String key) {
+  L343: private void toggleDlSelection(MediaItem it) {
+  L352: private void toggleSelectAllDl() {
+  L366: private void exitSelectionMode() {
+  L373: private void updateSelectionUi() {
+  L401: private List<MediaItem> getSelectedDlItems() {
+  L409: private void performMultiActionDl(int actIdx) {
+  L603: protected void onDestroy() {
+  L608: private void updateModeUi() {
+  L614: private void addTab(LinearLayout row, Button b, boolean leftMargin) {
+  L620: private Button makeTabBtn(String label, final String tabKey) {
+  L633: private Button makeBtn(String txt, String hex) {
+  L646: private void setBtnColor(Button b, String hex) {
+  L654: private void updateTabColors() {
+  L662: private String[] classifyName(String name) {
+  L676: private void scanAndRender() {
+  L693: private void collectFiles(File dir, java.util.Set<String> lockedKeys) {
+  L718: private void scanBinFiles() {
+  L751: private void renderList() {
+  L806: private String formatSize(long bytes) {
+  L812: private String formatTime(int ms) {
+  L817: private LinearLayout buildItemRow(final MediaItem it, final boolean isBinItem) {
+  L954: private Bitmap decodeThumb(MediaItem it, int maxSide) {
+  L991: private Bitmap scaleBitmap(Bitmap src, int maxSide) {
+  L1005: private void openItem(final MediaItem it) {
+  L1017: private void showItemActions(final MediaItem it) {
+  L1042: private void showBinItemActions(final MediaItem it) {
+  L1054: private boolean moveFileSafe(File src, File dst) {
+  L1074: private void moveToRecycleBin(final MediaItem it) {
+  L1097: private void restoreFromBin(final MediaItem it) {
+  L1122: private void confirmPermanentDeleteBinItem(final MediaItem it) {
+  L1139: private void confirmEmptyBin() {
+  L1165: private void showVideoPlayer(final MediaItem it) {
+  L1169: private void showAudioPlayer(final MediaItem it) {
+  L1173: private void showPhotoViewer(final MediaItem it) {
+  L1210: private Uri queryMediaStoreUri(File file) {
+  L1238: private void resolveContentUri(final File file, final String mime, final UriCallback cb) {
+  L1250: private void openExternal(final MediaItem it) {
+  L1267: private void shareItem(final MediaItem it) {
+  L1285: private void renameItem(final MediaItem it) {
+  L1319: private void confirmDelete(final MediaItem it) {
+  L1340: private void confirmPermanentDeleteItemV91(final MediaItem it) {
+  L1363: protected void onNewIntent(android.content.Intent intent) {
+  L1369: private void handleDirectAudioIntentV96(final android.content.Intent it, final boolean launchedFresh
+### java_src/com/clipflowapps/clipflowsaver/DragQueueListView.java (274 lines)
+  L13: public class DragQueueListView extends ListView {
+  L14: public interface DragListener {
+  L19: public static class DragHandleView extends View {
+  L32: protected void onDraw(Canvas cv) {
+  L47: public static class LocateIconView extends View {
+  L57: protected void onDraw(Canvas cv) {
+  L90: public void run() {
+  L110: private int dp(int v) {
+  L114: public void setDragListener(DragListener l) {
+  L118: public int getDraggingPos() {
+  L122: private Bitmap captureRow(View v) {
+  L137: public boolean onInterceptTouchEvent(MotionEvent ev) {
+  L165: private void startDrag(View child, int pos, int y) {
+  L181: private void handleHover(int y) {
+  L197: private void updateAutoScroll(int y) {
+  L221: public boolean onTouchEvent(MotionEvent ev) {
+  L237: private void stopDrag() {
+  L254: protected void dispatchDraw(Canvas canvas) {
+  L266: protected void onDetachedFromWindow() {
+### java_src/com/clipflowapps/clipflowsaver/EasySetupHelper.java (285 lines)
+  L26: public class EasySetupHelper {
+  L34: public static boolean isOverlayOk(Context ctx) {
+  L39: public static boolean isBatteryOk(Context ctx) {
+  L47: public static boolean isUnusedPauseOff(Context ctx) {
+  L56: public static boolean isAllOk(Context ctx) {
+  L60: private static void ensureLifecycleHook(Activity act) {
+  L70: public void onActivityResumed(Activity a) {
+  L83: private static void scheduleResumeCheck(final Activity act) {
+  L101: public static void showIfNeeded(final Activity act) {
+  L109: public static void onResume(final Activity act) {
+  L115: private static void dismissQuietly() {
+  L122: private static int dp(Context ctx, int v) {
+  L126: private static void openOverlaySettings(Activity act) {
+  L138: private static void openAppDetails(Activity act, String hintMsg) {
+  L150: private static LinearLayout makeRow(Activity act, String title, String sub, boolean ok, String btnLa
+  L200: private static void showDialogInternal(final Activity act) {
+### java_src/com/clipflowapps/clipflowsaver/FastMediaPlayer.java (1011 lines)
+  L32: public class FastMediaPlayer {
+  L34: public interface OnPreparedListener {
+  L38: public interface OnCompletionListener {
+  L42: public interface OnErrorListener {
+  L46: public interface OnVideoSizeListener {
+  L50: public interface OnFirstFrameListener {
+  L82: public void updatePendingStartPos(long ms) {
+  L88: public long getLatestTargetPosMs() {
+  L123: private boolean isMainThread() {
+  L127: private void runOnMain(Runnable r) {
+  L135: private MediaPlayer ensureNative() {
+  L143: private void wireNativeListeners() {
+  L162: private ExoPlayer buildSharedExo(boolean forVideo) {
+  L185: private void ensureExo(boolean forVideo) {
+  L190: public void onPlaybackStateChanged(int state) {
+  L229: public void onRenderedFirstFrame() {
+  L237: public void onVideoSizeChanged(VideoSize vs) {
+  L247: public void onPlayerError(PlaybackException error) {
+  L322: public void setOnPreparedListener(OnPreparedListener l) {
+  L327: public void setOnCompletionListener(OnCompletionListener l) {
+  L332: public void setOnErrorListener(OnErrorListener l) {
+  L337: public void setOnVideoSizeListener(OnVideoSizeListener l) {
+  L341: public void setOnFirstFrameListener(OnFirstFrameListener l) {
+  L345: public boolean isVideoMode() {
+  L349: public int getVideoWidth() {
+  L353: public int getVideoHeight() {
+  L357: public void setVideoTextureView(final TextureView tv) {
+  L370: public void clearVideoTextureView(final TextureView tv) {
+  L397: public void setAudioAttributes(AudioAttributes attrs) {
+  L404: public void setAudioStreamType(int streamtype) {
+  L410: public void setWakeMode(Context ctx, int mode) {
+  L423: private void stopAllExoForLocal() {
+  L487: public void prepareAsync() {
+  L557: public void start() {
+  L570: public void pause() {
+  L582: public void stop() {
+  L593: public void reset() {
+  L624: public void release() {
+  L652: public void seekTo(int msec) {
+  L676: public boolean isPlaying() {
+  L689: public int getCurrentPosition() {
+  L705: public int getDuration() {
+  L718: public int getAudioSessionId() {
+  L731: public void setLooping(boolean looping) {
+  L742: public void setVolume(float leftVolume, float rightVolume) {
+  L755: public PlaybackParams getPlaybackParams() {
+  L765: public void setPlaybackParams(PlaybackParams params) {
+  L791: private static final class YoutubeRangeDataSourceFactory implements androidx.media3.datasource.DataS
+  L812: private static final class YoutubeRangeDataSource implements androidx.media3.datasource.DataSource {
+  L839: public void addTransferListener(androidx.media3.datasource.TransferListener transferListener) {
+  L991: private void closeChunk() {
+### java_src/com/clipflowapps/clipflowsaver/HiddenIgExtractor.java (158 lines)
+  L22: public class HiddenIgExtractor {
+  L24: private static final class Bridge {
+  L36: public void onResult(String payload) {
+  L44: public static String extract(final Context ctx, final String siteUrl, final String injectJs, final i
+  L58: public void run() {
+  L78: public void onPageFinished(WebView view, String url) {
+  L83: public void run() {
+  L138: public void run() {
+### java_src/com/clipflowapps/clipflowsaver/MediaDeleteHelper.java (200 lines)
+  L19: public class MediaDeleteHelper {
+  L20: public static class Result {
+  L27: public static long getChangeVersion() {
+  L31: public static void bumpChangeVersion() {
+  L35: private static String altStoragePath(String abs) {
+  L42: private static boolean isSystemDeleteEligible(Uri u) {
+  L48: private static List<Uri> getMediaCollections() {
+  L115: public static void cleanStaleMediaStoreEntry(Context ctx, File movedOrDeletedFile) {
+  L130: public static Result deleteFilesPermanently(Activity act, List<File> files, int reqCode) {
+### java_src/com/clipflowapps/clipflowsaver/OverlayContainerView.java (176 lines)
+  L18: public class OverlayContainerView extends LinearLayout {
+  L32: public void setDismissListener(View.OnClickListener listener) {
+  L36: private void triggerDismiss() {
+  L43: public void run() {
+  L53: protected void onAttachedToWindow() {
+  L68: public void onReceive(Context ctx, Intent intent) {
+  L102: public Object invoke(Object p, Method m, Object[] args) {
+  L120: protected void onDetachedFromWindow() {
+  L140: public void onWindowFocusChanged(boolean hasWindowFocus) {
+  L150: public boolean dispatchKeyEvent(KeyEvent event) {
+  L166: public boolean dispatchTouchEvent(MotionEvent ev) {
+### java_src/com/clipflowapps/clipflowsaver/PrivateLockerActivity.java (1634 lines)
+  L59: public class PrivateLockerActivity extends Activity {
+  L65: private static class LockedItem {
+  L106: private int dp(int v) {
+  L114: public static File getLockerDir(Context ctx) {
+  L120: private static File getLegacyLockerDir() {
+  L130: private static void wrapAndSaveMasterKey(Context ctx, byte[] mk, String pin) {
+  L145: private static byte[] unwrapOrCreateMasterKey(Context ctx, String pin) {
+  L168: private static void wipeMasterKey() {
+  L174: private static boolean isEncryptedVaultFile(File f) {
+  L185: private static boolean encryptStreamToVault(InputStream in, File dst, byte[] key) {
+  L206: private static boolean decryptVaultToFile(File src, File dst, byte[] key) {
+  L238: private static void cleanVaultTempFiles(Context ctx) {
+  L251: private static String[] classifyExt(String name) {
+  L265: private static Uri queryMediaStoreUriStatic(Context ctx, File file) {
+  L279: private static boolean moveFileSafeStatic(Context ctx, File src, File dst) {
+  L299: public static String normalizeStoragePath(String p) {
+  L336: public static boolean matchesLockedKeys(java.util.Set<String> keys, File f, boolean matchNameOnly) {
+  L344: private static Uri findTypedMediaStoreUri(Context ctx, File file) {
+  L370: public static void deleteOriginalFileCompletely(Context ctx, File src, Uri pickedUri) {
+  L429: public static boolean moveFileToLocker(Context ctx, File src, String origName, String origPath, Stri
+  L463: private String hashPin(String pin) {
+  L476: protected void onCreate(Bundle savedInstanceState) {
+  L487: protected void onDestroy() {
+  L495: private Button makeBtn(String txt, String hex) {
+  L508: private void showPinScreen(boolean isChange) {
+  L576: private void updatePinDots() {
+  L585: private void onPinKey(String k) {
+  L664: private void showVaultScreen() {
+  L787: public void onBackPressed() {
+  L795: private void exitVaultSelectionMode() {
+  L801: private void updateVaultSelUi() {
+  L812: private List<LockedItem> getSelectedVaultItems() {
+  L820: private void unhideSelectedVaultItems() {
+  L860: private void deleteSelectedVaultItems() {
+  L885: private void pickFromMyTubeToLock() {
+  L913: private static String fmtSzV92(long n) {
+  L918: private void showThumbPickerV92(final java.util.List<File> found) {
+  L1128: private void collectNormalFiles(File dir, List<File> out) {
+  L1139: private void pickFromGalleryToLock() {
+  L1212: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L1278: private void migrateLegacyLockerIfNeeded() {
+  L1321: private void scanAndRenderVault() {
+  L1448: private void showLockedActions(final LockedItem it) {
+  L1460: private void viewLockedItem(final LockedItem it) {
+  L1525: private void unhideItem(final LockedItem it) {
+  L1564: private void confirmDeleteLocked(final LockedItem it) {
+  L1579: public static String hashPinStatic(String pin) {
+  L1591: public static void verifyPinAndRun(final android.content.Context ctx, final String title, final Runn
+### java_src/com/clipflowapps/clipflowsaver/ProAudioPlayer.java (4002 lines)
+  L36: public class ProAudioPlayer {
+  L61: private static JSONObject fetchAndCacheFormatsSync(final String vid) {
+  L89: private static String[] fetchVideoStreamDirectSync(final String vid, final String qReq) {
+  L116: private static void scheduleAudioStuckWatchdog(final int myGen, final String vid, final File f, fina
+  L175: private static void cleanStaleCacheOnUpgrade(Context ctx) {
+  L191: private static void deleteCacheChildrenSafe(File dir) {
+  L203: private static void seekOnlineAudioSmart(int targetMs) {
+  L301: private static Object[] pickAudioFromFormatsObj(org.json.JSONObject fmtObj) {
+  L354: private static String[] pickVideoFromFormatsObj(JSONObject fmtObj, String qReq) {
+  L405: private static void prewarmQueueNeighbors(final int idx) {
+  L440: public static boolean isOnlineVideoActive() {
+  L444: public static void seedOnlineThumb(String vid, Bitmap bmp) {
+  L452: private static void maybeExtendEndlessQueue(final int idx) {
+  L535: private static Bitmap getCachedRowThumb(Context c, String key, Bitmap src, String fallbackName, bool
+  L559: public static void setYtmBridgePort(Context ctx, int port) {
+  L571: public static int getLiveStaticBridgePort() {
+  L575: public static int getYtmBridgePort(Context ctx) {
+  L583: public static void playLocalQueue(final Activity act, final java.util.List<File> files, final int id
+  L595: public static boolean hasActiveTrack() {
+  L599: public static String getCurrentTitleSafe() {
+  L603: public static String getCurrentArtistSafe() {
+  L607: public static Bitmap getCurrentArtSafe() {
+  L611: public static String getCurrentOnlineVidPublic() {
+  L615: public static boolean isPlaybackRunningSafe() {
+  L623: public static int getProgressPermilleSafe() {
+  L635: public static void togglePlayPauseSafe() {
+  L652: public static void skipNextSafe() {
+  L658: public static int getYtmBridgePort() {
+  L664: private static String getCurrentOnlineVid() {
+  L674: private static void syncYMusicTopControls() {
+  L717: private static void switchOnlineQuality(final Activity act, final String newQual) {
+  L773: public void run() {
+  L885: private static void showQualityDropdown(final Activity act, final View anchor) {
+  L934: private static void showFullscreenVideoDialog(final Activity act) {
+  L970: private static View makeTopDownloadIcon(Context c) {
+  L974: protected void onDraw(Canvas canvas) {
+  L991: private static View makeFullscreenIcon(Context c) {
+  L995: protected void onDraw(Canvas canvas) {
+  L1049: private static class TrackMeta {
+  L1116: public static boolean hasActiveMedia() {
+  L1120: private static int dp(Context c, int v) {
+  L1124: private static String fmt(long ms) {
+  L1130: private static String cleanFileName(String raw) {
+  L1138: private static void styleSleekSeekBar(Context c, SeekBar sb) {
+  L1171: private static Bitmap makeDefaultArt(String seed, boolean priv) {
+  L1191: private static Bitmap makeBlurBackdrop(Bitmap src) {
+  L1204: private static Bitmap makeRoundedBmp(Bitmap src, int sizePx, int radPx) {
+  L1215: private static boolean isOnlineFile(File f) {
+  L1219: private static String extractOnlineVid(File f) {
+  L1225: private static Bitmap fetchOnlineArtSync(String vid) {
+  L1268: private static boolean isCurrentOnline() {
+  L1276: private static void setupAudioAttributes(FastMediaPlayer player) {
+  L1290: private static void attachMediaPlayerListeners(final FastMediaPlayer player, final File f) {
+  L1507: private static void prewarmAudioStreamsAround(final int startIdx) {
+  L1525: private static String[] resolveYouTubeAudioStream(String vid) {
+  L1695: private static void triggerBufferedCachePlay(final String vid, final String cacheUrl, final int gen,
+  L1742: private static TrackMeta loadMetaSync(File f, boolean priv) {
+  L1800: private static Bitmap makeNotifIconBmp(String kind) {
+  L1808: private static void drawGlyph(Canvas cv, Paint p, String k, float w, float h, int color) {
+  L1920: private static class GlyphBtn extends View {
+  L1941: private static class WaveformView extends View {
+  L1982: private static PendingIntent buildDirectPlayerPi() {
+  L1990: private static void ensureInit(Context c) {
+  L2025: private static void ensureMediaSession() {
+  L2051: private static void syncSessionMetadata() {
+  ... (more methods in file)
+### java_src/com/clipflowapps/clipflowsaver/ProVideoPlayer.java (2093 lines)
+  L59: public class ProVideoPlayer {
+  L72: public static String resumeKeyFor(File f) {
+  L77: public static boolean hasActiveQueue() {
+  L81: public static void enqueueNextVideos(Context c, List<File> files, List<String> titles) {
+  L107: public static void enqueueEndVideos(Context c, List<File> files, List<String> titles) {
+  L125: public static void show(final Activity act, final File file, final String titleText, final Runnable 
+  L132: public static void showQueue(final Activity act, final List<File> files, final List<String> titles, 
+  L151: private static int dp(Context c, int v) {
+  L155: private static String fmtTime(long ms) {
+  L165: private static String fmtSize(long bytes) {
+  L174: private static long parseTimeToMs(String raw) {
+  L189: private static File findMatchingSrt(File videoFile) {
+  L202: private static TextView makeOsdPill(Context c, String txt, int bg) {
+  L217: private static void styleVlcSeekBar(Context c, SeekBar seek) {
+  L250: private static class VlcIconView extends View {
+  L268: protected void onDraw(Canvas cv) {
+### java_src/com/clipflowapps/clipflowsaver/ShareBridge.java (93 lines)
+  L7: public class ShareBridge {
+  L20: public static synchronized boolean dispatch(String url) {
+  L25: public static synchronized boolean dispatch(String url, String nonce, long ts) {
+  L43: public static synchronized void clearPending() {
+  L49: public static synchronized String consumePendingWithMeta() {
+  L61: public static synchronized boolean dispatchBrowserCommand(String payloadJson) {
+  L67: public static synchronized String consumePendingUrl() {
+  L78: public static synchronized String consumePendingSniffed() {
+  L90: public static boolean isJobCancelled(int jobId, int startGen) {
+### java_src/com/clipflowapps/clipflowsaver/ShareProxyActivity.java (66 lines)
+  L11: public class ShareProxyActivity extends Activity {
+  L14: private String extractUrl(Intent intent) {
+  L38: protected void onCreate(Bundle savedInstanceState) {
+### java_src/com/clipflowapps/clipflowsaver/ShareUrlListener.java (5 lines)
+  L3: public interface ShareUrlListener {
+### java_src/com/clipflowapps/clipflowsaver/StudioToolsActivity.java (1796 lines)
+  L72: public class StudioToolsActivity extends Activity {
+  L96: private static class MediaEntry {
+  L119: private static class RangeCutterView extends View {
+  L120: interface Listener {
+  L175: private float msToX(long ms) {
+  L181: private long xToMs(float x) {
+  L189: protected void onDraw(Canvas c) {
+  L213: public boolean onTouchEvent(MotionEvent ev) {
+  L236: private void updateFromX(float x) {
+  L275: private int dp(int v) {
+  L279: private SharedPreferences sp() {
+  L284: protected void onCreate(Bundle savedInstanceState) {
+  L415: protected void onResume() {
+  L421: public void onBackPressed() {
+  L426: protected void onDestroy() {
+  L436: private void confirmExitMediaTools() {
+  L453: private void saveActiveEditSession(String editMode, File srcFile, String dispName, boolean delAfter,
+  L465: private void clearActiveEditSession(boolean deleteTempIfNeeded) {
+  L487: private void restoreActiveEditIfAny() {
+  L505: private boolean hasAllMediaPerms() {
+  L514: private void updatePermBanner() {
+  L518: private void requestMediaPermissions(boolean openSettingsIfBlocked) {
+  L534: public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+  L542: private void resolveFfmpegFallback() {
+  L570: private File findFfmpegInDir(File d, int depth) {
+  L585: private Button makeBtn(String txt, String hex) {
+  L598: private void setBtnHex(Button b, String hex) {
+  L605: private void switchMode(String m) {
+  L625: private void setTrimFilter(String flt) {
+  L632: private void updateFilterButtons() {
+  L639: private void openRelatedAppsChooser() {
+  L682: private void scanFilesAndRender() {
+  L725: private void collectDirectFiles(File dir, boolean includeAudio, int depth, Set<String> seen, List<Me
+  L751: private void queryMediaStore(Uri contentUri, boolean isAudio, Set<String> seen, List<MediaEntry> out
+  L779: private void renderFilteredList() {
+  L826: private LinearLayout buildMediaCard(final MediaEntry item) {
+  L900: private void loadThumbnailAsync(final MediaEntry item, final ImageView iv, final TextView iconOv) {
+  L950: private void openQuickPreview(final MediaEntry item) {
+  L1024: private void openEntryForAction(final MediaEntry item) {
+  L1034: private void copyFileToWorkCache(final File src, final String dispName) {
+  L1061: private void copyUriAndHandle(final Uri uri, final String dispName) {
+  L1086: private String getExtWithDot(String name, String defExt) {
+  L1097: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L1109: private long getDurationMs(File f) {
+  L1122: private String fmtMs(long ms) {
+  L1127: private AlertDialog showWorkingDialog(String msg) {
+  L1142: private String saveToPublicMyTube(File tempFile, String subFolder, String outName, String mime) {
+  L1201: private boolean runFfmpeg(List<String> args) {
+  L1240: private boolean muxNativeRange(File src, File dst, long startMs, long endMs, boolean audioOnly) {
+  L1303: private void handleSelectedFile(final File srcFile, final String dispName, final boolean deleteSrcAf
+  L1317: private void showVideoActionWithPreview(final File srcFile, final String dispName, final boolean del
+  L1392: private void showVisualTrimDialog(final File src, final String dispName, final boolean delAfter, lon
+  L1544: public void run() {
+  L1622: private String cleanStem(String name) {
+  L1630: private void runStatusCut(final File src, final String dispName, final boolean delAfter) {
+  L1693: private void runVideoToMp3(final File src, final String dispName, final String bitrate, final boolea
+  L1735: private void runTrim(final File src, final String dispName, final int startSec, final int endSec, fi
+### java_src/com/clipflowapps/clipflowsaver/UpdateActionReceiver.java (10 lines)
+  L7: public class UpdateActionReceiver extends BroadcastReceiver {
+### java_src/com/clipflowapps/clipflowsaver/UpdateApkProvider.java (71 lines)
+  L16: public class UpdateApkProvider extends ContentProvider {
+  L20: public static File getUpdateApkFile(Context ctx) {
+  L27: public static Uri getUpdateApkUri() {
+  L35: public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String s
+### java_src/com/clipflowapps/clipflowsaver/UpdateCheckJobService.java (23 lines)
+  L8: public class UpdateCheckJobService extends JobService {
+  L10: public boolean onStartJob(JobParameters params) {
+  L20: public boolean onStopJob(JobParameters params) {
+### java_src/com/clipflowapps/clipflowsaver/UpdateInstallReceiver.java (67 lines)
+  L11: public class UpdateInstallReceiver extends BroadcastReceiver {
+  L14: private static void relaunchApp(Context ctx) {
+  L24: private static void toastMain(final Context ctx, final String msg) {
+  L31: public void onReceive(Context context, Intent intent) {
+### java_src/com/clipflowapps/clipflowsaver/WhatsAppStatusActivity.java (688 lines)
+  L53: public class WhatsAppStatusActivity extends Activity {
+  L61: private static class StatusItem {
+  L87: private int dp(int v) {
+  L91: private boolean isPkgInstalled(String pkg, String mediaRel) {
+  L106: private void detectInstalledApps() {
+  L119: protected void onCreate(Bundle savedInstanceState) {
+  L194: protected void onDestroy() {
+  L199: private Button makeBtn(String txt, String hex) {
+  L212: private void setBtnColor(Button b, String hex) {
+  L220: private void switchTab(boolean isBiz) {
+  L226: private void updateTabStyles() {
+  L233: private Uri getSavedTreeUri(boolean isBiz) {
+  L247: private boolean hasPersistedReadAccess(Uri treeUri) {
+  L260: private void requestWaFolder(boolean business) {
+  L278: protected void onActivityResult(int req, int res, Intent data) {
+  L296: private void loadCurrentTab() {
+  L386: private String makeDefaultSaveName(StatusItem it) {
+  L393: private boolean isAlreadySaved(String rawName) {
+  L400: private void markSaved(String rawName) {
+  L410: private LinearLayout buildCard(StatusItem it) {
+  L480: private void showRenameSaveDialog(StatusItem it, Button cardSaveBtn) {
+  L502: private Bitmap decodeThumbnail(Uri uri, boolean isVideo, int maxSide) {
+  L550: private void showPreviewDialog(StatusItem it, Button cardSaveBtn) {
+  L631: private void saveStatusFile(StatusItem it, String outFileName, Button btn) {
+### java_src/com/clipflowapps/clipflowsaver/YMusicDownloadSheet.java (672 lines)
+  L53: public class YMusicDownloadSheet {
+  L67: private static int dp(Context c, int v) {
+  L71: private static GradientDrawable rounded(int fill, int radDp, int strokeCol, int strokeDp, Context c)
+  L79: private static String fmtBytes(long b) {
+  L106: private static class RadioDotView extends View {
+  L111: protected void onDraw(Canvas canvas) {
+  L127: private static class VideoItem {
+  L134: public static void show(final Activity act, final String vid, final String initTitle, final String a
+  L496: private static LinearLayout makeRadioCard(Context c, String title, String sub, boolean selected, Run
+  L531: private static LinearLayout makeSettingRow(Context c, String iconTxt, String label, TextView valTv) 
+  L560: private static void startBridgeDownload(final Context ctx, final int port, final String vid, final S
+  L652: private static void postNotif(Context ctx, NotificationManager nm, String chId, int nid, String titl
+### java_src/com/clipflowapps/clipflowsaver/YMusicOnlineActivity.java (4052 lines)
+  L87: public class YMusicOnlineActivity extends Activity {
+  L90: public static void setNextLaunchYouTubeMode(boolean enabled) {
+  L93: private static boolean consumeLaunchYouTubeMode(Intent it) {
+  L133: private static class TrackItem {
+  L155: private class TabPage {
+  L241: private static final String[] HOME_CHIPS = {
+  L244: private static final String[] HOME_QUERIES = {
+  L257: private static final String[] REC_CHIPS = {
+  L260: private static final String[] REC_QUERIES = {
+  L267: private static final String[] TREND_CHIPS = {
+  L270: private static final String[] TREND_QUERIES = {
+  L294: private void dismissSuggestPopup() {
+  L303: private void ensureSuggestPopup() {
+  L378: private void fetchSearchSuggestions(final String rawQ) {
+  L467: private int dp(int v) {
+  L471: private GradientDrawable roundBg(int fill, int radDp, int strokeCol, int strokeDp) {
+  L479: private static int blendColor(int c1, int c2, float ratio) {
+  L489: private boolean isSignedIn() {
+  L493: private int nextRefreshRev(String key) {
+  L503: private static void addSecHdr(List<TrackItem> list, String title, boolean viewAll, String viewAllQue
+  L512: private static void addPlCard(List<TrackItem> list, String title, String sub, String badge, String q
+  L529: private List<TrackItem> buildTrendingMusicCatalog() {
+  L678: private void hydrateTrendingHubCoversAsync(final TabPage page) {
+  L782: private void openTrendingPlaylist(final TabPage page, final TrackItem plCard) {
+  L848: private void exitTrendingPlaylistDrilldown(TabPage page) {
+  L870: private void playPageQueue(TabPage page, int startPos, boolean shuffle) {
+  L916: private class FiveTabPager extends ViewGroup {
+  L932: protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+  L944: protected void onLayout(boolean changed, int l, int t, int r, int b) {
+  L957: private void recycleTracker() {
+  L964: private boolean isTouchInsideChipStrip(float x, float y) {
+  L977: public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+  L983: public boolean onInterceptTouchEvent(MotionEvent ev) {
+  L1016: public boolean onTouchEvent(MotionEvent ev) {
+  L1102: public void onAnimationEnd(Animator animation) {
+  L1115: private String getActivePageHeaderTitle(int idx) {
+  L1122: private void syncPagerProgress(float pos) {
+  L1167: private class RefreshIconView extends View {
+  L1172: protected void onDraw(Canvas cv) {
+  L1191: private class PullRefreshLayout extends FrameLayout {
+  L1206: public void run() {
+  L1239: private boolean isAtTop() {
+  L1248: private View activePullTarget() {
+  L1256: public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+  L1265: public boolean onInterceptTouchEvent(MotionEvent ev) {
+  L1294: public boolean onTouchEvent(MotionEvent ev) {
+  L1322: private void startRefreshing() {
+  L1337: private void hideBadge() {
+  L1366: private class YouTubeLogoView extends View {
+  L1371: protected void onDraw(Canvas cv) {
+  L1388: private class NavIconView extends View {
+  L1408: protected void onDraw(Canvas cv) {
+  L1478: private class MiniIconView extends View {
+  L1496: protected void onDraw(Canvas cv) {
+  L1525: private void prewarmVisibleTracks(TabPage page, int firstPos, int count) {
+  L1588: private void syncCookieToBridge(final String cookieStr, final Runnable onDone) {
+  L1612: private void performYtAction(final String action, final String vid, final String successMsg) {
+  L1634: private String readBestYouTubeCookie() {
+  L1647: private void attachYouTubeLoginPill() {
+  L1681: private void showYouTubeSignInDialog() {
+  L1766: public void onProgressChanged(WebView view, int newProgress) {
+  L1773: public void onPageFinished(WebView view, String url) {
+  L1780: public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+  L1802: private void signOutYouTube() {
+  L1823: private void updateAccountBarUi(TabPage page) {
+  ... (more methods in file)
+### java_src/com/clipflowapps/clipflowsaver/YouTubeBetaController.java (1060 lines)
+  L40: public class YouTubeBetaController {
+  L344: private int dp(int v) {
+  L350: private int getSafeBridgePort() {
+  L365: private String extractVidFromUrl(String url) {
+  L391: private boolean isAdUrl(String url) {
+  L400: private class BetaJsBridge {
+  L402: public void onPullState(final boolean atTop) {
+  L407: public void onShortsTopState(final boolean atFirst) {
+  L412: public void requestFreshShorts() {
+  L419: public void onVideoContext(final String vid, final String title, final String author) {
+  L424: private void updateVideoContext(String vid, String title, String author) {
+  L435: private void pauseWebViewVideo() {
+  L445: private void launchNativeBgAudio() {
+  L466: private void launchNativeDownload() {
+  L487: public void onCreate() {
+  L530: public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+  L544: public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+  L553: public boolean shouldOverrideUrlLoading(WebView view, String url) {
+  L557: private boolean handleUrlOverride(WebView view, String url) {
+  L570: public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+  L576: public void onPageFinished(WebView view, String url) {
+  L585: public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+  L599: public void onProgressChanged(WebView view, int newProgress) {
+  L608: public void onShowCustomView(View view, CustomViewCallback callback) {
+  L632: public void onHideCustomView() {
+  L709: private void exitFullscreen() {
+  L729: public void onBackPressed() {
+  L741: public void onResume() {
+  L745: public void onPause() {
+  L749: public void onDestroy() {
+  L769: private class PullRefreshFrame extends FrameLayout {
+  L788: public void run() {
+  L846: private boolean isShortsUrl() {
+  L855: private boolean canStartPull(float touchY) {
+  L867: public boolean onInterceptTouchEvent(MotionEvent ev) {
+  L915: public boolean onTouchEvent(MotionEvent ev) {
+  L1041: private void animateBadgeHide() {
+  L1048: public void run() {
