@@ -1,6 +1,11 @@
 package com.clipflowapps.clipflowsaver;
 
 import android.app.Activity;
+import android.content.pm.ActivityInfo;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
@@ -125,6 +130,15 @@ public class BrowserSnifferActivity extends Activity {
     ));
 
     private static volatile BrowserSnifferActivity sActiveInstance = null;
+
+    private FrameLayout outerRoot;
+    private LinearLayout mainUiContainer;
+    private FrameLayout fullscreenContainer;
+    private View customView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
+    private int savedSystemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE;
+    private int savedRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    private int savedCutoutMode = -1;
 
     private WebView webView;
     private EditText urlBar;
@@ -504,7 +518,19 @@ public class BrowserSnifferActivity extends Activity {
         bottomBar.addView(cleanBtn);
 
         root.addView(bottomBar);
-        setContentView(root);
+        mainUiContainer = root;
+        outerRoot = new FrameLayout(this);
+        outerRoot.setBackgroundColor(Color.BLACK);
+        outerRoot.addView(mainUiContainer, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        fullscreenContainer = new FrameLayout(this);
+        fullscreenContainer.setBackgroundColor(Color.BLACK);
+        fullscreenContainer.setVisibility(View.GONE);
+        outerRoot.addView(fullscreenContainer, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(outerRoot);
         loadInputUrl(loadSavedLastUrl());
     }
 
@@ -551,6 +577,12 @@ public class BrowserSnifferActivity extends Activity {
             }
             @Override public void onReceivedTitle(WebView view, String title) {
                 if (title != null && !title.trim().isEmpty()) currentPageTitle = title.trim();
+            }
+            @Override public void onShowCustomView(View view, CustomViewCallback callback) {
+                enterFullscreen(view, callback);
+            }
+            @Override public void onHideCustomView() {
+                exitFullscreen();
             }
         });
 
@@ -1002,12 +1034,155 @@ public class BrowserSnifferActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private void applyImmersiveFullscreenFlags() {
+        try {
+            Window w = getWindow();
+            if (w != null && w.getDecorView() != null) {
+                w.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                );
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void applySmartFullscreenOrientation() {
+        if (webView == null || Build.VERSION.SDK_INT < 19) {
+            try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); } catch (Throwable ignored) {}
+            return;
+        }
+        String js = "(function(){try{"
+            + "var vs=document.querySelectorAll('video');"
+            + "var best=null;"
+            + "for(var i=0;i<vs.length;i++){"
+            + "  var v=vs[i];"
+            + "  if(!v.paused||v.currentTime>0){best=v;break;}"
+            + "  if(!best&&v.videoWidth>0)best=v;"
+            + "}"
+            + "if(!best&&vs.length>0)best=vs[0];"
+            + "if(!best)return 'L';"
+            + "var w=best.videoWidth||0,h=best.videoHeight||0;"
+            + "if(h>0&&w>0&&h>w)return 'P';"
+            + "return 'L';"
+            + "}catch(e){return 'L';}})();";
+        try {
+            webView.evaluateJavascript(js, new android.webkit.ValueCallback<String>() {
+                @Override public void onReceiveValue(String res) {
+                    if (customView == null || isFinishing()) return;
+                    try {
+                        if (res != null && res.contains("P")) {
+                            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                        } else {
+                            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable t) {
+            try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void enterFullscreen(final View view, final WebChromeClient.CustomViewCallback callback) {
+        if (view == null) return;
+        if (customView != null) {
+            try {
+                if (callback != null) callback.onCustomViewHidden();
+            } catch (Throwable ignored) {}
+            return;
+        }
+        customView = view;
+        customViewCallback = callback;
+        hideKeyboard();
+        try {
+            savedRequestedOrientation = getRequestedOrientation();
+            Window w = getWindow();
+            if (w != null) {
+                View decor = w.getDecorView();
+                if (decor != null) savedSystemUiVisibility = decor.getSystemUiVisibility();
+                if (Build.VERSION.SDK_INT >= 28) {
+                    WindowManager.LayoutParams lp = w.getAttributes();
+                    savedCutoutMode = lp.layoutInDisplayCutoutMode;
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    w.setAttributes(lp);
+                }
+                w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                applyImmersiveFullscreenFlags();
+            }
+        } catch (Throwable ignored) {}
+        if (fullscreenContainer != null) {
+            fullscreenContainer.removeAllViews();
+            fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            ));
+            fullscreenContainer.setVisibility(View.VISIBLE);
+            fullscreenContainer.bringToFront();
+        }
+        if (mainUiContainer != null) {
+            mainUiContainer.setVisibility(View.GONE);
+        }
+        applySmartFullscreenOrientation();
+    }
+
+    private void exitFullscreen() {
+        if (customView == null) return;
+        final View cv = customView;
+        final WebChromeClient.CustomViewCallback cb = customViewCallback;
+        customView = null;
+        customViewCallback = null;
+        try {
+            if (fullscreenContainer != null) {
+                fullscreenContainer.removeView(cv);
+                fullscreenContainer.removeAllViews();
+                fullscreenContainer.setVisibility(View.GONE);
+            }
+            if (mainUiContainer != null) {
+                mainUiContainer.setVisibility(View.VISIBLE);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Window w = getWindow();
+            if (w != null) {
+                w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (Build.VERSION.SDK_INT >= 28 && savedCutoutMode >= 0) {
+                    WindowManager.LayoutParams lp = w.getAttributes();
+                    lp.layoutInDisplayCutoutMode = savedCutoutMode;
+                    w.setAttributes(lp);
+                }
+                View decor = w.getDecorView();
+                if (decor != null) decor.setSystemUiVisibility(savedSystemUiVisibility);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            setRequestedOrientation(savedRequestedOrientation);
+        } catch (Throwable ignored) {}
+        try {
+            if (cb != null) cb.onCustomViewHidden();
+        } catch (Throwable ignored) {}
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && customView != null) applyImmersiveFullscreenFlags();
+    }
+
     @Override public void onBackPressed() {
+        if (customView != null) {
+            exitFullscreen();
+            return;
+        }
         if (webView != null && webView.canGoBack()) webView.goBack();
         else { wipeBrowserDataSilently(); super.onBackPressed(); }
     }
 
     @Override protected void onDestroy() {
+        try { exitFullscreen(); } catch (Throwable ignored) {}
         clearBrowserSessionOnly();
         wipeBrowserDataSilently();
         if (sActiveInstance == this) sActiveInstance = null;

@@ -1,7 +1,7 @@
 # MyTube-Downloader PROJECT MAP (Auto-Generated)
-Updated : 2026-12-17 11:41
-Version : 20.4
-LastGit : 5b6a43f v20.4: fix official APK self-crash from debuggable flag while keeping RASP shield
+Updated : 2026-12-17 14:53
+Version : 20.5
+LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
 
 ## 1. KEY REPO FILES
 - .github/workflows/build.yml (208 lines)
@@ -10,7 +10,7 @@ LastGit : 5b6a43f v20.4: fix official APK self-crash from debuggable flag while 
 - java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
 - java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
 - java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
-- java_src/com/clipflowapps/clipflowsaver/BrowserSnifferActivity.java (1115 lines)
+- java_src/com/clipflowapps/clipflowsaver/BrowserSnifferActivity.java (1290 lines)
 - java_src/com/clipflowapps/clipflowsaver/DeviceAudioLibraryActivity.java (1420 lines)
 - java_src/com/clipflowapps/clipflowsaver/DeviceMediaLibrariesActivity.java (2865 lines)
 - java_src/com/clipflowapps/clipflowsaver/DownloadKeepAliveService.java (736 lines)
@@ -369,48 +369,52 @@ LastGit : 5b6a43f v20.4: fix official APK self-crash from debuggable flag while 
   L793: private static String fetchReleaseNotesForTag(String rawTag) {
 ### java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
   L3: public interface BrowserCommandListener {
-### java_src/com/clipflowapps/clipflowsaver/BrowserSnifferActivity.java (1115 lines)
-  L59: public class BrowserSnifferActivity extends Activity {
-  L67: private static int normalizeHeight(int w, int h) {
-  L80: private static int extractMaxResHeight(String u) {
-  L108: private static String formatResTag(int h, boolean upTo) {
-  L143: private static class SniffedMedia {
-  L163: private class DomSniffBridge {
-  L165: public void onDomMedia(String mediaUrl) {
-  L171: public static void showBrowserToast(final String msg) {
-  L179: public static void showFetchedQualities(final String title, final String meta, final String labelsJs
-  L212: private GradientDrawable roundBg(String hex, int radiusDp) {
-  L241: private String rootDomV90(String raw) {
-  L262: private boolean isPopunderOrRedirectV90(String fromUrl, String toUrl, boolean mainFrame) {
-  L280: private void showBlockHintV90() {
-  L291: private void injectAntiPopJsV90(android.webkit.WebView v) {
-  L297: private boolean isAdUrl(String reqUrl) {
-  L315: private void saveLastUrl(String u) {
-  L322: private String loadSavedLastUrl() {
-  L333: private void wipeBrowserDataSilently() {
-  L358: private void clearBrowserData() {
-  L377: private void showPrivacyDialog() {
-  L401: protected void onCreate(Bundle savedInstanceState) {
-  L515: protected void onStop() {
-  L523: private void setupWebView() {
-  L610: private boolean isPreRollAdUrl(String u) {
-  L642: private String stripFragment(String u) {
-  L648: private void injectDomScan(WebView view) {
-  L665: private void loadInputUrl(String raw) {
-  L678: private void hideKeyboard() {
-  L687: private String formatBytes(long bytes) {
-  L694: private void probeSizeAsync(final SniffedMedia m) {
-  L799: private void updateSniffButton() {
-  L816: private void considerMediaUrl(String reqUrl, Map<String, String> headers, boolean fromDom) {
-  L882: private int mediaRankTier(SniffedMedia m) {
-  L890: private String formatMediaChoice(int idx, SniffedMedia m) {
-  L908: private void showDetectedDialog() {
-  L944: private void showDirectFormatDialog(final SniffedMedia m) {
-  L976: private void fetchStreamInBrowser(SniffedMedia m) {
-  L989: private void fetchPageInBrowser() {
-  L1022: public static void preserveInstagramCookie(android.content.Context ctx) {
-  L1052: public static String getSavedInstagramCookie(android.content.Context ctx) {
-  L1085: private void clearBrowserSessionOnly() {
+### java_src/com/clipflowapps/clipflowsaver/BrowserSnifferActivity.java (1290 lines)
+  L64: public class BrowserSnifferActivity extends Activity {
+  L72: private static int normalizeHeight(int w, int h) {
+  L85: private static int extractMaxResHeight(String u) {
+  L113: private static String formatResTag(int h, boolean upTo) {
+  L157: private static class SniffedMedia {
+  L177: private class DomSniffBridge {
+  L179: public void onDomMedia(String mediaUrl) {
+  L185: public static void showBrowserToast(final String msg) {
+  L193: public static void showFetchedQualities(final String title, final String meta, final String labelsJs
+  L226: private GradientDrawable roundBg(String hex, int radiusDp) {
+  L255: private String rootDomV90(String raw) {
+  L276: private boolean isPopunderOrRedirectV90(String fromUrl, String toUrl, boolean mainFrame) {
+  L294: private void showBlockHintV90() {
+  L305: private void injectAntiPopJsV90(android.webkit.WebView v) {
+  L311: private boolean isAdUrl(String reqUrl) {
+  L329: private void saveLastUrl(String u) {
+  L336: private String loadSavedLastUrl() {
+  L347: private void wipeBrowserDataSilently() {
+  L372: private void clearBrowserData() {
+  L391: private void showPrivacyDialog() {
+  L415: protected void onCreate(Bundle savedInstanceState) {
+  L541: protected void onStop() {
+  L549: private void setupWebView() {
+  L642: private boolean isPreRollAdUrl(String u) {
+  L674: private String stripFragment(String u) {
+  L680: private void injectDomScan(WebView view) {
+  L697: private void loadInputUrl(String raw) {
+  L710: private void hideKeyboard() {
+  L719: private String formatBytes(long bytes) {
+  L726: private void probeSizeAsync(final SniffedMedia m) {
+  L831: private void updateSniffButton() {
+  L848: private void considerMediaUrl(String reqUrl, Map<String, String> headers, boolean fromDom) {
+  L914: private int mediaRankTier(SniffedMedia m) {
+  L922: private String formatMediaChoice(int idx, SniffedMedia m) {
+  L940: private void showDetectedDialog() {
+  L976: private void showDirectFormatDialog(final SniffedMedia m) {
+  L1008: private void fetchStreamInBrowser(SniffedMedia m) {
+  L1021: private void fetchPageInBrowser() {
+  L1037: private void applyImmersiveFullscreenFlags() {
+  L1053: private void applySmartFullscreenOrientation() {
+  L1090: private void enterFullscreen(final View view, final WebChromeClient.CustomViewCallback callback) {
+  L1133: private void exitFullscreen() {
+  L1197: public static void preserveInstagramCookie(android.content.Context ctx) {
+  L1227: public static String getSavedInstagramCookie(android.content.Context ctx) {
+  L1260: private void clearBrowserSessionOnly() {
 ### java_src/com/clipflowapps/clipflowsaver/DeviceAudioLibraryActivity.java (1420 lines)
   L23: public class DeviceAudioLibraryActivity extends Activity {
   L34: private static class SongItem {
