@@ -1,14 +1,14 @@
 # MyTube-Downloader PROJECT MAP (Auto-Generated)
-Updated : 2026-12-17 15:34
-Version : 20.6
-LastGit : 6557016 v20.6: add Biometric App Lock (Fingerprint/Face/PIN) and Security Settings
+Updated : 2026-12-17 18:48
+Version : 20.7
+LastGit : 848d36f v20.6: replace missing BiometricPrompt.ERROR_NEGATIVE_BUTTON constant
 
 ## 1. KEY REPO FILES
 - .github/workflows/build.yml (208 lines)
 - buildozer.spec (26 lines)
 - ci_patch.py (430 lines)
 - java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
-- java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (460 lines)
+- java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (468 lines)
 - java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
 - java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
 - java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
@@ -26,7 +26,7 @@ LastGit : 6557016 v20.6: add Biometric App Lock (Fingerprint/Face/PIN) and Secur
 - java_src/com/clipflowapps/clipflowsaver/PrivateLockerActivity.java (1634 lines)
 - java_src/com/clipflowapps/clipflowsaver/ProAudioPlayer.java (4002 lines)
 - java_src/com/clipflowapps/clipflowsaver/ProVideoPlayer.java (2093 lines)
-- java_src/com/clipflowapps/clipflowsaver/SecuritySettingsActivity.java (523 lines)
+- java_src/com/clipflowapps/clipflowsaver/SecuritySettingsActivity.java (594 lines)
 - java_src/com/clipflowapps/clipflowsaver/ShareBridge.java (93 lines)
 - java_src/com/clipflowapps/clipflowsaver/ShareProxyActivity.java (66 lines)
 - java_src/com/clipflowapps/clipflowsaver/ShareUrlListener.java (5 lines)
@@ -50,7 +50,7 @@ LastGit : 6557016 v20.6: add Biometric App Lock (Fingerprint/Face/PIN) and Secur
 
 ## 2. SCRIPTS & CORE GUARD RULES
 ### java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
-### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (460 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (468 lines)
   L5: import android.app.KeyguardManager;
   L131: KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
   L331: KeyguardManager km = (KeyguardManager) act.getSystemService(Context.KEYGUARD_SERVICE);
@@ -357,7 +357,7 @@ LastGit : 6557016 v20.6: add Biometric App Lock (Fingerprint/Face/PIN) and Secur
   L289: public void onBackPressed() {
   L296: private void finishNoAnim() {
   L303: protected void onDestroy() {
-### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (460 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (468 lines)
   L26: public class AppLockManager {
   L48: public interface AuthListener {
   L55: private static SharedPreferences prefs(Context ctx) {
@@ -920,30 +920,33 @@ LastGit : 6557016 v20.6: add Biometric App Lock (Fingerprint/Face/PIN) and Secur
   L217: private static void styleVlcSeekBar(Context c, SeekBar seek) {
   L250: private static class VlcIconView extends View {
   L268: protected void onDraw(Canvas cv) {
-### java_src/com/clipflowapps/clipflowsaver/SecuritySettingsActivity.java (523 lines)
-  L26: public class SecuritySettingsActivity extends Activity {
-  L43: private int dp(int v) {
-  L49: private GradientDrawable cardBg(String hex, int radDp, String strokeHex, int strokeDp) {
-  L59: private LinearLayout makeCard() {
-  L72: private LinearLayout makeSwitchRow(String title, String sub, Switch sw) {
-  L103: private Button makeActionBtn(String text, String fillHex, String strokeHex) {
-  L120: protected void onCreate(Bundle savedInstanceState) {
-  L277: public void onClick(View v) {
-  L286: public void onClick(View v) {
-  L296: public void onClick(View v) {
-  L327: private void refreshUiState() {
-  L359: private void bindListeners() {
-  L362: public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-  L398: public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-  L414: public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-  L423: private void showTimeoutDialog() {
-  L441: public void onClick(DialogInterface dialog, int which) {
-  L451: private void runVerification(final int action, String title, String subtitle) {
-  L474: private void completePendingAction(boolean ok, String errMsg) {
-  L498: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-  L506: protected void onResume() {
-  L511: private void cancelActivePrompt() {
-  L519: protected void onDestroy() {
+### java_src/com/clipflowapps/clipflowsaver/SecuritySettingsActivity.java (594 lines)
+  L28: public class SecuritySettingsActivity extends Activity {
+  L47: private int dp(int v) {
+  L53: private class PillToggle extends View {
+  L72: protected void onMeasure(int wSpec, int hSpec) {
+  L77: protected void onDraw(Canvas cv) {
+  L103: private GradientDrawable cardBg(String hex, int radDp, String strokeHex, int strokeDp) {
+  L113: private LinearLayout makeCard() {
+  L126: private LinearLayout makeToggleRow(String title, String sub, PillToggle toggle, TextView stateTv, Vi
+  L178: private Button makeActionBtn(String text, String fillHex, String strokeHex) {
+  L195: protected void onCreate(Bundle savedInstanceState) {
+  L368: public void onClick(View v) {
+  L377: public void onClick(View v) {
+  L387: public void onClick(View v) {
+  L417: private void applyToggleVisual(PillToggle tg, TextView tv, boolean on) {
+  L423: private void refreshUiState() {
+  L453: private void onAppLockRowTapped() {
+  L475: private void onCredRowTapped() {
+  L486: private void onSecureRowTapped() {
+  L494: private void showTimeoutDialog() {
+  L512: public void onClick(DialogInterface dialog, int which) {
+  L522: private void runVerification(final int action, String title, String subtitle) {
+  L545: private void completePendingAction(boolean ok, String errMsg) {
+  L569: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L577: protected void onResume() {
+  L582: private void cancelActivePrompt() {
+  L590: protected void onDestroy() {
 ### java_src/com/clipflowapps/clipflowsaver/ShareBridge.java (93 lines)
   L7: public class ShareBridge {
   L20: public static synchronized boolean dispatch(String url) {

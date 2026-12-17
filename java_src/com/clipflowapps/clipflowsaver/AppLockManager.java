@@ -454,7 +454,15 @@ public class AppLockManager {
             }
         } catch (Throwable ignored) {}
         try {
+            act.startActivity(new Intent("android.settings.FINGERPRINT_ENROLL"));
+            return;
+        } catch (Throwable ignored) {}
+        try {
             act.startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+            return;
+        } catch (Throwable ignored) {}
+        try {
+            act.startActivity(new Intent(Settings.ACTION_SETTINGS));
         } catch (Throwable ignored) {}
     }
 }

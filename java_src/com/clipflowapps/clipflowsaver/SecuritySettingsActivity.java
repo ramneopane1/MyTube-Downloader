@@ -2,9 +2,13 @@ package com.clipflowapps.clipflowsaver;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -16,10 +20,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
-import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -29,14 +31,16 @@ public class SecuritySettingsActivity extends Activity {
     private static final int PENDING_DISABLE_LOCK = 2;
     private static final int PENDING_TEST = 3;
 
-    private Switch swAppLock;
-    private Switch swCredFallback;
-    private Switch swFlagSecure;
+    private PillToggle tgAppLock;
+    private PillToggle tgCredFallback;
+    private PillToggle tgFlagSecure;
+    private TextView tvAppLockState;
+    private TextView tvCredState;
+    private TextView tvSecureState;
     private TextView tvTimeoutVal;
     private TextView tvBioStatus;
     private TextView tvLockBadge;
 
-    private boolean ignoreSwitch = false;
     private int pendingAction = PENDING_NONE;
     private CancellationSignal cancelSig;
 
@@ -44,6 +48,56 @@ public class SecuritySettingsActivity extends Activity {
         return Math.round(TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()
         ));
+    }
+
+    private class PillToggle extends View {
+        private boolean checked = false;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF track = new RectF();
+
+        PillToggle(Context c) {
+            super(c);
+            setClickable(false);
+            setFocusable(false);
+        }
+
+        void setChecked(boolean c) {
+            if (this.checked != c) {
+                this.checked = c;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            setMeasuredDimension(dp(54), dp(30));
+        }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            float w = getWidth();
+            float h = getHeight();
+            float pad = dp(1);
+            track.set(pad, dp(2), w - pad, h - dp(2));
+            float rad = track.height() / 2f;
+
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(checked ? Color.parseColor("#1E8E4B") : Color.parseColor("#3E4656"));
+            cv.drawRoundRect(track, rad, rad, p);
+
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1.2f > 1f ? 1 : 1) + 0.5f);
+            p.setColor(checked ? Color.parseColor("#34C769") : Color.parseColor("#737E94"));
+            cv.drawRoundRect(track, rad, rad, p);
+
+            float r = (track.height() - dp(7)) / 2f;
+            float cx = checked ? (track.right - dp(3.5f > 3f ? 4 : 3) - r) : (track.left + dp(3.5f > 3f ? 4 : 3) + r);
+            float cy = track.centerY();
+
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.WHITE);
+            cv.drawCircle(cx, cy, r, p);
+        }
     }
 
     private GradientDrawable cardBg(String hex, int radDp, String strokeHex, int strokeDp) {
@@ -59,7 +113,7 @@ public class SecuritySettingsActivity extends Activity {
     private LinearLayout makeCard() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(cardBg("#1A1E26", 14, "#2A303E", 1));
+        c.setBackground(cardBg("#1A1E26", 14, "#2D3444", 1));
         c.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -69,10 +123,14 @@ public class SecuritySettingsActivity extends Activity {
         return c;
     }
 
-    private LinearLayout makeSwitchRow(String title, String sub, Switch sw) {
+    private LinearLayout makeToggleRow(String title, String sub, PillToggle toggle, TextView stateTv, View.OnClickListener clickListener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(2), dp(6), dp(2), dp(6));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(clickListener);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -94,9 +152,26 @@ public class SecuritySettingsActivity extends Activity {
         texts.addView(tvS, slp);
 
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.rightMargin = dp(10);
+        tlp.rightMargin = dp(12);
         row.addView(texts, tlp);
-        row.addView(sw);
+
+        LinearLayout swWrap = new LinearLayout(this);
+        swWrap.setOrientation(LinearLayout.VERTICAL);
+        swWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        swWrap.setClickable(false);
+        swWrap.setFocusable(false);
+        swWrap.addView(toggle);
+
+        stateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        stateTv.setTypeface(null, Typeface.BOLD);
+        stateTv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        stLp.topMargin = dp(2);
+        swWrap.addView(stateTv, stLp);
+
+        row.addView(swWrap);
         return row;
     }
 
@@ -172,7 +247,7 @@ public class SecuritySettingsActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(14), dp(14), dp(14), dp(24));
+        body.setPadding(dp(14), dp(14), dp(14), dp(26));
 
         // 1. Device Biometric Status Card
         LinearLayout statusCard = makeCard();
@@ -194,32 +269,43 @@ public class SecuritySettingsActivity extends Activity {
         statusCard.addView(tvBioStatus, bslp);
         body.addView(statusCard);
 
-        // 2. Main App Lock Card
+        // 2. Main App Lock Card (Whole row clickable!)
         LinearLayout lockCard = makeCard();
-        swAppLock = new Switch(this);
-        lockCard.addView(makeSwitchRow(
-            "App Lock (Fingerprint / Face ID)",
-            "MyTube kholte waqt Fingerprint, Face ID ya Phone Lock maangega",
-            swAppLock
+        tgAppLock = new PillToggle(this);
+        tvAppLockState = new TextView(this);
+        lockCard.addView(makeToggleRow(
+            "App Lock (Fingerprint / PIN)",
+            "Yahan tap karke MyTube ka lock ON ya OFF karein",
+            tgAppLock,
+            tvAppLockState,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { onAppLockRowTapped(); }
+            }
         ));
 
         View div1 = new View(this);
-        div1.setBackgroundColor(Color.parseColor("#2A303E"));
+        div1.setBackgroundColor(Color.parseColor("#2D3444"));
         LinearLayout.LayoutParams dlp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        dlp1.topMargin = dp(12);
-        dlp1.bottomMargin = dp(12);
+        dlp1.topMargin = dp(10);
+        dlp1.bottomMargin = dp(10);
         lockCard.addView(div1, dlp1);
 
-        swCredFallback = new Switch(this);
-        lockCard.addView(makeSwitchRow(
+        tgCredFallback = new PillToggle(this);
+        tvCredState = new TextView(this);
+        lockCard.addView(makeToggleRow(
             "Phone PIN / Pattern Fallback",
-            "Fingerprint/Face na chale to phone lock se kholne ki permission",
-            swCredFallback
+            "Fingerprint na chale to phone lock se kholne ki permission",
+            tgCredFallback,
+            tvCredState,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { onCredRowTapped(); }
+            }
         ));
         body.addView(lockCard);
 
         // 3. Auto-Lock Timer Card
         LinearLayout timerCard = makeCard();
+        timerCard.setClickable(true);
         timerCard.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showTimeoutDialog(); }
         });
@@ -252,13 +338,18 @@ public class SecuritySettingsActivity extends Activity {
         timerCard.addView(tRow);
         body.addView(timerCard);
 
-        // 4. Screen Privacy Card
+        // 4. Screen Privacy Card (Whole card clickable!)
         LinearLayout privCard = makeCard();
-        swFlagSecure = new Switch(this);
-        privCard.addView(makeSwitchRow(
+        tgFlagSecure = new PillToggle(this);
+        tvSecureState = new TextView(this);
+        privCard.addView(makeToggleRow(
             "Hide Preview & Block Screenshots",
-            "Recent Apps mein screen preview hide aur screenshot block karega",
-            swFlagSecure
+            "Recent Apps mein preview hide aur screenshot block karega",
+            tgFlagSecure,
+            tvSecureState,
+            new View.OnClickListener() {
+                @Override public void onClick(View v) { onSecureRowTapped(); }
+            }
         ));
         body.addView(privCard);
 
@@ -271,11 +362,11 @@ public class SecuritySettingsActivity extends Activity {
         tvActH.setTypeface(null, Typeface.BOLD);
         actCard.addView(tvActH);
 
-        Button btnTest = makeActionBtn("Test Fingerprint / Face Prompt", "#E67624", null);
+        Button btnTest = makeActionBtn("Test Fingerprint / PIN Prompt", "#E67624", null);
         btnTest.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                runVerification(PENDING_TEST, "Test Security Prompt", "Apna Fingerprint, Face ID ya PIN test karein");
+                runVerification(PENDING_TEST, "Test Security Prompt", "Apna Fingerprint ya Phone PIN test karein");
             }
         });
         actCard.addView(btnTest);
@@ -300,13 +391,13 @@ public class SecuritySettingsActivity extends Activity {
         actCard.addView(btnSys);
         body.addView(actCard);
 
-        // 6. Note Card
+        // 6. Honest Face Unlock Note Card
         LinearLayout noteCard = makeCard();
         TextView tvNote = new TextView(this);
         tvNote.setText(
-            "Face Unlock note: Android/HyperOS par third-party apps mein 2D Face Unlock dikhna OS policy par depend karta hai. "
-            + "Fingerprint aur Phone PIN/Pattern fallback backup ke taur par kaam karte hain.\n\n"
-            + "Anti-Tamper Shield (RASP): Official signed APK integrity check active hai."
+            "Face Unlock jaankari: Redmi/HyperOS ka 2D Face Unlock generally sirf system apps mein kaam karta hai "
+            + "aur 3rd-party app prompts mein hide rehta hai. Agar aapko Face Unlock se MyTube kholna hai, "
+            + "to phone ki Settings -> Apps -> App lock mein MyTube ko lock kar sakte hain."
         );
         tvNote.setTextColor(Color.parseColor("#9BA4B5"));
         tvNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -321,16 +412,19 @@ public class SecuritySettingsActivity extends Activity {
         setContentView(root);
 
         refreshUiState();
-        bindListeners();
+    }
+
+    private void applyToggleVisual(PillToggle tg, TextView tv, boolean on) {
+        tg.setChecked(on);
+        tv.setText(on ? "ON" : "OFF");
+        tv.setTextColor(on ? Color.parseColor("#34C769") : Color.parseColor("#9BA4B5"));
     }
 
     private void refreshUiState() {
-        ignoreSwitch = true;
         boolean en = AppLockManager.isEnabled(this);
-        swAppLock.setChecked(en);
-        swCredFallback.setChecked(AppLockManager.isAllowDeviceCred(this));
-        swFlagSecure.setChecked(AppLockManager.isFlagSecure(this));
-        ignoreSwitch = false;
+        applyToggleVisual(tgAppLock, tvAppLockState, en);
+        applyToggleVisual(tgCredFallback, tvCredState, AppLockManager.isAllowDeviceCred(this));
+        applyToggleVisual(tgFlagSecure, tvSecureState, AppLockManager.isFlagSecure(this));
 
         tvTimeoutVal.setText(AppLockManager.getTimeoutLabel(AppLockManager.getTimeoutSeconds(this)) + "  >");
         tvLockBadge.setText(en ? "LOCK ON" : "LOCK OFF");
@@ -345,7 +439,7 @@ public class SecuritySettingsActivity extends Activity {
         else bioTxt = "Check unavailable";
 
         String fp = AppLockManager.hasFingerprintHardware(this) ? "Supported" : "Not detected";
-        String face = AppLockManager.hasFaceHardware(this) ? "Supported (OS controlled)" : "OS / Hardware dependent";
+        String face = AppLockManager.hasFaceHardware(this) ? "System App Lock only (HyperOS)" : "OS / Hardware dependent";
         String pin = AppLockManager.isDeviceSecure(this) ? "Active" : "Set nahi hai";
 
         tvBioStatus.setText(
@@ -356,68 +450,45 @@ public class SecuritySettingsActivity extends Activity {
         );
     }
 
-    private void bindListeners() {
-        swAppLock.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (ignoreSwitch) return;
-                if (isChecked) {
-                    if (!AppLockManager.canAuthenticateAny(SecuritySettingsActivity.this)) {
-                        ignoreSwitch = true;
-                        swAppLock.setChecked(false);
-                        ignoreSwitch = false;
-                        new AlertDialog.Builder(SecuritySettingsActivity.this)
-                            .setTitle("Phone Lock Set Nahi Hai")
-                            .setMessage("App Lock ON karne ke liye pehle phone ki Settings mein Fingerprint, Face ID ya PIN/Pattern set karein.")
-                            .setPositiveButton("Open Settings", new DialogInterface.OnClickListener() {
-                                @Override public void onClick(DialogInterface d, int w) {
-                                    AppLockManager.openBiometricSettings(SecuritySettingsActivity.this);
-                                }
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                        return;
-                    }
-                    // Keep OFF until user completes live verification
-                    ignoreSwitch = true;
-                    swAppLock.setChecked(false);
-                    ignoreSwitch = false;
-                    runVerification(PENDING_ENABLE_LOCK, "Enable MyTube App Lock", "Lock ON karne ke liye verify karein");
-                } else {
-                    // Keep ON until user verifies identity before disabling
-                    ignoreSwitch = true;
-                    swAppLock.setChecked(true);
-                    ignoreSwitch = false;
-                    runVerification(PENDING_DISABLE_LOCK, "Disable MyTube App Lock", "Lock OFF karne ke liye verify karein");
-                }
+    private void onAppLockRowTapped() {
+        boolean currentlyEnabled = AppLockManager.isEnabled(this);
+        if (!currentlyEnabled) {
+            if (!AppLockManager.canAuthenticateAny(this)) {
+                new AlertDialog.Builder(this)
+                    .setTitle("Phone Lock Set Nahi Hai")
+                    .setMessage("App Lock ON karne ke liye pehle phone ki Settings mein Fingerprint ya PIN/Pattern set karein.")
+                    .setPositiveButton("Open Settings", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            AppLockManager.openBiometricSettings(SecuritySettingsActivity.this);
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+                return;
             }
-        });
+            runVerification(PENDING_ENABLE_LOCK, "Enable MyTube App Lock", "Lock ON karne ke liye verify karein");
+        } else {
+            runVerification(PENDING_DISABLE_LOCK, "Disable MyTube App Lock", "Lock OFF karne ke liye verify karein");
+        }
+    }
 
-        swCredFallback.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (ignoreSwitch) return;
-                if (!isChecked && AppLockManager.getBiometricStatus(SecuritySettingsActivity.this) != AppLockManager.BIO_READY) {
-                    ignoreSwitch = true;
-                    swCredFallback.setChecked(true);
-                    ignoreSwitch = false;
-                    Toast.makeText(SecuritySettingsActivity.this, "Pehle Fingerprint ya Face enroll karein!", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                AppLockManager.setAllowDeviceCred(SecuritySettingsActivity.this, isChecked);
-                Toast.makeText(SecuritySettingsActivity.this, isChecked ? "Phone PIN fallback ON" : "Sirf Biometric mode ON", Toast.LENGTH_SHORT).show();
-            }
-        });
+    private void onCredRowTapped() {
+        boolean next = !AppLockManager.isAllowDeviceCred(this);
+        if (!next && AppLockManager.getBiometricStatus(this) != AppLockManager.BIO_READY) {
+            Toast.makeText(this, "Pehle Fingerprint enroll karein!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AppLockManager.setAllowDeviceCred(this, next);
+        refreshUiState();
+        Toast.makeText(this, next ? "Phone PIN fallback ON" : "Sirf Biometric mode ON", Toast.LENGTH_SHORT).show();
+    }
 
-        swFlagSecure.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                if (ignoreSwitch) return;
-                AppLockManager.setFlagSecure(SecuritySettingsActivity.this, isChecked);
-                AppLockManager.applySecureWindowFlag(SecuritySettingsActivity.this);
-                Toast.makeText(SecuritySettingsActivity.this, isChecked ? "Screen preview hide & screenshot block ON" : "Screen privacy OFF", Toast.LENGTH_SHORT).show();
-            }
-        });
+    private void onSecureRowTapped() {
+        boolean next = !AppLockManager.isFlagSecure(this);
+        AppLockManager.setFlagSecure(this, next);
+        AppLockManager.applySecureWindowFlag(this);
+        refreshUiState();
+        Toast.makeText(this, next ? "Screen preview hide & screenshot block ON" : "Screen privacy OFF", Toast.LENGTH_SHORT).show();
     }
 
     private void showTimeoutDialog() {
