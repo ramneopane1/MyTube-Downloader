@@ -1,7 +1,7 @@
 # MyTube-Downloader PROJECT MAP (Auto-Generated)
-Updated : 2026-12-17 15:26
+Updated : 2026-12-17 15:34
 Version : 20.6
-LastGit : 3d454d6 v20.5: add WebView fullscreen support and smart orientation in BrowserSnifferActivity
+LastGit : 6557016 v20.6: add Biometric App Lock (Fingerprint/Face/PIN) and Security Settings
 
 ## 1. KEY REPO FILES
 - .github/workflows/build.yml (208 lines)

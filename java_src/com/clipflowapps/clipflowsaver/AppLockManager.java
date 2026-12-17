@@ -395,7 +395,7 @@ public class AppLockManager {
                                 if (legacyCredBtn) {
                                     listener.onRequestLegacyDeviceCred();
                                 } else {
-                                    listener.onError(BiometricPrompt.ERROR_NEGATIVE_BUTTON, "Cancelled");
+                                    listener.onError(13, "Cancelled");
                                 }
                             }
                         }
