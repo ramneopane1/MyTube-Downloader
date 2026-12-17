@@ -38,6 +38,12 @@ jobs:
           echo "hash=$HASH" >> "$GITHUB_OUTPUT"
           echo "Stable Buildozer dep hash: $HASH"
 
+      - name: Free Disk Space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/share/miniconda /opt/az /usr/local/share/powershell /opt/microsoft /usr/local/julia* /usr/local/lib/android/sdk/ndk* /usr/local/lib/android/sdk/system-images 2>/dev/null || true
+          df -h /
+
       - name: Cache Buildozer
         uses: actions/cache@v4
         with:
