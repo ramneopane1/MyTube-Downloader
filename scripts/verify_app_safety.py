@@ -182,6 +182,18 @@ else:
                     if hv != ver:
                         err("build.yml", f"L{i} hardcoded v{hv} != buildozer.spec v{ver}")
 
+# 9. Instagram audio & multi-format protection
+main_ig_p = ROOT / "main.py"
+if main_ig_p.exists():
+    mig = read(main_ig_p)
+    for needle, desc in [
+        ("_keep_ig_ytdlp", "IG fallback can overwrite valid yt-dlp video+MP3 formats"),
+        ("_ig_has_audio_rank", "IG Method 4 lacks muxed-audio priority (silent video-only risk)"),
+        ("ig_anon", "IG anonymous-first yt-dlp retry missing"),
+    ]:
+        if needle not in mig:
+            err("main.py", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

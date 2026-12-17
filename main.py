@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v20.9_click_guard]
+            try:  # [v21.0_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -813,17 +813,33 @@ def _extract_instagram_fallback_v174(url):
                         continue
                     v_url = ""
                     fmts = ent.get("formats") or []
+                    def _ig_has_audio_rank(f_obj):
+                        ac = str(f_obj.get("acodec") or "").lower()
+                        if ac and ac != "none":
+                            return 2
+                        if not ac:
+                            return 1
+                        return 0
                     mp4s = [
                         f for f in fmts
                         if isinstance(f, dict) and f.get("url")
-                        and str(f.get("vcodec") or "") != "none"
-                        and str(f.get("ext") or "") in ("mp4", "webm", "mov")
+                        and str(f.get("vcodec") or "").lower() != "none"
+                        and str(f.get("ext") or "").lower() in ("mp4", "webm", "mov")
                     ]
                     if mp4s:
-                        mp4s.sort(key=lambda f: (int(f.get("height") or 0), int(f.get("tbr") or 0)), reverse=True)
+                        mp4s.sort(key=lambda f: (_ig_has_audio_rank(f), int(f.get("height") or 0), float(f.get("tbr") or 0)), reverse=True)
                         v_url = mp4s[0]["url"]
                     elif ent.get("url") and str(ent.get("ext") or "").lower() in ("mp4", "webm", "mov"):
                         v_url = ent["url"]
+                    auds = [
+                        f for f in fmts
+                        if isinstance(f, dict) and f.get("url")
+                        and str(f.get("vcodec") or "").lower() == "none"
+                        and str(f.get("acodec") or "").lower() not in ("", "none")
+                    ]
+                    if auds:
+                        auds.sort(key=lambda f: (1 if str(f.get("ext") or "").lower() in ("m4a", "mp3", "aac") else 0, float(f.get("abr") or f.get("tbr") or 0)), reverse=True)
+                        _add_a(auds[0]["url"])
                     if v_url:
                         _add_v(v_url)
                     else:
@@ -2594,6 +2610,8 @@ def parse_formats(formats, duration=0, info_headers=None, info_obj=None):
         if is_video and height:
             q = min(width, height) if (width and height) else height
             if q < 360: continue
+            if (not is_audio) and str(raw_a or "").lower() == "none" and (not best_any_audio_id) and fallback_combined_id:
+                continue
             is_mp4 = (ext == "mp4"); is_avc = "avc" in str(raw_v or "").lower()
             score = (2 if is_audio else 1, 2 if is_mp4 else 0, 1 if is_avc else 0, size)
             prev = video_by_h.get(q)
@@ -2615,6 +2633,12 @@ def parse_formats(formats, duration=0, info_headers=None, info_obj=None):
             if not fallback_combined_id: fallback_combined_id = fid
 
     mp3_src_id = best_m4a_id or best_any_audio_id or fallback_combined_id
+    if not mp3_src_id and video_by_h:
+        for _, _, _vfid, _nm, _aid, _ in sorted(video_by_h.values(), key=lambda x: x[1], reverse=True):
+            _fo = fmt_by_id.get(_vfid) or {}
+            if str(_fo.get("acodec") or "").lower() != "none":
+                mp3_src_id = _vfid
+                break
     if not mp3_src_id and fallback_generic_videos:
         mp3_src_id = max(fallback_generic_videos, key=lambda x: x[0])[1]
     dur = float(duration or 0)
@@ -2789,7 +2813,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="20.9"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.0"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2813,7 +2837,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "20.9")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.0")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3725,7 +3749,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "20.9.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.0.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -3797,7 +3821,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v20.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v21.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -5162,9 +5186,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v20.9"
+        self.title = "MyTube Downloader v21.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v20.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v21.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -5476,7 +5500,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v20.9[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.0[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -6977,7 +7001,16 @@ class MyTubeApp(App):
     def _orig_fetch_formats(self, url, target_ui="app", custom_headers=None, fallback_title="", is_direct=False):
         if target_ui == "overlay": time.sleep(0.05)
         is_yt = ("youtube.com" in url.lower() or "youtu.be" in url.lower())
-        candidates = [None, ["android_sdkless"]] if is_yt else [None]
+        is_ig = ("instagram.com" in url.lower() or "instagr.am" in url.lower())
+        _ig_wv_ck_top = ""
+        if is_ig:
+            try: url = resolve_instagram_share_url(url)
+            except Exception: pass
+            try: _ig_wv_ck_top = get_webview_cookie_header('https://www.instagram.com/') or ""
+            except Exception: _ig_wv_ck_top = ""
+            candidates = ["ig_anon", "ig_cookie"] if _ig_wv_ck_top else ["ig_anon"]
+        else:
+            candidates = [None, ["android_sdkless"]] if is_yt else [None]
         best_result = None; last_err = None
 
         for idx, client in enumerate(candidates):
@@ -6985,26 +7018,25 @@ class MyTubeApp(App):
                 opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "nocheckcertificate": True, "skip_download": True, "ignore_no_formats_error": True, "socket_timeout": 8, "retries": 0, "extractor_retries": 0, "logger": SilentLogger()}
                 if custom_headers: opts["http_headers"] = dict(custom_headers)
                 if is_yt: opts["extractor_args"] = {"youtube": {"skip": ["hls", "dash", "translated_subs"]}}
-                if client is not None: opts["extractor_args"] = {"youtube": {"player_client": client, "skip": ["hls", "dash", "translated_subs"]}}
-                if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
-                    url = resolve_instagram_share_url(url)
+                if client is not None and not is_ig: opts["extractor_args"] = {"youtube": {"player_client": client, "skip": ["hls", "dash", "translated_subs"]}}
+                if is_ig:
                     # PLACEHOLDER_URL_GUARD_V89
                     if any(ch in str(url or '') for ch in ('{', '}', '<', '>')):
                         raise RuntimeError('Galat code/placeholder link hai. Clear dabakar asli link paste karein.')
                     opts['nocheckcertificate'] = True
                     opts['retries'] = 0
                     opts['extractor_retries'] = 0
-                    opts['socket_timeout'] = 5
+                    opts['socket_timeout'] = 8
                     if '/p/' in str(url).lower() and not any(k in str(url).lower() for k in ('/reel/', '/reels/', '/tv/')):
                         raise RuntimeError('IG_FAST_PATH_V87')
-                    _ig_wv_ck = get_webview_cookie_header('https://www.instagram.com/')
-                    if _ig_wv_ck:
-                        _ig_hdrs = opts.setdefault('http_headers', {})
-                        _ig_hdrs['Cookie'] = _ig_wv_ck
-                        _m_cs = re.search(r'(?:^|;\s*)csrftoken=([^;]+)', _ig_wv_ck)
+                    _ig_hdrs = opts.setdefault('http_headers', {})
+                    _ig_hdrs.setdefault('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+                    _ig_hdrs['X-IG-App-ID'] = '936619743392459'
+                    if client == 'ig_cookie' and _ig_wv_ck_top:
+                        _ig_hdrs['Cookie'] = _ig_wv_ck_top
+                        _m_cs = re.search(r'(?:^|;\s*)csrftoken=([^;]+)', _ig_wv_ck_top)
                         if _m_cs:
                             _ig_hdrs['X-CSRFToken'] = _m_cs.group(1).strip()
-                        _ig_hdrs['X-IG-App-ID'] = '936619743392459'
                         _ig_ck_file = write_instagram_cookiefile()
                         if _ig_ck_file:
                             opts['cookiefile'] = _ig_ck_file
@@ -7019,12 +7051,15 @@ class MyTubeApp(App):
                 if isinstance(info.get("http_headers"), dict): merged_hdrs.update(info.get("http_headers"))
                 if custom_headers: merged_hdrs.update(custom_headers)
                 v_items, mp3_items = parse_formats(info.get("formats", []), info.get("duration", 0), merged_hdrs or None, info_obj=info)
-                score = (len(v_items), len(mp3_items))
+                score = (1 if len(mp3_items) > 0 else 0, len(v_items), len(mp3_items))
                 if (len(v_items) + len(mp3_items)) > 0 and (not best_result or score > best_result[0]):
                     t_title = info.get("title") or fallback_title or "Web Video"
                     if t_title.lower() in ("index", "master", "playlist", "video") and fallback_title: t_title = fallback_title
-                    best_result = (score, t_title, info.get("thumbnail", ""), v_items, mp3_items, client)
-                if (len(v_items) >= 1) or (len(mp3_items) >= 1): break
+                    best_result = (score, t_title, info.get("thumbnail", ""), v_items, mp3_items, (None if is_ig else client))
+                if is_ig:
+                    if len(v_items) >= 1 and len(mp3_items) >= 1: break
+                elif (len(v_items) >= 1) or (len(mp3_items) >= 1):
+                    break
             except Exception as e:
                 last_err = ('Instagram post load nahi ho payi, Dubara Try karein.' if 'IG_FAST_PATH_V87' in str(e) else str(e))
                 if idx == 0 and is_yt: pass
@@ -7042,7 +7077,14 @@ class MyTubeApp(App):
                 _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, u, ext) in _pitems]
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
         _ig_ok = False
-        if 'instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower():
+        _keep_ig_ytdlp = bool(
+            best_result
+            and isinstance(best_result, tuple)
+            and len(best_result) >= 5
+            and len(best_result[3]) > 0
+            and (len(best_result[4]) > 0 or any(bool(x[3]) for x in best_result[3]))
+        )
+        if (not _keep_ig_ytdlp) and ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower()):
             try:
                 _ig_photos = extract_instagram_photos(url)
             except Exception:
