@@ -38,15 +38,18 @@ public class AppLockManager {
     public static final int BIO_UNAVAILABLE = 3;
 
     public static final int REQ_DEVICE_CRED = 7041;
-
-    private static final long UNLOCK_GRACE_MS = 2500L;
+    private static final long UNLOCK_GRACE_MS = 5000L;
+    private static final long BIO_PROMPT_GUARD_MS = 60000L;
 
     private static volatile boolean sCallbacksRegistered = false;
     private static volatile boolean sInitialLaunchDone = false;
     private static volatile boolean sLocked = false;
+    private static volatile boolean sSessionUnlocked = false;
     private static volatile boolean sInConfigChange = false;
     private static volatile boolean sBackgrounded = false;
     private static volatile boolean sDeviceCredInFlight = false;
+    private static volatile boolean sBioPromptInFlight = false;
+    private static volatile long sBioPromptStartElapsed = 0L;
     private static final Set<Integer> sStartedIds = new HashSet<>();
     private static volatile long sLastBgElapsed = 0L;
     private static volatile long sJustUnlockedAtElapsed = 0L;
@@ -57,6 +60,12 @@ public class AppLockManager {
         void onFailedAttempt();
         void onError(int code, String message);
         void onRequestLegacyDeviceCred();
+    }
+
+    private static boolean isBioPromptActive() {
+        return sBioPromptInFlight
+            && sBioPromptStartElapsed > 0L
+            && (SystemClock.elapsedRealtime() - sBioPromptStartElapsed) < BIO_PROMPT_GUARD_MS;
     }
 
     private static SharedPreferences prefs(Context ctx) {
@@ -72,6 +81,7 @@ public class AppLockManager {
         prefs(ctx).edit().putBoolean(KEY_ENABLED, enabled).apply();
         sInitialLaunchDone = true;
         sLocked = false;
+        sSessionUnlocked = true;
         sBackgrounded = false;
         sLastBgElapsed = 0L;
         sJustUnlockedAtElapsed = SystemClock.elapsedRealtime();
@@ -123,9 +133,12 @@ public class AppLockManager {
 
     public static void markUnlocked() {
         sLocked = false;
+        sSessionUnlocked = true;
         sBackgrounded = false;
         sInConfigChange = false;
         sDeviceCredInFlight = false;
+        sBioPromptInFlight = false;
+        sBioPromptStartElapsed = 0L;
         sLastBgElapsed = 0L;
         sJustUnlockedAtElapsed = SystemClock.elapsedRealtime();
     }
@@ -259,13 +272,17 @@ public class AppLockManager {
 
                 if (isLockActivity(activity)) return;
 
+                int timeoutSec = getTimeoutSeconds(activity);
+                if (timeoutSec < 0 && sSessionUnlocked) {
+                    return;
+                }
+
                 long now = SystemClock.elapsedRealtime();
                 boolean outsideGrace = (sJustUnlockedAtElapsed == 0L)
                     || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
 
-                if (returningFromBg && outsideGrace && !sDeviceCredInFlight
+                if (returningFromBg && outsideGrace && !sDeviceCredInFlight && !isBioPromptActive()
                     && isEnabled(activity) && !isSilentColdShare(activity)) {
-                    int timeoutSec = getTimeoutSeconds(activity);
                     if (timeoutSec == 0) {
                         if (canAuthenticateAny(activity)) {
                             sLocked = true;
@@ -311,7 +328,7 @@ public class AppLockManager {
                     sLastBgElapsed = now;
                     boolean outsideGrace = (sJustUnlockedAtElapsed == 0L)
                         || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
-                    if (outsideGrace && !sDeviceCredInFlight
+                    if (outsideGrace && !sDeviceCredInFlight && !isBioPromptActive()
                         && isEnabled(activity) && getTimeoutSeconds(activity) == 0
                         && canAuthenticateAny(activity)) {
                         sLocked = true;
@@ -337,6 +354,9 @@ public class AppLockManager {
         if (isSilentColdShare(act)) {
             return;
         }
+        if (getTimeoutSeconds(act) < 0 && sSessionUnlocked) {
+            return;
+        }
         if (!sInitialLaunchDone) {
             sInitialLaunchDone = true;
             if (isEnabled(act) && canAuthenticateAny(act)) {
@@ -355,6 +375,9 @@ public class AppLockManager {
         if (isSilentColdShare(act)) {
             return;
         }
+        if (getTimeoutSeconds(act) < 0 && sSessionUnlocked) {
+            return;
+        }
         if (!sInitialLaunchDone) {
             sInitialLaunchDone = true;
             if (isEnabled(act) && canAuthenticateAny(act)) {
@@ -369,7 +392,7 @@ public class AppLockManager {
     public static void launchLockScreen(Activity act) {
         if (act == null || act.isFinishing() || isShareProxy(act) || isLockActivity(act)) return;
         long now = SystemClock.elapsedRealtime();
-        if (now - sLastLaunchMs < 550L) return;
+        if (now - sLastLaunchMs < 800L) return;
         sLastLaunchMs = now;
         try {
             Intent it = new Intent(act, AppLockActivity.class);
@@ -454,6 +477,8 @@ public class AppLockManager {
                         new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface dialog, int which) {
+                                sBioPromptInFlight = false;
+                                sBioPromptStartElapsed = 0L;
                                 if (legacyCredBtn) {
                                     listener.onRequestLegacyDeviceCred();
                                 } else {
@@ -465,9 +490,13 @@ public class AppLockManager {
                 }
 
                 CancellationSignal sig = new CancellationSignal();
+                sBioPromptStartElapsed = SystemClock.elapsedRealtime();
+                sBioPromptInFlight = true;
                 b.build().authenticate(sig, exec, new BiometricPrompt.AuthenticationCallback() {
                     @Override
                     public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        sBioPromptInFlight = false;
+                        sBioPromptStartElapsed = 0L;
                         listener.onSuccess();
                     }
 
@@ -478,6 +507,8 @@ public class AppLockManager {
 
                     @Override
                     public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        sBioPromptInFlight = false;
+                        sBioPromptStartElapsed = 0L;
                         String msg = (errString != null && errString.length() > 0)
                             ? errString.toString() : "Verification cancel ho gaya";
                         listener.onError(errorCode, msg);
@@ -485,6 +516,8 @@ public class AppLockManager {
                 });
                 return sig;
             } catch (Throwable t) {
+                sBioPromptInFlight = false;
+                sBioPromptStartElapsed = 0L;
                 if (allowDeviceCred && credReady) {
                     listener.onRequestLegacyDeviceCred();
                     return null;

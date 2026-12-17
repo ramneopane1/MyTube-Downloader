@@ -160,7 +160,8 @@ public class SecuritySettingsActivity extends Activity {
         swWrap.setGravity(Gravity.CENTER_HORIZONTAL);
         swWrap.setClickable(false);
         swWrap.setFocusable(false);
-        swWrap.addView(toggle);
+        swWrap.setMinimumWidth(dp(58));
+        swWrap.addView(toggle, new LinearLayout.LayoutParams(dp(54), dp(30)));
 
         stateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         stateTv.setTypeface(null, Typeface.BOLD);
@@ -171,7 +172,7 @@ public class SecuritySettingsActivity extends Activity {
         stLp.topMargin = dp(2);
         swWrap.addView(stateTv, stLp);
 
-        row.addView(swWrap);
+        row.addView(swWrap, new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT));
         return row;
     }
 

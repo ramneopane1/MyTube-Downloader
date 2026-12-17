@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+import pathlib, py_compile, re, sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+JDIR = ROOT / "java_src/com/clipflowapps/clipflowsaver"
+errors = []
+
+def err(scope, msg):
+    errors.append(f"[{scope}] {msg}")
+
+def read(p):
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+def check_java_braces(src):
+    opens = 0
+    closes = 0
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if c == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        if c == '"':
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if c == "'":
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == "'":
+                    i += 1
+                    break
+                i += 1
+            continue
+        if c == "{":
+            opens += 1
+        elif c == "}":
+            closes += 1
+        i += 1
+    return opens, closes
+
+spec_txt = read(ROOT / "buildozer.spec") if (ROOT / "buildozer.spec").exists() else ""
+has_androidx_bio = "androidx.biometric" in spec_txt
+
+# 1. All Java files: compile-safety + brace balance
+if not JDIR.exists():
+    err("java_src", "Java source directory missing")
+else:
+    for jf in sorted(JDIR.glob("*.java")):
+        txt = read(jf)
+        if "BiometricPrompt.ERROR_NEGATIVE_BUTTON" in txt:
+            err(jf.name, "Banned symbol BiometricPrompt.ERROR_NEGATIVE_BUTTON found (use numeric 13)")
+        if "import androidx.biometric." in txt and not has_androidx_bio:
+            err(jf.name, "Uses androidx.biometric without gradle dependency in buildozer.spec")
+        o, c = check_java_braces(txt)
+        if o != c:
+            err(jf.name, f"Java brace mismatch: open={o} close={c}")
+
+# 2. AppLockManager anti-loop invariants
+alm_p = JDIR / "AppLockManager.java"
+if not alm_p.exists():
+    err("AppLockManager", "Missing AppLockManager.java")
+else:
+    alm = read(alm_p)
+    for needle, desc in [
+        ("sStartedIds", "HashSet activity tracking missing"),
+        ("UNLOCK_GRACE_MS", "Post-unlock grace window missing"),
+        ("sSessionUnlocked", "Session unlock guard missing"),
+        ("sDeviceCredInFlight", "Device PIN in-flight guard missing"),
+        ("sBioPromptInFlight", "Biometric prompt in-flight guard missing"),
+        ("isSilentColdShare", "Silent share exemption missing"),
+    ]:
+        if needle not in alm:
+            err("AppLockManager", desc)
+    if "Long.MAX_VALUE" in alm:
+        err("AppLockManager", "Long.MAX_VALUE elapsed fallback re-introduced (causes infinite re-lock loop)")
+
+# 3. AppLockActivity invariants
+ala_p = JDIR / "AppLockActivity.java"
+if ala_p.exists():
+    ala = read(ala_p)
+    for needle, desc in [
+        ("runOnUiThread", "UI thread guard missing in biometric callbacks"),
+        ("unlockedDone", "Double-unlock guard missing"),
+        ("AppLockManager.markUnlocked()", "markUnlocked() call missing"),
+    ]:
+        if needle not in ala:
+            err("AppLockActivity", desc)
+
+# 4. SecuritySettingsActivity toggle clipping & visibility invariants
+sec_p = JDIR / "SecuritySettingsActivity.java"
+if sec_p.exists():
+    sec = read(sec_p)
+    for bad, desc in [
+        ("swWrap.addView(toggle);", "Unconstrained PillToggle width (causes clipping)"),
+        ("row.addView(swWrap);", "Unconstrained toggle wrapper width (causes clipping)"),
+        ("new Switch(this)", "Stock Switch used on dark card (nearly invisible on HyperOS)"),
+    ]:
+        if bad in sec:
+            err("SecuritySettingsActivity", desc)
+    for needle, desc in [
+        ("new LinearLayout.LayoutParams(dp(54), dp(30))", "Explicit 54x30dp PillToggle LayoutParams missing"),
+        ("new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT)", "Explicit 58dp swWrap LayoutParams missing"),
+    ]:
+        if needle not in sec:
+            err("SecuritySettingsActivity", desc)
+
+# 5. BrowserSnifferActivity fullscreen invariants
+br_p = JDIR / "BrowserSnifferActivity.java"
+if br_p.exists():
+    br = read(br_p)
+    for needle, desc in [
+        ("onShowCustomView", "WebView fullscreen handler onShowCustomView missing"),
+        ("onHideCustomView", "WebView fullscreen exit handler onHideCustomView missing"),
+    ]:
+        if needle not in br:
+            err("BrowserSnifferActivity", desc)
+
+# 6. Manifest registration & backup safety in ci_patch.py
+cp_p = ROOT / "ci_patch.py"
+if cp_p.exists():
+    cp = read(cp_p)
+    for needle, desc in [
+        ("com.clipflowapps.clipflowsaver.AppLockActivity", "AppLockActivity not registered"),
+        ("com.clipflowapps.clipflowsaver.SecuritySettingsActivity", "SecuritySettingsActivity not registered"),
+        ("com.clipflowapps.clipflowsaver.BrowserSnifferActivity", "BrowserSnifferActivity not registered"),
+        ("com.clipflowapps.clipflowsaver.PrivateLockerActivity", "PrivateLockerActivity not registered"),
+        ("android.permission.USE_BIOMETRIC", "USE_BIOMETRIC permission missing"),
+        ("android.permission.USE_FINGERPRINT", "USE_FINGERPRINT permission missing"),
+        ('allowBackup="false"', "allowBackup=false protection missing"),
+    ]:
+        if needle not in cp:
+            err("ci_patch.py", desc)
+
+# 7. Python syntax checks
+for pf in ("main.py", "ci_patch.py"):
+    pp = ROOT / pf
+    if pp.exists():
+        try:
+            py_compile.compile(str(pp), doraise=True)
+        except py_compile.PyCompileError as e:
+            err(pf, f"Python syntax error: {e}")
+
+# 8. Version consistency across buildozer.spec, main.py, and build.yml
+m_ver = re.search(r"(?m)^\s*version\s*=\s*([0-9]+\.[0-9]+)", spec_txt)
+if not m_ver:
+    err("buildozer.spec", "version = X.Y line missing")
+else:
+    ver = m_ver.group(1)
+    main_p = ROOT / "main.py"
+    if main_p.exists():
+        found_main = set(re.findall(r"MyTube Downloader v([0-9]+\.[0-9]+)", read(main_p)))
+        bad_main = sorted(v for v in found_main if v != ver)
+        if bad_main:
+            err("main.py", f"Version mismatch vs buildozer.spec (v{ver}): found {bad_main}")
+    wf_p = ROOT / ".github/workflows/build.yml"
+    if wf_p.exists():
+        wf = read(wf_p)
+        for i, ln in enumerate(wf.splitlines(), 1):
+            if re.search(r"^\s*(?:TAG|OUT_APK|RELEASE_TAG)\s*=", ln) or "tag_name:" in ln:
+                for hv in re.findall(r"v([0-9]+\.[0-9]+)", ln):
+                    if hv != ver:
+                        err("build.yml", f"L{i} hardcoded v{hv} != buildozer.spec v{ver}")
+
+if errors:
+    print("!!! APP SAFETY GUARD FAILED !!!")
+    for e in errors:
+        print(" - " + e)
+    sys.exit(1)
+
+print("[PASS] All permanent MyTube safety, AppLock, UI & version-sync checks passed!")
