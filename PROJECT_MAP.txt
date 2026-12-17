@@ -1,12 +1,14 @@
 # MyTube-Downloader PROJECT MAP (Auto-Generated)
-Updated : 2026-12-17 14:53
-Version : 20.5
-LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
+Updated : 2026-12-17 15:26
+Version : 20.6
+LastGit : 3d454d6 v20.5: add WebView fullscreen support and smart orientation in BrowserSnifferActivity
 
 ## 1. KEY REPO FILES
 - .github/workflows/build.yml (208 lines)
 - buildozer.spec (26 lines)
-- ci_patch.py (428 lines)
+- ci_patch.py (430 lines)
+- java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
+- java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (460 lines)
 - java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
 - java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java (859 lines)
 - java_src/com/clipflowapps/clipflowsaver/BrowserCommandListener.java (5 lines)
@@ -24,6 +26,7 @@ LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
 - java_src/com/clipflowapps/clipflowsaver/PrivateLockerActivity.java (1634 lines)
 - java_src/com/clipflowapps/clipflowsaver/ProAudioPlayer.java (4002 lines)
 - java_src/com/clipflowapps/clipflowsaver/ProVideoPlayer.java (2093 lines)
+- java_src/com/clipflowapps/clipflowsaver/SecuritySettingsActivity.java (523 lines)
 - java_src/com/clipflowapps/clipflowsaver/ShareBridge.java (93 lines)
 - java_src/com/clipflowapps/clipflowsaver/ShareProxyActivity.java (66 lines)
 - java_src/com/clipflowapps/clipflowsaver/ShareUrlListener.java (5 lines)
@@ -36,7 +39,7 @@ LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
 - java_src/com/clipflowapps/clipflowsaver/YMusicDownloadSheet.java (672 lines)
 - java_src/com/clipflowapps/clipflowsaver/YMusicOnlineActivity.java (4052 lines)
 - java_src/com/clipflowapps/clipflowsaver/YouTubeBetaController.java (1060 lines)
-- main.py (7410 lines)
+- main.py (7440 lines)
 - scripts/bump_version.py (31 lines)
 - scripts/gen_project_map.py (171 lines)
 - scripts/safe_patch.py (33 lines)
@@ -46,6 +49,11 @@ LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
 - track_build.py (242 lines)
 
 ## 2. SCRIPTS & CORE GUARD RULES
+### java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
+### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (460 lines)
+  L5: import android.app.KeyguardManager;
+  L131: KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+  L331: KeyguardManager km = (KeyguardManager) act.getSystemService(Context.KEYGUARD_SERVICE);
 ### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
   L27: public class AppSecurityGuard {
   L30: private static final String PREF_SEC = "mt_sec_guard_v2";
@@ -110,7 +118,7 @@ LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
   L67: errors.append(f"MISSING FILE: {name}")
   L72: errors.append(f"LOCK BROKEN in {name}: missing `{req}`")
 
-## 3. main.py BLUEPRINT (7410 lines)
+## 3. main.py BLUEPRINT (7440 lines)
 ### Local Bridge HTTP Routes
   L4432: /prewarm
   L4439: /more
@@ -139,9 +147,9 @@ LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
   L2791: # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
   L3781: # [MYTUBE_HOOK:FORMATS_LOCK]
   L5224: # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB_BTN]
-  L5330: # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB]
-  L5829: # [MYTUBE_HOOK:PY_STALE_SHARE_OVERLAY_FIX]
-  L5830: # [MYTUBE_HOOK:PY_V170_BG_WATCHDOG_AND_INTENT_WIPE]
+  L5335: # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB]
+  L5834: # [MYTUBE_HOOK:PY_STALE_SHARE_OVERLAY_FIX]
+  L5835: # [MYTUBE_HOOK:PY_V170_BG_WATCHDOG_AND_INTENT_WIPE]
 ### Key Functions & Methods
   L9:     def debug()
   L10:     def warning()
@@ -256,77 +264,137 @@ LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
   L5092:     def load_app_state()
   L5099:     def clear_session_ui()
   L5139:     def build()
-  L5298:     def open_device_audio_library()
-  L5312:     def open_device_media_library()
-  L5329:     def open_media_library_popup()
-  L5384:     def open_youtube_beta_hub()
-  L5387:     def open_ymusic_online_hub()
-  L5415:     def _ym_paint_box()
-  L5439:     def _ym_style_btn()
-  L5458:     def _apply_ymusic_home_theme()
-  L5538:     def on_url_text_change()
-  L5540:     def update_overlay_button()
-  L5547:     def refresh_multi_dl_ui()
-  L5565:     def stop_all_downloads()
-  L5574:     def is_job_cancelled()
-  L5582:     def start_overlay_fetch()
-  L5597:     def on_bridge_share_url()
-  L5623:     def on_browser_command()
-  L5644:     def check_pending_sniffed()
-  L5660:     def _orig_dismiss_native_overlay()
-  L5679:     def _orig_show_native_overlay()
-  L5803:     def clear_link()
-  L5805:     def reopen_last_popup()
-  L5809:     def show_complete_popup()
-  L5823:     def paste_link()
-  L5831:     def _get_android_activity()
-  L5843:     def _clear_stale_share_intent()
-  L5897:     def _is_history_intent()
-  L5905:     def _cancel_ov_timers()
-  L5913:     def handle_cold_intent()
-  L5988:     def on_new_intent()
-  L6013:     def show_native_overlay()
-  L6051:     def dismiss_native_overlay()
-  L6061:     def fetch_formats()
-  L6085:     def _orig_handle_cold_intent()
-  L6129:     def request_needed_permissions()
-  L6144:     def on_start()
-  L6220:     def on_pause()
-  L6226:     def _sync_mini_player()
-  L6248:     def _mini_toggle_play()
-  L6256:     def _mini_skip_next()
-  L6265:     def _open_eq_sound_popup()
-  L6329:     def on_resume()
-  L6358:     def on_stop()
-  L6365:     def _orig_on_new_intent()
-  L6371:     def start_fetch_in_app()
-  L6389:     def check_easy_setup()
-  L6401:     def refresh_easy_setup()
-  L6408:     def open_whatsapp_status()
-  L6419:     def open_downloads_library()
-  L6429:     def _read_clipboard_url()
-  L6441:     def check_clipboard_banner()
-  L6470:     def use_clipboard_banner()
-  L6480:     def dismiss_clipboard_banner()
-  L6496:     def safe_paste_link()
-  L6515:     def _show_clipboard_detect_popup()
-  L6582:     def open_studio_tools()
-  L6599:     def open_private_locker()
-  L6609:     def cancel_playlist_queue()
-  L6616:     def maybe_handle_playlist_url()
-  L6658:     def open_playlist_picker()
-  L6798:     def start_playlist_queue()
-  L6885:     def check_app_update()
-  L6894:     def init_auto_updater()
-  L6901:     def _show_update_popup()
-  L6947:     def _orig_fetch_formats()
-  L7089:     def set_status()
-  L7093:     def show_quality_popup()
-  L7114:     def start_download_bg()
-  L7129:     def cleanup_job_files()
-  L7134:     def download_worker()
+  L5303:     def open_device_audio_library()
+  L5317:     def open_device_media_library()
+  L5334:     def open_media_library_popup()
+  L5389:     def open_youtube_beta_hub()
+  L5392:     def open_ymusic_online_hub()
+  L5420:     def _ym_paint_box()
+  L5444:     def _ym_style_btn()
+  L5463:     def _apply_ymusic_home_theme()
+  L5543:     def on_url_text_change()
+  L5545:     def update_overlay_button()
+  L5552:     def refresh_multi_dl_ui()
+  L5570:     def stop_all_downloads()
+  L5579:     def is_job_cancelled()
+  L5587:     def start_overlay_fetch()
+  L5602:     def on_bridge_share_url()
+  L5628:     def on_browser_command()
+  L5649:     def check_pending_sniffed()
+  L5665:     def _orig_dismiss_native_overlay()
+  L5684:     def _orig_show_native_overlay()
+  L5808:     def clear_link()
+  L5810:     def reopen_last_popup()
+  L5814:     def show_complete_popup()
+  L5828:     def paste_link()
+  L5836:     def _get_android_activity()
+  L5848:     def _clear_stale_share_intent()
+  L5902:     def _is_history_intent()
+  L5910:     def _cancel_ov_timers()
+  L5918:     def handle_cold_intent()
+  L5993:     def on_new_intent()
+  L6018:     def show_native_overlay()
+  L6056:     def dismiss_native_overlay()
+  L6066:     def fetch_formats()
+  L6090:     def _orig_handle_cold_intent()
+  L6134:     def request_needed_permissions()
+  L6149:     def on_start()
+  L6232:     def on_pause()
+  L6238:     def _sync_mini_player()
+  L6260:     def _mini_toggle_play()
+  L6268:     def _mini_skip_next()
+  L6277:     def _open_eq_sound_popup()
+  L6341:     def on_resume()
+  L6378:     def on_stop()
+  L6385:     def _orig_on_new_intent()
+  L6391:     def start_fetch_in_app()
+  L6409:     def check_easy_setup()
+  L6421:     def refresh_easy_setup()
+  L6428:     def open_whatsapp_status()
+  L6439:     def open_downloads_library()
+  L6449:     def _read_clipboard_url()
+  L6461:     def check_clipboard_banner()
+  L6490:     def use_clipboard_banner()
+  L6500:     def dismiss_clipboard_banner()
+  L6516:     def safe_paste_link()
+  L6535:     def _show_clipboard_detect_popup()
+  L6602:     def open_studio_tools()
+  L6619:     def open_private_locker()
+  L6629:     def open_security_settings()
+  L6639:     def cancel_playlist_queue()
+  L6646:     def maybe_handle_playlist_url()
+  L6688:     def open_playlist_picker()
+  L6828:     def start_playlist_queue()
+  L6915:     def check_app_update()
+  L6924:     def init_auto_updater()
+  L6931:     def _show_update_popup()
+  L6977:     def _orig_fetch_formats()
+  L7119:     def set_status()
+  L7123:     def show_quality_popup()
+  L7144:     def start_download_bg()
+  L7159:     def cleanup_job_files()
+  L7164:     def download_worker()
 
 ## 4. JAVA SOURCE BLUEPRINT
+### java_src/com/clipflowapps/clipflowsaver/AppLockActivity.java (307 lines)
+  L25: public class AppLockActivity extends Activity {
+  L33: private int dp(int v) {
+  L39: private GradientDrawable roundBg(String hex, int radDp, String strokeHex, int strokeDp) {
+  L49: private class PadlockIconView extends View {
+  L53: protected void onDraw(Canvas cv) {
+  L73: protected void onCreate(Bundle savedInstanceState) {
+  L151: public void onClick(View v) {
+  L172: public void onClick(View v) {
+  L189: protected void onResume() {
+  L198: public void onWindowFocusChanged(boolean hasFocus) {
+  L206: private void cancelPrompt() {
+  L216: private void startAuthPrompt() {
+  L237: public void onSuccess() {
+  L245: public void onFailedAttempt() {
+  L250: public void onError(int code, String message) {
+  L259: public void onRequestLegacyDeviceCred() {
+  L276: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L289: public void onBackPressed() {
+  L296: private void finishNoAnim() {
+  L303: protected void onDestroy() {
+### java_src/com/clipflowapps/clipflowsaver/AppLockManager.java (460 lines)
+  L26: public class AppLockManager {
+  L48: public interface AuthListener {
+  L55: private static SharedPreferences prefs(Context ctx) {
+  L59: public static boolean isEnabled(Context ctx) {
+  L63: public static void setEnabled(Context ctx, boolean enabled) {
+  L74: public static boolean isAllowDeviceCred(Context ctx) {
+  L78: public static void setAllowDeviceCred(Context ctx, boolean allow) {
+  L82: public static boolean isFlagSecure(Context ctx) {
+  L86: public static void setFlagSecure(Context ctx, boolean secure) {
+  L90: public static int getTimeoutSeconds(Context ctx) {
+  L94: public static void setTimeoutSeconds(Context ctx, int sec) {
+  L98: public static String getTimeoutLabel(int sec) {
+  L106: public static boolean isLocked() {
+  L110: public static void markUnlocked() {
+  L115: public static void applySecureWindowFlag(Activity act) {
+  L128: public static boolean isDeviceSecure(Context ctx) {
+  L138: public static boolean hasFingerprintHardware(Context ctx) {
+  L147: public static boolean hasFaceHardware(Context ctx) {
+  L157: public static int getBiometricStatus(Context ctx) {
+  L184: public static boolean canAuthenticateAny(Context ctx) {
+  L189: public static boolean isSilentColdShare(Activity act) {
+  L201: private static boolean isExemptActivity(Activity act) {
+  L207: public static void registerCallbacksIfNeeded(Activity act) {
+  L214: public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+  L221: public void onActivityStarted(Activity activity) {
+  L245: public void onActivityResumed(Activity activity) {
+  L254: public void onActivityStopped(Activity activity) {
+  L274: public static void onMainAppStart(Activity act) {
+  L292: public static void ensureLockedIfNeeded(Activity act) {
+  L310: public static void launchLockScreen(Activity act) {
+  L328: public static boolean launchDeviceCredential(Activity act, String title, String subtitle) {
+  L362: public void execute(Runnable command) {
+  L394: public void onClick(DialogInterface dialog, int which) {
+  L408: public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+  L413: public void onAuthenticationFailed() {
+  L418: public void onAuthenticationError(int errorCode, CharSequence errString) {
+  L443: public static void openBiometricSettings(Activity act) {
 ### java_src/com/clipflowapps/clipflowsaver/AppSecurityGuard.java (349 lines)
   L27: public class AppSecurityGuard {
   L33: private static boolean isReleaseLocked() {
@@ -852,6 +920,30 @@ LastGit : 5bb5cab ci: free runner disk space before restoring Buildozer cache
   L217: private static void styleVlcSeekBar(Context c, SeekBar seek) {
   L250: private static class VlcIconView extends View {
   L268: protected void onDraw(Canvas cv) {
+### java_src/com/clipflowapps/clipflowsaver/SecuritySettingsActivity.java (523 lines)
+  L26: public class SecuritySettingsActivity extends Activity {
+  L43: private int dp(int v) {
+  L49: private GradientDrawable cardBg(String hex, int radDp, String strokeHex, int strokeDp) {
+  L59: private LinearLayout makeCard() {
+  L72: private LinearLayout makeSwitchRow(String title, String sub, Switch sw) {
+  L103: private Button makeActionBtn(String text, String fillHex, String strokeHex) {
+  L120: protected void onCreate(Bundle savedInstanceState) {
+  L277: public void onClick(View v) {
+  L286: public void onClick(View v) {
+  L296: public void onClick(View v) {
+  L327: private void refreshUiState() {
+  L359: private void bindListeners() {
+  L362: public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+  L398: public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+  L414: public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+  L423: private void showTimeoutDialog() {
+  L441: public void onClick(DialogInterface dialog, int which) {
+  L451: private void runVerification(final int action, String title, String subtitle) {
+  L474: private void completePendingAction(boolean ok, String errMsg) {
+  L498: protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+  L506: protected void onResume() {
+  L511: private void cancelActivePrompt() {
+  L519: protected void onDestroy() {
 ### java_src/com/clipflowapps/clipflowsaver/ShareBridge.java (93 lines)
   L7: public class ShareBridge {
   L20: public static synchronized boolean dispatch(String url) {

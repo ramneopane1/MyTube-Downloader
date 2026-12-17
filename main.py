@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v20.5_click_guard]
+            try:  # [v20.6_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2789,7 +2789,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="20.5"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="20.6"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2813,7 +2813,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "20.5")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "20.6")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3725,7 +3725,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "20.5.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "20.6.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -3797,7 +3797,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v20.5: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v20.6: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -5162,9 +5162,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v20.5"
+        self.title = "MyTube Downloader v20.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v20.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v20.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -5254,6 +5254,11 @@ class MyTubeApp(App):
         self.locker_btn.bind(on_release=lambda *_: self.open_private_locker())
         studio_row.add_widget(self.studio_btn)
         studio_row.add_widget(self.locker_btn)
+        self.studio_btn.font_size = '13sp'
+        self.locker_btn.font_size = '13sp'
+        self.security_btn = Button(text='Security', background_color=(0.14, 0.44, 0.34, 1), font_size='13sp')
+        self.security_btn.bind(on_release=lambda *_: self.open_security_settings())
+        studio_row.add_widget(self.security_btn)
         self.eq_sound_btn = Button(text='EQ & Sound', background_color=(0.82, 0.36, 0.08, 1), color=(1, 1, 1, 1), bold=True)
         self.eq_sound_btn.bind(on_release=lambda *_: self._open_eq_sound_popup())
         # [EQ_BTN_HIDDEN] studio_row.add_widget(self.eq_sound_btn)
@@ -5471,7 +5476,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v20.5[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v20.6[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -6167,6 +6172,13 @@ class MyTubeApp(App):
                     return
             except Exception:
                 pass
+        if ANDROID_READY:
+            try:
+                autoclass('com.clipflowapps.clipflowsaver.AppLockManager').onMainAppStart(
+                    autoclass('org.kivy.android.PythonActivity').mActivity
+                )
+            except Exception:
+                pass
         Clock.schedule_once(lambda *_: self.init_auto_updater(), 2.0)
         Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
         _resume_ym_now = False
@@ -6344,6 +6356,14 @@ class MyTubeApp(App):
             _au_ac('com.clipflowapps.clipflowsaver.AutoUpdateManager').onActivityResumed(_PA)
         except Exception:
             pass
+        if ANDROID_READY:
+            try:
+                from jnius import autoclass as _alm_ac
+                _alm_ac('com.clipflowapps.clipflowsaver.AppLockManager').ensureLockedIfNeeded(
+                    _alm_ac('org.kivy.android.PythonActivity').mActivity
+                )
+            except Exception:
+                pass
         Clock.schedule_once(lambda *_: self.init_auto_updater(), 1.0)
         Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
         if getattr(self, '_app_in_bg', False): self._app_in_bg = False; self.clear_session_ui()
@@ -6604,6 +6624,16 @@ class MyTubeApp(App):
             act.startActivity(Intent(act, LockAct))
         except Exception as e:
             try: show_toast(f"Locker open error: {e}")
+            except Exception: pass
+
+    def open_security_settings(self):
+        try:
+            Intent = autoclass("android.content.Intent")
+            SecAct = autoclass("com.clipflowapps.clipflowsaver.SecuritySettingsActivity")
+            act = autoclass("org.kivy.android.PythonActivity").mActivity
+            act.startActivity(Intent(act, SecAct))
+        except Exception as e:
+            try: show_toast(f"Security settings error: {e}")
             except Exception: pass
 
     def cancel_playlist_queue(self):
