@@ -218,6 +218,29 @@ if ala_p.exists():
         if needle not in ala2:
             err("AppLockActivity", desc)
 
+# 11. YT Music video playback & Innertube tuple safety guard
+main_vs_p = ROOT / "main.py"
+if main_vs_p.exists():
+    mvs = read(main_vs_p)
+    for needle, desc in [
+        ('"clientName": "ANDROID_MUSIC"', "ANDROID_MUSIC 1-tuple bug regression in _innertube_player_fast"),
+        ('yt_args["player_client"] = p_clients', "Missing explicit player_client fallback in _extract_formats_info_impl"),
+        ('qs.get("force"', "/video_stream missing force=1 cache refresh"),
+        ('qs.get("prog"', "/video_stream missing prog=1 progressive fallback"),
+    ]:
+        if needle not in mvs:
+            err("main.py", desc)
+pap_vs_p = JDIR / "ProAudioPlayer.java"
+if pap_vs_p.exists():
+    pvs = read(pap_vs_p)
+    for needle, desc in [
+        ("fetchVideoStreamFullSync", "ProAudioPlayer full-header /video_stream helper missing"),
+        ("parseStreamHeadersJson", "ProAudioPlayer header JSON parser missing"),
+        ("sVideoRetryStage", "ProAudioPlayer 2-stage video retry guard missing"),
+    ]:
+        if needle not in pvs:
+            err("ProAudioPlayer", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

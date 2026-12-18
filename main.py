@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v21.1_click_guard]
+            try:  # [v21.2_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2813,7 +2813,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.1"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.2"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2837,7 +2837,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.1")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.2")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3749,10 +3749,11 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.1.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.2.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
+                    {"clientName": "ANDROID_MUSIC", "clientVersion": "7.29.52", "androidSdkVersion": 34, "osName": "Android", "osVersion": "14", "hl": "en", "gl": "IN"},
                     "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14; en_IN) gzip",
                 ),
             ]
@@ -3795,7 +3796,10 @@ def _start_ytm_socket_bridge():
                 with _cf.ThreadPoolExecutor(max_workers=3) as pex:
                     futs = [pex.submit(_try_client, ip) for ip in enumerate(clients)]
                     for fut in _cf.as_completed(futs, timeout=4.2):
-                        r_val = fut.result()
+                        try:
+                            r_val = fut.result()
+                        except Exception:
+                            continue
                         if r_val:
                             return r_val
             except Exception:
@@ -3821,7 +3825,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v21.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v21.2: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -3830,43 +3834,94 @@ def _start_ytm_socket_bridge():
                 return it_res, ""
 
             import yt_dlp
-            opts = {
-                "quiet": True,
-                "no_warnings": True,
-                "nocheckcertificate": True,
-                "geo_bypass": True,
-                "cachedir": _YTDLP_CDIR,
-                "noplaylist": True,
-                "ignore_no_formats_error": True,
-                "skip_download": True,
-                "socket_timeout": 8,
-                "retries": 0,
-                "extractor_retries": 0,
-                "extractor_args": {"youtube": {"skip": ["hls", "dash", "translated_subs"]}},
-            }
-            try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
-                    if isinstance(info, dict) and isinstance(info.get("formats"), list):
-                        _https_f = [x for x in info["formats"] if isinstance(x, dict) and "m3u8" not in str(x.get("protocol") or "").lower() and ".m3u8" not in str(x.get("url") or "").lower()]
-                        if _https_f: info["formats"] = _https_f
-                if not info:
-                    _fb = _innertube_player_fast(vid, verify_probe=False)
-                    if _fb: return _fb, ""
-                    return None, "empty_info"
-                dur_sec = float(info.get("duration") or 0)
-                dur_str = str(info.get("duration_string") or _fmt_dur(dur_sec))
-                base_hdrs = dict(info.get("http_headers") or {})
-                res = _build_formats_result(vid, info.get("title") or vid, dur_sec, dur_str, info.get("formats") or [], base_hdrs)
-                _YTM_FMT_CACHE[vid] = (res, now + 1800)
-                a_obj = res.get("audio") or {}
-                if a_obj.get("m4a_url"):
-                    _YTM_URL_CACHE[vid] = (a_obj["m4a_url"], a_obj.get("headers") or base_hdrs, now + 1800)
-                return res, ""
-            except Exception as ex:
-                _fb = _innertube_player_fast(vid, verify_probe=False)
-                if _fb: return _fb, ""
-                return None, str(ex)[:110]
+            def _pick_probe_vid(vlist):
+                if not vlist:
+                    return None
+                for _c in vlist:
+                    if _c.get("height", 0) in (720, 480) and _c.get("video_url"):
+                        return _c
+                return vlist[-1]
+
+            def _cache_and_ret(res_obj):
+                _ts = time.time()
+                _YTM_FMT_CACHE[vid] = (res_obj, _ts + 1800)
+                _ao = res_obj.get("audio") or {}
+                if _ao.get("m4a_url"):
+                    _YTM_URL_CACHE[vid] = (_ao["m4a_url"], _ao.get("headers") or {}, _ts + 1800)
+                return res_obj, ""
+
+            t_start = time.time()
+            best_unprobed = None
+            last_err = ""
+            for p_clients in (["android_sdkless"], ["ios", "mweb"], None):
+                if best_unprobed is not None and (time.time() - t_start) > 10.0:
+                    break
+                yt_args = {"skip": ["hls", "dash", "translated_subs"]}
+                if p_clients is not None:
+                    yt_args["player_client"] = p_clients
+                opts = {
+                    "quiet": True,
+                    "no_warnings": True,
+                    "nocheckcertificate": True,
+                    "geo_bypass": True,
+                    "cachedir": _YTDLP_CDIR,
+                    "noplaylist": True,
+                    "ignore_no_formats_error": True,
+                    "skip_download": True,
+                    "socket_timeout": 5,
+                    "retries": 0,
+                    "extractor_retries": 0,
+                    "extractor_args": {"youtube": yt_args},
+                }
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+                    if not info:
+                        continue
+                    _fmts = info.get("formats") or []
+                    _https_f = [
+                        x for x in _fmts
+                        if isinstance(x, dict)
+                        and "m3u8" not in str(x.get("protocol") or "").lower()
+                        and ".m3u8" not in str(x.get("url") or "").lower()
+                    ]
+                    if _https_f:
+                        _fmts = _https_f
+                    dur_sec = float(info.get("duration") or 0)
+                    dur_str = str(info.get("duration_string") or _fmt_dur(dur_sec))
+                    base_hdrs = dict(info.get("http_headers") or {})
+                    res = _build_formats_result(vid, info.get("title") or vid, dur_sec, dur_str, _fmts, base_hdrs)
+                    v_list = res.get("videos") or []
+                    a_obj = res.get("audio") or {}
+                    a_u = a_obj.get("m4a_url") or ""
+                    a_h = a_obj.get("headers") or base_hdrs
+                    if (v_list or a_u) and best_unprobed is None:
+                        best_unprobed = res
+                    pv = _pick_probe_vid(v_list)
+                    if v_list and pv and pv.get("video_url"):
+                        v_ok = _probe_stream_url(pv["video_url"], pv.get("headers") or base_hdrs)
+                        a_ok = True if (pv.get("progressive") or not a_u) else _probe_stream_url(a_u, a_h)
+                        if v_ok and a_ok:
+                            return _cache_and_ret(res)
+                        for _pc in v_list:
+                            if _pc.get("progressive") and _pc.get("video_url") and _probe_stream_url(_pc["video_url"], _pc.get("headers") or base_hdrs):
+                                best_unprobed = res
+                                break
+                    elif a_u and _probe_stream_url(a_u, a_h):
+                        if best_unprobed is None:
+                            best_unprobed = res
+                except Exception as ex:
+                    last_err = str(ex)[:110]
+
+            _fb = _innertube_player_fast(vid, verify_probe=True)
+            if _fb:
+                return _cache_and_ret(_fb)
+            if best_unprobed is not None:
+                return best_unprobed, ""
+            _fb2 = _innertube_player_fast(vid, verify_probe=False)
+            if _fb2:
+                return _fb2, ""
+            return None, (last_err or "empty_info")
 
         def _resolve_stream_info(vid, force=False):
             now = time.time()
@@ -4903,35 +4958,41 @@ def _start_ytm_socket_bridge():
                 elif parsed.path == "/video_stream":
                     vid = (qs.get("id", [""])[0] or "").strip()
                     q_req = (qs.get("q", ["Auto"])[0] or "Auto").strip()
+                    force_req = (qs.get("force", ["0"])[0] or "0").strip() == "1"
+                    prog_only = (qs.get("prog", ["0"])[0] or "0").strip() == "1"
                     if len(vid) != 11:
                         return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
-                    data, err = _extract_formats_info(vid, force=False)
+                    data, err = _extract_formats_info(vid, force=force_req)
                     if not data or not data.get("videos"):
                         return _reply_json(conn, 404, {"ok": False, "err": err or "no_video"})
                     vids = data["videos"]
+                    pool = [c for c in vids if c.get("progressive")] if prog_only else vids
+                    if not pool:
+                        pool = vids
                     chosen = None
                     if q_req.lower() == "auto":
-                        for cand in vids:
+                        for cand in pool:
                             if cand.get("height", 0) in (720, 480):
                                 chosen = cand
                                 break
                         if chosen is None:
-                            chosen = vids[-1]
+                            chosen = pool[-1]
                     else:
                         m_num = _re.search(r"(\d+)", q_req)
                         target_h = int(m_num.group(1)) if m_num else 720
-                        for cand in vids:
+                        for cand in pool:
                             if cand.get("height", 0) <= target_h:
                                 chosen = cand
                                 break
                         if chosen is None:
-                            chosen = vids[-1]
+                            chosen = pool[-1]
                     return _reply_json(conn, 200, {
                         "ok": True,
                         "video_url": chosen.get("video_url", ""),
                         "audio_url": chosen.get("audio_url", ""),
                         "headers": chosen.get("headers", {}),
                         "label": chosen.get("label", q_req),
+                        "progressive": bool(chosen.get("progressive", False)),
                     })
 
                 elif parsed.path == "/dl_start":
@@ -5186,9 +5247,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v21.1"
+        self.title = "MyTube Downloader v21.2"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v21.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v21.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -5500,7 +5561,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.1[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.2[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
