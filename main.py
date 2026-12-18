@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v21.5_click_guard]
+            try:  # [v21.6_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -272,13 +272,40 @@ def open_overlay_permission_settings():
     except Exception: pass
 
 
-def open_sniffer_browser():
+def _cloud_share_kind(url):
+    try:
+        from urllib.parse import urlparse
+        h = (urlparse(str(url or "").strip()).hostname or "").lower()
+    except Exception:
+        h = ""
+    if not h:
+        return ""
+    for d in (
+        "terabox.com", "teraboxapp.com", "1024terabox.com", "1024tera.com",
+        "terasharelink.com", "teraboxlink.com", "teraboxurl.com",
+        "nephobox.com", "freeterabox.com", "mirrobox.com", "4funbox.com",
+        "momerybox.com", "tibibox.com", "terafileshare.com", "dubox.com",
+    ):
+        if h == d or h.endswith("." + d):
+            return "TeraBox"
+    for d in ("diskwala.com", "diskwala.app", "dwala.app"):
+        if h == d or h.endswith("." + d):
+            return "DiskWala"
+    return ""
+
+
+def open_sniffer_browser(start_url=None, keep_session=False):
     if not ANDROID_READY: return False
     try:
         mActivity = PythonActivity.mActivity
         if not mActivity: return False
         intent = Intent()
         intent.setClassName(mActivity.getPackageName(), "com.clipflowapps.clipflowsaver.BrowserSnifferActivity")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if start_url:
+            intent.putExtra("start_url", str(start_url))
+        if keep_session:
+            intent.putExtra("keep_session", True)
         mActivity.startActivity(intent)
         return True
     except Exception as e:
@@ -1907,6 +1934,20 @@ SUPPORTED_MEDIA_DOMAINS = (
     ("terabox.com", "TeraBox"),
     ("teraboxapp.com", "TeraBox"),
     ("1024terabox.com", "TeraBox"),
+    ("1024tera.com", "TeraBox"),
+    ("terasharelink.com", "TeraBox"),
+    ("teraboxlink.com", "TeraBox"),
+    ("teraboxurl.com", "TeraBox"),
+    ("nephobox.com", "TeraBox"),
+    ("freeterabox.com", "TeraBox"),
+    ("mirrobox.com", "TeraBox"),
+    ("4funbox.com", "TeraBox"),
+    ("momerybox.com", "TeraBox"),
+    ("tibibox.com", "TeraBox"),
+    ("terafileshare.com", "TeraBox"),
+    ("diskwala.com", "DiskWala"),
+    ("diskwala.app", "DiskWala"),
+    ("dwala.app", "DiskWala"),
 )
 
 DIRECT_MEDIA_EXTS = (
@@ -2813,7 +2854,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.5"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.6"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2837,7 +2878,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.5")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.6")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -4149,7 +4190,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.5.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.6.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -4225,7 +4266,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v21.5: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v21.6: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -5734,9 +5775,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v21.5"
+        self.title = "MyTube Downloader v21.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v21.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v21.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -6048,7 +6089,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.5[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.6[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -6215,6 +6256,9 @@ class MyTubeApp(App):
         if mode == "direct_download":
             kind = str(data.get("kind") or "v")
             self.start_download_bg(url, kind, "__direct__", False, None, str(data.get("ext") or ("mp3" if kind == "mp3" else "mp4")), int(data.get("bitrate") or 0), title, None, from_overlay=True, custom_headers=hdrs or None)
+        elif mode == "direct_file":
+            fext = re.sub(r"[^a-z0-9]", "", str(data.get("ext") or "bin").lower())[:8] or "bin"
+            self.start_download_bg(url, "file", f"__file__|{fext}|{url}", False, None, fext, 0, title, None, from_overlay=True, custom_headers=hdrs or None)
         elif mode == "fetch":
             threading.Thread(target=self.fetch_formats, args=(url, "browser", hdrs or None, title, bool(data.get("is_direct", False))), daemon=True).start()
 
@@ -6229,6 +6273,16 @@ class MyTubeApp(App):
             if not url: return False
             if url.startswith("http://"): url = "https://" + url[7:]
             hdrs = {k: str(data[dk]) for k, dk in (("User-Agent", "user_agent"), ("Referer", "referer"), ("Cookie", "cookie")) if data.get(dk)}
+            _mode_p = str(data.get("mode") or "")
+            _title_p = str(data.get("title") or "Web Video").strip()
+            if _mode_p == "direct_file":
+                _fext_p = re.sub(r"[^a-z0-9]", "", str(data.get("ext") or "bin").lower())[:8] or "bin"
+                self.start_download_bg(url, "file", f"__file__|{_fext_p}|{url}", False, None, _fext_p, 0, _title_p, None, from_overlay=False, custom_headers=hdrs or None)
+                return True
+            if _mode_p == "direct_download":
+                _kind_p = str(data.get("kind") or "v")
+                self.start_download_bg(url, _kind_p, "__direct__", False, None, str(data.get("ext") or ("mp3" if _kind_p == "mp3" else "mp4")), int(data.get("bitrate") or 0), _title_p, None, from_overlay=False, custom_headers=hdrs or None)
+                return True
             self.url_input.text = url; self.last_url = url; self.last_headers = hdrs or None
             self.start_fetch_in_app(override_url=url, custom_headers=hdrs or None, fallback_title=str(data.get("title") or "Web Video").strip(), is_direct=bool(data.get("is_direct", False)))
             return True
@@ -7620,7 +7674,7 @@ class MyTubeApp(App):
             best_result = ((len(v_items), len(mp3_items)), fallback_title or "Web Video", "", v_items, mp3_items, None)
 
         if not best_result:
-            _pt, _pitems = (('', []) if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower()) else probe_photo_or_pdf(url, custom_headers))
+            _pt, _pitems = (('', []) if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower() or (bool(_cloud_share_kind(url)) and not any(str(url).lower().split('?', 1)[0].endswith(_e) for _e in DIRECT_MEDIA_EXTS))) else probe_photo_or_pdf(url, custom_headers))
             if _pitems:
                 _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, u, ext) in _pitems]
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
@@ -7676,6 +7730,19 @@ class MyTubeApp(App):
                 if _v_photo or _a_photo:
                     best_result = ((len(_v_photo), len(_a_photo)), _pt, '', _v_photo, _a_photo, custom_headers or {})
                     _ig_ok = True
+        _cloud_name = _cloud_share_kind(url)
+        if _cloud_name and (not best_result) and target_ui != "browser":
+            def _launch_cloud_browser(_u=url, _nm=_cloud_name):
+                if self.active_download_count() == 0:
+                    try: stop_fg_download_service()
+                    except Exception: pass
+                try: self.dismiss_native_overlay()
+                except Exception: pass
+                self.set_status(f"{_nm} Browser mein khul raha hai — Play ya Download dabao!", True)
+                show_toast(f"{_nm}: Play ya Download button tap karo!")
+                open_sniffer_browser(_u, keep_session=True)
+            Clock.schedule_once(lambda *_: _launch_cloud_browser(), 0)
+            return
         if not _ig_ok:
             if not best_result:
                 err = (last_err or "Failed to load")[:140]
@@ -7837,12 +7904,17 @@ class MyTubeApp(App):
                 _hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"}
                 if custom_headers: _hdrs.update(custom_headers)
                 _req = urllib.request.Request(_furl, headers=_hdrs)
-                _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else ("MP3" if _fext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _fext in ("jpg", "jpeg", "png", "webp", "gif") else "Videos")))
+                _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else ("MP3" if _fext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _fext in ("jpg", "jpeg", "png", "webp", "gif") else ("Files" if _fext in ("zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "tar", "gz", "bin") else "Videos"))))
                 os.makedirs(_out_dir, exist_ok=True)
                 _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
                 _out_path = os.path.join(_out_dir, _fname)
                 _last_t = 0.0
                 with urlopen_media_safe(_req, timeout=25) as _resp, open(_out_path, "wb") as _fp:
+                    _ct_f = str(_resp.headers.get('Content-Type') or '').lower()
+                    if _ct_f.startswith('text/html') and _fext not in ('html', 'htm'):
+                        try: _fp.close(); os.remove(_out_path)
+                        except Exception: pass
+                        raise RuntimeError('Direct file nahi mili — Browser mein play ya login karke Download dabao')
                     _tot = int(_resp.headers.get("Content-Length") or 0)
                     _got = 0
                     while True:

@@ -280,6 +280,30 @@ if main_dl_p.exists():
         if needle not in mdl:
             err("main.py", desc)
 
+# 14. TeraBox & DiskWala BrowserSniffer handoff + direct_file safety guard
+main_cl_p = ROOT / "main.py"
+if main_cl_p.exists():
+    mcl = read(main_cl_p)
+    for needle, desc in [
+        ("def _cloud_share_kind(", "TeraBox/DiskWala helper _cloud_share_kind missing in main.py"),
+        ("def open_sniffer_browser(start_url=", "open_sniffer_browser(start_url=...) missing in main.py"),
+        ('elif mode == "direct_file":', "on_browser_command direct_file handler missing in main.py"),
+        ('"Files" if _fext in (', "Files folder routing missing in download_worker"),
+    ]:
+        if needle not in mcl:
+            err("main.py", desc)
+bsa_cl_p = JDIR / "BrowserSnifferActivity.java"
+if bsa_cl_p.exists():
+    bcl = read(bsa_cl_p)
+    for needle, desc in [
+        ("isCloudShareUrl(", "BrowserSnifferActivity isCloudShareUrl helper missing"),
+        ("handleWebDownloadStart(", "BrowserSnifferActivity header-preserving DownloadListener missing"),
+        ("applyCloudWebSettings(", "BrowserSnifferActivity cloudMode cookie helper missing"),
+        ('getStringExtra("start_url")', "BrowserSnifferActivity start_url intent reader missing"),
+    ]:
+        if needle not in bcl:
+            err("BrowserSnifferActivity", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

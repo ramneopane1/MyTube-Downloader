@@ -531,15 +531,38 @@ public class BrowserSnifferActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
         setContentView(outerRoot);
-        loadInputUrl(loadSavedLastUrl());
+        android.content.Intent inIt = getIntent();
+        String extStart = (inIt != null) ? inIt.getStringExtra("start_url") : null;
+        boolean extKeep = (inIt != null) && inIt.getBooleanExtra("keep_session", false);
+        if (extStart != null && !extStart.trim().isEmpty()) {
+            String cleanStart = extStart.trim();
+            if (extKeep || isCloudShareUrl(cleanStart)) {
+                cloudMode = true;
+                applyCloudWebSettings();
+            }
+            loadInputUrl(cleanStart);
+        } else {
+            loadInputUrl(loadSavedLastUrl());
+        }
     }
 
+    private boolean cloudMode = false;
     @Override protected void onResume() { super.onResume(); sActiveInstance = this; }
     @Override protected void onPause() {
-        clearBrowserSessionOnly(); super.onPause(); }
+        if (cloudMode) {
+            try { if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
+            super.onPause();
+            return;
+        }
+        clearBrowserSessionOnly(); super.onPause();
+    }
     @Override
     protected void onStop() {
         super.onStop();
+        if (cloudMode) {
+            try { if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
+            return;
+        }
         clearBrowserSessionOnly();
         if (!isChangingConfigurations() && !isFinishing()) {
             try { finish(); } catch (Throwable ignored) {}
@@ -586,20 +609,13 @@ public class BrowserSnifferActivity extends Activity {
             }
         });
 
-        webView.setDownloadListener((dlUrl, ua, cd, mime, len) -> {
-            try {
-                if (dlUrl != null && !dlUrl.isEmpty()) {
-                    ShareBridge.dispatch(dlUrl);
-                    Toast.makeText(this, "Download shuru ho raha hai...", Toast.LENGTH_SHORT).show();
-                }
-            } catch (Exception ignored) {}
-        });
+        webView.setDownloadListener((dlUrl, ua, cd, mime, len) -> handleWebDownloadStart(dlUrl, ua, cd, mime));
         webView.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 try {
                     String u = request.getUrl().toString();
                     if (adBlockEnabled && isAdUrl(u)) { blockedAdsCount.incrementAndGet(); return true; }
-            if (isPopunderOrRedirectV90(currentPageUrl, u, request.isForMainFrame())) { blockedAdsCount.incrementAndGet(); showBlockHintV90(); return true; }
+            if (!(cloudMode && isCloudAllowedHost(u)) && isPopunderOrRedirectV90(currentPageUrl, u, request.isForMainFrame())) { blockedAdsCount.incrementAndGet(); showBlockHintV90(); return true; }
                     if (u.startsWith("https://")) return false;
                     if (u.startsWith("http://")) { view.loadUrl("https://" + u.substring(7)); return true; }
                     return true;
@@ -616,6 +632,7 @@ public class BrowserSnifferActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 if (url != null && url.startsWith("https://")) {
+                    if (!cloudMode && isCloudShareUrl(url)) { cloudMode = true; applyCloudWebSettings(); }
                     String prevBase = stripFragment(currentPageUrl);
                     String nextBase = stripFragment(url);
                     currentPageUrl = url; urlBar.setText(url); saveLastUrl(url);
@@ -685,7 +702,7 @@ public class BrowserSnifferActivity extends Activity {
             + "function emit(u){if(!u||typeof u!=='string')return;u=clean(u);if(u.indexOf('https://')!==0)return;if(seen[u])return;seen[u]=1;MyTubeSniffer.onDomMedia(u);}"
             + "var els=document.querySelectorAll('video,source');"
             + "for(var i=0;i<els.length;i++){emit(els[i].currentSrc||els[i].src||els[i].getAttribute('src'));}"
-            + "if(window.performance&&performance.getEntriesByType){var rs=performance.getEntriesByType('resource')||[];for(var r=0;r<rs.length;r++){var n=rs[r].name||'';if(n.indexOf('.m3u8')!==-1||n.indexOf('.mpd')!==-1||n.indexOf('.mp4')!==-1)emit(n);}}"
+            + "if(window.performance&&performance.getEntriesByType){var rs=performance.getEntriesByType('resource')||[];for(var r=0;r<rs.length;r++){var n=rs[r].name||'';var nl=n.toLowerCase();if(nl.indexOf('m3u8')!==-1||nl.indexOf('.mpd')!==-1||nl.indexOf('.mp4')!==-1||nl.indexOf('streaming?uk=')!==-1)emit(n);}}"
             + "var bad=dq+sq+bs+bs+'<> '+String.fromCharCode(9,10,13);"
             + "var re=new RegExp('https://[^'+bad+']+?[.](?:m3u8|mpd|mp4)(?:[?][^'+bad+']*)?','gi');"
             + "var scs=document.scripts||[];"
@@ -704,6 +721,7 @@ public class BrowserSnifferActivity extends Activity {
         else if (q.contains(".") && !q.contains(" ")) target = "https://" + q;
         else target = "https://www.google.com/search?q=" + Uri.encode(q);
         hideKeyboard();
+        if (isCloudShareUrl(target)) { cloudMode = true; applyCloudWebSettings(); }
         lastManualNavMsV90 = System.currentTimeMillis(); webView.loadUrl(target);
     }
 
@@ -869,6 +887,18 @@ public class BrowserSnifferActivity extends Activity {
         else if (pathOnly.endsWith(".m4v") || pathOnly.endsWith(".mov") || pathOnly.endsWith(".mkv")) { kind = "Direct Video"; prio = 70; }
         else if (pathOnly.endsWith(".mp3") || pathOnly.endsWith(".m4a")) { kind = "Audio File"; ext = pathOnly.endsWith(".mp3") ? "mp3" : "m4a"; prio = 60; }
         else if (fromDom) { kind = "Web Video"; prio = 78; }
+if (kind == null && (lower.contains("type=m3u8") || lower.contains("m3u8_auto") || lower.contains("m3u8_flv") || lower.contains("streaming?uk="))) { kind = "HLS Video (.m3u8)"; ext = "mp4"; isStream = true; prio = 92; }
+else if (kind == null && cloudMode) {
+    String cExt = extractCloudExtFromUrl(reqUrl);
+    if (!cExt.isEmpty()) {
+        boolean isAud = cExt.equals("mp3") || cExt.equals("m4a") || cExt.equals("aac") || cExt.equals("opus") || cExt.equals("wav") || cExt.equals("ogg");
+        boolean isVid = cExt.equals("mp4") || cExt.equals("mkv") || cExt.equals("webm") || cExt.equals("mov") || cExt.equals("m4v");
+        ext = cExt;
+        if (isVid) { kind = cExt.toUpperCase(Locale.US) + " Video"; prio = 82; }
+        else if (isAud) { kind = "Audio (" + cExt.toUpperCase(Locale.US) + ")"; prio = 66; }
+        else { kind = "Cloud File (." + cExt.toUpperCase(Locale.US) + ")"; prio = 74; }
+    }
+}
         if (kind == null) return;
 
         int detectedMaxH = extractMaxResHeight(reqUrl);
@@ -965,6 +995,7 @@ public class BrowserSnifferActivity extends Activity {
                 else {
                     SniffedMedia m = list.get(which);
                     if (m.isStream) fetchStreamInBrowser(m);
+                    else if (isNonMediaFileExt(m.ext)) dispatchDirectFileFromSniffer(m);
                     else showDirectFormatDialog(m);
                 }
             }
@@ -1256,6 +1287,180 @@ public class BrowserSnifferActivity extends Activity {
         return "";
     }
 
+
+    private static boolean isCloudShareUrl(String u) {
+        if (u == null || u.isEmpty()) return false;
+        try {
+            String h = android.net.Uri.parse(u).getHost();
+            if (h == null) return false;
+            h = h.toLowerCase(Locale.US);
+            String[] doms = {
+                "terabox.com", "teraboxapp.com", "1024terabox.com", "1024tera.com",
+                "terasharelink.com", "teraboxlink.com", "teraboxurl.com",
+                "nephobox.com", "freeterabox.com", "mirrobox.com", "4funbox.com",
+                "momerybox.com", "tibibox.com", "terafileshare.com", "dubox.com",
+                "diskwala.com", "diskwala.app", "dwala.app"
+            };
+            for (String d : doms) {
+                if (h.equals(d) || h.endsWith("." + d)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static boolean isCloudAllowedHost(String u) {
+        if (isCloudShareUrl(u)) return true;
+        if (u == null || u.isEmpty()) return false;
+        try {
+            String h = android.net.Uri.parse(u).getHost();
+            if (h == null) return false;
+            h = h.toLowerCase(Locale.US);
+            String[] extra = {
+                "teraboxcdn.com", "terabox.app", "terabox.club", "terabox.fun",
+                "1024terabox.app", "diskwalacdn.com",
+                "accounts.google.com", "challenges.cloudflare.com"
+            };
+            for (String d : extra) {
+                if (h.equals(d) || h.endsWith("." + d)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private void applyCloudWebSettings() {
+        try {
+            if (webView != null && Build.VERSION.SDK_INT >= 21) {
+                CookieManager.getInstance().setAcceptThirdPartyCookies(webView, cloudMode);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean isNonMediaFileExt(String ext) {
+        if (ext == null) return false;
+        String e = ext.toLowerCase(Locale.US);
+        return e.equals("pdf") || e.equals("zip") || e.equals("rar") || e.equals("7z")
+            || e.equals("apk") || e.equals("doc") || e.equals("docx") || e.equals("xls")
+            || e.equals("xlsx") || e.equals("ppt") || e.equals("pptx") || e.equals("txt")
+            || e.equals("csv") || e.equals("epub") || e.equals("tar") || e.equals("gz") || e.equals("bin");
+    }
+
+    private static String extractCloudExtFromUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return "";
+        String[] exts = {"mp4", "mkv", "webm", "mov", "m4v", "mp3", "m4a", "aac", "opus", "wav", "ogg",
+            "pdf", "zip", "rar", "7z", "apk", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "txt", "csv", "epub", "tar", "gz"};
+        try {
+            Matcher fm = java.util.regex.Pattern.compile("(?:[?&](?:fin|filename|file_name|name)=)([^&#]+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(rawUrl);
+            if (fm.find()) {
+                String val = fm.group(1);
+                try { val = java.net.URLDecoder.decode(val, "UTF-8"); } catch (Throwable ignored) {}
+                String vl = val.toLowerCase(Locale.US);
+                for (String ex : exts) {
+                    if (vl.endsWith("." + ex)) return ex;
+                }
+            }
+            String dec = rawUrl;
+            try { dec = java.net.URLDecoder.decode(rawUrl, "UTF-8"); } catch (Throwable ignored) {}
+            String low = dec.toLowerCase(Locale.US);
+            int qi = low.indexOf('?');
+            String p = (qi >= 0 ? low.substring(0, qi) : low);
+            for (String ex : exts) {
+                if (p.endsWith("." + ex)) return ex;
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static String parseFileNameFromCd(String dlUrl, String cd, String mime) {
+        String name = "";
+        if (cd != null && !cd.isEmpty()) {
+            try {
+                Matcher mStar = java.util.regex.Pattern.compile("filename\\*\\s*=\\s*(?:UTF-8''|utf-8'')([^;\\r\\n]+)").matcher(cd);
+                if (mStar.find()) {
+                    name = java.net.URLDecoder.decode(mStar.group(1).trim().replace("\"", ""), "UTF-8");
+                } else {
+                    Matcher mStd = java.util.regex.Pattern.compile("filename\\s*=\\s*\"?([^\";\\r\\n]+)\"?").matcher(cd);
+                    if (mStd.find()) name = mStd.group(1).trim();
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (name.isEmpty()) {
+            try {
+                name = android.webkit.URLUtil.guessFileName(dlUrl, cd, mime);
+            } catch (Throwable ignored) {}
+        }
+        return name != null ? name.trim() : "";
+    }
+
+    private void dispatchDirectFileFromSniffer(SniffedMedia m) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("mode", "direct_file");
+            obj.put("url", m.url);
+            obj.put("title", (currentPageTitle != null && !currentPageTitle.isEmpty()) ? currentPageTitle : "Cloud File");
+            obj.put("ext", (m.ext != null && !m.ext.isEmpty()) ? m.ext : "bin");
+            obj.put("referer", m.referer != null ? m.referer : currentPageUrl);
+            obj.put("user_agent", m.userAgent != null ? m.userAgent : browserUserAgent);
+            obj.put("cookie", m.cookie != null ? m.cookie : "");
+            if (ShareBridge.dispatchBrowserCommand(obj.toString())) {
+                Toast.makeText(BrowserSnifferActivity.this, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
+            } else {
+                finish();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void handleWebDownloadStart(String dlUrl, String ua, String cd, String mime) {
+        try {
+            if (dlUrl == null || dlUrl.isEmpty()) return;
+            if (dlUrl.startsWith("blob:")) {
+                Toast.makeText(this, "Blob stream — video play karke neeche 'Download' dabao.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!dlUrl.startsWith("http://") && !dlUrl.startsWith("https://")) return;
+            String fname = parseFileNameFromCd(dlUrl, cd, mime);
+            String ext = "";
+            int dot = fname.lastIndexOf('.');
+            if (dot >= 0 && dot < fname.length() - 1) {
+                ext = fname.substring(dot + 1).toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
+            }
+            if (ext.isEmpty()) ext = extractCloudExtFromUrl(dlUrl);
+            if (ext.isEmpty() && mime != null) {
+                String ml = mime.toLowerCase(Locale.US);
+                if (ml.contains("mp4")) ext = "mp4";
+                else if (ml.contains("webm")) ext = "webm";
+                else if (ml.contains("matroska") || ml.contains("mkv")) ext = "mkv";
+                else if (ml.contains("mpeg")) ext = "mp3";
+                else if (ml.contains("pdf")) ext = "pdf";
+                else if (ml.contains("zip")) ext = "zip";
+                else if (ml.contains("android.package-archive")) ext = "apk";
+            }
+            if (ext.isEmpty()) ext = "bin";
+            String baseTitle = !fname.isEmpty()
+                ? (dot > 0 ? fname.substring(0, dot) : fname)
+                : ((currentPageTitle != null && !currentPageTitle.isEmpty()) ? currentPageTitle : "Cloud File");
+            String cookie = "";
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                String c1 = cm.getCookie(dlUrl), c2 = cm.getCookie(currentPageUrl);
+                cookie = (c1 != null && !c1.isEmpty()) ? c1 : (c2 != null ? c2 : "");
+            } catch (Throwable ignored) {}
+            JSONObject obj = new JSONObject();
+            obj.put("mode", "direct_file");
+            obj.put("url", dlUrl);
+            obj.put("title", baseTitle);
+            obj.put("ext", ext);
+            obj.put("referer", currentPageUrl != null ? currentPageUrl : "");
+            obj.put("user_agent", (ua != null && !ua.isEmpty()) ? ua : browserUserAgent);
+            obj.put("cookie", cookie);
+            if (ShareBridge.dispatchBrowserCommand(obj.toString())) {
+                Toast.makeText(this, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Download queue ho gaya! MyTube check karo.", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "Download start error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
 
     private void clearBrowserSessionOnly() {
         try { preserveInstagramCookie(this); } catch (Throwable ignored) {}
