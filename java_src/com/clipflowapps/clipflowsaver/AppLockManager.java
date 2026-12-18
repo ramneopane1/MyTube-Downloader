@@ -466,7 +466,8 @@ public class AppLockManager {
                 }
 
                 long now = SystemClock.elapsedRealtime();
-                boolean outsideGrace = (sJustUnlockedAtElapsed == 0L)
+                boolean outsideGrace = (timeoutSec == 0)
+                    || (sJustUnlockedAtElapsed == 0L)
                     || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
 
                 if (returningFromBg && outsideGrace && !sDeviceCredInFlight && !isBioPromptActive()
@@ -514,7 +515,9 @@ public class AppLockManager {
                     long now = SystemClock.elapsedRealtime();
                     sBackgrounded = true;
                     sLastBgElapsed = now;
-                    boolean outsideGrace = (sJustUnlockedAtElapsed == 0L)
+                    int _tSec = getTimeoutSeconds(activity);
+                    boolean outsideGrace = (_tSec == 0)
+                        || (sJustUnlockedAtElapsed == 0L)
                         || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
                     if (outsideGrace && !sDeviceCredInFlight && !isBioPromptActive()
                         && isEnabled(activity) && getTimeoutSeconds(activity) == 0

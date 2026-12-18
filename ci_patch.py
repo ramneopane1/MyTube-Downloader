@@ -107,6 +107,10 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             android:name="com.clipflowapps.clipflowsaver.DownloadKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name="com.clipflowapps.clipflowsaver.MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <activity
     android:name="com.clipflowapps.clipflowsaver.DeviceAudioLibraryActivity"
     android:exported="false"
@@ -200,7 +204,7 @@ def patch_android_manifests():
                 if 'android:allowBackup=' not in new_txt:
                     new_txt = new_txt.replace("<application ", '<application android:allowBackup="false" ', 1)
                 new_txt = re.sub(r'android:debuggable="true"', 'android:debuggable="false"', new_txt)
-                for _p in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT"):
+                for _p in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK", "android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT"):
                     if _p not in new_txt:
                         new_txt = new_txt.replace("<application", f'    <uses-permission android:name="{_p}" />\n    <application', 1)
             if new_txt != txt:

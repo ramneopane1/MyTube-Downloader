@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "21.3";
+            String curVer = "21.4";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -3507,7 +3507,10 @@ public class ProAudioPlayer {
                     .setMediaSession(mediaSession.getSessionToken())
                     .setShowActionsInCompactView(0, 1, 2));
             }
-            nm.notify(NOTIF_ID, nb.build());
+            Notification _builtNotif = nb.build();
+            nm.notify(NOTIF_ID, _builtNotif);
+            if (playing) MediaPlaybackService.startOrUpdate(appCtx, _builtNotif);
+            else MediaPlaybackService.stop(appCtx);
         } catch (Throwable ignored) {}
     }
 
@@ -3516,6 +3519,7 @@ public class ProAudioPlayer {
         try {
             NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.cancel(NOTIF_ID);
+            MediaPlaybackService.stop(appCtx);
         } catch (Throwable ignored) {}
     }
 
