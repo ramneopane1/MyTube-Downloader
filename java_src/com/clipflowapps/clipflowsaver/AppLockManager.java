@@ -21,6 +21,8 @@ import android.provider.Settings;
 import android.view.Window;
 import android.view.WindowManager;
 
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -32,6 +34,21 @@ public class AppLockManager {
     public static final String KEY_FLAG_SECURE = "flag_secure";
     public static final String KEY_TIMEOUT_SEC = "timeout_sec";
 
+    public static final String KEY_LOCK_MODE = "lock_mode";
+    public static final String KEY_PERSONAL_TYPE = "personal_type";
+    public static final String KEY_PERSONAL_HASH = "personal_hash";
+    public static final String KEY_PERSONAL_SALT = "personal_salt";
+    public static final String KEY_FAIL_COUNT = "personal_fail_count";
+    public static final String KEY_LOCKOUT_UNTIL = "personal_lockout_until";
+
+    public static final int MODE_SYSTEM = 0;
+    public static final int MODE_PERSONAL = 1;
+
+    public static final int PERSONAL_NONE = 0;
+    public static final int PERSONAL_PIN = 1;
+    public static final int PERSONAL_PASSWORD = 2;
+    public static final int PERSONAL_PATTERN = 3;
+
     public static final int BIO_READY = 0;
     public static final int BIO_NONE_ENROLLED = 1;
     public static final int BIO_NO_HW = 2;
@@ -40,6 +57,8 @@ public class AppLockManager {
     public static final int REQ_DEVICE_CRED = 7041;
     private static final long UNLOCK_GRACE_MS = 5000L;
     private static final long BIO_PROMPT_GUARD_MS = 60000L;
+    private static final int MAX_FAIL_ATTEMPTS = 5;
+    private static final long LOCKOUT_DURATION_MS = 15000L;
 
     private static volatile boolean sCallbacksRegistered = false;
     private static volatile boolean sInitialLaunchDone = false;
@@ -85,6 +104,163 @@ public class AppLockManager {
         sBackgrounded = false;
         sLastBgElapsed = 0L;
         sJustUnlockedAtElapsed = SystemClock.elapsedRealtime();
+    }
+
+    public static int getLockMode(Context ctx) {
+        if (ctx == null) return MODE_SYSTEM;
+        int m = prefs(ctx).getInt(KEY_LOCK_MODE, MODE_SYSTEM);
+        return (m == MODE_PERSONAL) ? MODE_PERSONAL : MODE_SYSTEM;
+    }
+
+    public static void setLockMode(Context ctx, int mode) {
+        if (ctx == null) return;
+        int clean = (mode == MODE_PERSONAL) ? MODE_PERSONAL : MODE_SYSTEM;
+        prefs(ctx).edit().putInt(KEY_LOCK_MODE, clean).apply();
+    }
+
+    public static int getPersonalType(Context ctx) {
+        if (ctx == null) return PERSONAL_NONE;
+        int t = prefs(ctx).getInt(KEY_PERSONAL_TYPE, PERSONAL_NONE);
+        if (t == PERSONAL_PIN || t == PERSONAL_PASSWORD || t == PERSONAL_PATTERN) return t;
+        return PERSONAL_NONE;
+    }
+
+    public static String getPersonalTypeLabel(int type) {
+        if (type == PERSONAL_PIN) return "6-Digit PIN";
+        if (type == PERSONAL_PASSWORD) return "Password";
+        if (type == PERSONAL_PATTERN) return "Pattern";
+        return "Set nahi hai";
+    }
+
+    public static boolean hasPersonalCredential(Context ctx) {
+        if (ctx == null) return false;
+        SharedPreferences sp = prefs(ctx);
+        int t = getPersonalType(ctx);
+        String h = sp.getString(KEY_PERSONAL_HASH, "");
+        String s = sp.getString(KEY_PERSONAL_SALT, "");
+        return t != PERSONAL_NONE && h != null && !h.isEmpty() && s != null && !s.isEmpty();
+    }
+
+    public static boolean isValidPersonalPin(String pin) {
+        return pin != null && pin.matches("\\d{6}");
+    }
+
+    public static boolean isValidPersonalPassword(String pwd) {
+        return pwd != null && pwd.length() >= 4 && pwd.length() <= 32;
+    }
+
+    public static boolean isValidPersonalPattern(String pat) {
+        if (pat == null || pat.isEmpty()) return false;
+        String[] parts = pat.split("-");
+        if (parts.length < 4 || parts.length > 9) return false;
+        boolean[] seen = new boolean[9];
+        for (String part : parts) {
+            try {
+                int d = Integer.parseInt(part);
+                if (d < 0 || d > 8 || seen[d]) return false;
+                seen[d] = true;
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String bytesToHex(byte[] data) {
+        final char[] hex = "0123456789abcdef".toCharArray();
+        char[] out = new char[data.length * 2];
+        for (int i = 0; i < data.length; i++) {
+            int v = data[i] & 0xFF;
+            out[i * 2] = hex[v >>> 4];
+            out[i * 2 + 1] = hex[v & 0x0F];
+        }
+        return new String(out);
+    }
+
+    private static String hashSecret(String secret, String saltHex) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            String payload = saltHex + ":" + secret;
+            return bytesToHex(md.digest(payload.getBytes("UTF-8")));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static boolean setPersonalCredential(Context ctx, int type, String secret) {
+        if (ctx == null || secret == null) return false;
+        if (type == PERSONAL_PIN && !isValidPersonalPin(secret)) return false;
+        if (type == PERSONAL_PASSWORD && !isValidPersonalPassword(secret)) return false;
+        if (type == PERSONAL_PATTERN && !isValidPersonalPattern(secret)) return false;
+        if (type != PERSONAL_PIN && type != PERSONAL_PASSWORD && type != PERSONAL_PATTERN) return false;
+
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        String saltHex = bytesToHex(salt);
+        String hashHex = hashSecret(secret, saltHex);
+        if (hashHex.isEmpty()) return false;
+
+        prefs(ctx).edit()
+            .putInt(KEY_PERSONAL_TYPE, type)
+            .putString(KEY_PERSONAL_SALT, saltHex)
+            .putString(KEY_PERSONAL_HASH, hashHex)
+            .putInt(KEY_FAIL_COUNT, 0)
+            .putLong(KEY_LOCKOUT_UNTIL, 0L)
+            .apply();
+        return true;
+    }
+
+    public static int getLockoutRemainingSec(Context ctx) {
+        if (ctx == null) return 0;
+        long until = prefs(ctx).getLong(KEY_LOCKOUT_UNTIL, 0L);
+        if (until <= 0L) return 0;
+        long diff = until - System.currentTimeMillis();
+        if (diff <= 0L) {
+            prefs(ctx).edit().putLong(KEY_LOCKOUT_UNTIL, 0L).apply();
+            return 0;
+        }
+        if (diff > 30000L) {
+            prefs(ctx).edit().putLong(KEY_LOCKOUT_UNTIL, 0L).putInt(KEY_FAIL_COUNT, 0).apply();
+            return 0;
+        }
+        return (int) ((diff + 999L) / 1000L);
+    }
+
+    public static boolean verifyPersonalCredential(Context ctx, String attempt) {
+        if (ctx == null || attempt == null || attempt.isEmpty()) return false;
+        if (getLockoutRemainingSec(ctx) > 0) return false;
+
+        SharedPreferences sp = prefs(ctx);
+        String saltHex = sp.getString(KEY_PERSONAL_SALT, "");
+        String savedHash = sp.getString(KEY_PERSONAL_HASH, "");
+        if (saltHex == null || saltHex.isEmpty() || savedHash == null || savedHash.isEmpty()) {
+            return false;
+        }
+
+        String candHash = hashSecret(attempt, saltHex);
+        boolean match = false;
+        try {
+            match = MessageDigest.isEqual(
+                candHash.getBytes("UTF-8"),
+                savedHash.getBytes("UTF-8")
+            );
+        } catch (Throwable ignored) {}
+
+        if (match) {
+            sp.edit().putInt(KEY_FAIL_COUNT, 0).putLong(KEY_LOCKOUT_UNTIL, 0L).apply();
+            return true;
+        }
+
+        int fails = sp.getInt(KEY_FAIL_COUNT, 0) + 1;
+        if (fails >= MAX_FAIL_ATTEMPTS) {
+            sp.edit()
+                .putInt(KEY_FAIL_COUNT, 0)
+                .putLong(KEY_LOCKOUT_UNTIL, System.currentTimeMillis() + LOCKOUT_DURATION_MS)
+                .apply();
+        } else {
+            sp.edit().putInt(KEY_FAIL_COUNT, fails).apply();
+        }
+        return false;
     }
 
     public static boolean isAllowDeviceCred(Context ctx) {
@@ -212,9 +388,21 @@ public class AppLockManager {
         }
     }
 
-    public static boolean canAuthenticateAny(Context ctx) {
+    public static boolean canAuthenticateSystem(Context ctx) {
         if (ctx == null) return false;
         return getBiometricStatus(ctx) == BIO_READY || isDeviceSecure(ctx);
+    }
+
+    public static boolean canAuthenticatePersonal(Context ctx) {
+        return hasPersonalCredential(ctx);
+    }
+
+    public static boolean canAuthenticateAny(Context ctx) {
+        if (ctx == null) return false;
+        if (getLockMode(ctx) == MODE_PERSONAL) {
+            return canAuthenticatePersonal(ctx);
+        }
+        return canAuthenticateSystem(ctx);
     }
 
     public static boolean isSilentColdShare(Activity act) {

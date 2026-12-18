@@ -194,6 +194,30 @@ if main_ig_p.exists():
         if needle not in mig:
             err("main.py", desc)
 
+# 10. Dual Lock Mode (Personal 6-digit PIN / Password / Pattern vs System Lock) guard
+if not (JDIR / "PatternLockView.java").exists():
+    err("PatternLockView", "Missing PatternLockView.java")
+if alm_p.exists():
+    alm2 = read(alm_p)
+    for needle, desc in [
+        ("MODE_PERSONAL", "MODE_PERSONAL constant missing"),
+        ("MODE_SYSTEM", "MODE_SYSTEM constant missing"),
+        ("PERSONAL_PIN", "PERSONAL_PIN constant missing"),
+        ("PERSONAL_PASSWORD", "PERSONAL_PASSWORD constant missing"),
+        ("PERSONAL_PATTERN", "PERSONAL_PATTERN constant missing"),
+        ("hashSecret", "Salted SHA-256 hashSecret missing"),
+    ]:
+        if needle not in alm2:
+            err("AppLockManager", desc)
+if ala_p.exists():
+    ala2 = read(ala_p)
+    for needle, desc in [
+        ("buildPersonalUi", "Separate Personal Lock UI missing"),
+        ("buildSystemUi", "Separate System Lock UI missing"),
+    ]:
+        if needle not in ala2:
+            err("AppLockActivity", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:
