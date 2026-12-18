@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v21.2_click_guard]
+            try:  # [v21.3_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2813,7 +2813,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.2"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.3"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2837,7 +2837,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.2")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.3")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -3638,8 +3638,343 @@ def _start_ytm_socket_bridge():
             except Exception:
                 return False
 
-        def _build_formats_result(vid, title, dur_sec, dur_str, fmts, base_hdrs):
-            best_m4a = None
+        _LANG_NAME_MAP = {
+            "hi": "Hindi", "en": "English", "ta": "Tamil", "te": "Telugu",
+            "bn": "Bengali", "mr": "Marathi", "gu": "Gujarati", "pa": "Punjabi",
+            "kn": "Kannada", "ml": "Malayalam", "ur": "Urdu", "or": "Odia",
+            "as": "Assamese", "bho": "Bhojpuri", "es": "Spanish", "fr": "French",
+            "de": "German", "ja": "Japanese", "ko": "Korean", "pt": "Portuguese",
+            "ru": "Russian", "ar": "Arabic", "id": "Indonesian", "tr": "Turkish",
+            "zh": "Chinese", "ne": "Nepali", "si": "Sinhala", "vi": "Vietnamese",
+            "th": "Thai", "it": "Italian",
+        }
+        _COMMON_CAP_CODES = set(_LANG_NAME_MAP.keys())
+
+        def _pretty_lang_name(code):
+            c = str(code or "").strip().lower()
+            if not c or c == "orig":
+                return "Original"
+            base = c.split("-", 1)[0].split("_", 1)[0]
+            if c in _LANG_NAME_MAP:
+                return _LANG_NAME_MAP[c]
+            if base in _LANG_NAME_MAP:
+                nm = _LANG_NAME_MAP[base]
+                if "-" in c:
+                    reg = c.split("-", 1)[1].upper()
+                    if reg and reg != "ORIG" and len(reg) <= 4:
+                        return f"{nm} ({reg})"
+                return nm
+            return c.upper()
+
+        def _score_audio_fmt(f, ext, fid, abr):
+            note = str(f.get("format_note") or "").strip()
+            note_low = note.lower()
+            at = f.get("audioTrack") if isinstance(f.get("audioTrack"), dict) else {}
+            at_id = str(at.get("id") or "")
+            at_name = str(at.get("displayName") or "").strip()
+            at_low = at_name.lower()
+            xtags = str(f.get("xtags") or "").lower()
+            lang_raw = str(f.get("language") or "").strip()
+            if not lang_raw and at_id:
+                lang_raw = at_id.split(".", 1)[0].strip()
+            if not lang_raw and "lang=" in xtags:
+                ml = _re.search(r"lang=([a-zA-Z0-9_-]+)", xtags)
+                if ml:
+                    lang_raw = ml.group(1)
+            lang_code = lang_raw.lower() if lang_raw else "orig"
+            lang_pref = 0
+            try:
+                lang_pref = int(f.get("language_preference") or 0)
+            except Exception:
+                lang_pref = 0
+            lang_pref = max(-50, min(50, lang_pref))
+
+            is_orig = (
+                "original" in note_low
+                or "original" in at_low
+                or "acont=original" in xtags
+                or bool(at.get("audioIsDefault") is True)
+            )
+            is_dub = (
+                "dubbed" in note_low
+                or "auto-dub" in note_low
+                or "dubbed" in at_low
+                or "acont=dubbed" in xtags
+                or bool(at.get("isAutoDubbed") is True)
+            )
+            is_default = ("default" in note_low) or bool(at.get("audioIsDefault") is True)
+            is_drc = ("-drc" in fid.lower()) or ("drc" in note_low) or ("drc=1" in xtags)
+            is_m4a = (ext == "m4a") or ("mp4a" in str(f.get("acodec") or "").lower()) or (fid.split("-", 1)[0] == "140")
+
+            score = 0.0
+            if is_orig:
+                score += 100.0
+            if is_dub and not is_orig:
+                score -= 80.0
+            if is_default:
+                score += 40.0
+            score += lang_pref * 2.0
+            if fid == "140" and not is_dub:
+                score += 5.0
+            if is_drc:
+                score -= 10.0
+            if is_m4a:
+                score += 15.0
+            score += min(float(abr or 0), 500.0) / 100.0
+
+            if at_name:
+                label = at_name
+            elif lang_code != "orig":
+                label = _pretty_lang_name(lang_code)
+            else:
+                label = "Original"
+
+            if is_orig and "original" not in label.lower():
+                label = f"{label} (Original)"
+            elif is_dub and not is_orig and "dub" not in label.lower():
+                label = f"{label} (Dubbed)"
+
+            base_key = lang_code if lang_code else "orig"
+            track_key = f"{base_key}_dub" if (is_dub and not is_orig) else base_key
+            return score, track_key, lang_code, label, is_orig, (is_dub and not is_orig), is_drc
+
+        def _pick_best_sub_entry(entries):
+            if not isinstance(entries, list):
+                return ""
+            pref_order = ("json3", "vtt", "srv3", "srv1", "ttml")
+            best_rank = 99
+            best_u = ""
+            for en in entries:
+                if not isinstance(en, dict):
+                    continue
+                u = str(en.get("url") or "").strip()
+                if not u.startswith("http"):
+                    continue
+                ext = str(en.get("ext") or "").lower()
+                rk = pref_order.index(ext) if ext in pref_order else 50
+                if rk < best_rank:
+                    best_rank = rk
+                    best_u = u
+            return best_u
+
+        def _extract_captions_from_ytdlp(info):
+            if not isinstance(info, dict):
+                return []
+            out = []
+            seen = set()
+            def _ingest(src_map, is_auto):
+                if not isinstance(src_map, dict):
+                    return
+                keys = list(src_map.keys())
+                if is_auto and len(keys) > 25:
+                    keep = []
+                    for k in keys:
+                        kl = str(k).lower()
+                        base = kl.split("-", 1)[0].split("_", 1)[0]
+                        if kl.endswith("-orig") or base in _COMMON_CAP_CODES:
+                            keep.append(k)
+                    keys = keep
+                for k in keys:
+                    kl = str(k).strip().lower()
+                    if not kl or kl == "live_chat":
+                        continue
+                    u = _pick_best_sub_entry(src_map.get(k))
+                    if not u:
+                        continue
+                    clean_k = kl[:-5] if kl.endswith("-orig") else kl
+                    dedup_key = (clean_k, 1 if is_auto else 0)
+                    if dedup_key in seen:
+                        continue
+                    if is_auto and (clean_k, 0) in seen:
+                        continue
+                    seen.add(dedup_key)
+                    nm = _pretty_lang_name(clean_k)
+                    lbl = f"{nm} (Auto)" if is_auto else nm
+                    out.append({
+                        "lang": f"{clean_k}_auto" if is_auto else clean_k,
+                        "code": clean_k,
+                        "label": lbl,
+                        "auto": bool(is_auto),
+                        "url": u,
+                    })
+            _ingest(info.get("subtitles"), False)
+            _ingest(info.get("automatic_captions"), True)
+            out.sort(key=lambda c: (1 if c["auto"] else 0, 0 if c["code"] in ("hi", "en") else 1, c["label"]))
+            return out[:40]
+
+        def _extract_captions_from_innertube(data):
+            if not isinstance(data, dict):
+                return []
+            tracks = (((data.get("captions") or {}).get("playerCaptionsTracklistRenderer") or {}).get("captionTracks")) or []
+            if not isinstance(tracks, list):
+                return []
+            out = []
+            seen = set()
+            for tr in tracks:
+                if not isinstance(tr, dict):
+                    continue
+                bu = str(tr.get("baseUrl") or "").strip()
+                if not bu.startswith("http"):
+                    continue
+                if "fmt=" not in bu:
+                    bu = bu + ("&" if "?" in bu else "?") + "fmt=json3"
+                code = str(tr.get("languageCode") or "").strip().lower() or "und"
+                is_auto = (str(tr.get("kind") or "").lower() == "asr")
+                dk = (code, 1 if is_auto else 0)
+                if dk in seen:
+                    continue
+                seen.add(dk)
+                raw_nm = _it_txt(tr.get("name")) or _pretty_lang_name(code)
+                lbl = f"{raw_nm} (Auto)" if (is_auto and "auto" not in raw_nm.lower()) else raw_nm
+                out.append({
+                    "lang": f"{code}_auto" if is_auto else code,
+                    "code": code,
+                    "label": lbl,
+                    "auto": bool(is_auto),
+                    "url": bu,
+                })
+            out.sort(key=lambda c: (1 if c["auto"] else 0, 0 if c["code"] in ("hi", "en") else 1, c["label"]))
+            return out[:40]
+
+        def _fetch_innertube_captions_list(vid):
+            try:
+                payload = {
+                    "context": {"client": {"clientName": "ANDROID_VR", "clientVersion": "1.61.48", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12", "hl": "en", "gl": "IN"}},
+                    "videoId": vid,
+                    "contentCheckOk": True,
+                    "racyCheckOk": True,
+                }
+                data = _it_post("player", payload, ua="com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", timeout=4.5, use_auth=False)
+                caps = _extract_captions_from_innertube(data)
+                if caps:
+                    return caps
+            except Exception:
+                pass
+            try:
+                payload2 = {
+                    "context": {"client": {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.1.2.22D82", "hl": "en", "gl": "IN"}},
+                    "videoId": vid,
+                    "contentCheckOk": True,
+                    "racyCheckOk": True,
+                }
+                data2 = _it_post("player", payload2, ua="com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", timeout=4.5, use_auth=False)
+                return _extract_captions_from_innertube(data2)
+            except Exception:
+                return []
+
+        def _parse_caption_body(raw_txt):
+            import html as _html_mod
+            txt = str(raw_txt or "").strip()
+            if not txt:
+                return []
+            cues = []
+            def _clean_t(s):
+                s = _re.sub(r"<[^>]+>", " ", str(s or ""))
+                s = _html_mod.unescape(_html_mod.unescape(s))
+                return _re.sub(r"\s+", " ", s).strip()
+            def _ts_ms(ts_s):
+                ts_s = ts_s.strip().replace(",", ".")
+                parts = ts_s.split(":")
+                try:
+                    if len(parts) == 3:
+                        return int((int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])) * 1000)
+                    if len(parts) == 2:
+                        return int((int(parts[0]) * 60 + float(parts[1])) * 1000)
+                except Exception:
+                    return -1
+                return -1
+
+            if txt.startswith("{"):
+                try:
+                    j = json.loads(txt)
+                    for ev in (j.get("events") or []):
+                        if not isinstance(ev, dict):
+                            continue
+                        segs = ev.get("segs")
+                        if not isinstance(segs, list):
+                            continue
+                        line = _clean_t("".join(str(sg.get("utf8") or "") for sg in segs if isinstance(sg, dict)))
+                        if not line:
+                            continue
+                        st = int(ev.get("tStartMs") or 0)
+                        dur = int(ev.get("dDurationMs") or 2800)
+                        if dur < 400:
+                            dur = 2200
+                        cues.append({"s": st, "e": st + dur, "t": line})
+                except Exception:
+                    cues = []
+            if not cues and "-->" in txt:
+                for blk in _re.split(r"\r?\n\r?\n+", txt):
+                    lines = [ln.strip() for ln in blk.splitlines() if ln.strip()]
+                    ts_i = next((idx_l for idx_l, ln in enumerate(lines) if "-->" in ln), -1)
+                    if ts_i < 0:
+                        continue
+                    sp = lines[ts_i].split("-->", 1)
+                    st = _ts_ms(sp[0].split()[0])
+                    en = _ts_ms(sp[1].split()[0])
+                    body_t = _clean_t(" ".join(lines[ts_i + 1:]))
+                    if st >= 0 and en > st and body_t:
+                        cues.append({"s": st, "e": en, "t": body_t})
+            if not cues and "<text" in txt:
+                for m in _re.finditer(r'<text[^>]*start="([0-9.]+)"(?:[^>]*dur="([0-9.]+)")?[^>]*>(.*?)</text>', txt, _re.S | _re.I):
+                    st = int(float(m.group(1)) * 1000)
+                    du = int(float(m.group(2) or "2.8") * 1000)
+                    bt = _clean_t(m.group(3))
+                    if bt:
+                        cues.append({"s": st, "e": st + max(400, du), "t": bt})
+            if not cues and "<p " in txt:
+                for m in _re.finditer(r'<p[^>]*\bt="(\d+)"[^>]*\bd="(\d+)"[^>]*>(.*?)</p>', txt, _re.S | _re.I):
+                    st = int(m.group(1))
+                    du = int(m.group(2))
+                    bt = _clean_t(m.group(3))
+                    if bt:
+                        cues.append({"s": st, "e": st + max(400, du), "t": bt})
+
+            cues.sort(key=lambda x: x["s"])
+            merged = []
+            for c in cues:
+                if merged and merged[-1]["t"] == c["t"] and abs(c["s"] - merged[-1]["s"]) < 600:
+                    continue
+                if merged and merged[-1]["e"] > c["s"]:
+                    merged[-1]["e"] = max(merged[-1]["s"] + 200, c["s"] - 10)
+                merged.append(c)
+            return merged[:1200]
+
+        def _fetch_captions_cues(vid, lang_req, caps_list):
+            if not caps_list:
+                caps_list = _fetch_innertube_captions_list(vid)
+            if not caps_list:
+                return [], ""
+            req = str(lang_req or "").strip().lower()
+            chosen = None
+            if req:
+                for c in caps_list:
+                    if str(c.get("lang") or "").lower() == req:
+                        chosen = c
+                        break
+                if chosen is None:
+                    for c in caps_list:
+                        if str(c.get("code") or "").lower() == req:
+                            chosen = c
+                            break
+            if chosen is None:
+                chosen = caps_list[0]
+            cu = str(chosen.get("url") or "").strip()
+            if not cu.startswith("http"):
+                return [], chosen.get("label", "")
+            try:
+                req_obj = urllib.request.Request(
+                    cu,
+                    headers={"User-Agent": _WEB_UA, "Accept-Language": "en-IN,en;q=0.9"},
+                )
+                with urllib.request.urlopen(req_obj, timeout=8, context=_SSL_CTX) as resp:
+                    raw = resp.read(2000000).decode("utf-8", "ignore")
+                return _parse_caption_body(raw), chosen.get("label", "")
+            except Exception:
+                return [], chosen.get("label", "")
+
+        def _build_formats_result(vid, title, dur_sec, dur_str, fmts, base_hdrs, captions=None):
+            audio_by_lang = {}
             best_opus = None
             for f in fmts:
                 u = str(f.get("url") or "")
@@ -3655,26 +3990,53 @@ def _start_ytm_socket_bridge():
                     elif mime.startswith("video/"):
                         vc = mime
                         ac = "mp4a" if ("mp4a" in mime or "opus" in mime or str(f.get("itag") or "") in ("18", "22")) else "none"
-                ext = str(f.get("ext") or ("m4a" if "audio/mp4" in mime else ("webm" if "webm" in mime else ("mp4" if "video/mp4" in mime else ""))))
+                ext = str(f.get("ext") or ("m4a" if "audio/mp4" in mime else ("webm" if "webm" in mime else ("mp4" if "video/mp4" in mime else "")))).lower()
                 fid = str(f.get("format_id") or f.get("itag") or "")
                 abr = float(f.get("abr") or f.get("tbr") or (float(f.get("bitrate") or 0) / 1000.0) or 0)
                 sz = int(f.get("filesize") or f.get("filesize_approx") or f.get("contentLength") or (abr * dur_sec * 125 if dur_sec > 0 and abr > 0 else 0))
                 fh = dict(f.get("http_headers") or base_hdrs)
                 if ac and ac != "none" and (not vc or vc == "none"):
-                    if ext == "m4a" or "mp4a" in ac or fid == "140":
-                        if best_m4a is None or fid == "140" or (best_m4a.get("format_id") != "140" and abr > float(best_m4a.get("abr") or 0)):
-                            best_m4a = {"url": u, "size": sz, "abr": abr, "format_id": fid, "headers": fh}
+                    sc, tkey, lcode, label, is_orig, is_dub, _is_drc = _score_audio_fmt(f, ext, fid, abr)
+                    prev = audio_by_lang.get(tkey)
+                    if prev is None or sc > prev["_score"]:
+                        audio_by_lang[tkey] = {
+                            "lang": tkey,
+                            "code": lcode,
+                            "label": label,
+                            "is_original": bool(is_orig),
+                            "is_dubbed": bool(is_dub),
+                            "url": u,
+                            "size": sz,
+                            "abr": abr,
+                            "ext": ext or "m4a",
+                            "format_id": fid,
+                            "headers": fh,
+                            "_score": sc,
+                        }
                     if ext == "webm" or "opus" in ac or fid == "251":
-                        if best_opus is None or abr > float(best_opus.get("abr") or 0):
-                            best_opus = {"url": u, "size": sz, "abr": abr, "format_id": fid, "headers": fh}
+                        if best_opus is None or sc > best_opus.get("_score", -999):
+                            best_opus = {"url": u, "size": sz, "abr": abr, "format_id": fid, "headers": fh, "_score": sc}
 
-            m4a_url = best_m4a["url"] if best_m4a else (best_opus["url"] if best_opus else "")
-            m4a_hdrs = best_m4a["headers"] if best_m4a else (best_opus["headers"] if best_opus else base_hdrs)
-            m4a_sz = best_m4a["size"] if best_m4a else 0
+            ranked_tracks = sorted(
+                audio_by_lang.values(),
+                key=lambda t: (1 if t["is_original"] else 0, 0 if not t["is_dubbed"] else -1, t["_score"]),
+                reverse=True,
+            )
+            if ranked_tracks and not any(t["is_original"] for t in ranked_tracks):
+                ranked_tracks[0]["is_original"] = True
+                if "original" not in ranked_tracks[0]["label"].lower() and not ranked_tracks[0]["is_dubbed"]:
+                    ranked_tracks[0]["label"] = f"{ranked_tracks[0]['label']} (Original)"
+
+            best_audio = ranked_tracks[0] if ranked_tracks else None
+            m4a_url = best_audio["url"] if best_audio else ""
+            m4a_hdrs = best_audio["headers"] if best_audio else base_hdrs
+            m4a_sz = best_audio["size"] if best_audio else 0
+            default_lang = best_audio["lang"] if best_audio else "orig"
             opus_sz = best_opus["size"] if best_opus else 0
             mp3_sz = int(320 * dur_sec * 125) if dur_sec > 0 else (int(m4a_sz * 2.2) if m4a_sz > 0 else 0)
 
             by_h = {}
+            by_h_vo = {}
             for f in fmts:
                 u = str(f.get("url") or "")
                 if not u.startswith("http") or ".m3u8" in u or "manifest.googlevideo.com" in u:
@@ -3716,10 +4078,17 @@ def _start_ytm_socket_bridge():
                 prev = by_h.get(tier)
                 if prev is None or cand_v["_score"] > prev["_score"]:
                     by_h[tier] = cand_v
+                if not is_prog:
+                    prev_vo = by_h_vo.get(tier)
+                    vo_score = codec_score + (fps * 3) + (tbr / 100.0)
+                    if prev_vo is None or vo_score > prev_vo[0]:
+                        by_h_vo[tier] = (vo_score, u, dict(f.get("http_headers") or base_hdrs))
 
             videos_list = [by_h[k] for k in sorted(by_h.keys(), reverse=True)]
             for v in videos_list:
                 v.pop("_score", None)
+                if v.get("progressive") and v["height"] in by_h_vo:
+                    v["alt_video_url"] = by_h_vo[v["height"]][1]
 
             if not m4a_url and videos_list:
                 for v in reversed(videos_list):
@@ -3728,17 +4097,48 @@ def _start_ytm_socket_bridge():
                         m4a_hdrs = v.get("headers") or base_hdrs
                         break
 
+            pub_tracks = []
+            for t in ranked_tracks:
+                pub_tracks.append({
+                    "lang": t["lang"],
+                    "code": t["code"],
+                    "label": t["label"],
+                    "is_original": t["is_original"],
+                    "is_dubbed": t["is_dubbed"],
+                    "url": t["url"],
+                    "size": t["size"],
+                    "abr": t["abr"],
+                    "ext": t["ext"],
+                    "headers": t["headers"],
+                })
+            if not pub_tracks and m4a_url:
+                pub_tracks.append({
+                    "lang": "orig",
+                    "code": "orig",
+                    "label": "Original",
+                    "is_original": True,
+                    "is_dubbed": False,
+                    "url": m4a_url,
+                    "size": m4a_sz,
+                    "abr": 0,
+                    "ext": "mp4",
+                    "headers": m4a_hdrs,
+                })
+
             return {
                 "ok": True,
                 "title": str(title or vid),
                 "duration": dur_str,
                 "audio": {
+                    "default_lang": default_lang,
                     "m4a_size": m4a_sz,
                     "opus_size": opus_sz,
                     "mp3_size": mp3_sz,
                     "m4a_url": m4a_url,
                     "headers": m4a_hdrs,
                 },
+                "audio_tracks": pub_tracks,
+                "captions": list(captions or []),
                 "videos": videos_list,
             }
 
@@ -3749,7 +4149,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.2.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.3.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -3780,7 +4180,7 @@ def _start_ytm_socket_bridge():
                     dur_sec = float(vd.get("lengthSeconds") or 0)
                     title = str(vd.get("title") or vid)
                     base_hdrs = {"User-Agent": ua}
-                    res = _build_formats_result(vid, title, dur_sec, _fmt_dur(dur_sec), direct_fmts, base_hdrs)
+                    res = _build_formats_result(vid, title, dur_sec, _fmt_dur(dur_sec), direct_fmts, base_hdrs, captions=_extract_captions_from_innertube(data))
                     a_u = (res.get("audio") or {}).get("m4a_url") or ""
                     if not a_u:
                         return None
@@ -3825,7 +4225,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v21.2: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v21.3: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -3890,7 +4290,7 @@ def _start_ytm_socket_bridge():
                     dur_sec = float(info.get("duration") or 0)
                     dur_str = str(info.get("duration_string") or _fmt_dur(dur_sec))
                     base_hdrs = dict(info.get("http_headers") or {})
-                    res = _build_formats_result(vid, info.get("title") or vid, dur_sec, dur_str, _fmts, base_hdrs)
+                    res = _build_formats_result(vid, info.get("title") or vid, dur_sec, dur_str, _fmts, base_hdrs, captions=_extract_captions_from_ytdlp(info))
                     v_list = res.get("videos") or []
                     a_obj = res.get("audio") or {}
                     a_u = a_obj.get("m4a_url") or ""
@@ -3949,7 +4349,7 @@ def _start_ytm_socket_bridge():
                         "ignore_no_formats_error": True,
                         "skip_download": True,
                         "socket_timeout": 10,
-                        "format": "140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
+                        "format": "bestaudio[format_note*=original][ext=m4a]/bestaudio[format_note*=default][ext=m4a]/bestaudio[language_preference>=1][ext=m4a]/140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
                         "extractor_args": {"youtube": {"player_client": clients}},
                     }
                     with yt_dlp.YoutubeDL(opts) as ydl:
@@ -4032,7 +4432,7 @@ def _start_ytm_socket_bridge():
                 "cachedir": False,
                 "noplaylist": True,
                 "logger": SilentLogger(),
-                "format": "140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
+                "format": "bestaudio[format_note*=original][ext=m4a]/bestaudio[format_note*=default][ext=m4a]/bestaudio[language_preference>=1][ext=m4a]/140/bestaudio[ext=m4a]/bestaudio[acodec*=mp4a]/18/bestaudio",
                 "outtmpl": out_tpl,
                 "socket_timeout": 15,
             }
@@ -4958,6 +5358,7 @@ def _start_ytm_socket_bridge():
                 elif parsed.path == "/video_stream":
                     vid = (qs.get("id", [""])[0] or "").strip()
                     q_req = (qs.get("q", ["Auto"])[0] or "Auto").strip()
+                    lang_req = (qs.get("lang", [""])[0] or "").strip()
                     force_req = (qs.get("force", ["0"])[0] or "0").strip() == "1"
                     prog_only = (qs.get("prog", ["0"])[0] or "0").strip() == "1"
                     if len(vid) != 11:
@@ -4966,7 +5367,20 @@ def _start_ytm_socket_bridge():
                     if not data or not data.get("videos"):
                         return _reply_json(conn, 404, {"ok": False, "err": err or "no_video"})
                     vids = data["videos"]
-                    pool = [c for c in vids if c.get("progressive")] if prog_only else vids
+                    ats = data.get("audio_tracks") or []
+                    def_lang = str((data.get("audio") or {}).get("default_lang") or (ats[0].get("lang") if ats else "orig"))
+                    chosen_a = None
+                    if lang_req and ats:
+                        lr = lang_req.lower()
+                        for _at in ats:
+                            if str(_at.get("lang") or "").lower() == lr or str(_at.get("code") or "").lower() == lr:
+                                chosen_a = _at
+                                break
+                    if chosen_a is None and ats:
+                        chosen_a = ats[0]
+                    want_alt_lang = bool(lang_req and chosen_a and (not chosen_a.get("is_original")) and str(chosen_a.get("lang") or "") != def_lang)
+
+                    pool = [c for c in vids if c.get("progressive")] if (prog_only and not want_alt_lang) else vids
                     if not pool:
                         pool = vids
                     chosen = None
@@ -4986,13 +5400,37 @@ def _start_ytm_socket_bridge():
                                 break
                         if chosen is None:
                             chosen = pool[-1]
+
+                    v_url = chosen.get("video_url", "")
+                    is_prog_out = bool(chosen.get("progressive", False))
+                    a_url = chosen.get("audio_url", "")
+                    hdrs_out = dict(chosen.get("headers") or {})
+                    if chosen_a and chosen_a.get("url"):
+                        if want_alt_lang and is_prog_out:
+                            if chosen.get("alt_video_url"):
+                                v_url = chosen["alt_video_url"]
+                                is_prog_out = False
+                            else:
+                                for cand in vids:
+                                    if (not cand.get("progressive")) and cand.get("video_url"):
+                                        v_url = cand["video_url"]
+                                        hdrs_out = dict(cand.get("headers") or hdrs_out)
+                                        is_prog_out = False
+                                        break
+                        if not is_prog_out:
+                            a_url = chosen_a["url"]
+                            if chosen_a.get("headers"):
+                                for hk, hv in chosen_a["headers"].items():
+                                    hdrs_out.setdefault(hk, hv)
                     return _reply_json(conn, 200, {
                         "ok": True,
-                        "video_url": chosen.get("video_url", ""),
-                        "audio_url": chosen.get("audio_url", ""),
-                        "headers": chosen.get("headers", {}),
+                        "video_url": v_url,
+                        "audio_url": "" if is_prog_out else a_url,
+                        "headers": hdrs_out,
                         "label": chosen.get("label", q_req),
-                        "progressive": bool(chosen.get("progressive", False)),
+                        "progressive": is_prog_out,
+                        "audio_lang": chosen_a.get("lang", def_lang) if chosen_a else def_lang,
+                        "audio_label": chosen_a.get("label", "Original") if chosen_a else "Original",
                     })
 
                 elif parsed.path == "/dl_start":
@@ -5028,11 +5466,43 @@ def _start_ytm_socket_bridge():
                         return _reply_json(conn, 500, {"ok": False, "err": cerr or "cache_fail"})
                     return _reply_json(conn, 200, {"ok": True, "file": fp})
 
-                elif parsed.path == "/proxy":
+                elif parsed.path == "/captions_list":
                     vid = (qs.get("id", [""])[0] or "").strip()
                     if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    data, _ = _extract_formats_info(vid, force=False)
+                    caps = list((data or {}).get("captions") or [])
+                    if not caps:
+                        caps = _fetch_innertube_captions_list(vid)
+                        if data is not None and caps:
+                            data["captions"] = caps
+                    return _reply_json(conn, 200, {"ok": True, "captions": caps})
+
+                elif parsed.path == "/captions":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    lang_req = (qs.get("lang", [""])[0] or "").strip()
+                    if len(vid) != 11:
+                        return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
+                    data, _ = _extract_formats_info(vid, force=False)
+                    caps = list((data or {}).get("captions") or [])
+                    cues, clbl = _fetch_captions_cues(vid, lang_req, caps)
+                    return _reply_json(conn, 200, {"ok": True, "lang": lang_req, "label": clbl, "cues": cues})
+
+                elif parsed.path == "/proxy":
+                    vid = (qs.get("id", [""])[0] or "").strip()
+                    lang_req = (qs.get("lang", [""])[0] or "").strip()
+                    if len(vid) != 11:
                         return _reply_empty(conn, 400)
-                    best_u, best_h, _ = _resolve_stream_info(vid, force=False)
+                    best_u, best_h = "", {}
+                    if lang_req:
+                        _pdata, _ = _extract_formats_info(vid, force=False)
+                        for _at in ((_pdata or {}).get("audio_tracks") or []):
+                            if str(_at.get("lang") or "").lower() == lang_req.lower() or str(_at.get("code") or "").lower() == lang_req.lower():
+                                best_u = _at.get("url") or ""
+                                best_h = _at.get("headers") or {}
+                                break
+                    if not best_u:
+                        best_u, best_h, _ = _resolve_stream_info(vid, force=False)
                     if not best_u:
                         return _reply_empty(conn, 404)
 
@@ -5247,9 +5717,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v21.2"
+        self.title = "MyTube Downloader v21.3"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v21.2", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v21.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -5561,7 +6031,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.2[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.3[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)

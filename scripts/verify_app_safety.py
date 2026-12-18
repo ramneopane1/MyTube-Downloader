@@ -241,6 +241,33 @@ if pap_vs_p.exists():
         if needle not in pvs:
             err("ProAudioPlayer", desc)
 
+# 12. Original audio language lock, Audio Track switcher, Captions & unified YT sheet guard
+main_lc_p = ROOT / "main.py"
+if main_lc_p.exists():
+    mlc = read(main_lc_p)
+    for needle, desc in [
+        ("def _score_audio_fmt(", "Original-language audio scoring helper missing in main.py"),
+        ('"audio_tracks": pub_tracks', "audio_tracks payload missing in _build_formats_result"),
+        ('elif parsed.path == "/captions":', "/captions endpoint missing in main.py"),
+        ('elif parsed.path == "/captions_list":', "/captions_list endpoint missing in main.py"),
+    ]:
+        if needle not in mlc:
+            err("main.py", desc)
+pap_lc_p = JDIR / "ProAudioPlayer.java"
+if pap_lc_p.exists():
+    plc = read(pap_lc_p)
+    for needle, desc in [
+        ("pickAudioTrackFromFormatsObj", "ProAudioPlayer language-aware audio picker missing"),
+        ("showYouTubeSettingsSheet", "ProAudioPlayer YouTube-style settings sheet missing"),
+        ("showAudioTrackPickerSheet", "ProAudioPlayer Audio Track picker missing"),
+        ("showCaptionPickerSheet", "ProAudioPlayer Caption picker missing"),
+        ("sCcBtnRef", "ProAudioPlayer top CC button missing"),
+        ("sGearBtnRef", "ProAudioPlayer top Gear button missing"),
+        ("sAudCapTvRef", "ProAudioPlayer Audio-only live caption bar missing"),
+    ]:
+        if needle not in plc:
+            err("ProAudioPlayer", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

@@ -136,7 +136,85 @@ public class ProAudioPlayer {
         return out;
     }
 
+    private static volatile String sTrackMetaVid = "";
+    private static volatile String activeAudioLang = "";
+    private static volatile String activeAudioLabel = "Original";
+    private static volatile String activeCaptionLang = "";
+    private static volatile String activeCaptionLabel = "Off";
+    private static volatile org.json.JSONArray sCaptionCues = null;
+    private static volatile boolean sCaptionLoading = false;
+    private static volatile long sCaptionLoadSeq = 0L;
+    private static volatile String sLastCapText = "";
+    private static volatile float sCurSpeedVal = 1.0f;
+
+    private static String encParam(String s) {
+        if (s == null || s.isEmpty()) return "";
+        try { return java.net.URLEncoder.encode(s, "UTF-8"); } catch (Throwable t) { return ""; }
+    }
+
+    private static String langQueryParam() {
+        String l = activeAudioLang;
+        if (l == null || l.isEmpty()) return "";
+        return "&lang=" + encParam(l);
+    }
+
+    private static Object[] pickAudioTrackFromFormatsObj(JSONObject fmtObj, String langReq) {
+        if (fmtObj == null) return null;
+        org.json.JSONArray ats = fmtObj.optJSONArray("audio_tracks");
+        if (ats != null && ats.length() > 0) {
+            JSONObject chosen = null;
+            String req = (langReq != null) ? langReq.trim() : "";
+            if (!req.isEmpty()) {
+                for (int i = 0; i < ats.length(); i++) {
+                    JSONObject t = ats.optJSONObject(i);
+                    if (t == null) continue;
+                    if (req.equalsIgnoreCase(t.optString("lang", ""))
+                        || req.equalsIgnoreCase(t.optString("code", ""))) {
+                        chosen = t;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                for (int i = 0; i < ats.length(); i++) {
+                    JSONObject t = ats.optJSONObject(i);
+                    if (t != null && t.optBoolean("is_original", false) && !t.optString("url", "").isEmpty()) {
+                        chosen = t;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                for (int i = 0; i < ats.length(); i++) {
+                    JSONObject t = ats.optJSONObject(i);
+                    if (t != null && !t.optString("url", "").isEmpty()) {
+                        chosen = t;
+                        break;
+                    }
+                }
+            }
+            if (chosen != null && !chosen.optString("url", "").isEmpty()) {
+                Map<String, String> hdrs = parseStreamHeadersJson(chosen.optJSONObject("headers"), "Mozilla/5.0");
+                return new Object[]{
+                    chosen.optString("url", ""),
+                    hdrs,
+                    chosen.optString("lang", ""),
+                    chosen.optString("label", "Original")
+                };
+            }
+        }
+        Object[] legacy = pickAudioFromFormatsObj(fmtObj);
+        if (legacy != null) {
+            return new Object[]{legacy[0], legacy[1], "", "Original"};
+        }
+        return null;
+    }
+
     private static Object[] fetchVideoStreamFullSync(final String vid, final String qReq, final boolean forceRefresh, final boolean progOnly) {
+        return fetchVideoStreamFullSync(vid, qReq, forceRefresh, progOnly, activeAudioLang);
+    }
+
+    private static Object[] fetchVideoStreamFullSync(final String vid, final String qReq, final boolean forceRefresh, final boolean progOnly, final String audioLang) {
         if (vid == null || vid.length() != 11) return null;
         final int port = getYtmBridgePort();
         if (port <= 0) return null;
@@ -145,7 +223,8 @@ public class ProAudioPlayer {
             String qEnc = java.net.URLEncoder.encode(qReq != null ? qReq : "Auto", "UTF-8");
             String urlStr = "http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=" + qEnc
                 + (forceRefresh ? "&force=1" : "")
-                + (progOnly ? "&prog=1" : "");
+                + (progOnly ? "&prog=1" : "")
+                + ((audioLang != null && !audioLang.isEmpty()) ? ("&lang=" + encParam(audioLang)) : "");
             c = (HttpURLConnection) new URL(urlStr).openConnection();
             c.setConnectTimeout(5000);
             c.setReadTimeout(22000);
@@ -171,7 +250,7 @@ public class ProAudioPlayer {
             String[] ci = ONLINE_STREAM_CACHE.get(vid);
             String proxyU = (ci != null && ci.length >= 3 && ci[2] != null) ? ci[2] : "";
             String cacheU = (ci != null && ci.length >= 4 && ci[3] != null) ? ci[3] : "";
-            if (proxyU.isEmpty() && port > 0) proxyU = "http://127.0.0.1:" + port + "/proxy?id=" + vid;
+            if (proxyU.isEmpty() && port > 0) proxyU = "http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam();
             if (cacheU.isEmpty() && port > 0) cacheU = "http://127.0.0.1:" + port + "/cache?id=" + vid;
             long resumeMs = 0L;
             try { resumeMs = mp.getLatestTargetPosMs(); } catch (Throwable ignored) {}
@@ -227,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "21.2";
+            String curVer = "21.3";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -263,7 +342,7 @@ public class ProAudioPlayer {
                     final File _cf = queue.get(curIdx);
                     if (_cf != null && isOnlineFile(_cf)) {
                         final String _vid = extractOnlineVid(_cf);
-                        Object[] _warm = pickAudioFromFormatsObj(VIDEO_FMT_CACHE.get(_vid));
+                        Object[] _warm = pickAudioTrackFromFormatsObj(VIDEO_FMT_CACHE.get(_vid), activeAudioLang);
                         if (_warm != null && appCtx != null) {
                             String _wu = (String) _warm[0];
                             @SuppressWarnings("unchecked")
@@ -292,7 +371,7 @@ public class ProAudioPlayer {
                                 Object[] _fetched = null;
                                 try {
                                     org.json.JSONObject _c = VIDEO_FMT_CACHE.get(_vid);
-                                    if (_c != null) _fetched = pickAudioFromFormatsObj(_c);
+                                    if (_c != null) _fetched = pickAudioTrackFromFormatsObj(_c, activeAudioLang);
                                     if (_fetched == null) {
                                         java.net.HttpURLConnection _hc = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:" + _bPort + "/formats?id=" + _vid).openConnection();
                                         _hc.setConnectTimeout(4000);
@@ -307,7 +386,7 @@ public class ProAudioPlayer {
                                             if (_jo.optJSONObject("audio") != null || (_jo.optJSONArray("videos") != null && _jo.optJSONArray("videos").length() > 0)) {
                                                 VIDEO_FMT_CACHE.put(_vid, _jo);
                                             }
-                                            _fetched = pickAudioFromFormatsObj(_jo);
+                                            _fetched = pickAudioTrackFromFormatsObj(_jo, activeAudioLang);
                                         }
                                         _hc.disconnect();
                                     }
@@ -330,7 +409,7 @@ public class ProAudioPlayer {
                                             _tp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_au), _ah, _lat);
                                         } else {
                                             onlineWarmAudioUsed = false;
-                                            String _pu = "http://127.0.0.1:" + _bPort + "/proxy?id=" + _vid;
+                                            String _pu = "http://127.0.0.1:" + _bPort + "/proxy?id=" + _vid + langQueryParam();
                                             _tp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_pu), null, _lat);
                                         }
                                         _tp.prepareAsync();
@@ -602,6 +681,11 @@ public class ProAudioPlayer {
     private static WeakReference<View> sHeroInRef = new WeakReference<>(null);
     private static WeakReference<FrameLayout> sVideoBoxRef = new WeakReference<>(null);
     private static WeakReference<TextureView> sVideoTvRef = new WeakReference<>(null);
+    private static WeakReference<TextView> sCcBtnRef = new WeakReference<>(null);
+    private static WeakReference<View> sGearBtnRef = new WeakReference<>(null);
+    private static WeakReference<TextView> sAudCapTvRef = new WeakReference<>(null);
+    private static WeakReference<TextView> sVidCapTvRef = new WeakReference<>(null);
+    private static WeakReference<TextView> sFsCapTvRef = new WeakReference<>(null);
     private static int sAudioHeroHeightPx = 0;
 
     private static volatile int sStaticBridgePort = 0;
@@ -736,7 +820,42 @@ public class ProAudioPlayer {
                 pill.setVisibility(online ? View.VISIBLE : View.GONE);
                 pill.setText((showVid && !videoFirstFrameReady) ? (activeVideoQuality + "…") : activeVideoQuality);
             }
+            TextView ccBtn = sCcBtnRef.get();
+            if (ccBtn != null) {
+                ccBtn.setVisibility(online ? View.VISIBLE : View.GONE);
+                boolean ccOn = activeCaptionLang != null && !activeCaptionLang.isEmpty();
+                GradientDrawable cbg = new GradientDrawable();
+                cbg.setColor(ccOn ? 0xFF2B2118 : 0xFF232323);
+                cbg.setCornerRadius(dp(ccBtn.getContext(), 7));
+                cbg.setStroke(dp(ccBtn.getContext(), 1), ccOn ? 0xFFFF8A2B : 0xFF5A5A5A);
+                ccBtn.setBackground(cbg);
+                ccBtn.setTextColor(ccOn ? 0xFFFFA552 : 0xFFEAEAEA);
+            }
+            View gearBtn = sGearBtnRef.get();
+            if (gearBtn != null) gearBtn.setVisibility(online ? View.VISIBLE : View.GONE);
             if (stab != null) stab.setVisibility(online ? View.GONE : View.VISIBLE);
+            TextView audCap = sAudCapTvRef.get();
+            if (audCap != null) {
+                boolean ccOn = online && !showVid && activeCaptionLang != null && !activeCaptionLang.isEmpty();
+                audCap.setVisibility(ccOn ? View.VISIBLE : View.GONE);
+                if (ccOn) {
+                    if (sCaptionLoading) audCap.setText("Captions load ho rahe hain...");
+                    else if (sLastCapText != null && !sLastCapText.isEmpty()) audCap.setText(sLastCapText);
+                    else audCap.setText("♪ " + activeCaptionLabel + " captions ON");
+                }
+            }
+            TextView vidCap = sVidCapTvRef.get();
+            if (vidCap != null) {
+                boolean showVc = showVid && videoFirstFrameReady && activeCaptionLang != null && !activeCaptionLang.isEmpty() && sLastCapText != null && !sLastCapText.isEmpty();
+                vidCap.setVisibility(showVc ? View.VISIBLE : View.GONE);
+                if (showVc) vidCap.setText(sLastCapText);
+            }
+            TextView fsCap = sFsCapTvRef.get();
+            if (fsCap != null) {
+                boolean showFc = activeCaptionLang != null && !activeCaptionLang.isEmpty() && sLastCapText != null && !sLastCapText.isEmpty();
+                fsCap.setVisibility(showFc ? View.VISIBLE : View.GONE);
+                if (showFc) fsCap.setText(sLastCapText);
+            }
             if (vBox != null) {
                 if (showVid) {
                     if (vBox.getVisibility() != View.VISIBLE) vBox.setVisibility(View.VISIBLE);
@@ -781,12 +900,18 @@ public class ProAudioPlayer {
             TextureView tv = sVideoTvRef.get();
             if (tv != null) mp.clearVideoTextureView(tv);
             // [MYTUBE_HOOK:PAP_V160_SWITCH_AUDIO_SDKLESS]
-            Object[] _wAudio = pickAudioFromFormatsObj(VIDEO_FMT_CACHE.get(vid));
+            Object[] _wAudio = pickAudioTrackFromFormatsObj(VIDEO_FMT_CACHE.get(vid), activeAudioLang);
             if (_wAudio != null && appCtx != null && mp != null) {
                 try {
                     String _wau = (String) _wAudio[0];
                     @SuppressWarnings("unchecked")
                     java.util.Map<String, String> _wah = (java.util.Map<String, String>) _wAudio[1];
+                    String _wl = (String) _wAudio[2];
+                    String _wlb = (String) _wAudio[3];
+                    if (activeAudioLang.isEmpty() && _wl != null && !_wl.isEmpty()) {
+                        activeAudioLang = _wl;
+                        activeAudioLabel = (_wlb != null && !_wlb.isEmpty()) ? _wlb : "Original";
+                    }
                     onlineStage = 2;
                     onlineWarmAudioUsed = true;
                     prepared = false;
@@ -801,10 +926,34 @@ public class ProAudioPlayer {
                 } catch (Throwable ignored) {}
             }
             STREAM_POOL.submit(() -> {
-                final String[] pair = resolveYouTubeAudioStream(vid);
+                final Object[] fmtPick = pickAudioTrackFromFormatsObj(fetchAndCacheFormatsSync(vid), activeAudioLang);
+                final String[] pair = (fmtPick == null) ? resolveYouTubeAudioStream(vid) : null;
                 MAIN.post(() -> {
-                    if (myGen != playGeneration || mp == null || pair == null || pair[0] == null || pair[0].isEmpty()) return;
+                    if (myGen != playGeneration || mp == null) return;
                     try {
+                        if (fmtPick != null && fmtPick[0] != null && !((String) fmtPick[0]).isEmpty()) {
+                            String _fu = (String) fmtPick[0];
+                            @SuppressWarnings("unchecked")
+                            Map<String, String> _fh = (Map<String, String>) fmtPick[1];
+                            String _wl = (String) fmtPick[2];
+                            String _wlb = (String) fmtPick[3];
+                            if (activeAudioLang.isEmpty() && _wl != null && !_wl.isEmpty()) {
+                                activeAudioLang = _wl;
+                                activeAudioLabel = (_wlb != null && !_wlb.isEmpty()) ? _wlb : "Original";
+                            }
+                            onlineStage = 2;
+                            onlineWarmAudioUsed = true;
+                            prepared = false;
+                            mp.reset();
+                            mp.fastStallFailover = false;
+                            attachMediaPlayerListeners(mp, f);
+                            mp.setDataSourceWithStart(appCtx, Uri.parse(_fu), _fh, resumePos);
+                            mp.prepareAsync();
+                            notifyUi();
+                            scheduleAudioStuckWatchdog(myGen, vid, f, 5500L);
+                            return;
+                        }
+                        if (pair == null || pair[0] == null || pair[0].isEmpty()) return;
                         mp.reset();
                         attachMediaPlayerListeners(mp, f);
                         Map<String, String> hdrs = new HashMap<>();
@@ -817,7 +966,7 @@ public class ProAudioPlayer {
                 });
             });
             return;
-        }
+            }
 
         final Runnable launchVideoPair = new Runnable() {
             String fv = "", fa = "", fua = "Mozilla/5.0";
@@ -866,7 +1015,9 @@ public class ProAudioPlayer {
         };
 
         // 0ms Instant path if formats already prefetched in Java RAM
-        String[] fastPick = pickVideoFromFormatsObj(VIDEO_FMT_CACHE.get(vid), newQual);
+        String[] fastPick = (activeAudioLang == null || activeAudioLang.isEmpty())
+            ? pickVideoFromFormatsObj(VIDEO_FMT_CACHE.get(vid), newQual)
+            : null;
         if (fastPick != null) {
             try {
                 java.lang.reflect.Field f1 = launchVideoPair.getClass().getDeclaredField("fv");
@@ -936,6 +1087,513 @@ public class ProAudioPlayer {
                 }
             });
         });
+    }
+
+    private static View makeGearIcon(Context c) {
+        return new View(c) {
+            private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float u = c.getResources().getDisplayMetrics().density;
+                if (u <= 0f) u = 2f;
+                float cx = getWidth() / 2f;
+                float cy = getHeight() / 2f;
+                float rOuter = 8f * u;
+                float rInner = 4.2f * u;
+                p.setColor(0xFFE5E5E5);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(2f * u);
+                canvas.drawCircle(cx, cy, rOuter - 1.5f * u, p);
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 8; i++) {
+                    double ang = Math.toRadians(i * 45.0);
+                    float tx = cx + (float) Math.cos(ang) * (rOuter - 0.2f * u);
+                    float ty = cy + (float) Math.sin(ang) * (rOuter - 0.2f * u);
+                    canvas.drawCircle(tx, ty, 1.9f * u, p);
+                }
+                p.setColor(0xFF141414);
+                canvas.drawCircle(cx, cy, rInner, p);
+                p.setColor(0xFFE5E5E5);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(1.6f * u);
+                canvas.drawCircle(cx, cy, rInner, p);
+            }
+        };
+    }
+
+    private static String lookupCaptionText(org.json.JSONArray cues, int posMs) {
+        if (cues == null || cues.length() == 0) return "";
+        int lo = 0, hi = cues.length() - 1, best = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            JSONObject c = cues.optJSONObject(mid);
+            if (c == null) break;
+            if (c.optInt("s", 0) <= posMs) {
+                best = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (best >= 0) {
+            JSONObject c = cues.optJSONObject(best);
+            if (c != null && posMs <= c.optInt("e", 0)) {
+                return c.optString("t", "");
+            }
+        }
+        return "";
+    }
+
+    private static void updateCaptionViews(int posMs) {
+        if (activeCaptionLang == null || activeCaptionLang.isEmpty()) {
+            if (!sLastCapText.isEmpty()) {
+                sLastCapText = "";
+                syncYMusicTopControls();
+            }
+            return;
+        }
+        if (sCaptionLoading) return;
+        String txt = lookupCaptionText(sCaptionCues, posMs);
+        if (txt == null) txt = "";
+        if (!txt.equals(sLastCapText)) {
+            sLastCapText = txt;
+            TextView audCap = sAudCapTvRef.get();
+            if (audCap != null && "Audio-only".equals(activeVideoQuality)) {
+                audCap.setVisibility(View.VISIBLE);
+                audCap.setText(txt.isEmpty() ? ("♪ " + activeCaptionLabel + " captions ON") : txt);
+            }
+            TextView vidCap = sVidCapTvRef.get();
+            if (vidCap != null) {
+                boolean showVc = !"Audio-only".equals(activeVideoQuality) && videoFirstFrameReady && !txt.isEmpty();
+                vidCap.setVisibility(showVc ? View.VISIBLE : View.GONE);
+                if (showVc) vidCap.setText(txt);
+            }
+            TextView fsCap = sFsCapTvRef.get();
+            if (fsCap != null) {
+                boolean showFc = !txt.isEmpty();
+                fsCap.setVisibility(showFc ? View.VISIBLE : View.GONE);
+                if (showFc) fsCap.setText(txt);
+            }
+        }
+    }
+
+    private static void fetchAndApplyCaptions(final Activity act, final String vid, final String lang, final String label) {
+        if (lang == null || lang.isEmpty()) {
+            activeCaptionLang = "";
+            activeCaptionLabel = "Off";
+            sCaptionCues = null;
+            sCaptionLoading = false;
+            sLastCapText = "";
+            sCaptionLoadSeq++;
+            syncYMusicTopControls();
+            if (act != null) Toast.makeText(act, "Captions OFF", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final int port = getYtmBridgePort();
+        if (port <= 0 || vid == null || vid.length() != 11) {
+            if (act != null) Toast.makeText(act, "Captions abhi load nahi ho paaye", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        activeCaptionLang = lang;
+        activeCaptionLabel = (label != null && !label.isEmpty()) ? label : lang;
+        sCaptionCues = null;
+        sCaptionLoading = true;
+        sLastCapText = "";
+        final long mySeq = ++sCaptionLoadSeq;
+        syncYMusicTopControls();
+
+        STREAM_POOL.submit(() -> {
+            org.json.JSONArray cuesArr = null;
+            String resolvedLabel = activeCaptionLabel;
+            HttpURLConnection c = null;
+            try {
+                URL u = new URL("http://127.0.0.1:" + port + "/captions?id=" + vid + "&lang=" + encParam(lang));
+                c = (HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(12000);
+                if (c.getResponseCode() == 200) {
+                    JSONObject jo = new JSONObject(readStreamAutoGzip(c));
+                    cuesArr = jo.optJSONArray("cues");
+                    String lb = jo.optString("label", "");
+                    if (!lb.isEmpty()) resolvedLabel = lb;
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            final org.json.JSONArray fCues = cuesArr;
+            final String fLbl = resolvedLabel;
+            MAIN.post(() -> {
+                if (mySeq != sCaptionLoadSeq || !vid.equals(getCurrentOnlineVid())) return;
+                sCaptionLoading = false;
+                if (fCues != null && fCues.length() > 0) {
+                    sCaptionCues = fCues;
+                    activeCaptionLabel = fLbl;
+                    sLastCapText = "";
+                    if (act != null) Toast.makeText(act, "Captions: " + fLbl, Toast.LENGTH_SHORT).show();
+                    if (mp != null && prepared) updateCaptionViews(mp.getCurrentPosition());
+                } else {
+                    activeCaptionLang = "";
+                    activeCaptionLabel = "Off";
+                    sCaptionCues = null;
+                    sLastCapText = "";
+                    if (act != null) Toast.makeText(act, "Is language ke captions nahi mile", Toast.LENGTH_SHORT).show();
+                }
+                syncYMusicTopControls();
+            });
+        });
+    }
+
+    private static void switchAudioTrack(final Activity act, final String langKey, final String langLabel) {
+        final String vid = getCurrentOnlineVid();
+        if (vid.isEmpty() || mp == null) return;
+        activeAudioLang = (langKey != null) ? langKey : "";
+        activeAudioLabel = (langLabel != null && !langLabel.isEmpty()) ? langLabel : "Original";
+        if (!"Audio-only".equals(activeVideoQuality)) {
+            Toast.makeText(act, "Audio: " + activeAudioLabel, Toast.LENGTH_SHORT).show();
+            switchOnlineQuality(act, activeVideoQuality);
+            return;
+        }
+        final int resumePos = prepared ? Math.max(0, mp.getCurrentPosition()) : 0;
+        final int myGen = ++playGeneration;
+        final File f = (curIdx >= 0 && curIdx < queue.size()) ? queue.get(curIdx) : null;
+        if (f == null) return;
+        Object[] warm = pickAudioTrackFromFormatsObj(VIDEO_FMT_CACHE.get(vid), activeAudioLang);
+        if (warm != null && appCtx != null) {
+            try {
+                String wu = (String) warm[0];
+                @SuppressWarnings("unchecked")
+                Map<String, String> wh = (Map<String, String>) warm[1];
+                onlineStage = 2;
+                onlineWarmAudioUsed = true;
+                prepared = false;
+                mp.reset();
+                mp.fastStallFailover = false;
+                attachMediaPlayerListeners(mp, f);
+                mp.setDataSourceWithStart(appCtx, Uri.parse(wu), wh, resumePos);
+                mp.prepareAsync();
+                notifyUi();
+                scheduleAudioStuckWatchdog(myGen, vid, f, 5500L);
+                Toast.makeText(act, "Audio: " + activeAudioLabel, Toast.LENGTH_SHORT).show();
+                return;
+            } catch (Throwable ignored) {}
+        }
+        STREAM_POOL.submit(() -> {
+            final Object[] picked = pickAudioTrackFromFormatsObj(fetchAndCacheFormatsSync(vid), activeAudioLang);
+            MAIN.post(() -> {
+                if (myGen != playGeneration || mp == null || picked == null) return;
+                try {
+                    String wu = (String) picked[0];
+                    @SuppressWarnings("unchecked")
+                    Map<String, String> wh = (Map<String, String>) picked[1];
+                    onlineStage = 2;
+                    onlineWarmAudioUsed = true;
+                    prepared = false;
+                    mp.reset();
+                    mp.fastStallFailover = false;
+                    attachMediaPlayerListeners(mp, f);
+                    mp.setDataSourceWithStart(appCtx, Uri.parse(wu), wh, resumePos);
+                    mp.prepareAsync();
+                    notifyUi();
+                    scheduleAudioStuckWatchdog(myGen, vid, f, 5500L);
+                    Toast.makeText(act, "Audio: " + activeAudioLabel, Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {}
+            });
+        });
+    }
+
+    private static Dialog createBottomSheetShell(Activity act, String titleText, String subText, LinearLayout bodyOut) {
+        final Dialog d = new Dialog(act);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            d.getWindow().setGravity(Gravity.BOTTOM);
+        }
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF1A1A1A);
+        float r = dp(act, 20);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        root.setBackground(bg);
+        root.setPadding(0, dp(act, 10), 0, dp(act, 16));
+
+        View handle = new View(act);
+        GradientDrawable hbg = new GradientDrawable();
+        hbg.setColor(0xFF555555);
+        hbg.setCornerRadius(dp(act, 3));
+        handle.setBackground(hbg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 4));
+        hlp.gravity = Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = dp(act, 10);
+        root.addView(handle, hlp);
+
+        if (titleText != null && !titleText.isEmpty()) {
+            LinearLayout hdr = new LinearLayout(act);
+            hdr.setOrientation(LinearLayout.VERTICAL);
+            hdr.setPadding(dp(act, 18), dp(act, 2), dp(act, 18), dp(act, 10));
+            TextView tvT = new TextView(act);
+            tvT.setText(titleText);
+            tvT.setTextColor(Color.WHITE);
+            tvT.setTextSize(15.5f);
+            tvT.setTypeface(null, Typeface.BOLD);
+            tvT.setMaxLines(1);
+            tvT.setEllipsize(TextUtils.TruncateAt.END);
+            hdr.addView(tvT);
+            if (subText != null && !subText.isEmpty()) {
+                TextView tvS = new TextView(act);
+                tvS.setText(subText);
+                tvS.setTextColor(0xFFA3A3A3);
+                tvS.setTextSize(12f);
+                hdr.addView(tvS);
+            }
+            root.addView(hdr);
+            View div = new View(act);
+            div.setBackgroundColor(0xFF2D2D2D);
+            root.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 1)));
+        }
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(act);
+        sv.setFillViewport(false);
+        bodyOut.setOrientation(LinearLayout.VERTICAL);
+        bodyOut.setPadding(0, dp(act, 6), 0, dp(act, 4));
+        sv.addView(bodyOut);
+        root.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        d.setContentView(root);
+        if (d.getWindow() != null) {
+            d.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return d;
+    }
+
+    private static void addSheetItemRow(Activity act, LinearLayout parent, String badgeTxt, String label, String rightVal, boolean highlight, View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(act, 18), dp(act, 13), dp(act, 18), dp(act, 13));
+        if (highlight) row.setBackgroundColor(0xFF26201B);
+        row.setClickable(true);
+        row.setOnClickListener(onClick);
+
+        if (badgeTxt != null && !badgeTxt.isEmpty()) {
+            TextView b = new TextView(act);
+            b.setText(badgeTxt);
+            b.setTextColor(highlight ? 0xFFFF9800 : 0xFFE5E5E5);
+            b.setTextSize(11f);
+            b.setTypeface(null, Typeface.BOLD);
+            b.setGravity(Gravity.CENTER);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xFF2A2A2A);
+            bg.setCornerRadius(dp(act, 6));
+            b.setBackground(bg);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(act, 34), dp(act, 26));
+            blp.rightMargin = dp(act, 14);
+            row.addView(b, blp);
+        }
+
+        TextView tvL = new TextView(act);
+        tvL.setText(label);
+        tvL.setTextColor(highlight ? 0xFFFF9800 : Color.WHITE);
+        tvL.setTextSize(14.5f);
+        tvL.setTypeface(null, highlight ? Typeface.BOLD : Typeface.NORMAL);
+        row.addView(tvL, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (rightVal != null && !rightVal.isEmpty()) {
+            TextView tvR = new TextView(act);
+            tvR.setText(rightVal);
+            tvR.setTextColor(0xFFB5B5B5);
+            tvR.setTextSize(13f);
+            row.addView(tvR);
+        }
+        parent.addView(row);
+    }
+
+    private static void showQualityPickerSheet(final Activity act) {
+        if (act == null || act.isFinishing()) return;
+        LinearLayout body = new LinearLayout(act);
+        final Dialog d = createBottomSheetShell(act, "Quality / Mode", "Video aur Audio-only dono modes mein audio language same rahegi", body);
+        final String[] opts = {"Audio-only", "Auto", "1440p60", "1080p60", "720p60", "480p", "360p", "240p"};
+        for (final String opt : opts) {
+            boolean sel = opt.equals(activeVideoQuality);
+            addSheetItemRow(act, body, sel ? "✓" : "", opt, sel ? "Active" : "", sel, v -> {
+                d.dismiss();
+                if (!opt.equals(activeVideoQuality)) switchOnlineQuality(act, opt);
+            });
+        }
+        d.show();
+    }
+
+    private static void showAudioTrackPickerSheet(final Activity act) {
+        if (act == null || act.isFinishing()) return;
+        final String vid = getCurrentOnlineVid();
+        if (vid.isEmpty()) return;
+        JSONObject cached = VIDEO_FMT_CACHE.get(vid);
+        if (cached == null || cached.optJSONArray("audio_tracks") == null) {
+            Toast.makeText(act, "Audio languages load ho rahi hain...", Toast.LENGTH_SHORT).show();
+            STREAM_POOL.submit(() -> {
+                final JSONObject loaded = fetchAndCacheFormatsSync(vid);
+                MAIN.post(() -> {
+                    if (!act.isFinishing() && vid.equals(getCurrentOnlineVid())) {
+                        if (loaded != null) showAudioTrackPickerSheetNow(act, loaded);
+                        else Toast.makeText(act, "Audio tracks load nahi ho paye", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            });
+            return;
+        }
+        showAudioTrackPickerSheetNow(act, cached);
+    }
+
+    private static void showAudioTrackPickerSheetNow(final Activity act, JSONObject fmtObj) {
+        LinearLayout body = new LinearLayout(act);
+        final Dialog d = createBottomSheetShell(act, "Audio Track", "Original ya available dubbed language chuno", body);
+        org.json.JSONArray ats = fmtObj.optJSONArray("audio_tracks");
+        if (ats == null || ats.length() == 0) {
+            addSheetItemRow(act, body, "✓", "Original", "Active", true, v -> d.dismiss());
+        } else {
+            String defLang = (fmtObj.optJSONObject("audio") != null) ? fmtObj.optJSONObject("audio").optString("default_lang", "") : "";
+            for (int i = 0; i < ats.length(); i++) {
+                JSONObject t = ats.optJSONObject(i);
+                if (t == null) continue;
+                final String lKey = t.optString("lang", "orig");
+                final String lLbl = t.optString("label", "Original");
+                boolean isOrig = t.optBoolean("is_original", false);
+                boolean sel = activeAudioLang.isEmpty()
+                    ? (isOrig || lKey.equals(defLang) || i == 0)
+                    : lKey.equalsIgnoreCase(activeAudioLang);
+                addSheetItemRow(act, body, sel ? "✓" : "♫", lLbl, sel ? "Active" : "", sel, v -> {
+                    d.dismiss();
+                    switchAudioTrack(act, lKey, lLbl);
+                });
+            }
+        }
+        d.show();
+    }
+
+    private static void showCaptionPickerSheet(final Activity act) {
+        if (act == null || act.isFinishing()) return;
+        final String vid = getCurrentOnlineVid();
+        if (vid.isEmpty()) return;
+        JSONObject cached = VIDEO_FMT_CACHE.get(vid);
+        org.json.JSONArray caps = (cached != null) ? cached.optJSONArray("captions") : null;
+        if (caps == null || caps.length() == 0) {
+            Toast.makeText(act, "Captions list check ho rahi hai...", Toast.LENGTH_SHORT).show();
+            final int port = getYtmBridgePort();
+            STREAM_POOL.submit(() -> {
+                org.json.JSONArray fetched = null;
+                HttpURLConnection c = null;
+                try {
+                    if (port > 0) {
+                        c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/captions_list?id=" + vid).openConnection();
+                        c.setConnectTimeout(5000);
+                        c.setReadTimeout(12000);
+                        if (c.getResponseCode() == 200) {
+                            JSONObject jo = new JSONObject(readStreamAutoGzip(c));
+                            fetched = jo.optJSONArray("captions");
+                            if (fetched != null && fetched.length() > 0) {
+                                JSONObject cObj = VIDEO_FMT_CACHE.get(vid);
+                                if (cObj != null) cObj.put("captions", fetched);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                final org.json.JSONArray fCaps = fetched;
+                MAIN.post(() -> {
+                    if (!act.isFinishing() && vid.equals(getCurrentOnlineVid())) {
+                        showCaptionPickerSheetNow(act, vid, fCaps);
+                    }
+                });
+            });
+            return;
+        }
+        showCaptionPickerSheetNow(act, vid, caps);
+    }
+
+    private static void showCaptionPickerSheetNow(final Activity act, final String vid, org.json.JSONArray caps) {
+        LinearLayout body = new LinearLayout(act);
+        final Dialog d = createBottomSheetShell(act, "Captions (CC)", "Video aur Audio-only dono modes mein live sync honge", body);
+        boolean offSel = (activeCaptionLang == null || activeCaptionLang.isEmpty());
+        addSheetItemRow(act, body, offSel ? "✓" : "", "Off", offSel ? "Active" : "", offSel, v -> {
+            d.dismiss();
+            fetchAndApplyCaptions(act, vid, "", "Off");
+        });
+        if (caps == null || caps.length() == 0) {
+            addSheetItemRow(act, body, "!", "Is video ke captions available nahi hain", "", false, v -> d.dismiss());
+        } else {
+            for (int i = 0; i < caps.length(); i++) {
+                JSONObject co = caps.optJSONObject(i);
+                if (co == null) continue;
+                final String cKey = co.optString("lang", "");
+                final String cLbl = co.optString("label", cKey);
+                boolean sel = !offSel && cKey.equalsIgnoreCase(activeCaptionLang);
+                addSheetItemRow(act, body, sel ? "✓" : "CC", cLbl, sel ? "ON" : "", sel, v -> {
+                    d.dismiss();
+                    fetchAndApplyCaptions(act, vid, cKey, cLbl);
+                });
+            }
+        }
+        d.show();
+    }
+
+    private static void showSpeedPickerSheet(final Activity act) {
+        if (act == null || act.isFinishing()) return;
+        LinearLayout body = new LinearLayout(act);
+        final Dialog d = createBottomSheetShell(act, "Playback Speed", "Video aur Audio dono par apply hoga", body);
+        final float[] speeds = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
+        for (final float sp : speeds) {
+            boolean sel = Math.abs(sCurSpeedVal - sp) < 0.02f;
+            String lbl = (Math.abs(sp - 1.0f) < 0.02f) ? "Normal (1.0x)" : (sp + "x");
+            addSheetItemRow(act, body, sel ? "✓" : "1x", lbl, sel ? "Active" : "", sel, v -> {
+                d.dismiss();
+                sCurSpeedVal = sp;
+                try {
+                    if (mp != null && Build.VERSION.SDK_INT >= 23) {
+                        android.media.PlaybackParams pp = mp.getPlaybackParams();
+                        pp.setSpeed(sp);
+                        mp.setPlaybackParams(pp);
+                    }
+                } catch (Throwable ignored) {}
+                Toast.makeText(act, "Speed: " + lbl, Toast.LENGTH_SHORT).show();
+            });
+        }
+        d.show();
+    }
+
+    private static void showYouTubeSettingsSheet(final Activity act) {
+        if (act == null || act.isFinishing() || !isCurrentOnline()) return;
+        LinearLayout body = new LinearLayout(act);
+        String modeLabel = "Audio-only".equals(activeVideoQuality) ? "Audio-only Mode" : ("Video Mode • " + activeVideoQuality);
+        final Dialog d = createBottomSheetShell(act, (curTitle != null && !curTitle.isEmpty()) ? curTitle : "Playback Settings", modeLabel, body);
+        String spLabel = Math.abs(sCurSpeedVal - 1.0f) < 0.02f ? "Normal" : (sCurSpeedVal + "x");
+        boolean isAud = "Audio-only".equals(activeVideoQuality);
+
+        addSheetItemRow(act, body, "HD", "Quality", activeVideoQuality + "  >", false, v -> {
+            d.dismiss();
+            showQualityPickerSheet(act);
+        });
+        addSheetItemRow(act, body, "♫", "Audio track", activeAudioLabel + "  >", false, v -> {
+            d.dismiss();
+            showAudioTrackPickerSheet(act);
+        });
+        addSheetItemRow(act, body, "CC", "Captions", activeCaptionLabel + "  >", false, v -> {
+            d.dismiss();
+            showCaptionPickerSheet(act);
+        });
+        addSheetItemRow(act, body, "1x", "Playback speed", spLabel + "  >", false, v -> {
+            d.dismiss();
+            showSpeedPickerSheet(act);
+        });
+        addSheetItemRow(act, body, isAud ? "▶" : "♪",
+            isAud ? "Switch to Video (Auto)" : "Switch to Audio-only",
+            "Same language", true, v -> {
+                d.dismiss();
+                switchOnlineQuality(act, isAud ? "Auto" : "Audio-only");
+            });
+        d.show();
     }
 
     private static void showQualityDropdown(final Activity act, final View anchor) {
@@ -1009,14 +1667,65 @@ public class ProAudioPlayer {
         elp.setMargins(0, dp(act, 18), dp(act, 18), 0);
         rootF.addView(btnExit, elp);
 
+        LinearLayout fsTopRight = new LinearLayout(act);
+        fsTopRight.setOrientation(LinearLayout.HORIZONTAL);
+        fsTopRight.setGravity(Gravity.CENTER_VERTICAL);
+        TextView fsCcBtn = new TextView(act);
+        fsCcBtn.setText("CC");
+        fsCcBtn.setTextColor(Color.WHITE);
+        fsCcBtn.setTextSize(12f);
+        fsCcBtn.setTypeface(null, Typeface.BOLD);
+        fsCcBtn.setGravity(Gravity.CENTER);
+        GradientDrawable fsCcBg = new GradientDrawable();
+        fsCcBg.setColor(0x99000000);
+        fsCcBg.setCornerRadius(dp(act, 14));
+        fsCcBtn.setBackground(fsCcBg);
+        fsCcBtn.setPadding(dp(act, 10), dp(act, 6), dp(act, 10), dp(act, 6));
+        fsCcBtn.setOnClickListener(v -> showCaptionPickerSheet(act));
+        LinearLayout.LayoutParams fccLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fccLp.rightMargin = dp(act, 8);
+        fsTopRight.addView(fsCcBtn, fccLp);
+
+        View fsGear = makeGearIcon(act);
+        GradientDrawable fsGBg = new GradientDrawable();
+        fsGBg.setColor(0x99000000);
+        fsGBg.setCornerRadius(dp(act, 16));
+        fsGear.setBackground(fsGBg);
+        fsGear.setOnClickListener(v -> showYouTubeSettingsSheet(act));
+        fsTopRight.addView(fsGear, new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34)));
+
+        FrameLayout.LayoutParams ftrLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        ftrLp.setMargins(0, dp(act, 18), dp(act, 92), 0);
+        rootF.addView(fsTopRight, ftrLp);
+
+        TextView fsCapTv = new TextView(act);
+        fsCapTv.setTextColor(Color.WHITE);
+        fsCapTv.setTextSize(14f);
+        fsCapTv.setTypeface(null, Typeface.BOLD);
+        fsCapTv.setGravity(Gravity.CENTER);
+        fsCapTv.setMaxLines(2);
+        GradientDrawable fcapBg = new GradientDrawable();
+        fcapBg.setColor(0xBC000000);
+        fcapBg.setCornerRadius(dp(act, 6));
+        fsCapTv.setBackground(fcapBg);
+        fsCapTv.setPadding(dp(act, 12), dp(act, 5), dp(act, 12), dp(act, 5));
+        fsCapTv.setVisibility(View.GONE);
+        FrameLayout.LayoutParams fcpLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        fcpLp.setMargins(dp(act, 36), 0, dp(act, 36), dp(act, 22));
+        rootF.addView(fsCapTv, fcpLp);
+        sFsCapTvRef = new WeakReference<>(fsCapTv);
+        syncYMusicTopControls();
+
         btnExit.setOnClickListener(v -> fs.dismiss());
         fs.setOnDismissListener(d -> {
+            sFsCapTvRef = new WeakReference<>(null);
             try { act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); } catch (Throwable ignored) {}
             TextureView orig = sVideoTvRef.get();
             if (mp != null && orig != null && !"Audio-only".equals(activeVideoQuality)) {
                 mp.setVideoTextureView(orig);
             }
         });
+
         fs.setContentView(rootF);
         try { act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); } catch (Throwable ignored) {}
         fs.show();
@@ -1475,7 +2184,7 @@ public class ProAudioPlayer {
                 // [MYTUBE_HOOK:PAP_V159_PROXY_FALLBACK_URL]
                 if (proxyU.isEmpty() && !errVid.isEmpty()) {
                     int _ep = getYtmBridgePort();
-                    if (_ep > 0) proxyU = "http://127.0.0.1:" + _ep + "/proxy?id=" + errVid;
+                    if (_ep > 0) proxyU = "http://127.0.0.1:" + _ep + "/proxy?id=" + errVid + langQueryParam();
                 }
                 if (cacheU.isEmpty() && !errVid.isEmpty()) {
                     int _ep2 = getYtmBridgePort();
@@ -1491,7 +2200,7 @@ public class ProAudioPlayer {
                         final long resumeSeekMs = _tmpSeek;
                         final String _tVid = errVid;
                         final String _tProxyU = proxyU;
-                        Object[] _warmPick = pickAudioFromFormatsObj(VIDEO_FMT_CACHE.get(_tVid));
+                        Object[] _warmPick = pickAudioTrackFromFormatsObj(VIDEO_FMT_CACHE.get(_tVid), activeAudioLang);
                         if (_warmPick != null && appCtx != null) {
                             String _warmU = (String) _warmPick[0];
                             @SuppressWarnings("unchecked")
@@ -1513,7 +2222,7 @@ public class ProAudioPlayer {
                                     Object[] _fetched = null;
                                     try {
                                         org.json.JSONObject _c = VIDEO_FMT_CACHE.get(_tVid);
-                                        if (_c != null) _fetched = pickAudioFromFormatsObj(_c);
+                                        if (_c != null) _fetched = pickAudioTrackFromFormatsObj(_c, activeAudioLang);
                                         if (_fetched == null) {
                                             java.net.HttpURLConnection _hc = (java.net.HttpURLConnection) new java.net.URL(_fBase + "/formats?id=" + _tVid).openConnection();
                                             _hc.setConnectTimeout(4000);
@@ -1528,7 +2237,7 @@ public class ProAudioPlayer {
                                                 if (_jo.optJSONObject("audio") != null || (_jo.optJSONArray("videos") != null && _jo.optJSONArray("videos").length() > 0)) {
                                                     VIDEO_FMT_CACHE.put(_tVid, _jo);
                                                 }
-                                                _fetched = pickAudioFromFormatsObj(_jo);
+                                                _fetched = pickAudioTrackFromFormatsObj(_jo, activeAudioLang);
                                             }
                                             _hc.disconnect();
                                         }
@@ -1685,7 +2394,7 @@ public class ProAudioPlayer {
                     if (root.optJSONArray("videos") != null && root.optJSONArray("videos").length() > 0) VIDEO_FMT_CACHE.put(vid, root);
                     JSONObject aObj = root.optJSONObject("audio");
                         String u = ((aObj != null && !aObj.optString("m4a_url", "").isEmpty()) ? aObj.optString("m4a_url", "") : root.optString("url", ""));
-                        String pu = root.optString("proxy_url", "http://127.0.0.1:" + port + "/proxy?id=" + vid);
+                        String pu = root.optString("proxy_url", "http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam());
                         String cu = root.optString("cache_url", "http://127.0.0.1:" + port + "/cache?id=" + vid);
                         if (u.startsWith("http")) {
                             JSONObject hj = (aObj != null && aObj.optJSONObject("headers") != null) ? aObj.optJSONObject("headers") : root.optJSONObject("headers");
@@ -2500,9 +3209,24 @@ public class ProAudioPlayer {
                         });
                     }
                 });
+                if (vid != null && !vid.equals(sTrackMetaVid)) {
+                    sTrackMetaVid = vid;
+                    activeAudioLang = "";
+                    activeAudioLabel = "Original";
+                    activeCaptionLang = "";
+                    activeCaptionLabel = "Off";
+                    sCaptionCues = null;
+                    sCaptionLoading = false;
+                    sLastCapText = "";
+                    sCaptionLoadSeq++;
+                    syncYMusicTopControls();
+                }
+                if (VIDEO_FMT_CACHE.get(vid) == null && vid != null && vid.length() == 11) {
+                    STREAM_POOL.submit(() -> { try { fetchAndCacheFormatsSync(vid); } catch (Throwable ignored) {} });
+                }
                 // [MYTUBE_HOOK:PAP_V159_CACHE_FIRST_AUDIO]
                 if ("Audio-only".equals(activeVideoQuality) && appCtx != null) {
-                    Object[] _wStart = pickAudioFromFormatsObj(VIDEO_FMT_CACHE.get(vid));
+                    Object[] _wStart = pickAudioTrackFromFormatsObj(VIDEO_FMT_CACHE.get(vid), activeAudioLang);
                     if (_wStart != null) {
                         String _wsu = (String) _wStart[0];
                         @SuppressWarnings("unchecked")
@@ -2521,7 +3245,7 @@ public class ProAudioPlayer {
                     }
                 }
                 String[] _fastPair = ONLINE_STREAM_CACHE.get(vid);
-                if ("Audio-only".equals(activeVideoQuality) && _fastPair != null && _fastPair.length >= 1 && _fastPair[0] != null && !_fastPair[0].isEmpty()) {
+                if ("Audio-only".equals(activeVideoQuality) && (activeAudioLang == null || activeAudioLang.isEmpty()) && _fastPair != null && _fastPair.length >= 1 && _fastPair[0] != null && !_fastPair[0].isEmpty()) {
                     attachMediaPlayerListeners(mp, f);
                     onlineStage = 1; onlineWarmAudioUsed = false; if (mp != null) mp.fastStallFailover = "Audio-only".equals(activeVideoQuality);
                     prepared = false;
@@ -3349,21 +4073,21 @@ public class ProAudioPlayer {
         top.setPadding(dp(act, 8), dp(act, 8), dp(act, 8), dp(act, 8));
 
         GlyphBtn btnDown = new GlyphBtn(act, "down", Color.WHITE);
-        top.addView(btnDown, new LinearLayout.LayoutParams(dp(act, 40), dp(act, 40)));
+        top.addView(btnDown, new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36)));
         top.addView(new View(act), new LinearLayout.LayoutParams(0, 1, 1f));
 
         final GlyphBtn btnStable = new GlyphBtn(act, "stable", stableVol ? ORANGE : 0xFFB5B5B5);
-        LinearLayout.LayoutParams sbl = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
-        sbl.rightMargin = dp(act, 6);
+        LinearLayout.LayoutParams sbl = new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34));
+        sbl.rightMargin = dp(act, 4);
         top.addView(btnStable, sbl);
         sStableBtnRef = new WeakReference<>(btnStable);
 
         final GlyphBtn btnTimer = new GlyphBtn(act, "timer", (sleepMinsActive > 0 || sleepEndOfTrack) ? ORANGE : 0xFFE5E5E5);
-        LinearLayout.LayoutParams tml = new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38));
+        LinearLayout.LayoutParams tml = new LinearLayout.LayoutParams(dp(act, 32), dp(act, 32));
         tml.rightMargin = dp(act, 4);
         View btnDlTop = makeTopDownloadIcon(act);
-        LinearLayout.LayoutParams dllp = new LinearLayout.LayoutParams(dp(act, 36), dp(act, 36));
-        dllp.rightMargin = dp(act, 6);
+        LinearLayout.LayoutParams dllp = new LinearLayout.LayoutParams(dp(act, 32), dp(act, 32));
+        dllp.rightMargin = dp(act, 4);
         btnDlTop.setOnClickListener(v -> {
             String cv = getCurrentOnlineVid();
             if (!cv.isEmpty()) {
@@ -3375,26 +4099,52 @@ public class ProAudioPlayer {
 
         top.addView(btnTimer, tml);
 
+        TextView btnCcTop = new TextView(act);
+        btnCcTop.setText("CC");
+        btnCcTop.setTextColor(0xFFEAEAEA);
+        btnCcTop.setTextSize(11f);
+        btnCcTop.setTypeface(null, Typeface.BOLD);
+        btnCcTop.setGravity(Gravity.CENTER);
+        GradientDrawable ccTopBg = new GradientDrawable();
+        ccTopBg.setColor(0xFF232323);
+        ccTopBg.setCornerRadius(dp(act, 7));
+        ccTopBg.setStroke(dp(act, 1), 0xFF5A5A5A);
+        btnCcTop.setBackground(ccTopBg);
+        LinearLayout.LayoutParams cclp = new LinearLayout.LayoutParams(dp(act, 34), dp(act, 26));
+        cclp.leftMargin = dp(act, 2);
+        cclp.rightMargin = dp(act, 4);
+        btnCcTop.setOnClickListener(v -> showCaptionPickerSheet(act));
+        top.addView(btnCcTop, cclp);
+        sCcBtnRef = new WeakReference<>(btnCcTop);
+
+        View btnGearTop = makeGearIcon(act);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(act, 32), dp(act, 32));
+        glp.rightMargin = dp(act, 4);
+        btnGearTop.setOnClickListener(v -> showYouTubeSettingsSheet(act));
+        top.addView(btnGearTop, glp);
+        sGearBtnRef = new WeakReference<>(btnGearTop);
+
         TextView btnQualityPill = new TextView(act);
         btnQualityPill.setText(activeVideoQuality);
         btnQualityPill.setTextColor(0xFFEAEAEA);
-        btnQualityPill.setTextSize(12f);
+        btnQualityPill.setTextSize(11.2f);
+        btnQualityPill.setMaxLines(1);
         btnQualityPill.setGravity(Gravity.CENTER);
-        btnQualityPill.setPadding(dp(act, 10), dp(act, 4), dp(act, 10), dp(act, 4));
+        btnQualityPill.setPadding(dp(act, 8), dp(act, 3), dp(act, 8), dp(act, 3));
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setColor(0xFF232323);
         pillBg.setCornerRadius(dp(act, 8));
         pillBg.setStroke(dp(act, 1), 0xFF5A5A5A);
         btnQualityPill.setBackground(pillBg);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 28));
-        plp.leftMargin = dp(act, 6);
-        plp.rightMargin = dp(act, 4);
-        btnQualityPill.setOnClickListener(v -> showQualityDropdown(act, btnQualityPill));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 26));
+        plp.rightMargin = dp(act, 2);
+        btnQualityPill.setOnClickListener(v -> showQualityPickerSheet(act));
         top.addView(btnQualityPill, plp);
         sQualityPillRef = new WeakReference<>(btnQualityPill);
 
         GlyphBtn btnMore = new GlyphBtn(act, "more", Color.WHITE);
-        top.addView(btnMore, new LinearLayout.LayoutParams(dp(act, 38), dp(act, 38)));
+        top.addView(btnMore, new LinearLayout.LayoutParams(dp(act, 34), dp(act, 34)));
+
         root.addView(top);
 
         // === 2. HERO BLURRED COVER ART + LIVE WAVEFORM ===
@@ -3433,6 +4183,22 @@ public class ProAudioPlayer {
         fslp.setMargins(0, 0, dp(act, 10), dp(act, 10));
         btnFs.setOnClickListener(v -> showFullscreenVideoDialog(act));
         videoBox.addView(btnFs, fslp);
+        TextView tvVidCap = new TextView(act);
+        tvVidCap.setTextColor(Color.WHITE);
+        tvVidCap.setTextSize(12.2f);
+        tvVidCap.setTypeface(null, Typeface.BOLD);
+        tvVidCap.setGravity(Gravity.CENTER);
+        tvVidCap.setMaxLines(2);
+        GradientDrawable vcBg = new GradientDrawable();
+        vcBg.setColor(0xBD000000);
+        vcBg.setCornerRadius(dp(act, 6));
+        tvVidCap.setBackground(vcBg);
+        tvVidCap.setPadding(dp(act, 9), dp(act, 4), dp(act, 9), dp(act, 4));
+        tvVidCap.setVisibility(View.GONE);
+        FrameLayout.LayoutParams vcpLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        vcpLp.setMargins(dp(act, 44), 0, dp(act, 44), dp(act, 10));
+        videoBox.addView(tvVidCap, vcpLp);
+        sVidCapTvRef = new WeakReference<>(tvVidCap);
         hero.addView(videoBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         sHeroRef = new WeakReference<>(hero);
         sHeroInRef = new WeakReference<>(heroIn);
@@ -3443,6 +4209,26 @@ public class ProAudioPlayer {
         }
         syncYMusicTopControls();
         root.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 192)));
+
+        TextView tvAudCap = new TextView(act);
+        tvAudCap.setTextColor(0xFFFFF3E0);
+        tvAudCap.setTextSize(13f);
+        tvAudCap.setGravity(Gravity.CENTER);
+        tvAudCap.setMaxLines(2);
+        tvAudCap.setEllipsize(TextUtils.TruncateAt.END);
+        GradientDrawable acBg = new GradientDrawable();
+        acBg.setColor(0xFF1F1B18);
+        acBg.setCornerRadius(dp(act, 10));
+        acBg.setStroke(dp(act, 1), 0x33FFFFFF);
+        tvAudCap.setBackground(acBg);
+        tvAudCap.setPadding(dp(act, 12), dp(act, 7), dp(act, 12), dp(act, 7));
+        tvAudCap.setVisibility(View.GONE);
+        LinearLayout.LayoutParams acpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acpLp.setMargins(dp(act, 16), dp(act, 8), dp(act, 16), 0);
+        tvAudCap.setOnClickListener(v -> showCaptionPickerSheet(act));
+        root.addView(tvAudCap, acpLp);
+        sAudCapTvRef = new WeakReference<>(tvAudCap);
+        syncYMusicTopControls();
 
         // === 3. TITLE + ARTIST ===
         final TextView tvTitle = new TextView(act);
@@ -3762,6 +4548,7 @@ public class ProAudioPlayer {
                     try {
                         int pos = mp.getCurrentPosition(), dur = mp.getDuration();
                         if (dur > 0) { seek.setMax(dur); seek.setProgress(pos); tvCur.setText(fmt(pos)); tvDur.setText(fmt(dur)); }
+                        updateCaptionViews(pos);
                         bPlay.setState(playing ? "pause" : "play", 0xFF141414);
                     } catch (Throwable ignored) {}
                 }
@@ -3772,6 +4559,10 @@ public class ProAudioPlayer {
 
         dlg.setOnDismissListener(d -> {
             dlgClosed[0] = true;
+            sCcBtnRef = new WeakReference<>(null);
+            sGearBtnRef = new WeakReference<>(null);
+            sAudCapTvRef = new WeakReference<>(null);
+            sVidCapTvRef = new WeakReference<>(null);
             if (uiRefreshCb == refreshUi) uiRefreshCb = null;
             MAIN.removeCallbacks(ticker);
             if (!replacingDlg && onMinimize != null) {
@@ -4003,7 +4794,7 @@ public class ProAudioPlayer {
                 ""
             }
         };
-        String proxyU = (port > 0) ? ("http://127.0.0.1:" + port + "/proxy?id=" + vid) : "";
+        String proxyU = (port > 0) ? ("http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam()) : "";
         String cacheU = (port > 0) ? ("http://127.0.0.1:" + port + "/cache?id=" + vid) : "";
         for (String[] cl : clients) {
             java.net.HttpURLConnection conn = null;
