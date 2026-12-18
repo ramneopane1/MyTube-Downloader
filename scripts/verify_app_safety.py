@@ -304,6 +304,28 @@ if bsa_cl_p.exists():
         if needle not in bcl:
             err("BrowserSnifferActivity", desc)
 
+# 15. TeraBox & DiskWala Paste-First extractor, HLS handler & domain-scoped cookie reuse guard
+main_c2_p = ROOT / "main.py"
+if main_c2_p.exists():
+    mc2 = read(main_c2_p)
+    for needle, desc in [
+        ("def _extract_cloud_no_login_v217(", "Paste-First cloud extractor missing in main.py"),
+        ("class _CloudSafeRedirectV217", "Cross-domain cookie-strip redirect guard missing in main.py"),
+        ('fid.startswith("__hls__|")', "__hls__ stream downloader missing in download_worker"),
+    ]:
+        if needle not in mc2:
+            err("main.py", desc)
+bsa_c2_p = JDIR / "BrowserSnifferActivity.java"
+if bsa_c2_p.exists():
+    bc2 = read(bsa_c2_p)
+    for needle, desc in [
+        ("preserveCloudCookies(", "BrowserSnifferActivity preserveCloudCookies missing"),
+        ("getSavedCloudCookieForDomain(", "BrowserSnifferActivity getSavedCloudCookieForDomain missing"),
+        ("clearSavedCloudCookies(", "BrowserSnifferActivity clearSavedCloudCookies missing"),
+    ]:
+        if needle not in bc2:
+            err("BrowserSnifferActivity", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

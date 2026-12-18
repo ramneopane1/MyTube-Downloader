@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v21.6_click_guard]
+            try:  # [v21.7_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -271,6 +271,502 @@ def open_overlay_permission_settings():
         mActivity.startActivity(intent)
     except Exception: pass
 
+
+_CLOUD_UA_V217 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+def _cloud_base_domain_v217(url_or_host):
+    s = str(url_or_host or "").strip()
+    if not s:
+        return ""
+    if "://" in s:
+        try:
+            from urllib.parse import urlparse
+            h = (urlparse(s).hostname or "").lower()
+        except Exception:
+            h = ""
+    else:
+        h = s.lower().split(":", 1)[0].strip(".")
+    if not h:
+        return ""
+    parts = h.split(".")
+    if len(parts) >= 2:
+        return ".".join(parts[-2:])
+    return h
+
+def _is_safe_public_https_v217(url):
+    try:
+        import ipaddress
+        from urllib.parse import urlparse
+        p = urlparse(str(url or "").strip())
+        if p.scheme != "https" or not p.hostname:
+            return False
+        h = p.hostname.lower()
+        if h == "localhost" or h.endswith(".local"):
+            return False
+        try:
+            ip = ipaddress.ip_address(h)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            pass
+        return True
+    except Exception:
+        return False
+
+class _CloudSafeRedirectV217(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _is_safe_public_https_v217(newurl):
+            raise urllib.error.HTTPError(newurl, code, "Blocked unsafe redirect", headers, fp)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            if _cloud_base_domain_v217(req.full_url) != _cloud_base_domain_v217(new_req.full_url):
+                for hk in list(new_req.headers.keys()):
+                    if hk.lower() in ("cookie", "authorization"):
+                        new_req.headers.pop(hk, None)
+                for hk in list(new_req.unredirected_hdrs.keys()):
+                    if hk.lower() in ("cookie", "authorization"):
+                        new_req.unredirected_hdrs.pop(hk, None)
+        return new_req
+
+def _get_saved_cloud_cookie_v217(url):
+    if not _is_safe_public_https_v217(url):
+        return ""
+    bd = _cloud_base_domain_v217(url)
+    if not bd:
+        return ""
+    ck = ""
+    try:
+        if BrowserSnifferCls is not None and ANDROID_READY:
+            act = PythonActivity.mActivity if "PythonActivity" in globals() else None
+            if act is not None and hasattr(BrowserSnifferCls, "getSavedCloudCookieForDomain"):
+                val = str(BrowserSnifferCls.getSavedCloudCookieForDomain(act, bd) or "").strip()
+                if val:
+                    ck = val
+    except Exception:
+        pass
+    if not ck:
+        try:
+            CM = autoclass("android.webkit.CookieManager")
+            val = str(CM.getInstance().getCookie(str(url or "")) or "").strip()
+            if val:
+                ck = val
+        except Exception:
+            pass
+    return ck
+
+def _cloud_ext_from_name_v217(name, fallback="mp4"):
+    s = str(name or "").lower().split("?", 1)[0].strip()
+    if "." in s:
+        e = re.sub(r"[^a-z0-9]", "", s.rsplit(".", 1)[-1])[:8]
+        if e in ("mp4", "mkv", "webm", "mov", "m4v", "avi", "mp3", "m4a", "aac", "opus", "wav", "ogg", "flac", "jpg", "jpeg", "png", "webp", "gif", "pdf", "zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "tar", "gz"):
+            return e
+    return fallback
+
+def _cloud_kind_for_ext_v217(ext):
+    e = str(ext or "").lower()
+    if e in ("mp4", "mkv", "webm", "mov", "m4v", "avi"):
+        return "video"
+    if e in ("mp3", "m4a", "aac", "opus", "wav", "ogg", "flac"):
+        return "audio"
+    if e in ("jpg", "jpeg", "png", "webp", "gif"):
+        return "photo"
+    return "file"
+
+def _probe_cloud_media_v217(target_url, hdrs, want_hls=False, timeout=5):
+    u = str(target_url or "").strip()
+    if u.startswith("http://"):
+        u = "https://" + u[7:]
+    if not _is_safe_public_https_v217(u):
+        return "", False, 0, False
+    ctx = build_strict_ssl_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        _CloudSafeRedirectV217(),
+    )
+    req_h = {hk: hv for hk, hv in dict(hdrs or {}).items() if hk and hv}
+    req_h.setdefault("User-Agent", _CLOUD_UA_V217)
+    req_h["Range"] = "bytes=0-2047"
+    try:
+        req = urllib.request.Request(u, headers=req_h, method="GET")
+        with opener.open(req, timeout=timeout) as r:
+            st = int(getattr(r, "status", 200) or 200)
+            if st not in (200, 206):
+                return "", False, 0, False
+            final_u = str(r.geturl() or u)
+            if not _is_safe_public_https_v217(final_u):
+                return "", False, 0, False
+            ct = str(r.headers.get("Content-Type") or "").lower()
+            sample = r.read(2048)
+            cr = str(r.headers.get("Content-Range") or "")
+            sz = 0
+            if "/" in cr:
+                tot = cr.rsplit("/", 1)[-1].strip()
+                if tot.isdigit():
+                    sz = int(tot)
+            if sz <= 0:
+                cl = str(r.headers.get("Content-Length") or "")
+                if cl.isdigit() and st == 200:
+                    sz = int(cl)
+            head_txt = sample[:256].decode("utf-8", "ignore").lstrip()
+            same_bd = (_cloud_base_domain_v217(u) == _cloud_base_domain_v217(final_u))
+            has_ck = ("cookie" in {k.lower() for k in req_h})
+            if want_hls or "mpegurl" in ct or ".m3u8" in final_u.lower():
+                if head_txt.startswith("#EXTM3U"):
+                    return final_u, True, sz, bool(same_bd and has_ck)
+                return "", False, 0, False
+            if ct.startswith("text/html") or head_txt.lower().startswith(("<!doctype html", "<html")):
+                return "", False, 0, False
+            return final_u, False, sz, bool(same_bd and has_ck)
+    except Exception:
+        return "", False, 0, False
+
+def _merge_cookie_hdr_v217(base_ck, cj, target_host):
+    parts = {}
+    for seg in str(base_ck or "").split(";"):
+        if "=" in seg:
+            k, v = seg.split("=", 1)
+            k = k.strip()
+            if k:
+                parts[k] = v.strip()
+    t_bd = _cloud_base_domain_v217(target_host)
+    try:
+        for c in cj:
+            cd = _cloud_base_domain_v217(str(getattr(c, "domain", "") or ""))
+            if cd and t_bd and cd != t_bd:
+                continue
+            if c.name and c.value is not None:
+                parts[str(c.name)] = str(c.value)
+    except Exception:
+        pass
+    return "; ".join(f"{k}={v}" for k, v in parts.items())
+
+def _extract_terabox_public_v217(url, base_hdrs):
+    import http.cookiejar
+    from urllib.parse import urlparse, parse_qs, urlencode
+    if url.startswith("http://"):
+        url = "https://" + url[7:]
+    if not _is_safe_public_https_v217(url):
+        return None
+    cj = http.cookiejar.CookieJar()
+    ctx = build_strict_ssl_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        urllib.request.HTTPCookieProcessor(cj),
+        _CloudSafeRedirectV217(),
+    )
+    saved_ck = str((base_hdrs or {}).get("Cookie") or "") or _get_saved_cloud_cookie_v217(url)
+    ua = str((base_hdrs or {}).get("User-Agent") or _CLOUD_UA_V217)
+    hdrs = {
+        "User-Agent": ua,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    if saved_ck:
+        hdrs["Cookie"] = saved_ck
+    try:
+        req = urllib.request.Request(url, headers=hdrs, method="GET")
+        with opener.open(req, timeout=8) as resp:
+            final_url = str(resp.geturl() or url)
+            html = resp.read(750000).decode("utf-8", "ignore")
+    except Exception:
+        return None
+    if not html or not _is_safe_public_https_v217(final_url):
+        return None
+
+    parsed_f = urlparse(final_url)
+    host = (parsed_f.hostname or "").lower()
+    if _cloud_share_kind(final_url) != "TeraBox":
+        return None
+    qs = parse_qs(parsed_f.query)
+    surl_cands = []
+    if qs.get("surl") and qs["surl"][0]:
+        surl_cands.append(qs["surl"][0].strip())
+    m_path = re.search(r"/s/([A-Za-z0-9_-]+)", parsed_f.path or "")
+    if m_path:
+        raw_s = m_path.group(1)
+        if raw_s.startswith("1") and len(raw_s) > 4:
+            surl_cands.append(raw_s[1:])
+        surl_cands.append(raw_s)
+    m_s2 = re.search(r'["\']surl["\']\s*:\s*["\']([A-Za-z0-9_-]+)["\']', html)
+    if m_s2:
+        surl_cands.append(m_s2.group(1))
+    seen_s = []
+    for sc in surl_cands:
+        if sc and sc not in seen_s:
+            seen_s.append(sc)
+    if not seen_s:
+        return None
+
+    js_token = ""
+    for pat in (
+        r'fn%28%22([A-Fa-f0-9]{24,})%22%29',
+        r'["\']jsToken["\']\s*:\s*["\']([A-Fa-f0-9]{24,})["\']',
+        r'jsToken\s*=\s*["\']([A-Za-z0-9_-]{20,})["\']',
+        r'decodeURIComponent\([`"\']fn%28%22([^%]+)%22%29',
+    ):
+        mt = re.search(pat, html)
+        if mt:
+            js_token = mt.group(1).strip()
+            break
+    dp_logid = ""
+    m_dp = re.search(r'["\']dp-logid["\']\s*:\s*["\']([^"\']+)["\']', html)
+    if not m_dp:
+        m_dp = re.search(r'dp-logid["\']?\s*[:=]\s*["\']?([0-9]{8,})', html)
+    if m_dp:
+        dp_logid = m_dp.group(1).strip()
+
+    host_ck = saved_ck if (_cloud_base_domain_v217(url) == _cloud_base_domain_v217(final_url)) else _get_saved_cloud_cookie_v217(final_url)
+    merged_ck = _merge_cookie_hdr_v217(host_ck, cj, host)
+    api_hdrs = {
+        "User-Agent": ua,
+        "Referer": final_url,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "X-Requested-With": "XMLHttpRequest",
+    }
+    if merged_ck:
+        api_hdrs["Cookie"] = merged_ck
+
+    def _call_list(surl_val, dir_path=None):
+        p = {
+            "app_id": "250528",
+            "web": "1",
+            "channel": "dubox",
+            "clienttype": "0",
+            "shorturl": surl_val,
+        }
+        if js_token:
+            p["jsToken"] = js_token
+        if dp_logid:
+            p["dp-logid"] = dp_logid
+        if dir_path:
+            p["dir"] = dir_path
+            p["page"] = "1"
+            p["num"] = "20"
+        else:
+            p["root"] = "1"
+        api_url = f"https://{host}/share/list?" + urlencode(p)
+        try:
+            r_obj = urllib.request.Request(api_url, headers=api_hdrs, method="GET")
+            with opener.open(r_obj, timeout=7) as rr:
+                raw_j = rr.read(500000).decode("utf-8", "ignore")
+            data = json.loads(raw_j)
+            if isinstance(data, dict) and int(data.get("errno", -1)) == 0:
+                return data
+        except Exception:
+            pass
+        return None
+
+    jdata = None
+    used_surl = ""
+    for sc in seen_s[:2]:
+        jdata = _call_list(sc, None)
+        if jdata and jdata.get("list"):
+            used_surl = sc
+            break
+    if not jdata or not jdata.get("list"):
+        return None
+
+    items_raw = list(jdata.get("list") or [])
+    shareid = str(jdata.get("share_id") or jdata.get("shareid") or "")
+    uk = str(jdata.get("uk") or "")
+    sign = str(jdata.get("sign") or "")
+    ts_val = str(jdata.get("timestamp") or "")
+    if not shareid:
+        m_sh = re.search(r'["\'](?:share_id|shareid)["\']\s*:\s*["\']?([0-9]{4,})["\']?', html)
+        if m_sh: shareid = m_sh.group(1)
+    if not uk:
+        m_uk = re.search(r'["\']uk["\']\s*:\s*["\']?([0-9]{4,})["\']?', html)
+        if m_uk: uk = m_uk.group(1)
+    if not sign:
+        m_sg = re.search(r'["\']sign["\']\s*:\s*["\']([A-Za-z0-9+/=_-]{16,})["\']', html)
+        if m_sg: sign = m_sg.group(1)
+    if not ts_val:
+        m_ts = re.search(r'["\']timestamp["\']\s*:\s*["\']?([0-9]{9,12})["\']?', html)
+        if m_ts: ts_val = m_ts.group(1)
+
+    if len(items_raw) == 1 and str(items_raw[0].get("isdir") or "0") == "1" and items_raw[0].get("path"):
+        sub = _call_list(used_surl, str(items_raw[0]["path"]))
+        if sub and sub.get("list"):
+            items_raw = list(sub.get("list") or [])
+
+    files = [x for x in items_raw if isinstance(x, dict) and str(x.get("isdir") or "0") != "1"]
+    if not files:
+        return None
+
+    probe_hdrs = {"User-Agent": ua, "Referer": final_url}
+    latest_ck = _merge_cookie_hdr_v217(merged_ck, cj, host)
+    if latest_ck:
+        probe_hdrs["Cookie"] = latest_ck
+
+    v_items = []
+    a_items = []
+    need_cookie_out = False
+    thumb = ""
+    title_out = str(files[0].get("server_filename") or "TeraBox File")
+    for fobj in files[:8]:
+        fname = str(fobj.get("server_filename") or "TeraBox_File").strip()
+        short_nm = fname[:34] + ("..." if len(fname) > 34 else "")
+        fsize = int(fobj.get("size") or 0) if str(fobj.get("size") or "0").isdigit() else 0
+        fext = _cloud_ext_from_name_v217(fname, "mp4")
+        fkind = _cloud_kind_for_ext_v217(fext)
+        if not thumb and isinstance(fobj.get("thumbs"), dict):
+            thumb = str(fobj["thumbs"].get("url3") or fobj["thumbs"].get("url2") or fobj["thumbs"].get("url1") or "")
+        dlink = str(fobj.get("dlink") or "").strip()
+        if dlink.startswith("http"):
+            ok_u, is_hls_p, p_sz, n_ck = _probe_cloud_media_v217(dlink, probe_hdrs, want_hls=False, timeout=5)
+            if ok_u and not is_hls_p:
+                if n_ck:
+                    need_cookie_out = True
+                sz_lbl = fmt_size(fsize or p_sz)
+                lbl = f"{short_nm} ({fext.upper()}){sz_lbl}" if len(files) > 1 else f"Download {fext.upper()}{sz_lbl}"
+                entry = (fkind, lbl, f"__file__|{fext}|{ok_u}", False, None, fext, 0)
+                if fkind == "audio":
+                    a_items.append(entry)
+                else:
+                    v_items.append(entry)
+                continue
+        fs_id = str(fobj.get("fs_id") or "")
+        if fkind == "video" and shareid and uk and fs_id and sign and ts_val:
+            for q_tag, q_lbl in (("M3U8_AUTO_720", "720p HD"), ("M3U8_AUTO_480", "480p"), ("M3U8_AUTO_360", "360p")):
+                sp = {
+                    "uk": uk, "shareid": shareid, "type": q_tag,
+                    "fid": fs_id, "sign": sign, "timestamp": ts_val,
+                    "app_id": "250528", "web": "1", "channel": "dubox", "clienttype": "0",
+                }
+                if js_token:
+                    sp["jsToken"] = js_token
+                su = f"https://{host}/share/streaming?" + urlencode(sp)
+                ok_s, is_hls_s, _, n_ck = _probe_cloud_media_v217(su, probe_hdrs, want_hls=True, timeout=4)
+                if ok_s and is_hls_s:
+                    if n_ck:
+                        need_cookie_out = True
+                    lbl = f"{short_nm} • {q_lbl}" if len(files) > 1 else f"Video {q_lbl} (Stream MP4)"
+                    v_items.append(("v", lbl, f"__hls__|{ok_s}", False, None, "mp4", 0))
+                    break
+
+    if not v_items and not a_items:
+        return None
+    if len(files) > 1:
+        title_out = f"TeraBox ({len(v_items) + len(a_items)} files)"
+    out_hdrs = {"User-Agent": ua, "Referer": final_url}
+    if need_cookie_out and latest_ck:
+        out_hdrs["Cookie"] = latest_ck
+    return (title_out, thumb, v_items, a_items, out_hdrs)
+
+def _extract_diskwala_public_v217(url, base_hdrs):
+    import html as _html_m
+    if url.startswith("http://"):
+        url = "https://" + url[7:]
+    if not _is_safe_public_https_v217(url):
+        return None
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=build_strict_ssl_context()),
+        _CloudSafeRedirectV217(),
+    )
+    saved_ck = str((base_hdrs or {}).get("Cookie") or "") or _get_saved_cloud_cookie_v217(url)
+    ua = str((base_hdrs or {}).get("User-Agent") or _CLOUD_UA_V217)
+    hdrs = {
+        "User-Agent": ua,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    if saved_ck:
+        hdrs["Cookie"] = saved_ck
+    try:
+        req = urllib.request.Request(url, headers=hdrs, method="GET")
+        with opener.open(req, timeout=8) as resp:
+            final_url = str(resp.geturl() or url)
+            raw_html = resp.read(750000).decode("utf-8", "ignore")
+    except Exception:
+        return None
+    if not raw_html or not _is_safe_public_https_v217(final_url):
+        return None
+
+    norm = raw_html.replace("\\/", "/").replace("\\u0026", "&").replace("\\u002F", "/")
+    norm = _html_m.unescape(norm)
+    title_out = "DiskWala Media"
+    mt = re.search(r'property=["\']og:title["\'][^>]+content=["\']([^"\']{2,100})["\']', norm, re.I)
+    if not mt:
+        mt = re.search(r"<title[^>]*>([^<]{2,100})</title>", norm, re.I)
+    if mt:
+        cand_t = re.sub(r"\s+", " ", mt.group(1)).strip()
+        if cand_t and "diskwala" not in cand_t.lower()[:12]:
+            title_out = cand_t
+    thumb = ""
+    mth = re.search(r'property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']', norm, re.I)
+    if mth:
+        thumb = mth.group(1)
+
+    cands = []
+    seen_u = set()
+    for pat in (
+        r'property=["\']og:video(?::secure_url)?["\'][^>]+content=["\'](https?://[^"\']+)["\']',
+        r'<(?:video|source)[^>]+src=["\'](https?://[^"\']+)["\']',
+        r'["\'](?:videoUrl|video_url|downloadUrl|download_url|fileUrl|file_url|streamUrl|stream_url|hlsUrl|playUrl|src)["\']\s*:\s*["\'](https?://[^"\']+)["\']',
+        r'(https?://[^\s"\'<>\\]+?\.(?:m3u8|mp4|mkv|webm|mov|pdf|zip|mp3|m4a)(?:\?[^\s"\'<>\\]*)?)',
+    ):
+        for m in re.finditer(pat, norm, re.I):
+            cu = m.group(1).strip()
+            cl = cu.lower()
+            if cu in seen_u or any(b in cl for b in ("/ads/", "doubleclick", "googlesyndication", ".jpg", ".png", ".webp", ".svg", ".js", ".css", "favicon", "logo")):
+                continue
+            seen_u.add(cu)
+            cands.append(cu)
+            if len(cands) >= 12:
+                break
+        if len(cands) >= 12:
+            break
+
+    if not cands:
+        return None
+    same_bd = (_cloud_base_domain_v217(url) == _cloud_base_domain_v217(final_url))
+    v_items = []
+    a_items = []
+    need_cookie_out = False
+    for cu in cands[:6]:
+        want_hls = (".m3u8" in cu.lower())
+        p_hdrs = {"User-Agent": ua, "Referer": final_url}
+        if same_bd and saved_ck and _cloud_base_domain_v217(cu) == _cloud_base_domain_v217(final_url):
+            p_hdrs["Cookie"] = saved_ck
+        ok_u, is_hls_p, sz, n_ck = _probe_cloud_media_v217(cu, p_hdrs, want_hls=want_hls, timeout=4)
+        if not ok_u:
+            continue
+        if n_ck:
+            need_cookie_out = True
+        if is_hls_p:
+            v_items.append(("v", "Video (Stream MP4)", f"__hls__|{ok_u}", False, None, "mp4", 0))
+            break
+        ext = _cloud_ext_from_name_v217(ok_u, "mp4")
+        fkind = _cloud_kind_for_ext_v217(ext)
+        lbl = f"Download {ext.upper()}{fmt_size(sz)}"
+        entry = (fkind, lbl, f"__file__|{ext}|{ok_u}", False, None, ext, 0)
+        if fkind == "audio":
+            a_items.append(entry)
+        else:
+            v_items.append(entry)
+        if len(v_items) + len(a_items) >= 4:
+            break
+
+    if not v_items and not a_items:
+        return None
+    out_hdrs = {"User-Agent": ua, "Referer": final_url}
+    if need_cookie_out and same_bd and saved_ck:
+        out_hdrs["Cookie"] = saved_ck
+    return (title_out, thumb, v_items, a_items, out_hdrs)
+
+def _extract_cloud_no_login_v217(url, custom_headers=None):
+    kind = _cloud_share_kind(url)
+    if not kind:
+        return None
+    low_path = str(url or "").lower().split("?", 1)[0]
+    if any(low_path.endswith(_e) for _e in DIRECT_MEDIA_EXTS):
+        return None
+    if kind == "TeraBox":
+        return _extract_terabox_public_v217(url, custom_headers)
+    if kind == "DiskWala":
+        return _extract_diskwala_public_v217(url, custom_headers)
+    return None
 
 def _cloud_share_kind(url):
     try:
@@ -2854,7 +3350,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.6"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.7"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2878,7 +3374,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.6")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.7")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -4190,7 +4686,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.6.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.7.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -4266,7 +4762,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v21.6: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v21.7: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -5775,9 +6271,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v21.6"
+        self.title = "MyTube Downloader v21.7"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v21.6", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v21.7", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -6089,7 +6585,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.6[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.7[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -7615,7 +8111,18 @@ class MyTubeApp(App):
             candidates = [None, ["android_sdkless"]] if is_yt else [None]
         best_result = None; last_err = None
 
-        for idx, client in enumerate(candidates):
+        if _cloud_share_kind(url) and target_ui != "browser":
+            try:
+                _cloud_fast = _extract_cloud_no_login_v217(url, custom_headers)
+            except Exception:
+                _cloud_fast = None
+            if _cloud_fast:
+                _ct_v, _cth_v, _cv_v, _ca_v, _chdrs_v = _cloud_fast
+                if _chdrs_v:
+                    custom_headers = dict(_chdrs_v)
+                best_result = ((1 if len(_ca_v) > 0 else 0, len(_cv_v), len(_ca_v)), _ct_v, _cth_v, _cv_v, _ca_v, None)
+
+        for idx, client in enumerate([] if best_result else candidates):
             try:
                 opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "nocheckcertificate": True, "skip_download": True, "ignore_no_formats_error": True, "socket_timeout": 8, "retries": 0, "extractor_retries": 0, "logger": SilentLogger()}
                 if custom_headers: opts["http_headers"] = dict(custom_headers)
@@ -8087,7 +8594,48 @@ class MyTubeApp(App):
                 raise RuntimeError("Download failed after client retries")
             check_cancelled(); local_out = os.path.join(wdir, f"out_{uid}.{target_ext}")
 
-            if is_mp3:
+            if isinstance(fid, str) and fid.startswith("__hls__|"):
+                _hls_u = str(fid).split("|", 1)[1]
+                final_filename = f"{base_name}.mp4"
+                local_out = os.path.join(wdir, f"out_{uid}.mp4")
+                raw_prefix = os.path.join(wdir, f"hls_{uid}")
+                set_job_stage("Stream...", "Stream Download...", -1)
+                _h_opts = {
+                    **common_opts,
+                    "format": "best",
+                    "outtmpl": raw_prefix + ".%(ext)s",
+                    "progress_hooks": [make_hook("Stream Download")],
+                }
+                _h_err = None
+                try:
+                    with yt_dlp.YoutubeDL(_h_opts) as _hydl:
+                        _hydl.download([_hls_u])
+                except DownloadCancelled:
+                    raise
+                except Exception as _he:
+                    _h_err = _he
+                _h_files = [p for p in glob.glob(raw_prefix + ".*") if not p.endswith(".part")]
+                if _h_files:
+                    _hf = _h_files[0]
+                    set_job_stage("Finalizing...", "Finalizing MP4...", 96)
+                    _ok_h, _ = run_ffmpeg_cmd(["-y", "-i", _hf, "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
+                    if (not _ok_h) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                        _ok_h, _ = run_ffmpeg_cmd(["-y", "-i", _hf, "-c", "copy", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
+                    if _ok_h and os.path.exists(local_out) and os.path.getsize(local_out) >= 1000:
+                        try: os.remove(_hf)
+                        except Exception: pass
+                    else:
+                        os.replace(_hf, local_out)
+                else:
+                    _hdr_lines = "".join(f"{hk}: {hv}\r\n" for hk, hv in (custom_headers or {}).items() if hk and hv)
+                    _ff_h = ["-y"]
+                    if _hdr_lines:
+                        _ff_h += ["-headers", _hdr_lines]
+                    _ff_h += ["-i", _hls_u, "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart", local_out]
+                    _ok_h2, _err_h2 = run_ffmpeg_cmd(_ff_h, is_cancelled_bool, ff_log)
+                    if (not _ok_h2) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                        raise RuntimeError(f"Stream fail: {_h_err or _err_h2}")
+            elif is_mp3:
                 src_prefix = os.path.join(wdir, f"a_{uid}"); set_job_stage("Audio...", "Audio Download...", -1)
                 if fid == "__direct__":
                     src_audio = os.path.join(wdir, f"a_{uid}.bin")

@@ -345,6 +345,7 @@ public class BrowserSnifferActivity extends Activity {
 
     
     private void wipeBrowserDataSilently() {
+        clearSavedCloudCookies(BrowserSnifferActivity.this);
         try {
             CookieManager cm = CookieManager.getInstance();
             preserveInstagramCookie(BrowserSnifferActivity.this);
@@ -370,6 +371,7 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     private void clearBrowserData() {
+        clearSavedCloudCookies(BrowserSnifferActivity.this);
         try {
             CookieManager cm = CookieManager.getInstance();
             preserveInstagramCookie(BrowserSnifferActivity.this);
@@ -550,7 +552,7 @@ public class BrowserSnifferActivity extends Activity {
     @Override protected void onResume() { super.onResume(); sActiveInstance = this; }
     @Override protected void onPause() {
         if (cloudMode) {
-            try { if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
+            try { preserveCloudCookies(BrowserSnifferActivity.this, currentPageUrl); if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
             super.onPause();
             return;
         }
@@ -560,7 +562,7 @@ public class BrowserSnifferActivity extends Activity {
     protected void onStop() {
         super.onStop();
         if (cloudMode) {
-            try { if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
+            try { preserveCloudCookies(BrowserSnifferActivity.this, currentPageUrl); if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
             return;
         }
         clearBrowserSessionOnly();
@@ -642,6 +644,7 @@ public class BrowserSnifferActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (url != null && url.toLowerCase().contains("instagram.com")) { preserveInstagramCookie(BrowserSnifferActivity.this); }
+                if (url != null && isCloudShareUrl(url)) { preserveCloudCookies(BrowserSnifferActivity.this, url); }
 
                 super.onPageFinished(view, url);
             if (adBlockEnabled) injectAntiPopJsV90(view);
@@ -1460,6 +1463,61 @@ else if (kind == null && cloudMode) {
         } catch (Throwable t) {
             Toast.makeText(this, "Download start error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private static final String CLOUD_COOKIE_PREF = "mytube_cloud_cookies_v1";
+
+    private static String cloudBaseDomainForUrl(String u) {
+        if (u == null || u.isEmpty()) return "";
+        try {
+            String h = android.net.Uri.parse(u).getHost();
+            if (h == null) return "";
+            h = h.toLowerCase(Locale.US);
+            String[] parts = h.split("\\.");
+            if (parts.length >= 2) {
+                return parts[parts.length - 2] + "." + parts[parts.length - 1];
+            }
+            return h;
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    public static void preserveCloudCookies(android.content.Context ctx, String pageUrl) {
+        if (ctx == null || !isCloudShareUrl(pageUrl)) return;
+        try {
+            String bd = cloudBaseDomainForUrl(pageUrl);
+            if (bd.isEmpty()) return;
+            CookieManager cm = CookieManager.getInstance();
+            String ck = cm.getCookie(pageUrl);
+            if (ck == null || ck.trim().isEmpty()) return;
+            ctx.getApplicationContext()
+                .getSharedPreferences(CLOUD_COOKIE_PREF, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString(bd, ck.trim())
+                .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public static String getSavedCloudCookieForDomain(android.content.Context ctx, String baseDomain) {
+        if (ctx == null || baseDomain == null || baseDomain.isEmpty()) return "";
+        try {
+            return ctx.getApplicationContext()
+                .getSharedPreferences(CLOUD_COOKIE_PREF, android.content.Context.MODE_PRIVATE)
+                .getString(baseDomain.toLowerCase(Locale.US), "");
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public static void clearSavedCloudCookies(android.content.Context ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.getApplicationContext()
+                .getSharedPreferences(CLOUD_COOKIE_PREF, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply();
+        } catch (Throwable ignored) {}
     }
 
     private void clearBrowserSessionOnly() {
