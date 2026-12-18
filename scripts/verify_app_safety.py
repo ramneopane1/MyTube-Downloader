@@ -268,6 +268,18 @@ if pap_lc_p.exists():
         if needle not in plc:
             err("ProAudioPlayer", desc)
 
+# 13. YouTube 403 retry & download_worker chunk/no-cache guard
+main_dl_p = ROOT / "main.py"
+if main_dl_p.exists():
+    mdl = read(main_dl_p)
+    for needle, desc in [
+        ("def _ytdl_dl_safe(", "YouTube 403 retry helper _ytdl_dl_safe missing in download_worker"),
+        ('"http_chunk_size": 10485760', "http_chunk_size missing in download_worker common_opts"),
+        ('"cachedir": False', "cachedir=False missing in download_worker"),
+    ]:
+        if needle not in mdl:
+            err("main.py", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

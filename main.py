@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v21.4_click_guard]
+            try:  # [v21.5_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -2813,7 +2813,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.4"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.5"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -2837,7 +2837,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.4")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.5")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -4149,7 +4149,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.4.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.5.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -4225,7 +4225,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v21.4: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v21.5: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -4592,8 +4592,25 @@ def _start_ytm_socket_bridge():
                                     "format": "140/bestaudio[ext=m4a]/bestaudio/best",
                                     "outtmpl": os.path.join(tmp_dir, "src.%(ext)s"),
                                 }
-                                with yt_dlp.YoutubeDL(o_fb) as ydl_fb:
-                                    ydl_fb.download([yt_url])
+                                _fb_last = None
+                                for _fb_cl in (["android_sdkless"], ["ios", "mweb"], ["web"], None):
+                                    for _old_s in os.listdir(tmp_dir):
+                                        if _old_s.startswith("src."):
+                                            try: os.remove(os.path.join(tmp_dir, _old_s))
+                                            except Exception: pass
+                                    _o_try = dict(o_fb)
+                                    if _fb_cl is not None:
+                                        _o_try["extractor_args"] = {"youtube": {"player_client": _fb_cl}}
+                                    try:
+                                        with yt_dlp.YoutubeDL(_o_try) as ydl_fb:
+                                            ydl_fb.download([yt_url])
+                                        if any(f.startswith("src.") and not f.endswith(".part") for f in os.listdir(tmp_dir)):
+                                            _fb_last = None
+                                            break
+                                    except Exception as _fex:
+                                        _fb_last = _fex
+                                if _fb_last is not None:
+                                    raise _fb_last
                             except Exception as e2:
                                 raise RuntimeError(f"extract_info fail: {e1} | fb: {e2}")
                         dur_sec = float((dl_info or {}).get("duration") or 0)
@@ -5717,9 +5734,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v21.4"
+        self.title = "MyTube Downloader v21.5"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v21.4", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v21.5", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -6031,7 +6048,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.4[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.5[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -7895,9 +7912,107 @@ class MyTubeApp(App):
                         emit_progress(stage_label, d.get("downloaded_bytes") or 0, d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
                 return hook
 
-            common_opts = {"quiet": True, "no_warnings": True, "socket_timeout": 20, "retries": 5, "fragment_retries": 5, "concurrent_fragment_downloads": 4, "logger": SilentLogger()}
-            if custom_headers: common_opts["http_headers"] = dict(custom_headers)
-            if used_client is not None: common_opts["extractor_args"] = {"youtube": {"player_client": used_client}}
+            common_opts = {
+                "quiet": True,
+                "no_warnings": True,
+                "nocheckcertificate": True,
+                "cachedir": False,
+                "noplaylist": True,
+                "socket_timeout": 20,
+                "retries": 5,
+                "fragment_retries": 5,
+                "concurrent_fragment_downloads": 4,
+                "http_chunk_size": 10485760,
+                "buffersize": 65536,
+                "logger": SilentLogger(),
+            }
+            if custom_headers:
+                common_opts["http_headers"] = dict(custom_headers)
+            _norm_used_client = used_client if (isinstance(used_client, (list, tuple)) and len(used_client) > 0) else None
+            if _norm_used_client is not None:
+                common_opts["extractor_args"] = {"youtube": {"player_client": list(_norm_used_client)}}
+
+            _is_yt_dl = ("youtube.com" in str(url or "").lower() or "youtu.be" in str(url or "").lower())
+
+            def _ytdl_dl_safe(fmt_str, out_prefix, stage_lbl, fallback_fmt=None):
+                if not _is_yt_dl:
+                    _opts = {**common_opts, "format": fmt_str, "outtmpl": out_prefix + ".%(ext)s", "progress_hooks": [make_hook(stage_lbl)]}
+                    with yt_dlp.YoutubeDL(_opts) as ydl:
+                        ydl.download([url])
+                    return
+
+                _raw_plan = [
+                    (_norm_used_client, False, fmt_str),
+                    (["android_sdkless"], True, fmt_str),
+                ]
+                if fallback_fmt:
+                    _raw_plan.extend([
+                        (["android_sdkless"], True, fallback_fmt),
+                        (["ios", "mweb"], True, fallback_fmt),
+                        (["web"], True, fallback_fmt),
+                        (None, True, fallback_fmt),
+                    ])
+                else:
+                    _raw_plan.extend([
+                        (["ios", "mweb"], True, fmt_str),
+                        (["web"], True, fmt_str),
+                    ])
+
+                _plan = []
+                _seen_p = set()
+                for _pc, _drop_h, _fs in _raw_plan:
+                    _k = (tuple(_pc) if _pc else None, bool(_drop_h), str(_fs))
+                    if _k not in _seen_p:
+                        _seen_p.add(_k)
+                        _plan.append((_pc, _drop_h, _fs))
+
+                _last_ex = None
+                for _idx, (_pc, _drop_h, _fs) in enumerate(_plan):
+                    check_cancelled()
+                    for _old_p in glob.glob(out_prefix + ".*"):
+                        try:
+                            os.remove(_old_p)
+                        except Exception:
+                            pass
+                    _opts = dict(common_opts)
+                    _opts["format"] = _fs
+                    _opts["outtmpl"] = out_prefix + ".%(ext)s"
+                    _opts["progress_hooks"] = [make_hook(stage_lbl)]
+                    _opts["cachedir"] = False
+                    if _drop_h:
+                        _opts.pop("http_headers", None)
+                    if _pc is not None:
+                        _opts["extractor_args"] = {"youtube": {"player_client": list(_pc)}}
+                    else:
+                        _opts.pop("extractor_args", None)
+                    if _idx < len(_plan) - 1:
+                        _opts["retries"] = 2
+                        _opts["fragment_retries"] = 2
+                    try:
+                        with yt_dlp.YoutubeDL(_opts) as ydl:
+                            ydl.download([url])
+                        _got_f = [p for p in glob.glob(out_prefix + ".*") if not p.endswith(".part")]
+                        if _got_f:
+                            return
+                        _last_ex = RuntimeError("Download output empty")
+                    except DownloadCancelled:
+                        raise
+                    except Exception as _ex:
+                        _last_ex = _ex
+                        _el = str(_ex).lower()
+                        _retryable = any(t in _el for t in (
+                            "403", "forbidden", "requested format", "not available",
+                            "sign in", "bot", "http error 4", "unable to download video data",
+                            "urlopen error", "connection reset", "timed out",
+                        ))
+                        if not _retryable:
+                            raise
+                        if _idx < len(_plan) - 1:
+                            time.sleep(0.4)
+                            set_job_stage("Retry...", f"{stage_lbl} (retry {_idx + 1})", -1)
+                if _last_ex is not None:
+                    raise _last_ex
+                raise RuntimeError("Download failed after client retries")
             check_cancelled(); local_out = os.path.join(wdir, f"out_{uid}.{target_ext}")
 
             if is_mp3:
@@ -7907,12 +8022,12 @@ class MyTubeApp(App):
                     try: download_direct_http(url, src_audio, custom_headers, check_cancelled, lambda dl, tot: emit_progress("Audio Download", dl, tot))
                     except DownloadCancelled: raise
                     except Exception:
-                        with yt_dlp.YoutubeDL({**common_opts, "format": "bestaudio/best", "outtmpl": src_prefix + ".%(ext)s", "progress_hooks": [make_hook("Audio Download")]}) as ydl: ydl.download([url])
+                        _ytdl_dl_safe("bestaudio/best", src_prefix, "Audio Download", fallback_fmt="bestaudio[format_note*=original][ext=m4a]/bestaudio[ext=m4a]/140/bestaudio/best")
                         dl_f = [p for p in glob.glob(src_prefix + ".*") if not p.endswith(".part")]
                         if not dl_f: raise RuntimeError("Audio download nahi hua")
                         src_audio = dl_f[0]
                 else:
-                    with yt_dlp.YoutubeDL({**common_opts, "format": fid, "outtmpl": src_prefix + ".%(ext)s", "progress_hooks": [make_hook("Audio Download")]}) as ydl: ydl.download([url])
+                    _ytdl_dl_safe(fid, src_prefix, "Audio Download", fallback_fmt="bestaudio[format_note*=original][ext=m4a]/bestaudio[ext=m4a]/140/bestaudio/best")
                     dl_f = [p for p in glob.glob(src_prefix + ".*") if not p.endswith(".part")]
                     if not dl_f: raise RuntimeError("Audio file download nahi hui")
                     src_audio = dl_f[0]
@@ -7930,25 +8045,47 @@ class MyTubeApp(App):
                 final_filename = f"{base_name}.{target_ext}"
                 v_prefix = os.path.join(wdir, f"v_{uid}"); a_prefix = os.path.join(wdir, f"a_{uid}")
                 set_job_stage("Video...", "Video Download...", -1)
-                with yt_dlp.YoutubeDL({**common_opts, "format": fid, "outtmpl": v_prefix + ".%(ext)s", "progress_hooks": [make_hook("Video Download")]}) as ydl: ydl.download([url])
-                check_cancelled(); last_notify_t[0] = 0.0; set_job_stage("Audio...", "Audio Download...", -1)
-                with yt_dlp.YoutubeDL({**common_opts, "format": audio_fid, "outtmpl": a_prefix + ".%(ext)s", "progress_hooks": [make_hook("Audio Download")]}) as ydl: ydl.download([url])
-                check_cancelled()
-                v_files = [p for p in glob.glob(v_prefix + ".*") if not p.endswith(".part")]
-                a_files = [p for p in glob.glob(a_prefix + ".*") if not p.endswith(".part")]
-                if not v_files or not a_files: raise RuntimeError("Video/Audio temp files missing")
-                v_tmp, a_tmp = v_files[0], a_files[0]; set_job_stage("Merging...", "Merging Video + Audio...", -1)
-                cmd1 = ["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-shortest"] + (["-movflags", "+faststart"] if target_ext == "mp4" else []) + [local_out]
-                ok, err = run_ffmpeg_cmd(cmd1, is_cancelled_bool, ff_log)
-                if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
-                    if target_ext == "mp4":
-                        ok, err = run_ffmpeg_cmd(["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
-                if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
-                    if not merge_video_audio_fallback(v_tmp, a_tmp, local_out, is_cancelled_bool, is_webm=(target_ext == "webm")):
-                        raise RuntimeError(f"Audio merge failed: {err}")
-                for p in (v_tmp, a_tmp):
-                    try: os.remove(p)
-                    except Exception: pass
+                _fb_done = False
+                try:
+                    _ytdl_dl_safe(fid, v_prefix, "Video Download", fallback_fmt="bestvideo[ext=mp4]/bestvideo/best")
+                    check_cancelled(); last_notify_t[0] = 0.0; set_job_stage("Audio...", "Audio Download...", -1)
+                    _ytdl_dl_safe(audio_fid, a_prefix, "Audio Download", fallback_fmt="bestaudio[format_note*=original][ext=m4a]/bestaudio[ext=m4a]/140/bestaudio/best")
+                except DownloadCancelled:
+                    raise
+                except Exception as _vm_ex:
+                    if not _is_yt_dl:
+                        raise
+                    _vel = str(_vm_ex).lower()
+                    if not any(t in _vel for t in ("403", "forbidden", "requested format", "not available", "unable to download video data")):
+                        raise
+                    _fb_prefix = os.path.join(wdir, f"fb_{uid}")
+                    set_job_stage("Fallback...", "Progressive Fallback...", -1)
+                    _ytdl_dl_safe("18/best[ext=mp4]/best", _fb_prefix, "Video Download", fallback_fmt="best")
+                    _fb_files = [p for p in glob.glob(_fb_prefix + ".*") if not p.endswith(".part")]
+                    if not _fb_files:
+                        raise _vm_ex
+                    _fb_ext = os.path.splitext(_fb_files[0])[1].lstrip(".").lower() or target_ext
+                    final_filename = f"{base_name}.{_fb_ext}"
+                    local_out = os.path.join(wdir, f"out_{uid}.{_fb_ext}")
+                    os.replace(_fb_files[0], local_out)
+                    _fb_done = True
+                if not _fb_done:
+                    check_cancelled()
+                    v_files = [p for p in glob.glob(v_prefix + ".*") if not p.endswith(".part")]
+                    a_files = [p for p in glob.glob(a_prefix + ".*") if not p.endswith(".part")]
+                    if not v_files or not a_files: raise RuntimeError("Video/Audio temp files missing")
+                    v_tmp, a_tmp = v_files[0], a_files[0]; set_job_stage("Merging...", "Merging Video + Audio...", -1)
+                    cmd1 = ["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-shortest"] + (["-movflags", "+faststart"] if target_ext == "mp4" else []) + [local_out]
+                    ok, err = run_ffmpeg_cmd(cmd1, is_cancelled_bool, ff_log)
+                    if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                        if target_ext == "mp4":
+                            ok, err = run_ffmpeg_cmd(["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
+                    if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                        if not merge_video_audio_fallback(v_tmp, a_tmp, local_out, is_cancelled_bool, is_webm=(target_ext == "webm")):
+                            raise RuntimeError(f"Audio merge failed: {err}")
+                    for p in (v_tmp, a_tmp):
+                        try: os.remove(p)
+                        except Exception: pass
             else:
                 final_filename = f"{base_name}.{target_ext}"; set_job_stage("Downloading...", "Downloading...", -1)
                 if fid == "__direct__":
@@ -7956,13 +8093,13 @@ class MyTubeApp(App):
                     except DownloadCancelled: raise
                     except Exception:
                         raw_prefix = os.path.join(wdir, f"raw_{uid}")
-                        with yt_dlp.YoutubeDL({**common_opts, "format": "best", "outtmpl": raw_prefix + ".%(ext)s", "progress_hooks": [make_hook("Downloading")]}) as ydl: ydl.download([url])
+                        _ytdl_dl_safe("best", raw_prefix, "Downloading", fallback_fmt="18/best[ext=mp4]/best")
                         raw_files = [p for p in glob.glob(raw_prefix + ".*") if not p.endswith(".part")]
                         if not raw_files: raise RuntimeError("Video file download nahi hui")
                         os.replace(raw_files[0], local_out)
                 else:
                     raw_prefix = os.path.join(wdir, f"raw_{uid}")
-                    with yt_dlp.YoutubeDL({**common_opts, "format": fid, "outtmpl": raw_prefix + ".%(ext)s", "progress_hooks": [make_hook("Downloading")]}) as ydl: ydl.download([url])
+                    _ytdl_dl_safe(fid, raw_prefix, "Downloading", fallback_fmt="18/best[ext=mp4]/best")
                     check_cancelled()
                     raw_files = [p for p in glob.glob(raw_prefix + ".*") if not p.endswith(".part")]
                     if not raw_files: raise RuntimeError("Video file download nahi hui")
