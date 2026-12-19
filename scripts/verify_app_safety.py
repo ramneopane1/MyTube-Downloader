@@ -369,6 +369,30 @@ if main_sz_p.exists():
         if needle not in msz:
             err("main.py", desc)
 
+# 20. Anti-double-fingerprint, anti-blink & instant AppLock invariants
+if alm_p.exists():
+    alm4 = read(alm_p)
+    for needle, desc in [
+        ("sLockActivityStarted", "AppLockManager sLockActivityStarted single-instance guard missing"),
+        ("UNLOCK_HANDOFF_MS", "AppLockManager UNLOCK_HANDOFF_MS anti-relock guard missing"),
+        ("TRIM_MEMORY_UI_HIDDEN", "AppLockManager TRIM_MEMORY_UI_HIDDEN listener missing"),
+        ("ACTION_SCREEN_OFF", "AppLockManager ACTION_SCREEN_OFF listener missing"),
+    ]:
+        if needle not in alm4:
+            err("AppLockManager", desc)
+if ala_p.exists():
+    ala4 = read(ala_p)
+    for needle, desc in [
+        ("autoPromptRun", "AppLockActivity delayed autoPromptRun anti-blink guard missing"),
+        ("isBioPromptRunning()", "AppLockActivity duplicate BiometricPrompt guard missing"),
+    ]:
+        if needle not in ala4:
+            err("AppLockActivity", desc)
+for _aname in ("BrowserSnifferActivity.java", "YMusicOnlineActivity.java"):
+    _ap = JDIR / _aname
+    if _ap.exists() and "AppLockManager.ensureLockedIfNeeded(this);" not in read(_ap):
+        err(_aname, "Missing AppLockManager.ensureLockedIfNeeded(this) in onResume()")
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

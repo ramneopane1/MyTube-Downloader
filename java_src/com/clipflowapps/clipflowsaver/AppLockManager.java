@@ -425,17 +425,125 @@ public class AppLockManager {
         return act != null && act.getClass().getName().endsWith(".AppLockActivity");
     }
 
+    private static volatile boolean sLockActivityStarted = false;
+    private static final long UNLOCK_HANDOFF_MS = 1800L;
+
+    public static void setLockActivityStarted(boolean active) {
+        sLockActivityStarted = active;
+    }
+
+    public static boolean isLockActivityStarted() {
+        return sLockActivityStarted;
+    }
+
+    public static boolean isBioPromptRunning() {
+        return isBioPromptActive();
+    }
+
+    private static void markAppBackgrounded(Context ctx, boolean fromSystemSignal) {
+        if (ctx == null || sInConfigChange || sDeviceCredInFlight || isBioPromptActive()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (!fromSystemSignal && sJustUnlockedAtElapsed > 0L && (now - sJustUnlockedAtElapsed) < UNLOCK_HANDOFF_MS) {
+            return;
+        }
+        synchronized (sStartedIds) {
+            sStartedIds.clear();
+        }
+        sBackgrounded = true;
+        if (sLastBgElapsed == 0L) sLastBgElapsed = now;
+        int tSec = getTimeoutSeconds(ctx);
+        boolean outsideGrace = (tSec == 0 && (fromSystemSignal || sJustUnlockedAtElapsed == 0L || (now - sJustUnlockedAtElapsed) >= UNLOCK_HANDOFF_MS))
+            || (sJustUnlockedAtElapsed == 0L)
+            || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
+        if (outsideGrace && isEnabled(ctx) && tSec == 0 && canAuthenticateAny(ctx)) {
+            sLocked = true;
+        }
+    }
+
+    private static void checkForegroundLock(Activity activity) {
+        if (activity == null || isShareProxy(activity) || isLockActivity(activity)) return;
+        if (sLockActivityStarted || isBioPromptActive() || sDeviceCredInFlight) return;
+        int timeoutSec = getTimeoutSeconds(activity);
+        if (timeoutSec < 0 && sSessionUnlocked) {
+            sBackgrounded = false;
+            sLastBgElapsed = 0L;
+            return;
+        }
+
+        boolean returningFromBg = (sBackgrounded && !sInConfigChange);
+        sInConfigChange = false;
+        sBackgrounded = false;
+        long bgAt = sLastBgElapsed;
+        sLastBgElapsed = 0L;
+
+        long now = SystemClock.elapsedRealtime();
+        boolean pastUnlockHandoff = (sJustUnlockedAtElapsed == 0L)
+            || (now - sJustUnlockedAtElapsed >= UNLOCK_HANDOFF_MS);
+        boolean outsideGrace = (timeoutSec == 0 && pastUnlockHandoff)
+            || (sJustUnlockedAtElapsed == 0L)
+            || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
+
+        if (returningFromBg && outsideGrace && !sDeviceCredInFlight && !isBioPromptActive()
+            && isEnabled(activity) && !isSilentColdShare(activity)) {
+            if (timeoutSec == 0) {
+                if (canAuthenticateAny(activity)) {
+                    sLocked = true;
+                }
+            } else if (timeoutSec > 0 && bgAt > 0L) {
+                long elapsed = now - bgAt;
+                if (elapsed >= timeoutSec * 1000L && canAuthenticateAny(activity)) {
+                    sLocked = true;
+                }
+            }
+        }
+
+        if (sLocked && isEnabled(activity) && !isSilentColdShare(activity) && canAuthenticateAny(activity)) {
+            launchLockScreen(activity);
+        }
+    }
+
     public static void registerCallbacksIfNeeded(Activity act) {
         if (act == null || sCallbacksRegistered) return;
-        Application app = act.getApplication();
+        final Application app = act.getApplication();
         if (app == null) return;
         sCallbacksRegistered = true;
-        if (!isShareProxy(act)) {
+        if (!isShareProxy(act) && !act.isFinishing()) {
             synchronized (sStartedIds) {
                 sStartedIds.add(System.identityHashCode(act));
             }
             sBackgrounded = false;
         }
+
+        try {
+            app.registerComponentCallbacks(new android.content.ComponentCallbacks2() {
+                @Override
+                public void onTrimMemory(int level) {
+                    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                        markAppBackgrounded(app, true);
+                    }
+                }
+                @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {}
+                @Override public void onLowMemory() {}
+            });
+        } catch (Throwable ignored) {}
+
+        try {
+            android.content.IntentFilter sf = new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);
+            android.content.BroadcastReceiver srx = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent it) {
+                    if (it != null && Intent.ACTION_SCREEN_OFF.equals(it.getAction())) {
+                        markAppBackgrounded(app, true);
+                    }
+                }
+            };
+            if (Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(srx, sf, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                app.registerReceiver(srx, sf);
+            }
+        } catch (Throwable ignored) {}
+
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
@@ -450,50 +558,31 @@ public class AppLockManager {
                 if (!isLockActivity(activity)) {
                     applySecureWindowFlag(activity);
                 }
-
-                boolean returningFromBg = (sBackgrounded && !sInConfigChange);
-                sInConfigChange = false;
-                sBackgrounded = false;
                 synchronized (sStartedIds) {
                     sStartedIds.add(System.identityHashCode(activity));
                 }
-
-                if (isLockActivity(activity)) return;
-
-                int timeoutSec = getTimeoutSeconds(activity);
-                if (timeoutSec < 0 && sSessionUnlocked) {
+                if (isLockActivity(activity)) {
+                    sLockActivityStarted = true;
+                    sInConfigChange = false;
+                    sBackgrounded = false;
+                    sLastBgElapsed = 0L;
                     return;
                 }
-
-                long now = SystemClock.elapsedRealtime();
-                boolean outsideGrace = (timeoutSec == 0)
-                    || (sJustUnlockedAtElapsed == 0L)
-                    || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
-
-                if (returningFromBg && outsideGrace && !sDeviceCredInFlight && !isBioPromptActive()
-                    && isEnabled(activity) && !isSilentColdShare(activity)) {
-                    if (timeoutSec == 0) {
-                        if (canAuthenticateAny(activity)) {
-                            sLocked = true;
-                        }
-                    } else if (timeoutSec > 0 && sLastBgElapsed > 0L) {
-                        long elapsed = now - sLastBgElapsed;
-                        if (elapsed >= timeoutSec * 1000L && canAuthenticateAny(activity)) {
-                            sLocked = true;
-                        }
-                    }
-                }
-
-                if (sLocked && isEnabled(activity) && !isSilentColdShare(activity) && canAuthenticateAny(activity)) {
-                    launchLockScreen(activity);
-                }
+                checkForegroundLock(activity);
             }
 
             @Override
             public void onActivityResumed(Activity activity) {
-                if (!isShareProxy(activity) && !isLockActivity(activity)) {
-                    applySecureWindowFlag(activity);
+                if (isShareProxy(activity)) return;
+                if (isLockActivity(activity)) {
+                    sLockActivityStarted = true;
+                    return;
                 }
+                applySecureWindowFlag(activity);
+                synchronized (sStartedIds) {
+                    sStartedIds.add(System.identityHashCode(activity));
+                }
+                checkForegroundLock(activity);
             }
 
             @Override
@@ -502,6 +591,10 @@ public class AppLockManager {
             @Override
             public void onActivityStopped(Activity activity) {
                 if (isShareProxy(activity)) return;
+                boolean wasLock = isLockActivity(activity);
+                if (wasLock && !isBioPromptActive() && !sDeviceCredInFlight) {
+                    sLockActivityStarted = false;
+                }
                 boolean allStopped;
                 synchronized (sStartedIds) {
                     sStartedIds.remove(System.identityHashCode(activity));
@@ -511,25 +604,20 @@ public class AppLockManager {
                     sInConfigChange = true;
                     return;
                 }
+                if (wasLock) {
+                    return;
+                }
                 if (allStopped) {
-                    long now = SystemClock.elapsedRealtime();
-                    sBackgrounded = true;
-                    sLastBgElapsed = now;
-                    int _tSec = getTimeoutSeconds(activity);
-                    boolean outsideGrace = (_tSec == 0)
-                        || (sJustUnlockedAtElapsed == 0L)
-                        || (now - sJustUnlockedAtElapsed > UNLOCK_GRACE_MS);
-                    if (outsideGrace && !sDeviceCredInFlight && !isBioPromptActive()
-                        && isEnabled(activity) && getTimeoutSeconds(activity) == 0
-                        && canAuthenticateAny(activity)) {
-                        sLocked = true;
-                    }
+                    markAppBackgrounded(activity, false);
                 }
             }
 
             @Override public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
             @Override public void onActivityDestroyed(Activity activity) {
                 if (activity != null) {
+                    if (isLockActivity(activity)) {
+                        sLockActivityStarted = false;
+                    }
                     synchronized (sStartedIds) {
                         sStartedIds.remove(System.identityHashCode(activity));
                     }
@@ -582,8 +670,10 @@ public class AppLockManager {
 
     public static void launchLockScreen(Activity act) {
         if (act == null || act.isFinishing() || isShareProxy(act) || isLockActivity(act)) return;
+        if (sLockActivityStarted || isBioPromptActive() || sDeviceCredInFlight) return;
         long now = SystemClock.elapsedRealtime();
-        if (now - sLastLaunchMs < 800L) return;
+        if (sJustUnlockedAtElapsed > 0L && (now - sJustUnlockedAtElapsed) < UNLOCK_HANDOFF_MS && !sLocked) return;
+        if (now - sLastLaunchMs < 1500L) return;
         sLastLaunchMs = now;
         try {
             Intent it = new Intent(act, AppLockActivity.class);

@@ -549,7 +549,7 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     private boolean cloudMode = false;
-    @Override protected void onResume() { super.onResume(); sActiveInstance = this; }
+    @Override protected void onResume() { super.onResume(); sActiveInstance = this; AppLockManager.ensureLockedIfNeeded(this); }
     @Override protected void onPause() {
         if (cloudMode) {
             try { preserveCloudCookies(BrowserSnifferActivity.this, currentPageUrl); if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}

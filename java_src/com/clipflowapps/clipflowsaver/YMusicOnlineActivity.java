@@ -3886,7 +3886,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v22.1");
+        dSub.setText("Audio & Video Hub  ·  v22.2");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3963,8 +3963,8 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     protected void onResume() {
-        if (ytBetaCtrl != null) { super.onResume(); ytBetaCtrl.onResume(); return; }
-        super.onResume(); attachYouTubeLoginPill();
+        if (ytBetaCtrl != null) { super.onResume(); AppLockManager.ensureLockedIfNeeded(this); ytBetaCtrl.onResume(); return; }
+        super.onResume(); AppLockManager.ensureLockedIfNeeded(this); attachYouTubeLoginPill();
         try { AutoUpdateManager.onActivityResumed(this); } catch (Throwable ignored) {}
         tickerRunning = true;
         syncMiniPlayer();

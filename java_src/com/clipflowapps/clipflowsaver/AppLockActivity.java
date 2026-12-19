@@ -173,6 +173,7 @@ public class AppLockActivity extends Activity {
             finishNoAnim();
             return;
         }
+        AppLockManager.setLockActivityStarted(true);
 
         activeMode = AppLockManager.getLockMode(this);
         if (!AppLockManager.canAuthenticateAny(this)) {
@@ -607,13 +608,50 @@ public class AppLockActivity extends Activity {
         uiHandler.post(cooldownTickRun);
     }
 
+    private final Runnable autoPromptRun = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || unlockedDone || !AppLockManager.isLocked()) return;
+            if (authInFlight || AppLockManager.isBioPromptRunning() || AppLockManager.isDeviceCredInFlight()) return;
+            startAuthPrompt();
+        }
+    };
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (!unlockedDone) {
+            AppLockManager.setLockActivityStarted(true);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         AppLockManager.applySecureWindowFlag(this);
         if (unlockedDone || !AppLockManager.isEnabled(this) || !AppLockManager.isLocked()) {
             finishNoAnim();
+            return;
         }
+        AppLockManager.setLockActivityStarted(true);
+    }
+
+    @Override
+    protected void onStop() {
+        uiHandler.removeCallbacks(autoPromptRun);
+        if (!AppLockManager.isBioPromptRunning() && !AppLockManager.isDeviceCredInFlight()) {
+            AppLockManager.setLockActivityStarted(false);
+            if (!unlockedDone && AppLockManager.isLocked()) {
+                autoPromptAttempted = false;
+            }
+        }
+        super.onStop();
     }
 
     @Override
@@ -621,9 +659,12 @@ public class AppLockActivity extends Activity {
         super.onWindowFocusChanged(hasFocus);
         if (activeMode == AppLockManager.MODE_SYSTEM
             && hasFocus && !unlockedDone && AppLockManager.isLocked()
-            && !authInFlight && !autoPromptAttempted && !AppLockManager.isDeviceCredInFlight()) {
+            && !authInFlight && !autoPromptAttempted
+            && !AppLockManager.isBioPromptRunning()
+            && !AppLockManager.isDeviceCredInFlight()) {
             autoPromptAttempted = true;
-            startAuthPrompt();
+            uiHandler.removeCallbacks(autoPromptRun);
+            uiHandler.postDelayed(autoPromptRun, 140L);
         }
     }
 
@@ -643,12 +684,14 @@ public class AppLockActivity extends Activity {
         authInFlight = false;
         cancelSig = null;
         uiHandler.removeCallbacksAndMessages(null);
+        AppLockManager.setLockActivityStarted(false);
         AppLockManager.markUnlocked();
         finishNoAnim();
     }
 
     private void startAuthPrompt() {
         if (activeMode != AppLockManager.MODE_SYSTEM || isFinishing() || unlockedDone) return;
+        if (authInFlight || AppLockManager.isBioPromptRunning() || AppLockManager.isDeviceCredInFlight()) return;
         if (!AppLockManager.canAuthenticateSystem(this)) {
             completeUnlock();
             return;
@@ -751,6 +794,7 @@ public class AppLockActivity extends Activity {
         if (!isChangingConfigurations()) {
             AppLockManager.setDeviceCredInFlight(false);
         }
+        AppLockManager.setLockActivityStarted(false);
         cancelPrompt();
         super.onDestroy();
     }
