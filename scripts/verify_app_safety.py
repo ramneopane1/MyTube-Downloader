@@ -407,6 +407,19 @@ if not (JDIR / "SplashInitProvider.java").exists():
 if cp_p.exists() and "SplashInitProvider" not in read(cp_p):
     err("ci_patch.py", "SplashInitProvider not registered in manifest")
 
+# 22. Top-right 3-way landscape capsule theme switch (Dark / System / Light) guard
+main_th_p = ROOT / "main.py"
+if main_th_p.exists():
+    mth = read(main_th_p)
+    for needle, desc in [
+        ("class ThemeCapsuleSwitch(", "ThemeCapsuleSwitch 3-way pill widget missing in main.py"),
+        ("def _is_android_system_dark(", "Android System Dark Mode detector missing in main.py"),
+        ("def _sync_android_system_bars(", "Android status/nav bar theme sync missing in main.py"),
+        ("def _on_theme_mode_selected(", "Theme switch handler missing in main.py"),
+    ]:
+        if needle not in mth:
+            err("main.py", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v22.3_click_guard]
+            try:  # [v22.4_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -217,6 +217,272 @@ class SilentLogger:
     def debug(self, msg): pass
     def warning(self, msg): pass
     def error(self, msg): pass
+
+
+import math as _theme_math
+from kivy.uix.widget import Widget as _ThemeWidgetBase
+from kivy.properties import NumericProperty as _ThemeNumProp
+
+def _is_android_system_dark():
+    if not ANDROID_READY:
+        return True
+    try:
+        act = PythonActivity.mActivity
+        if act is None:
+            return True
+        cfg = act.getResources().getConfiguration()
+        return (int(cfg.uiMode) & 0x30) == 0x20
+    except Exception:
+        return True
+
+def _sync_android_system_bars(is_light):
+    if not ANDROID_READY:
+        return
+    try:
+        from android.runnable import run_on_ui_thread
+        @run_on_ui_thread
+        def _apply_bars():
+            try:
+                act = PythonActivity.mActivity
+                if act is None:
+                    return
+                w = act.getWindow()
+                if w is None:
+                    return
+                ColorCls = autoclass("android.graphics.Color")
+                bar_col = ColorCls.parseColor("#F5F6FA" if is_light else "#141414")
+                w.addFlags(-2147483648)
+                w.setStatusBarColor(bar_col)
+                w.setNavigationBarColor(bar_col)
+                sdk = int(autoclass("android.os.Build$VERSION").SDK_INT)
+                if sdk >= 30:
+                    ic = w.getInsetsController()
+                    if ic is not None:
+                        ic.setSystemBarsAppearance(0x18 if is_light else 0, 0x18)
+                elif sdk >= 23:
+                    dv = w.getDecorView()
+                    if dv is not None:
+                        vis = int(dv.getSystemUiVisibility())
+                        flags = 0x2000 | (0x10 if sdk >= 26 else 0)
+                        dv.setSystemUiVisibility((vis | flags) if is_light else (vis & ~flags))
+            except Exception:
+                pass
+        _apply_bars()
+    except Exception:
+        pass
+
+
+class ThemeCapsuleSwitch(_ThemeWidgetBase):
+    """3-way landscape capsule switch: Left=Dark (Half Moon), Middle=System, Right=Light (Sun)."""
+    MODES = ("dark", "system", "light")
+    thumb_pos = _ThemeNumProp(1.0)
+
+    def __init__(self, initial_mode="system", on_change=None, **kwargs):
+        super().__init__(**kwargs)
+        self._on_change = on_change
+        self._mode = initial_mode if initial_mode in self.MODES else "system"
+        self._is_light_ui = False
+        self._anim = None
+        self.thumb_pos = float(self.MODES.index(self._mode))
+        self.bind(pos=self._redraw, size=self._redraw, thumb_pos=self._redraw)
+
+    def set_mode(self, mode, is_light_ui=False, animate=True):
+        if mode not in self.MODES:
+            mode = "system"
+        self._mode = mode
+        self._is_light_ui = bool(is_light_ui)
+        target = float(self.MODES.index(mode))
+        try:
+            if self._anim is not None:
+                self._anim.cancel(self)
+                self._anim = None
+        except Exception:
+            pass
+        if animate:
+            try:
+                from kivy.animation import Animation
+                self._anim = Animation(thumb_pos=target, duration=0.18, t="out_cubic")
+                self._anim.start(self)
+            except Exception:
+                self.thumb_pos = target
+        else:
+            self.thumb_pos = target
+        self._redraw()
+
+    def _idx_from_x(self, tx):
+        w = max(1.0, float(self.width))
+        rel = (tx - float(self.x)) / w
+        if rel < 1.0 / 3.0:
+            return 0
+        if rel < 2.0 / 3.0:
+            return 1
+        return 2
+
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return super().on_touch_down(touch)
+        touch.grab(self)
+        try:
+            if self._anim is not None:
+                self._anim.cancel(self)
+                self._anim = None
+        except Exception:
+            pass
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is self:
+            w = max(1.0, float(self.width))
+            pad = dp(3)
+            inner_w = max(1.0, w - pad * 2.0)
+            slot_w = inner_w / 3.0
+            rel = (float(touch.x) - float(self.x) - pad - slot_w * 0.5) / max(1.0, slot_w)
+            self.thumb_pos = max(0.0, min(2.0, rel))
+            return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            touch.ungrab(self)
+            idx = self._idx_from_x(float(touch.x))
+            new_mode = self.MODES[idx]
+            changed = (new_mode != self._mode)
+            self._mode = new_mode
+            self.set_mode(new_mode, is_light_ui=self._is_light_ui, animate=True)
+            if changed and callable(self._on_change):
+                try:
+                    self._on_change(new_mode)
+                except Exception:
+                    pass
+            return True
+        return super().on_touch_up(touch)
+
+    @staticmethod
+    def _crescent_mesh_data(cx, cy, r_outer):
+        R = float(r_outer)
+        ox, oy = cx + 0.42 * R, cy + 0.22 * R
+        r2 = 0.86 * R
+        dx, dy = ox - cx, oy - cy
+        d = _theme_math.hypot(dx, dy)
+        base_a = _theme_math.atan2(dy, dx)
+        cos_a = max(-1.0, min(1.0, (R * R + d * d - r2 * r2) / (2.0 * R * d)))
+        delta = _theme_math.acos(cos_a)
+        a1 = base_a + delta
+        a2 = base_a - delta + 2.0 * _theme_math.pi
+        p1x, p1y = cx + R * _theme_math.cos(a1), cy + R * _theme_math.sin(a1)
+        p2x, p2y = cx + R * _theme_math.cos(a2), cy + R * _theme_math.sin(a2)
+        b1 = _theme_math.atan2(p1y - oy, p1x - ox) % (2.0 * _theme_math.pi)
+        b2 = _theme_math.atan2(p2y - oy, p2x - ox) % (2.0 * _theme_math.pi)
+        mid_t = (base_a + _theme_math.pi) % (2.0 * _theme_math.pi)
+        ccw = (b2 - b1) % (2.0 * _theme_math.pi)
+        if ((mid_t - b1) % (2.0 * _theme_math.pi)) <= ccw:
+            ib1, ib2 = b1, b1 + ccw
+        else:
+            ib1, ib2 = b1, b1 - ((b1 - b2) % (2.0 * _theme_math.pi))
+        steps = 18
+        verts, indices = [], []
+        for k in range(steps + 1):
+            t = k / float(steps)
+            ao = a1 + (a2 - a1) * t
+            ai = ib1 + (ib2 - ib1) * t
+            verts.extend([
+                cx + R * _theme_math.cos(ao), cy + R * _theme_math.sin(ao), 0.0, 0.0,
+                ox + r2 * _theme_math.cos(ai), oy + r2 * _theme_math.sin(ai), 0.0, 0.0,
+            ])
+            indices.extend([2 * k, 2 * k + 1])
+        return verts, indices
+
+    @staticmethod
+    def _half_disc_mesh_data(cx, cy, r_in):
+        steps = 16
+        verts = [cx, cy, 0.0, 0.0]
+        indices = [0]
+        for k in range(steps + 1):
+            ang = _theme_math.pi * 0.5 + _theme_math.pi * (k / float(steps))
+            verts.extend([cx + r_in * _theme_math.cos(ang), cy + r_in * _theme_math.sin(ang), 0.0, 0.0])
+            indices.append(k + 1)
+        return verts, indices
+
+    def _redraw(self, *_):
+        if self.width < 10 or self.height < 10:
+            return
+        try:
+            from kivy.graphics import Color, RoundedRectangle, Line, Ellipse, Mesh
+            self.canvas.clear()
+            x, y, w, h = float(self.x), float(self.y), float(self.width), float(self.height)
+            rad = h * 0.5
+            pad = dp(3)
+            inner_w = max(6.0, w - pad * 2.0)
+            slot_w = inner_w / 3.0
+            th_h = max(6.0, h - pad * 2.0)
+            th_w = max(th_h, slot_w)
+            th_x = x + pad + (inner_w - th_w) * (float(self.thumb_pos) / 2.0)
+            th_y = y + pad
+            th_rad = th_h * 0.5
+
+            is_light = self._is_light_ui
+            track_bg = (0.88, 0.90, 0.94, 1) if is_light else (0.125, 0.135, 0.165, 1)
+            track_bd = (0.76, 0.79, 0.85, 1) if is_light else (0.25, 0.27, 0.33, 1)
+
+            if self._mode == "dark":
+                thumb_bg = (0.20, 0.26, 0.40, 1)
+                thumb_bd = (0.38, 0.48, 0.72, 0.85)
+            elif self._mode == "light":
+                thumb_bg = (1.0, 1.0, 1.0, 1)
+                thumb_bd = (0.80, 0.83, 0.88, 1)
+            else:
+                thumb_bg = (0.976, 0.451, 0.086, 1)
+                thumb_bd = (1.0, 0.62, 0.30, 0.65)
+
+            inact_col = (0.42, 0.46, 0.54, 1) if is_light else (0.52, 0.55, 0.63, 1)
+            moon_col = (0.99, 0.86, 0.30, 1) if self._mode == "dark" else inact_col
+            sys_col  = (1.0, 1.0, 1.0, 1) if self._mode == "system" else inact_col
+            sun_col  = (0.96, 0.56, 0.04, 1) if self._mode == "light" else inact_col
+
+            cy = y + h * 0.5
+            c0x = x + pad + slot_w * 0.5
+            c1x = x + pad + slot_w * 1.5
+            c2x = x + pad + slot_w * 2.5
+
+            with self.canvas:
+                Color(*track_bg)
+                RoundedRectangle(pos=(x, y), size=(w, h), radius=[rad])
+                Color(*track_bd)
+                Line(rounded_rectangle=(x, y, w, h, rad), width=1.15)
+
+                Color(*thumb_bg)
+                RoundedRectangle(pos=(th_x, th_y), size=(th_w, th_h), radius=[th_rad])
+                Color(*thumb_bd)
+                Line(rounded_rectangle=(th_x, th_y, th_w, th_h, th_rad), width=1.0)
+
+                # Left: Half Moon (Dark)
+                Color(*moon_col)
+                mv, mi = self._crescent_mesh_data(c0x, cy, dp(7.2))
+                Mesh(vertices=mv, indices=mi, mode="triangle_strip")
+
+                # Middle: System (Half-filled contrast circle)
+                Color(*sys_col)
+                sr = dp(6.6)
+                Line(circle=(c1x, cy, sr), width=dp(1.4))
+                sv, si = self._half_disc_mesh_data(c1x, cy, sr - dp(0.3))
+                Mesh(vertices=sv, indices=si, mode="triangle_fan")
+
+                # Right: Sun with 8 rays (Light)
+                Color(*sun_col)
+                core_r = dp(3.6)
+                Ellipse(pos=(c2x - core_r, cy - core_r), size=(core_r * 2.0, core_r * 2.0))
+                r_in = dp(5.3)
+                r_out = dp(7.6)
+                for k in range(8):
+                    ang = k * (_theme_math.pi * 0.25)
+                    ca, sa = _theme_math.cos(ang), _theme_math.sin(ang)
+                    Line(
+                        points=[c2x + r_in * ca, cy + r_in * sa, c2x + r_out * ca, cy + r_out * sa],
+                        width=dp(1.35),
+                        cap="round",
+                    )
+        except Exception:
+            pass
 
 
 class ScrollSafeButton(Button):
@@ -3692,7 +3958,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.3"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.4"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -3716,7 +3982,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.3")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.4")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5028,7 +5294,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.3.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.4.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5104,7 +5370,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v22.3: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v22.4: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -6613,9 +6879,22 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v22.3"
+        self.title = "MyTube Downloader v22.4"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v22.3", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
+        self._theme_mode = self._load_theme_mode()
+        header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
+        self._header_title_lbl = Label(text="MyTube Downloader v22.4", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self.theme_switch = ThemeCapsuleSwitch(
+            initial_mode=self._theme_mode,
+            on_change=self._on_theme_mode_selected,
+            size_hint=(None, None),
+            size=(dp(114), dp(36)),
+            pos_hint={"center_y": 0.5},
+        )
+        header_row.add_widget(self._header_title_lbl)
+        header_row.add_widget(self.theme_switch)
+        root.add_widget(header_row)
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -6888,6 +7167,11 @@ class MyTubeApp(App):
                     ln.rounded_rectangle = (w.x, w.y, max(1, w.width), max(1, w.height), rad)
                 except Exception:
                     pass
+            _prev_cb = getattr(w, '_ym_upd_cb', None)
+            if _prev_cb is not None:
+                try: w.unbind(pos=_prev_cb, size=_prev_cb)
+                except Exception: pass
+            w._ym_upd_cb = _upd
             w.bind(pos=_upd, size=_upd)
         except Exception:
             pass
@@ -6911,82 +7195,220 @@ class MyTubeApp(App):
         except Exception:
             pass
 
+    def _load_theme_mode(self):
+        try:
+            p = getattr(self, "_theme_pref_file", "")
+            if p and os.path.exists(p):
+                d = json.loads(open(p, "r", encoding="utf-8").read())
+                m = str(d.get("mode") or "system").lower()
+                if m in ("dark", "system", "light"):
+                    return m
+        except Exception:
+            pass
+        return "system"
+
+    def _save_theme_mode(self, mode):
+        try:
+            p = getattr(self, "_theme_pref_file", "")
+            if p:
+                with open(p, "w", encoding="utf-8") as fp:
+                    json.dump({"mode": mode}, fp)
+        except Exception:
+            pass
+
+    def _resolve_is_light_theme(self, mode=None):
+        m = mode or getattr(self, "_theme_mode", "system")
+        if m == "light":
+            return True
+        if m == "dark":
+            return False
+        return not _is_android_system_dark()
+
+    def _on_theme_mode_selected(self, new_mode):
+        if new_mode not in ("dark", "system", "light"):
+            new_mode = "system"
+        self._theme_mode = new_mode
+        self._save_theme_mode(new_mode)
+        if getattr(self, "_theme_root", None) is not None:
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+        try:
+            lbl = {"dark": "Dark Mode", "system": "System Mode", "light": "Light Mode"}[new_mode]
+            show_toast(f"Theme: {lbl}")
+        except Exception:
+            pass
+
+    def _refresh_system_theme_if_needed(self):
+        try:
+            if getattr(self, "_theme_mode", "system") != "system":
+                return
+            cur_light = self._resolve_is_light_theme("system")
+            if cur_light != getattr(self, "_applied_is_light", None):
+                if getattr(self, "_theme_root", None) is not None:
+                    self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+        except Exception:
+            pass
+
     def _apply_ymusic_home_theme(self, root, paste_btn, clear_btn):
         try:
             from kivy.core.window import Window
             from kivy.metrics import dp, sp
             from kivy.uix.textinput import TextInput
-            from kivy.uix.boxlayout import BoxLayout
-            from kivy.uix.button import Button
             from kivy.uix.label import Label
 
-            Window.clearcolor = (0.078, 0.078, 0.078, 1)  # #141414 YMusic Dark
+            self._theme_root = root
+            self._theme_paste_btn = paste_btn
+            self._theme_clear_btn = clear_btn
+
+            mode = getattr(self, "_theme_mode", "system")
+            is_light = self._resolve_is_light_theme(mode)
+            self._applied_is_light = is_light
+            _sync_android_system_bars(is_light)
+
+            Window.clearcolor = (0.961, 0.965, 0.980, 1) if is_light else (0.078, 0.078, 0.078, 1)
             root.padding = [dp(14), dp(12), dp(14), dp(12)]
             root.spacing = dp(9)
 
-            # Style top title label in-place as YMusic header
-            for ch in list(root.children):
-                if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v22.3[/color][/size]'
-                    ch.markup = True
-                    ch.font_size = sp(21)
-                    ch.color = (0.98, 0.98, 0.98, 1)
-                    ch.halign = 'left'
-                    ch.valign = 'middle'
-                    ch.size_hint_y = None
-                    ch.height = dp(38)
-                    ch.bind(size=lambda w, s: setattr(w, 'text_size', s))
-                    break
+            ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
+            if not ver_s.startswith("v"):
+                ver_s = "v22.4"
 
-            # Style URL TextInput in-place
+            hdr_lbl = getattr(self, "_header_title_lbl", None)
+            if hdr_lbl is None:
+                for ch in list(root.children):
+                    if isinstance(ch, Label) and "MyTube" in getattr(ch, "text", ""):
+                        hdr_lbl = ch
+                        break
+            if hdr_lbl is not None:
+                hdr_lbl.text = f'[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]{ver_s}[/color][/size]'
+                hdr_lbl.markup = True
+                hdr_lbl.font_size = sp(21)
+                hdr_lbl.color = (0.10, 0.11, 0.15, 1) if is_light else (0.98, 0.98, 0.98, 1)
+                hdr_lbl.halign = "left"
+                hdr_lbl.valign = "middle"
+                hdr_lbl.size_hint_y = None
+                hdr_lbl.height = dp(38)
+                hdr_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+
+            sw = getattr(self, "theme_switch", None)
+            if sw is not None:
+                sw.set_mode(mode, is_light_ui=is_light, animate=False)
+
             for ch in list(root.children):
                 if isinstance(ch, TextInput):
-                    ch.background_normal = ''
-                    ch.background_active = ''
-                    ch.background_color = (0.125, 0.125, 0.125, 1)
-                    ch.foreground_color = (0.96, 0.96, 0.96, 1)
-                    ch.hint_text_color = (0.56, 0.56, 0.60, 1)
+                    ch.background_normal = ""
+                    ch.background_active = ""
+                    if is_light:
+                        ch.background_color = (1.0, 1.0, 1.0, 1)
+                        ch.foreground_color = (0.10, 0.11, 0.15, 1)
+                        ch.hint_text_color = (0.45, 0.48, 0.54, 1)
+                    else:
+                        ch.background_color = (0.125, 0.125, 0.125, 1)
+                        ch.foreground_color = (0.96, 0.96, 0.96, 1)
+                        ch.hint_text_color = (0.56, 0.56, 0.60, 1)
                     ch.cursor_color = (0.976, 0.451, 0.086, 1)
                     ch.font_size = sp(14)
                     ch.padding = [dp(12), dp(10), dp(12), dp(10)]
                     break
 
-            card_bg = (0.125, 0.125, 0.125, 1)
-            card_bd = (0.22, 0.22, 0.22, 1)
             orange_bg = (0.976, 0.451, 0.086, 1)
-            orange_bd = (0.976, 0.451, 0.086, 0.48)
+            if is_light:
+                card_bg = (1.0, 1.0, 1.0, 1)
+                card_bd = (0.84, 0.86, 0.90, 1)
+                card_tx = (0.12, 0.14, 0.18, 1)
+                sub_tx  = (0.20, 0.23, 0.29, 1)
+                orange_bd = (0.95, 0.52, 0.18, 0.65)
+                orange_soft = (1.0, 0.95, 0.90, 1)
+                orange_tx = (0.82, 0.34, 0.04, 1)
 
-            self._ym_style_btn(paste_btn, (0.16, 0.16, 0.16, 1), card_bd, (0.95, 0.95, 0.95, 1), h_dp=40, radius_dp=18, f_sp=13)
-            self._ym_style_btn(clear_btn, (0.19, 0.13, 0.13, 1), (0.42, 0.20, 0.20, 1), (0.96, 0.65, 0.65, 1), h_dp=40, radius_dp=18, f_sp=13)
+                self._ym_style_btn(paste_btn, card_bg, card_bd, card_tx, h_dp=40, radius_dp=18, f_sp=13)
+                self._ym_style_btn(clear_btn, (1.0, 0.94, 0.94, 1), (0.94, 0.72, 0.72, 1), (0.76, 0.16, 0.16, 1), h_dp=40, radius_dp=18, f_sp=13)
 
-            if getattr(self, 'clip_banner', None) is not None:
-                self._ym_paint_box(self.clip_banner, (0.16, 0.13, 0.10, 1), orange_bd, radius_dp=10)
-                self._ym_style_btn(getattr(self, 'clip_go_btn', None), orange_bg, None, (1, 1, 1, 1), h_dp=32, radius_dp=14, f_sp=12)
-                self._ym_style_btn(getattr(self, 'clip_x_btn', None), (0.22, 0.22, 0.22, 1), None, (0.85, 0.85, 0.85, 1), h_dp=32, radius_dp=14, f_sp=12)
+                if getattr(self, "clip_banner", None) is not None:
+                    self._ym_paint_box(self.clip_banner, orange_soft, orange_bd, radius_dp=10)
+                    if getattr(self, "clip_lbl", None) is not None:
+                        self.clip_lbl.color = (0.20, 0.14, 0.10, 1)
+                    self._ym_style_btn(getattr(self, "clip_go_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=32, radius_dp=14, f_sp=12)
+                    self._ym_style_btn(getattr(self, "clip_x_btn", None), (0.90, 0.91, 0.94, 1), None, (0.25, 0.27, 0.32, 1), h_dp=32, radius_dp=14, f_sp=12)
 
-            self._ym_style_btn(getattr(self, 'fetch_btn', None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
-            self._ym_style_btn(getattr(self, 'ym_online_btn', None), (0.17, 0.13, 0.10, 1), (0.976, 0.451, 0.086, 0.75), (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=14, f_sp=14)
-            self._ym_style_btn(getattr(self, 'browser_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
-            self._ym_style_btn(getattr(self, 'wa_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
-            self._ym_style_btn(getattr(self, 'audio_lib_btn', None), (0.17, 0.13, 0.10, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=13, f_sp=13.5)
-            self._ym_style_btn(getattr(self, 'video_lib_btn', None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
-            self._ym_style_btn(getattr(self, 'image_lib_btn', None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
-            self._ym_style_btn(getattr(self, 'pdf_lib_btn', None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
-            self._ym_style_btn(getattr(self, 'downloads_btn', None), (0.15, 0.125, 0.105, 1), orange_bd, (0.99, 0.86, 0.74, 1), h_dp=45, radius_dp=13, f_sp=13.5)
-            self._ym_style_btn(getattr(self, 'update_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
-            self._ym_style_btn(getattr(self, 'studio_btn', None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
-            self._ym_style_btn(getattr(self, 'locker_btn', None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "fetch_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
+                self._ym_style_btn(getattr(self, "ym_online_btn", None), orange_soft, (0.976, 0.451, 0.086, 0.78), orange_tx, h_dp=45, radius_dp=14, f_sp=14)
+                self._ym_style_btn(getattr(self, "yt_beta_btn", None), (1.0, 0.93, 0.93, 1), (0.88, 0.24, 0.24, 0.80), (0.78, 0.12, 0.12, 1), h_dp=45, radius_dp=12, f_sp=14)
+                self._ym_style_btn(getattr(self, "browser_btn", None), card_bg, card_bd, card_tx, h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "wa_btn", None), card_bg, card_bd, card_tx, h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "media_lib_btn", None), orange_soft, orange_bd, orange_tx, h_dp=45, radius_dp=14, f_sp=12.5)
+                self._ym_style_btn(getattr(self, "audio_lib_btn", None), orange_soft, orange_bd, orange_tx, h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "video_lib_btn", None), card_bg, orange_bd, card_tx, h_dp=44, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "image_lib_btn", None), card_bg, orange_bd, card_tx, h_dp=44, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "pdf_lib_btn", None), card_bg, orange_bd, card_tx, h_dp=44, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "downloads_btn", None), (1.0, 0.97, 0.93, 1), orange_bd, (0.58, 0.28, 0.05, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "update_btn", None), card_bg, card_bd, sub_tx, h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "studio_btn", None), card_bg, card_bd, sub_tx, h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "locker_btn", None), card_bg, card_bd, card_tx, h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "security_btn", None), (0.91, 0.98, 0.95, 1), (0.16, 0.58, 0.42, 0.55), (0.08, 0.40, 0.28, 1), h_dp=45, radius_dp=13, f_sp=13)
 
-            self._ym_style_btn(getattr(self, 'reopen_btn', None), (0.16, 0.14, 0.12, 1), orange_bd, orange_bg, h_dp=None, radius_dp=12, f_sp=13)
-            self._ym_style_btn(getattr(self, 'play_btn', None), (0.16, 0.14, 0.12, 1), orange_bd, orange_bg, h_dp=None, radius_dp=12, f_sp=13)
-            self._ym_style_btn(getattr(self, 'stop_btn', None), (0.25, 0.11, 0.11, 1), (0.65, 0.20, 0.20, 1), (0.98, 0.72, 0.72, 1), h_dp=None, radius_dp=12, f_sp=13)
+                self._ym_style_btn(getattr(self, "reopen_btn", None), orange_soft, orange_bd, orange_tx, h_dp=None, radius_dp=12, f_sp=13)
+                self._ym_style_btn(getattr(self, "play_btn", None), orange_soft, orange_bd, orange_tx, h_dp=None, radius_dp=12, f_sp=13)
+                self._ym_style_btn(getattr(self, "stop_btn", None), (1.0, 0.92, 0.92, 1), (0.85, 0.24, 0.24, 0.65), (0.76, 0.14, 0.14, 1), h_dp=None, radius_dp=12, f_sp=13)
 
-            st = getattr(self, 'status_lbl', None)
-            if st is not None:
-                st.color = (0.74, 0.74, 0.76, 1)
-                st.font_size = sp(12.5)
-                st.padding = [dp(12), dp(8)]
-                self._ym_paint_box(st, (0.11, 0.11, 0.11, 1), (0.19, 0.19, 0.19, 1), radius_dp=12)
+                if getattr(self, "mini_title_lbl", None) is not None:
+                    self.mini_title_lbl.color = (0.14, 0.16, 0.20, 1)
+                if getattr(self, "mini_next_btn", None) is not None:
+                    self.mini_next_btn.background_color = (0.90, 0.92, 0.95, 1)
+                    self.mini_next_btn.color = (0.18, 0.20, 0.26, 1)
+
+                st = getattr(self, "status_lbl", None)
+                if st is not None:
+                    st.color = (0.28, 0.31, 0.38, 1)
+                    st.font_size = sp(12.5)
+                    st.padding = [dp(12), dp(8)]
+                    self._ym_paint_box(st, card_bg, card_bd, radius_dp=12)
+            else:
+                card_bg = (0.125, 0.125, 0.125, 1)
+                card_bd = (0.22, 0.22, 0.22, 1)
+                orange_bd = (0.976, 0.451, 0.086, 0.48)
+
+                self._ym_style_btn(paste_btn, (0.16, 0.16, 0.16, 1), card_bd, (0.95, 0.95, 0.95, 1), h_dp=40, radius_dp=18, f_sp=13)
+                self._ym_style_btn(clear_btn, (0.19, 0.13, 0.13, 1), (0.42, 0.20, 0.20, 1), (0.96, 0.65, 0.65, 1), h_dp=40, radius_dp=18, f_sp=13)
+
+                if getattr(self, "clip_banner", None) is not None:
+                    self._ym_paint_box(self.clip_banner, (0.16, 0.13, 0.10, 1), orange_bd, radius_dp=10)
+                    if getattr(self, "clip_lbl", None) is not None:
+                        self.clip_lbl.color = (0.75, 0.96, 0.88, 1)
+                    self._ym_style_btn(getattr(self, "clip_go_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=32, radius_dp=14, f_sp=12)
+                    self._ym_style_btn(getattr(self, "clip_x_btn", None), (0.22, 0.22, 0.22, 1), None, (0.85, 0.85, 0.85, 1), h_dp=32, radius_dp=14, f_sp=12)
+
+                self._ym_style_btn(getattr(self, "fetch_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
+                self._ym_style_btn(getattr(self, "ym_online_btn", None), (0.17, 0.13, 0.10, 1), (0.976, 0.451, 0.086, 0.75), (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=14, f_sp=14)
+                self._ym_style_btn(getattr(self, "yt_beta_btn", None), (0.16, 0.08, 0.08, 1), (0.85, 0.22, 0.22, 0.85), (1, 1, 1, 1), h_dp=45, radius_dp=12, f_sp=14)
+                self._ym_style_btn(getattr(self, "browser_btn", None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "wa_btn", None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "media_lib_btn", None), (0.15, 0.11, 0.08, 1), (0.88, 0.45, 0.16, 0.65), (0.99, 0.56, 0.22, 1), h_dp=45, radius_dp=14, f_sp=12.5)
+                self._ym_style_btn(getattr(self, "audio_lib_btn", None), (0.17, 0.13, 0.10, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "video_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "image_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "pdf_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "downloads_btn", None), (0.15, 0.125, 0.105, 1), orange_bd, (0.99, 0.86, 0.74, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "update_btn", None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "studio_btn", None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "locker_btn", None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "security_btn", None), (0.10, 0.19, 0.16, 1), (0.18, 0.50, 0.38, 0.70), (0.78, 0.97, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
+
+                self._ym_style_btn(getattr(self, "reopen_btn", None), (0.16, 0.14, 0.12, 1), orange_bd, orange_bg, h_dp=None, radius_dp=12, f_sp=13)
+                self._ym_style_btn(getattr(self, "play_btn", None), (0.16, 0.14, 0.12, 1), orange_bd, orange_bg, h_dp=None, radius_dp=12, f_sp=13)
+                self._ym_style_btn(getattr(self, "stop_btn", None), (0.25, 0.11, 0.11, 1), (0.65, 0.20, 0.20, 1), (0.98, 0.72, 0.72, 1), h_dp=None, radius_dp=12, f_sp=13)
+
+                if getattr(self, "mini_title_lbl", None) is not None:
+                    self.mini_title_lbl.color = (1, 0.92, 0.80, 1)
+                if getattr(self, "mini_next_btn", None) is not None:
+                    self.mini_next_btn.background_color = (0.24, 0.20, 0.18, 1)
+                    self.mini_next_btn.color = (1, 0.85, 0.65, 1)
+
+                st = getattr(self, "status_lbl", None)
+                if st is not None:
+                    st.color = (0.74, 0.74, 0.76, 1)
+                    st.font_size = sp(12.5)
+                    st.padding = [dp(12), dp(8)]
+                    self._ym_paint_box(st, (0.11, 0.11, 0.11, 1), (0.19, 0.19, 0.19, 1), radius_dp=12)
         except Exception as _ym_e:
             print("YMusic theme fallback:", _ym_e)
 
@@ -7506,7 +7928,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(22.3, _ov_watchdog)
+            _t = _ov_th.Timer(22.4, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
@@ -7814,6 +8236,7 @@ class MyTubeApp(App):
                 ShareBridge.setListener(self._share_listener)
         except Exception: pass
         Clock.schedule_once(self._sync_mini_player, 0.3)
+        Clock.schedule_once(lambda *_: self._refresh_system_theme_if_needed(), 0.15)
         try:
             if getattr(self, 'root', None) is not None and self.root.opacity < 1:
                 self.root.opacity = 1
