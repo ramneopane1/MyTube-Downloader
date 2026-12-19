@@ -684,6 +684,7 @@ public class AppLockManager {
 
     public static void launchLockScreen(Activity act) {
         if (act == null || act.isFinishing() || isShareProxy(act) || isLockActivity(act)) return;
+        if (SplashInitProvider.isBlockingLock(act)) return;
         if (sLockActivityStarted || isBioPromptActive() || sDeviceCredInFlight) return;
         long now = SystemClock.elapsedRealtime();
         if (sJustUnlockedAtElapsed > 0L && (now - sJustUnlockedAtElapsed) < UNLOCK_HANDOFF_MS && !sLocked) return;

@@ -443,6 +443,10 @@ if alm_p.exists():
         if needle not in alm5:
             err("AppLockManager", desc)
 sip_p = JDIR / "SplashInitProvider.java"
+if alm_p.exists() and "SplashInitProvider.isBlockingLock(" not in read(alm_p):
+    err("AppLockManager", "Missing SplashInitProvider.isBlockingLock() cold-splash handoff guard")
+if sip_p.exists() and "isBlockingLock(" not in read(sip_p):
+    err("SplashInitProvider", "Missing isBlockingLock() splash-to-AppLock handoff")
 if sip_p.exists() and "AppLockManager.initForApplication(" not in read(sip_p):
     err("SplashInitProvider", "Missing AppLockManager.initForApplication() at process startup")
 

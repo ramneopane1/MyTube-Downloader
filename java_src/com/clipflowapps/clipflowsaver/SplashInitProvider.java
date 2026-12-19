@@ -36,8 +36,11 @@ public class SplashInitProvider extends ContentProvider {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile boolean sRegistered = false;
     private static volatile boolean sSplashShownOnce = false;
+    private static volatile boolean sSplashBlockingLock = false;
+    private static volatile boolean sHostResumed = false;
     private static volatile boolean sDismissing = false;
     private static volatile long sShownAtMs = 0L;
+    private static volatile Activity sHostActivity = null;
     private static volatile GoogleSplashView sSplashView = null;
 
     private static final Runnable sForceTimeoutRun = new Runnable() {
@@ -52,9 +55,21 @@ public class SplashInitProvider extends ContentProvider {
         }
     };
 
+    private static final Runnable sPostLockCleanupRun = new Runnable() {
+        @Override public void run() {
+            removeSplashImmediate();
+        }
+    };
+
+    public static boolean isBlockingLock(Activity act) {
+        if (!sSplashBlockingLock || act == null) return false;
+        return act == sHostActivity && "org.kivy.android.PythonActivity".equals(act.getClass().getName());
+    }
+
     private static boolean isSilentShareIntent(Intent it) {
         if (it == null) return false;
         try {
+            if ((it.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
             if (it.getBooleanExtra("mytube_silent_cold", false)) return true;
             if (it.hasExtra("mytube_share_nonce")) return true;
             String act = it.getAction();
@@ -83,6 +98,8 @@ public class SplashInitProvider extends ContentProvider {
                             if (sSplashShownOnce || isSilentShareIntent(activity.getIntent())) return;
                             sSplashShownOnce = true;
                             sDismissing = false;
+                            sHostActivity = activity;
+                            sSplashBlockingLock = true;
                             sShownAtMs = SystemClock.uptimeMillis();
                             attachToActivity(activity);
                         }
@@ -96,13 +113,35 @@ public class SplashInitProvider extends ContentProvider {
                         }
                     }
 
-                    @Override public void onActivityResumed(Activity activity) {}
-                    @Override public void onActivityPaused(Activity activity) {}
-                    @Override public void onActivityStopped(Activity activity) {}
+                    @Override
+                    public void onActivityResumed(Activity activity) {
+                        if (activity != null && activity == sHostActivity) {
+                            sHostResumed = true;
+                        }
+                    }
+
+                    @Override
+                    public void onActivityPaused(Activity activity) {
+                        if (activity != null && activity == sHostActivity) {
+                            sHostResumed = false;
+                        }
+                    }
+
+                    @Override
+                    public void onActivityStopped(Activity activity) {
+                        if (activity != null && activity == sHostActivity && sSplashBlockingLock) {
+                            sSplashBlockingLock = false;
+                            dismissNow();
+                        }
+                    }
+
                     @Override public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
                     @Override
                     public void onActivityDestroyed(Activity activity) {
-                        if (activity != null && "org.kivy.android.PythonActivity".equals(activity.getClass().getName())) {
+                        if (activity != null && activity == sHostActivity) {
+                            sHostResumed = false;
+                            sHostActivity = null;
+                            sSplashBlockingLock = false;
                             dismissNow();
                         }
                     }
@@ -115,10 +154,16 @@ public class SplashInitProvider extends ContentProvider {
     private static void attachToActivity(final Activity activity) {
         MAIN.post(new Runnable() {
             @Override public void run() {
-                if (activity == null || activity.isFinishing() || sDismissing) return;
+                if (activity == null || activity.isFinishing() || sDismissing) {
+                    sSplashBlockingLock = false;
+                    return;
+                }
                 try {
                     View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
-                    if (!(decor instanceof ViewGroup)) return;
+                    if (!(decor instanceof ViewGroup)) {
+                        sSplashBlockingLock = false;
+                        return;
+                    }
                     ViewGroup root = (ViewGroup) decor;
                     if (sSplashView != null) {
                         removeSplashImmediate();
@@ -137,7 +182,9 @@ public class SplashInitProvider extends ContentProvider {
                     sShownAtMs = SystemClock.uptimeMillis();
                     MAIN.removeCallbacks(sForceTimeoutRun);
                     MAIN.postDelayed(sForceTimeoutRun, MAX_SHOW_MS);
-                } catch (Throwable ignored) {}
+                } catch (Throwable ignored) {
+                    sSplashBlockingLock = false;
+                }
             }
         });
     }
@@ -145,7 +192,7 @@ public class SplashInitProvider extends ContentProvider {
     public static void dismissWhenReady() {
         MAIN.post(new Runnable() {
             @Override public void run() {
-                if (sSplashView == null || sDismissing) return;
+                if (sDismissing || (sSplashView == null && !sSplashBlockingLock)) return;
                 long elapsed = SystemClock.uptimeMillis() - sShownAtMs;
                 long rem = MIN_SHOW_MS - elapsed;
                 MAIN.removeCallbacks(sDelayedFadeRun);
@@ -169,8 +216,14 @@ public class SplashInitProvider extends ContentProvider {
     private static void dismissInternal(boolean animate) {
         MAIN.removeCallbacks(sForceTimeoutRun);
         MAIN.removeCallbacks(sDelayedFadeRun);
+        MAIN.removeCallbacks(sPostLockCleanupRun);
+        sSplashBlockingLock = false;
+
         final GoogleSplashView sv = sSplashView;
-        if (sv == null) return;
+        if (sv == null) {
+            sDismissing = true;
+            return;
+        }
         if (!animate) {
             sDismissing = true;
             removeSplashImmediate();
@@ -178,6 +231,18 @@ public class SplashInitProvider extends ContentProvider {
         }
         if (sDismissing) return;
         sDismissing = true;
+
+        Activity host = sHostActivity;
+        if (host != null && !host.isFinishing() && sHostResumed
+            && AppLockManager.isEnabled(host)
+            && AppLockManager.isLocked()
+            && AppLockManager.canAuthenticateAny(host)) {
+            sv.stopAnim();
+            AppLockManager.launchLockScreen(host);
+            MAIN.postDelayed(sPostLockCleanupRun, 600L);
+            return;
+        }
+
         try {
             sv.animate()
                 .alpha(0f)
@@ -194,6 +259,8 @@ public class SplashInitProvider extends ContentProvider {
     }
 
     private static void removeSplashImmediate() {
+        MAIN.removeCallbacks(sPostLockCleanupRun);
+        sSplashBlockingLock = false;
         GoogleSplashView sv = sSplashView;
         sSplashView = null;
         if (sv != null) {
