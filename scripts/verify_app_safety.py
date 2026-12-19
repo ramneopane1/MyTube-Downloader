@@ -346,6 +346,17 @@ if bsa_w_p.exists():
         if needle not in bw:
             err("BrowserSnifferActivity", desc)
 
+# 18. Web video HD multi-quality (.mp4.m3u8 safe) guard
+main_hd_p = ROOT / "main.py"
+if main_hd_p.exists():
+    mhd = read(main_hd_p)
+    for needle, desc in [
+        ("def _detect_height_in_url_v218(", "Web video resolution detector missing in main.py"),
+        ("(?=[?&#", "Boundary lookahead preventing .mp4.m3u8 truncation missing in main.py"),
+    ]:
+        if needle not in mhd:
+            err("main.py", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:
