@@ -433,6 +433,19 @@ if main_mp4_p.exists():
         if needle not in m4:
             err("main.py", desc)
 
+# 24. Process-level AppLock init (all native activities) & stale cold-share guard
+if alm_p.exists():
+    alm5 = read(alm_p)
+    for needle, desc in [
+        ("public static void initForApplication(", "AppLockManager initForApplication process-level hook missing"),
+        ("FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY", "AppLockManager stale cold-share Recents guard missing"),
+    ]:
+        if needle not in alm5:
+            err("AppLockManager", desc)
+sip_p = JDIR / "SplashInitProvider.java"
+if sip_p.exists() and "AppLockManager.initForApplication(" not in read(sip_p):
+    err("SplashInitProvider", "Missing AppLockManager.initForApplication() at process startup")
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

@@ -408,8 +408,11 @@ public class AppLockManager {
     public static boolean isSilentColdShare(Activity act) {
         if (act == null) return false;
         try {
+            if (!act.getClass().getName().endsWith(".PythonActivity")) return false;
+            if (sSessionUnlocked) return false;
             Intent it = act.getIntent();
             if (it == null) return false;
+            if ((it.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
             return it.getBooleanExtra("mytube_silent_cold", false)
                 || it.hasExtra("mytube_share_nonce");
         } catch (Throwable t) {
@@ -463,6 +466,13 @@ public class AppLockManager {
     private static void checkForegroundLock(Activity activity) {
         if (activity == null || isShareProxy(activity) || isLockActivity(activity)) return;
         if (sLockActivityStarted || isBioPromptActive() || sDeviceCredInFlight) return;
+        if (isSilentColdShare(activity)) return;
+        if (!sInitialLaunchDone) {
+            sInitialLaunchDone = true;
+            if (isEnabled(activity) && canAuthenticateAny(activity)) {
+                sLocked = true;
+            }
+        }
         int timeoutSec = getTimeoutSeconds(activity);
         if (timeoutSec < 0 && sSessionUnlocked) {
             sBackgrounded = false;
@@ -503,16 +513,20 @@ public class AppLockManager {
     }
 
     public static void registerCallbacksIfNeeded(Activity act) {
-        if (act == null || sCallbacksRegistered) return;
-        final Application app = act.getApplication();
-        if (app == null) return;
-        sCallbacksRegistered = true;
-        if (!isShareProxy(act) && !act.isFinishing()) {
+        if (act == null) return;
+        boolean wasReg = sCallbacksRegistered;
+        initForApplication(act.getApplication());
+        if (!wasReg && !isShareProxy(act) && !act.isFinishing()) {
             synchronized (sStartedIds) {
                 sStartedIds.add(System.identityHashCode(act));
             }
             sBackgrounded = false;
         }
+    }
+
+    public static void initForApplication(final Application app) {
+        if (app == null || sCallbacksRegistered) return;
+        sCallbacksRegistered = true;
 
         try {
             app.registerComponentCallbacks(new android.content.ComponentCallbacks2() {

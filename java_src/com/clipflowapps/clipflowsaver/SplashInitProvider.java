@@ -74,6 +74,7 @@ public class SplashInitProvider extends ContentProvider {
             Context appCtx = ctx.getApplicationContext();
             if (appCtx instanceof Application) {
                 sRegistered = true;
+                AppLockManager.initForApplication((Application) appCtx);
                 ((Application) appCtx).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                     @Override
                     public void onActivityCreated(final Activity activity, Bundle savedInstanceState) {
