@@ -393,6 +393,20 @@ for _aname in ("BrowserSnifferActivity.java", "YMusicOnlineActivity.java"):
     if _ap.exists() and "AppLockManager.ensureLockedIfNeeded(this);" not in read(_ap):
         err(_aname, "Missing AppLockManager.ensureLockedIfNeeded(this) in onResume()")
 
+# 21. Custom Google-style colourful icon, presplash & animated 4-dot splash guard
+for _asset in ("assets/icon.png", "assets/presplash.png"):
+    _ap2 = ROOT / _asset
+    if not _ap2.exists() or _ap2.stat().st_size < 1000:
+        err("assets", f"Missing or empty {_asset}")
+if "icon.filename = %(source.dir)s/assets/icon.png" not in spec_txt:
+    err("buildozer.spec", "Custom colourful icon.filename missing")
+if "presplash.filename = %(source.dir)s/assets/presplash.png" not in spec_txt:
+    err("buildozer.spec", "Custom colourful presplash.filename missing")
+if not (JDIR / "SplashInitProvider.java").exists():
+    err("SplashInitProvider", "Missing SplashInitProvider.java animated splash")
+if cp_p.exists() and "SplashInitProvider" not in read(cp_p):
+    err("ci_patch.py", "SplashInitProvider not registered in manifest")
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

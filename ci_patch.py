@@ -107,6 +107,10 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
             android:name="com.clipflowapps.clipflowsaver.DownloadKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <provider
+            android:name="com.clipflowapps.clipflowsaver.SplashInitProvider"
+            android:authorities="com.clipflowapps.clipflowsaver.splashinit"
+            android:exported="false" />
         <service
             android:name="com.clipflowapps.clipflowsaver.MediaPlaybackService"
             android:exported="false"

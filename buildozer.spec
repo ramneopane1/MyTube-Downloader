@@ -1,10 +1,13 @@
 [app]
+android.presplash_color = #FFFFFF
+presplash.filename = %(source.dir)s/assets/presplash.png
+icon.filename = %(source.dir)s/assets/icon.png
 title = MyTube Downloader
 package.name = clipflowsaver
 package.domain = com.clipflowapps
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
-version = 22.2
+version = 22.3
 requirements = python3,kivy,yt-dlp,certifi,urllib3,charset-normalizer==2.1.1,pyjnius
 orientation = portrait
 fullscreen = 0
