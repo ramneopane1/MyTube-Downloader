@@ -357,6 +357,18 @@ if main_hd_p.exists():
         if needle not in mhd:
             err("main.py", desc)
 
+# 19. HLS web video MB size estimation guard
+main_sz_p = ROOT / "main.py"
+if main_sz_p.exists():
+    msz = read(main_sz_p)
+    for needle, desc in [
+        ("def _extract_page_dur_v218(", "Web video duration extractor missing in main.py"),
+        ("def _sum_hls_extinf_v218(", "HLS #EXTINF duration fallback missing in main.py"),
+        ("AVERAGE-BANDWIDTH=", "HLS AVERAGE-BANDWIDTH parser missing in main.py"),
+    ]:
+        if needle not in msz:
+            err("main.py", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

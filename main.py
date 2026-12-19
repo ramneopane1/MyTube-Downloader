@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v22.0_click_guard]
+            try:  # [v22.1_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -809,6 +809,57 @@ def _detect_height_in_url_v218(u):
                 best = nh
     return best
 
+def _parse_iso8601_dur_v218(s):
+    m = re.match(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$", str(s or "").strip(), re.I)
+    if not m:
+        return 0.0
+    tot = int(m.group(1) or 0) * 86400 + int(m.group(2) or 0) * 3600 + int(m.group(3) or 0) * 60 + float(m.group(4) or 0.0)
+    return tot if 1.0 <= tot <= 43200.0 else 0.0
+
+def _extract_page_dur_v218(norm_html):
+    for pat in (
+        r'property=["\']video:duration["\'][^>]+content=["\'](\d+(?:\.\d+)?)["\']',
+        r'content=["\'](\d+(?:\.\d+)?)["\'][^>]+property=["\']video:duration["\']',
+    ):
+        m = re.search(pat, norm_html, re.I)
+        if m:
+            v = float(m.group(1))
+            if 1.0 <= v <= 43200.0:
+                return v
+    for pat in (
+        r'itemprop=["\']duration["\'][^>]+content=["\'](P[0-9A-Z.]+)["\']',
+        r'content=["\'](P[0-9A-Z.]+)["\'][^>]+itemprop=["\']duration["\']',
+    ):
+        m = re.search(pat, norm_html, re.I)
+        if m:
+            v = _parse_iso8601_dur_v218(m.group(1))
+            if v > 0:
+                return v
+    for m_ld in re.finditer(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', norm_html, re.I | re.S):
+        blk = m_ld.group(1)
+        if "videoobject" not in blk.lower():
+            continue
+        md = re.search(r'["\']duration["\']\s*:\s*["\'](P[0-9A-Z.]+)["\']', blk, re.I)
+        if md:
+            v = _parse_iso8601_dur_v218(md.group(1))
+            if v > 0:
+                return v
+    m_vm = re.search(r'["\']videoModel["\']\s*:\s*\{.{0,1500}?["\']duration["\']\s*:\s*(\d+(?:\.\d+)?)', norm_html, re.I | re.S)
+    if m_vm:
+        v = float(m_vm.group(1))
+        if 1.0 <= v <= 43200.0:
+            return v
+    return 0.0
+
+def _sum_hls_extinf_v218(body_txt):
+    tot = 0.0
+    for m in re.finditer(r"#EXTINF:\s*(\d+(?:\.\d+)?)", str(body_txt or "")):
+        try:
+            tot += float(m.group(1))
+        except Exception:
+            pass
+    return tot if 1.0 <= tot <= 43200.0 else 0.0
+
 def _parse_hls_variants_v218(master_url, body_txt):
     from urllib.parse import urljoin
     out = []
@@ -824,10 +875,15 @@ def _parse_hls_variants_v218(master_url, body_txt):
                 mn = re.search(r'NAME=["\']?(\d{3,4})p?', ln, re.I)
                 if mn:
                     h = _norm_web_height_v218(int(mn.group(1)))
-            bw = 0
-            mb = re.search(r"BANDWIDTH=(\d+)", ln, re.I)
+            avg_bw = 0
+            ma = re.search(r"AVERAGE-BANDWIDTH=(\d+)", ln, re.I)
+            if ma:
+                avg_bw = int(ma.group(1))
+            peak_bw = 0
+            mb = re.search(r"(?<![A-Z-])BANDWIDTH=(\d+)", ln, re.I)
             if mb:
-                bw = int(mb.group(1))
+                peak_bw = int(mb.group(1))
+            bw = avg_bw if avg_bw > 0 else peak_bw
             nxt_u = ""
             for j in range(i + 1, min(len(lines), i + 4)):
                 if not lines[j].startswith("#"):
@@ -897,6 +953,7 @@ def _extract_web_video_html_v218(url, custom_headers=None):
     mth = re.search(r'property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']', norm, re.I)
     if mth:
         thumb = mth.group(1)
+    dur_sec = _extract_page_dur_v218(norm)
 
     ad_bad = (
         "doubleclick", "googlesyndication", "exoclick", "trafficjunky", "juicyads",
@@ -935,7 +992,6 @@ def _extract_web_video_html_v218(url, custom_headers=None):
         elif ".mp4" in cl or ".webm" in cl:
             mp4_cands.append(cu)
 
-    # 1. Explicit quality-keyed JSON pairs (e.g. "1080p":"https://...", {"quality":"720p","url":"..."})
     for qpat in (
         r'["\'](2160|1440|1080|720|480|360|240)p?["\']\s*:\s*["\'](https?://[^"\'<>\\]+)["\']',
         r'["\'](?:quality|label)["\']\s*:\s*["\'](2160|1440|1080|720|480|360|240)p?["\'][^{}\[\]]{0,160}["\'](?:url|src|file)["\']\s*:\s*["\'](https?://[^"\'<>\\]+)["\']',
@@ -948,7 +1004,6 @@ def _extract_web_video_html_v218(url, custom_headers=None):
             elif g2.isdigit():
                 _add_cand(g1, int(g2))
 
-    # 2. Named source properties, tags & full URLs (boundary lookahead prevents .mp4.m3u8 truncation)
     for pat in (
         r'property=["\']og:video(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
         r'["\'](?:contentUrl|hlsUrl|mp4File|videoUrl|video_url|streamUrl|fallback|url|src)["\']\s*:\s*["\']([^"\'<>\\]+?\.(?:m3u8|mp4|webm)(?=[?&#"\'\s<>\\]|$)(?:\?[^"\'<>\\]*)?)["\']',
@@ -972,6 +1027,7 @@ def _extract_web_video_html_v218(url, custom_headers=None):
 
     by_h = {}
     found_master_multi = False
+    extinf_probed = False
 
     for hu in hls_cands[:8]:
         if not _is_safe_public_https_v217(hu):
@@ -987,9 +1043,19 @@ def _extract_web_video_html_v218(url, custom_headers=None):
                 variants = _parse_hls_variants_v218(fu, body)
                 if len(variants) >= 2:
                     found_master_multi = True
+                if dur_sec <= 0 and variants and not extinf_probed:
+                    extinf_probed = True
+                    try:
+                        _vu0 = variants[-1][2]
+                        if _is_safe_public_https_v217(_vu0):
+                            with opener.open(urllib.request.Request(_vu0, headers=dl_hdrs, method="GET"), timeout=4) as _rv:
+                                dur_sec = _sum_hls_extinf_v218(_rv.read(262144).decode("utf-8", "ignore"))
+                    except Exception:
+                        pass
                 for h, bw, vu in variants:
                     hk = _norm_web_height_v218(h)
-                    lbl = f"Video {res_label(hk)} (MP4)" if hk > 0 else "Video HD (Stream MP4)"
+                    est_sz = int(bw * dur_sec / 8.0) if (bw > 0 and dur_sec > 0) else 0
+                    lbl = f"Video {res_label(hk)} (MP4){fmt_size(est_sz)}" if hk > 0 else f"Video HD (Stream MP4){fmt_size(est_sz)}"
                     item = ("v", lbl, f"__hls__|{vu}", False, None, "mp4", 0)
                     prev = by_h.get(hk)
                     if prev is None or (1, bw) > (prev[0], prev[1]):
@@ -997,6 +1063,8 @@ def _extract_web_video_html_v218(url, custom_headers=None):
                 if not variants and 0 not in by_h:
                     by_h[0] = (0, 0, ("v", "Video Best Quality (MP4)", f"__hls__|{fu}", False, None, "mp4", 0))
             else:
+                if dur_sec <= 0:
+                    dur_sec = _sum_hls_extinf_v218(body)
                 hk = seen.get(hu, 0) or _detect_height_in_url_v218(fu)
                 lbl = f"Video {res_label(hk)} (MP4)" if hk > 0 else "Video HD (MP4)"
                 item = ("v", lbl, f"__hls__|{fu}", False, None, "mp4", 0)
@@ -3624,7 +3692,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.0"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.1"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -3648,7 +3716,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.0")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.1")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -4960,7 +5028,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.0.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.1.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5036,7 +5104,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v22.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v22.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -6545,9 +6613,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v22.0"
+        self.title = "MyTube Downloader v22.1"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v22.0", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v22.1", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -6859,7 +6927,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v22.0[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v22.1[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -7438,7 +7506,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(22.0, _ov_watchdog)
+            _t = _ov_th.Timer(22.1, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
