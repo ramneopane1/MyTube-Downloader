@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v21.8_click_guard]
+            try:  # [v21.9_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -767,6 +767,192 @@ def _extract_cloud_no_login_v217(url, custom_headers=None):
     if kind == "DiskWala":
         return _extract_diskwala_public_v217(url, custom_headers)
     return None
+
+_WEB_VIDEO_PAGE_HINTS_V218 = (
+    "/videos/", "/video/", "/watch", "/embed/", "/clip/", "/reels/",
+    "xhamster", "xhmaster", "xvideos", "xnxx", "pornhub", "spankbang",
+    "eporner", "dailymotion", "vimeo.com", "rumble.com", "ok.ru/video",
+)
+
+def _looks_like_video_page_v218(url):
+    lu = str(url or "").lower()
+    if any(lu.split("?", 1)[0].endswith(e) for e in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf")):
+        return False
+    return any(h in lu for h in _WEB_VIDEO_PAGE_HINTS_V218)
+
+def _parse_hls_variants_v218(master_url, body_txt):
+    from urllib.parse import urljoin
+    out = []
+    lines = [ln.strip() for ln in str(body_txt or "").splitlines() if ln.strip()]
+    for i, ln in enumerate(lines):
+        if ln.startswith("#EXT-X-STREAM-INF:"):
+            h = 0
+            mr = re.search(r"RESOLUTION=\d+x(\d+)", ln, re.I)
+            if mr:
+                h = int(mr.group(1))
+            bw = 0
+            mb = re.search(r"BANDWIDTH=(\d+)", ln, re.I)
+            if mb:
+                bw = int(mb.group(1))
+            nxt_u = ""
+            for j in range(i + 1, min(len(lines), i + 4)):
+                if not lines[j].startswith("#"):
+                    nxt_u = urljoin(master_url, lines[j])
+                    break
+            if nxt_u.startswith("https://"):
+                if h <= 0:
+                    mh = re.search(r"(2160|1440|1080|720|480|360|240)p", nxt_u, re.I)
+                    if mh:
+                        h = int(mh.group(1))
+                out.append((h, bw, nxt_u))
+    by_h = {}
+    for h, bw, u in out:
+        key = h if h > 0 else bw
+        prev = by_h.get(key)
+        if prev is None or bw > prev[1]:
+            by_h[key] = (h, bw, u)
+    return sorted(by_h.values(), key=lambda x: (x[0], x[1]), reverse=True)
+
+def _extract_web_video_html_v218(url, custom_headers=None):
+    import html as _html_m
+    from urllib.parse import urljoin
+    u = str(url or "").strip()
+    if u.startswith("http://"):
+        u = "https://" + u[7:]
+    if not _is_safe_public_https_v217(u):
+        return None
+    low_p = u.lower().split("?", 1)[0]
+    if any(low_p.endswith(e) for e in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf", ".zip", ".mp3", ".m4a")):
+        return None
+
+    ua = str((custom_headers or {}).get("User-Agent") or _CLOUD_UA_V217)
+    hdrs = {
+        "User-Agent": ua,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    if isinstance(custom_headers, dict):
+        for hk in ("Cookie", "Referer"):
+            if custom_headers.get(hk):
+                hdrs[hk] = str(custom_headers[hk])
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=build_strict_ssl_context()),
+        _CloudSafeRedirectV217(),
+    )
+    try:
+        req = urllib.request.Request(u, headers=hdrs, method="GET")
+        with opener.open(req, timeout=8) as resp:
+            final_url = str(resp.geturl() or u)
+            ct = str(resp.headers.get("Content-Type") or "").lower()
+            if not ("html" in ct or "text/" in ct or ct == ""):
+                return None
+            raw_html = resp.read(900000).decode("utf-8", "ignore")
+    except Exception:
+        return None
+    if not raw_html or not _is_safe_public_https_v217(final_url):
+        return None
+
+    norm = raw_html.replace("\\/", "/").replace("\\u0026", "&").replace("\\u002F", "/").replace("\\u002f", "/")
+    norm = _html_m.unescape(norm)
+
+    title_out = "Web Video"
+    mt = re.search(r'property=["\']og:title["\'][^>]+content=["\']([^"\']{2,120})["\']', norm, re.I)
+    if not mt:
+        mt = re.search(r"<title[^>]*>([^<]{2,120})</title>", norm, re.I)
+    if mt:
+        title_out = re.sub(r"\s+", " ", mt.group(1)).strip()
+    thumb = ""
+    mth = re.search(r'property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']', norm, re.I)
+    if mth:
+        thumb = mth.group(1)
+
+    ad_bad = (
+        "doubleclick", "googlesyndication", "exoclick", "trafficjunky", "juicyads",
+        "tsyndicate", "popads", "adsterra", "faphouse", "/ads/", "/promo/", "banner",
+        "preview", "trailer", "sprite", "thumb", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".vtt", ".srt",
+    )
+    hls_cands = []
+    mp4_cands = []
+    seen = set()
+
+    def _add_cand(raw_u):
+        cu = str(raw_u or "").strip().strip("\"'\\")
+        if cu.startswith("//"):
+            cu = "https:" + cu
+        elif cu.startswith("/"):
+            cu = urljoin(final_url, cu)
+        if cu.startswith("http://"):
+            cu = "https://" + cu[7:]
+        if not cu.startswith("https://") or cu in seen:
+            return
+        cl = cu.lower()
+        if any(b in cl for b in ad_bad):
+            return
+        seen.add(cu)
+        if ".m3u8" in cl:
+            hls_cands.append(cu)
+        elif ".mp4" in cl or ".webm" in cl:
+            mp4_cands.append(cu)
+
+    for pat in (
+        r'property=["\']og:video(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+        r'["\'](?:contentUrl|hlsUrl|mp4File|videoUrl|video_url|streamUrl|src)["\']\s*:\s*["\']([^"\']+\.(?:m3u8|mp4|webm)[^"\']*)["\']',
+        r'<(?:video|source)[^>]+src=["\']([^"\']+)["\']',
+        r'(https?://[^\s"\'<>\\]+?\.(?:m3u8|mp4)(?:\?[^\s"\'<>\\]*)?)',
+    ):
+        for m in re.finditer(pat, norm, re.I):
+            _add_cand(m.group(1))
+            if len(hls_cands) + len(mp4_cands) >= 24:
+                break
+
+    hls_cands.sort(key=lambda x: (0 if any(k in x.lower() for k in ("multi=", "master", "playlist", "index")) else 1, len(x)))
+    dl_hdrs = {"User-Agent": ua, "Referer": final_url}
+
+    v_items = []
+    for hu in hls_cands[:4]:
+        if not _is_safe_public_https_v217(hu):
+            continue
+        try:
+            r_h = urllib.request.Request(hu, headers=dl_hdrs, method="GET")
+            with opener.open(r_h, timeout=6) as rr:
+                fu = str(rr.geturl() or hu)
+                body = rr.read(131072).decode("utf-8", "ignore")
+            if "#EXTM3U" not in body:
+                continue
+            if "#EXT-X-STREAM-INF" in body:
+                variants = _parse_hls_variants_v218(fu, body)
+                for h, _bw, vu in variants[:6]:
+                    lbl = f"Video {res_label(h)} (MP4)" if h > 0 else "Video HD (Stream MP4)"
+                    v_items.append(("v", lbl, f"__hls__|{vu}", False, None, "mp4", 0))
+                if not v_items:
+                    v_items.append(("v", "Video Best Quality (MP4)", f"__hls__|{fu}", False, None, "mp4", 0))
+            else:
+                mh = re.search(r"(2160|1440|1080|720|480|360|240)p", fu, re.I)
+                ql = res_label(int(mh.group(1))) if mh else "HD"
+                v_items.append(("v", f"Video {ql} (MP4)", f"__hls__|{fu}", False, None, "mp4", 0))
+            if v_items:
+                break
+        except Exception:
+            continue
+
+    if not v_items:
+        def _mp4_rank(x):
+            m = re.search(r"(2160|1440|1080|720|480|360|240)p", x, re.I)
+            return -int(m.group(1)) if m else 0
+        mp4_cands.sort(key=_mp4_rank)
+        for mu in mp4_cands[:5]:
+            ok_u, is_hls_p, sz, _ = _probe_cloud_media_v217(mu, dl_hdrs, want_hls=False, timeout=5)
+            if not ok_u or is_hls_p:
+                continue
+            mh = re.search(r"(2160|1440|1080|720|480|360|240)p", ok_u, re.I)
+            ql = res_label(int(mh.group(1))) if mh else "Direct"
+            v_items.append(("video", f"Video {ql} MP4{fmt_size(sz)}", f"__file__|mp4|{ok_u}", False, None, "mp4", 0))
+            if len(v_items) >= 4:
+                break
+
+    if not v_items:
+        return None
+    return (title_out, thumb, v_items, [], dl_hdrs)
 
 def _cloud_share_kind(url):
     try:
@@ -3350,7 +3536,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.8"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="21.9"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -3374,7 +3560,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.8")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "21.9")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -4686,7 +4872,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.8.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.9.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -4762,7 +4948,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v21.8: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v21.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -6271,9 +6457,9 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v21.8"
+        self.title = "MyTube Downloader v21.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
-        root.add_widget(Label(text="MyTube Downloader v21.8", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
+        root.add_widget(Label(text="MyTube Downloader v21.9", size_hint_y=None, height=dp(44), font_size="22sp", bold=True))
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -6585,7 +6771,7 @@ class MyTubeApp(App):
             # Style top title label in-place as YMusic header
             for ch in list(root.children):
                 if isinstance(ch, Label) and 'MyTube' in getattr(ch, 'text', ''):
-                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.8[/color][/size]'
+                    ch.text = '[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]v21.9[/color][/size]'
                     ch.markup = True
                     ch.font_size = sp(21)
                     ch.color = (0.98, 0.98, 0.98, 1)
@@ -8180,8 +8366,18 @@ class MyTubeApp(App):
             mp3_items = [("mp3", f"MP3 {kbps}k", "__direct__", False, None, "mp3", kbps) for kbps in (320, 256, 192, 128)]
             best_result = ((len(v_items), len(mp3_items)), fallback_title or "Web Video", "", v_items, mp3_items, None)
 
+        if (not best_result) and (not is_yt) and (not is_ig) and (not _cloud_share_kind(url)) and target_ui != "browser":
+            try:
+                _wv_res = _extract_web_video_html_v218(url, custom_headers)
+            except Exception:
+                _wv_res = None
+            if _wv_res:
+                _wt, _wth, _wv, _wa, _wh = _wv_res
+                if _wh:
+                    custom_headers = dict(_wh)
+                best_result = ((1 if len(_wa) > 0 else 0, len(_wv), len(_wa)), _wt, _wth, _wv, _wa, None)
         if not best_result:
-            _pt, _pitems = (('', []) if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower() or (bool(_cloud_share_kind(url)) and not any(str(url).lower().split('?', 1)[0].endswith(_e) for _e in DIRECT_MEDIA_EXTS))) else probe_photo_or_pdf(url, custom_headers))
+            _pt, _pitems = (('', []) if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower() or (bool(_cloud_share_kind(url)) and not any(str(url).lower().split('?', 1)[0].endswith(_e) for _e in DIRECT_MEDIA_EXTS)) or _looks_like_video_page_v218(url)) else probe_photo_or_pdf(url, custom_headers))
             if _pitems:
                 _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, u, ext) in _pitems]
                 best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
@@ -8237,7 +8433,7 @@ class MyTubeApp(App):
                 if _v_photo or _a_photo:
                     best_result = ((len(_v_photo), len(_a_photo)), _pt, '', _v_photo, _a_photo, custom_headers or {})
                     _ig_ok = True
-        _cloud_name = _cloud_share_kind(url)
+        _cloud_name = _cloud_share_kind(url) or ("Web Video" if _looks_like_video_page_v218(url) else "")
         if _cloud_name and (not best_result) and target_ui != "browser":
             def _launch_cloud_browser(_u=url, _nm=_cloud_name):
                 if self.active_download_count() == 0:

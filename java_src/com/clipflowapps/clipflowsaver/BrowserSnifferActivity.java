@@ -609,6 +609,39 @@ public class BrowserSnifferActivity extends Activity {
             @Override public void onHideCustomView() {
                 exitFullscreen();
             }
+            @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                if (!cloudMode || resultMsg == null) return false;
+                try {
+                    final WebView tempWv = new WebView(BrowserSnifferActivity.this);
+                    tempWv.setWebViewClient(new WebViewClient() {
+                        @Override public boolean shouldOverrideUrlLoading(WebView v2, WebResourceRequest req) {
+                            try {
+                                String pu = (req != null && req.getUrl() != null) ? req.getUrl().toString() : "";
+                                if (pu.startsWith("https://") && isCloudAllowedHost(pu)) {
+                                    if (webView != null) webView.loadUrl(pu);
+                                }
+                            } catch (Throwable ignored) {}
+                            try { v2.destroy(); } catch (Throwable ignored) {}
+                            return true;
+                        }
+                        @Override public boolean shouldOverrideUrlLoading(WebView v2, String pu) {
+                            try {
+                                if (pu != null && pu.startsWith("https://") && isCloudAllowedHost(pu)) {
+                                    if (webView != null) webView.loadUrl(pu);
+                                }
+                            } catch (Throwable ignored) {}
+                            try { v2.destroy(); } catch (Throwable ignored) {}
+                            return true;
+                        }
+                    });
+                    WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(tempWv);
+                    resultMsg.sendToTarget();
+                    return true;
+                } catch (Throwable ignored) {
+                    return false;
+                }
+            }
         });
 
         webView.setDownloadListener((dlUrl, ua, cd, mime, len) -> handleWebDownloadStart(dlUrl, ua, cd, mime));
@@ -647,7 +680,7 @@ public class BrowserSnifferActivity extends Activity {
                 if (url != null && isCloudShareUrl(url)) { preserveCloudCookies(BrowserSnifferActivity.this, url); }
 
                 super.onPageFinished(view, url);
-            if (adBlockEnabled) injectAntiPopJsV90(view);
+            if (adBlockEnabled && !cloudMode) injectAntiPopJsV90(view);
                 if (url != null && url.startsWith("https://")) { currentPageUrl = url; urlBar.setText(url); saveLastUrl(url); }
                 if (view.getTitle() != null && !view.getTitle().trim().isEmpty()) currentPageTitle = view.getTitle().trim();
                 injectDomScan(view);
@@ -1321,7 +1354,7 @@ else if (kind == null && cloudMode) {
             String[] extra = {
                 "teraboxcdn.com", "terabox.app", "terabox.club", "terabox.fun",
                 "1024terabox.app", "diskwalacdn.com",
-                "accounts.google.com", "challenges.cloudflare.com"
+                "accounts.google.com", "apis.google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "google.com", "challenges.cloudflare.com"
             };
             for (String d : extra) {
                 if (h.equals(d) || h.endsWith("." + d)) return true;
@@ -1334,6 +1367,9 @@ else if (kind == null && cloudMode) {
         try {
             if (webView != null && Build.VERSION.SDK_INT >= 21) {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(webView, cloudMode);
+                WebSettings ws = webView.getSettings();
+                ws.setJavaScriptCanOpenWindowsAutomatically(cloudMode);
+                ws.setSupportMultipleWindows(cloudMode);
             }
         } catch (Throwable ignored) {}
     }

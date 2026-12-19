@@ -326,6 +326,26 @@ if bsa_c2_p.exists():
         if needle not in bc2:
             err("BrowserSnifferActivity", desc)
 
+# 16. Web video HTML/HLS extractor & cloudMode OAuth popup safety guard
+main_w_p = ROOT / "main.py"
+if main_w_p.exists():
+    mw = read(main_w_p)
+    for needle, desc in [
+        ("def _extract_web_video_html_v218(", "Generic HTML/HLS web video extractor missing in main.py"),
+        ("def _looks_like_video_page_v218(", "Video-page Photo HD false-fallback guard missing in main.py"),
+    ]:
+        if needle not in mw:
+            err("main.py", desc)
+bsa_w_p = JDIR / "BrowserSnifferActivity.java"
+if bsa_w_p.exists():
+    bw = read(bsa_w_p)
+    for needle, desc in [
+        ("public boolean onCreateWindow(", "BrowserSnifferActivity cloudMode OAuth popup handler missing"),
+        ("if (adBlockEnabled && !cloudMode) injectAntiPopJsV90(view);", "BrowserSnifferActivity anti-pop JS still blocks cloudMode login buttons"),
+    ]:
+        if needle not in bw:
+            err("BrowserSnifferActivity", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:
