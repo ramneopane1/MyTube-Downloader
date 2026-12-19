@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v22.5_click_guard]
+            try:  # [v22.6_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -3404,6 +3404,61 @@ def auto_sort_mytube_file(file_path, kind="", thumb_url="", src_url="", embed_ar
         return file_path
 
 
+def _mp4_has_moov_atom(path):
+    try:
+        if not path or not os.path.exists(path):
+            return False
+        sz = os.path.getsize(path)
+        if sz < 256:
+            return False
+        with open(path, "rb") as f:
+            pos = 0
+            for _ in range(64):
+                if pos + 8 > sz:
+                    break
+                f.seek(pos)
+                hdr = f.read(16)
+                if len(hdr) < 8:
+                    break
+                bsz = int.from_bytes(hdr[:4], "big")
+                btype = hdr[4:8]
+                if bsz == 1 and len(hdr) >= 16:
+                    bsz = int.from_bytes(hdr[8:16], "big")
+                elif bsz == 0:
+                    bsz = sz - pos
+                if btype == b"moov" and bsz >= 32 and (pos + bsz) <= sz:
+                    return True
+                if bsz < 8:
+                    break
+                pos += bsz
+    except Exception:
+        return False
+    return False
+
+def _atomic_move_media_v225(src_path, dest_path):
+    tmp_dest = dest_path + ".mytube_part"
+    try:
+        if os.path.exists(tmp_dest):
+            os.remove(tmp_dest)
+    except Exception:
+        pass
+    try:
+        shutil.move(src_path, tmp_dest)
+        os.replace(tmp_dest, dest_path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_dest):
+                os.remove(tmp_dest)
+        except Exception:
+            pass
+        raise
+    try:
+        if ANDROID_READY and PythonActivity.mActivity is not None:
+            MSC = autoclass("android.media.MediaScannerConnection")
+            MSC.scanFile(PythonActivity.mActivity.getApplicationContext(), [dest_path], None, None)
+    except Exception:
+        pass
+
 def run_ffmpeg_cmd(cmd_args, check_cancel_fn, log_path):
     ffmpeg_bin, lib_dir = get_ffmpeg_bin()
     if not ffmpeg_bin: return False, "FFmpeg binary not found"
@@ -3976,7 +4031,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.5"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.6"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4000,7 +4055,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.5")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.6")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5312,7 +5367,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.5.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.6.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5388,7 +5443,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v22.5: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v22.6: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -5618,7 +5673,7 @@ def _start_ytm_socket_bridge():
                 for _dn in os.listdir(_troot):
                     if _dn.startswith("ymdl_"):
                         _dp = os.path.join(_troot, _dn)
-                        if os.path.isdir(_dp) and (_now_t - os.path.getmtime(_dp)) > 1800:
+                        if os.path.isdir(_dp) and (_now_t - os.path.getmtime(_dp)) > 7200:
                             shutil.rmtree(_dp, ignore_errors=True)
             except Exception:
                 pass
@@ -5878,11 +5933,26 @@ def _start_ytm_socket_bridge():
                         raise RuntimeError("FFmpeg unavailable")
                     st["stage"] = "Fast muxing MP4..."
                     st["pct"] = 95
-                    ok, err = ff_fn(["-y", "-i", v_f, "-i", a_f, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", dest])
-                    if not ok or not os.path.exists(dest):
-                        ok, err = ff_fn(["-y", "-i", v_f, "-i", a_f, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", dest])
-                    if not ok or not os.path.exists(dest):
-                        raise RuntimeError(f"Mux fail: {err}")
+                    tmp_mux = os.path.join(tmp_dir, "muxed.mp4")
+                    try:
+                        _in_sz = (os.path.getsize(v_f) if os.path.exists(v_f) else 0) + (os.path.getsize(a_f) if os.path.exists(a_f) else 0)
+                    except Exception:
+                        _in_sz = 0
+                    _fs_flags = ["-movflags", "+faststart"] if _in_sz <= (250 * 1024 * 1024) else []
+                    ok, err = ff_fn(["-y", "-i", v_f, "-i", a_f, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-shortest"] + _fs_flags + [tmp_mux])
+                    if (not ok) or (not _mp4_has_moov_atom(tmp_mux)):
+                        try:
+                            if os.path.exists(tmp_mux): os.remove(tmp_mux)
+                        except Exception: pass
+                        ok, err = ff_fn(["-y", "-i", v_f, "-i", a_f, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest"] + _fs_flags + [tmp_mux])
+                    if (not ok) or (not _mp4_has_moov_atom(tmp_mux)):
+                        try:
+                            if os.path.exists(tmp_mux): os.remove(tmp_mux)
+                        except Exception: pass
+                        raise RuntimeError(f"Mux fail (invalid MP4): {err}")
+                    st["stage"] = "Saving MP4..."
+                    st["pct"] = 98
+                    _atomic_move_media_v225(tmp_mux, dest)
                     st.update({"pct": 100, "file": dest, "done": True})
             except Exception as ex:
                 st.update({"err": str(ex)[:140], "done": True})
@@ -6897,12 +6967,12 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v22.5"
+        self.title = "MyTube Downloader v22.6"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
         self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v22.5", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v22.6", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7301,7 +7371,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v22.5"
+                ver_s = "v22.6"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -7959,7 +8029,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(22.5, _ov_watchdog)
+            _t = _ov_th.Timer(22.6, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
@@ -9506,12 +9576,24 @@ class MyTubeApp(App):
                     a_files = [p for p in glob.glob(a_prefix + ".*") if not p.endswith(".part")]
                     if not v_files or not a_files: raise RuntimeError("Video/Audio temp files missing")
                     v_tmp, a_tmp = v_files[0], a_files[0]; set_job_stage("Merging...", "Merging Video + Audio...", -1)
-                    cmd1 = ["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-shortest"] + (["-movflags", "+faststart"] if target_ext == "mp4" else []) + [local_out]
+                    try:
+                        _dw_in_sz = (os.path.getsize(v_tmp) if os.path.exists(v_tmp) else 0) + (os.path.getsize(a_tmp) if os.path.exists(a_tmp) else 0)
+                    except Exception:
+                        _dw_in_sz = 0
+                    _dw_fs = ["-movflags", "+faststart"] if (target_ext == "mp4" and _dw_in_sz <= (250 * 1024 * 1024)) else []
+                    def _dw_ok_out(p):
+                        if (not os.path.exists(p)) or os.path.getsize(p) < 1000:
+                            return False
+                        return _mp4_has_moov_atom(p) if target_ext == "mp4" else True
+                    cmd1 = ["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-shortest"] + _dw_fs + [local_out]
                     ok, err = run_ffmpeg_cmd(cmd1, is_cancelled_bool, ff_log)
-                    if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                    if (not ok) or (not _dw_ok_out(local_out)):
                         if target_ext == "mp4":
-                            ok, err = run_ffmpeg_cmd(["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", local_out], is_cancelled_bool, ff_log)
-                    if (not ok) or (not os.path.exists(local_out)) or os.path.getsize(local_out) < 1000:
+                            try:
+                                if os.path.exists(local_out): os.remove(local_out)
+                            except Exception: pass
+                            ok, err = run_ffmpeg_cmd(["-y", "-i", v_tmp, "-i", a_tmp, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest"] + _dw_fs + [local_out], is_cancelled_bool, ff_log)
+                    if (not ok) or (not _dw_ok_out(local_out)):
                         if not merge_video_audio_fallback(v_tmp, a_tmp, local_out, is_cancelled_bool, is_webm=(target_ext == "webm")):
                             raise RuntimeError(f"Audio merge failed: {err}")
                     for p in (v_tmp, a_tmp):

@@ -421,6 +421,18 @@ if main_th_p.exists():
         if needle not in mth:
             err("main.py", desc)
 
+# 23. Large 1440p/4K MP4 atomic mux & moov atom integrity guard
+main_mp4_p = ROOT / "main.py"
+if main_mp4_p.exists():
+    m4 = read(main_mp4_p)
+    for needle, desc in [
+        ("def _mp4_has_moov_atom(", "MP4 moov atom validator missing in main.py"),
+        ("def _atomic_move_media_v225(", "Atomic MP4 save helper missing in main.py"),
+        ("_atomic_move_media_v225(tmp_mux, dest)", "_run_dl_job atomic MP4 move missing in main.py"),
+    ]:
+        if needle not in m4:
+            err("main.py", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:
