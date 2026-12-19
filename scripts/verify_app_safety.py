@@ -416,6 +416,7 @@ if main_th_p.exists():
         ("def _is_android_system_dark(", "Android System Dark Mode detector missing in main.py"),
         ("def _sync_android_system_bars(", "Android status/nav bar theme sync missing in main.py"),
         ("def _on_theme_mode_selected(", "Theme switch handler missing in main.py"),
+        ("_live_sys_theme_watcher", "Live System theme watcher missing in main.py"),
     ]:
         if needle not in mth:
             err("main.py", desc)
