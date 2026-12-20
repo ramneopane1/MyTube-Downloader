@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 *.keystore
 constraints.txt
+scripts/__pycache__/

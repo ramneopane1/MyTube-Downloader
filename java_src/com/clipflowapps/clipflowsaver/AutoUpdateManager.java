@@ -84,18 +84,96 @@ public class AutoUpdateManager {
         return sDownloading || (!sPendingTag.isEmpty() && !sPendingUrl.isEmpty()) || (cur != null && cur.isShowing());
     }
     private static WeakReference<TextView> sStatusTvRef = new WeakReference<>(null);
-    private static WeakReference<ProgressBar> sSpinRef = new WeakReference<>(null);
-    private static WeakReference<ProgressBar> sBarRef = new WeakReference<>(null);
+    private static WeakReference<TextView> sPctBadgeRef = new WeakReference<>(null);
+    private static WeakReference<SlimUpdateProgressBar> sBarRef = new WeakReference<>(null);
     private static WeakReference<Button> sActionBtnRef = new WeakReference<>(null);
+    private static Runnable sShimmerTask = null;
+
+    private static class SlimUpdateProgressBar extends View {
+        private float fraction = -1f;
+        private float shimmer = 0f;
+        private final android.graphics.Paint pTrack = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint pFill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rTmp = new android.graphics.RectF();
+        private final float d;
+
+        SlimUpdateProgressBar(Context ctx) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            boolean light = ThemeSyncManager.isLight(ctx);
+            pTrack.setColor(light ? Color.parseColor("#DCE3EE") : Color.parseColor("#253045"));
+            pFill.setColor(ThemeSyncManager.getAccentColor(ctx));
+        }
+
+        void setIndeterminate() {
+            fraction = -1f;
+            invalidate();
+        }
+
+        void setPercent(int pct) {
+            fraction = Math.max(0f, Math.min(1f, pct / 100f));
+            invalidate();
+        }
+
+        void stepShimmer() {
+            if (fraction >= 0f) return;
+            shimmer += 0.05f;
+            if (shimmer > 1.35f) shimmer = -0.35f;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float barH = Math.min(h, 5.5f * d);
+            float top = (h - barH) * 0.5f;
+            float rad = barH * 0.5f;
+            rTmp.set(0f, top, w, top + barH);
+            c.drawRoundRect(rTmp, rad, rad, pTrack);
+            if (fraction >= 0f) {
+                float fw = Math.max(barH, w * fraction);
+                rTmp.set(0f, top, Math.min(w, fw), top + barH);
+                c.drawRoundRect(rTmp, rad, rad, pFill);
+            } else {
+                float segW = w * 0.34f;
+                float l = Math.max(0f, (shimmer - 0.17f) * w);
+                float r = Math.min(w, l + segW);
+                if (r > l) {
+                    rTmp.set(l, top, r, top + barH);
+                    c.drawRoundRect(rTmp, rad, rad, pFill);
+                }
+            }
+        }
+    }
+
+    private static void cleanStaleUpdateApks(Context ctx) {
+        if (ctx == null) return;
+        try {
+            File apk = UpdateApkProvider.getUpdateApkFile(ctx);
+            File dir = apk != null ? apk.getParentFile() : null;
+            if (dir != null && dir.isDirectory()) {
+                File[] fs = dir.listFiles();
+                if (fs != null) {
+                    for (File f : fs) {
+                        if (f != null && f.isFile() && (f.getName().endsWith(".apk") || f.getName().endsWith(".part"))) {
+                            try { f.delete(); } catch (Throwable ignored) {}
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
 
     public static String getInstalledVersion(Context ctx) {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
-                return "24.6";
+                return "24.7";
             }
         } catch (Throwable ignored) {}
-        return "24.6";
+        return "24.7";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -271,6 +349,7 @@ public class AutoUpdateManager {
             } else {
                 sPendingTag = "";
                 sPendingUrl = "";
+                cleanStaleUpdateApks(appCtx);
                 if (manual) postToast(appCtx, "Aap latest version v" + curVer + " par hain!");
             }
         } catch (Throwable t) {
@@ -314,65 +393,113 @@ public class AutoUpdateManager {
         AlertDialog existing = sDialogRef.get();
         if (existing != null && existing.isShowing() && sDialogOwnerRef.get() == targetAct) {
             return;
+        } else if (existing != null && existing.isShowing()) {
+            try { existing.dismiss(); } catch (Throwable ignored) {}
         }
-        else if (existing != null && existing.isShowing()) { try { existing.dismiss(); } catch (Throwable ignored) {} }
 
-        final int fixedDlgW = Math.max(dp(targetAct, 280), Math.round(targetAct.getResources().getDisplayMetrics().widthPixels * 0.88f));
-        LinearLayout box = new LinearLayout(act);
+        final int bgCol = ThemeSyncManager.bgColor(targetAct);
+        final int cardCol = ThemeSyncManager.cardColor(targetAct);
+        final int borderCol = ThemeSyncManager.cardBorderColor(targetAct);
+        final int priCol = ThemeSyncManager.textPrimary(targetAct);
+        final int secCol = ThemeSyncManager.textSecondary(targetAct);
+        final int accCol = ThemeSyncManager.getAccentColor(targetAct);
+        final int accSoft = ThemeSyncManager.getAccentSoftBg(targetAct);
+
+        final int fixedDlgW = Math.max(dp(targetAct, 286), Math.round(targetAct.getResources().getDisplayMetrics().widthPixels * 0.90f));
+        LinearLayout box = new LinearLayout(targetAct);
         box.setMinimumWidth(fixedDlgW);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackgroundColor(Color.parseColor("#121722"));
-        box.setPadding(dp(act, 20), dp(act, 20), dp(act, 20), dp(act, 18));
+        box.setPadding(dp(targetAct, 18), dp(targetAct, 18), dp(targetAct, 18), dp(targetAct, 16));
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(bgCol);
+        sheetBg.setCornerRadius(dp(targetAct, 20));
+        sheetBg.setStroke(dp(targetAct, 1), borderCol);
+        box.setBackground(sheetBg);
 
-        TextView titleTv = new TextView(act);
-        titleTv.setText("Naya Update Zaroori Hai (" + tag + ")");
-        titleTv.setTextColor(Color.WHITE);
-        titleTv.setTextSize(18);
-        titleTv.setGravity(Gravity.CENTER);
-        box.addView(titleTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout headRow = new LinearLayout(targetAct);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView msgTv = new TextView(act);
-        msgTv.setText("Version " + tag + "\n\n" + formatReleaseNotes(notes).trim());
-        msgTv.setTextColor(Color.parseColor("#B0BEC5"));
-        msgTv.setTextSize(13);
-        msgTv.setGravity((notes != null && (notes.contains("•") || notes.contains("\n"))) ? Gravity.START : Gravity.CENTER);
-        msgTv.setPadding(0, dp(act, 10), 0, dp(act, 14));
-        box.addView(msgTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView updPill = new TextView(targetAct);
+        updPill.setText("UPDATE");
+        updPill.setTextColor(accCol);
+        updPill.setTextSize(10);
+        updPill.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable upBg = new GradientDrawable();
+        upBg.setColor(accSoft);
+        upBg.setCornerRadius(dp(targetAct, 6));
+        upBg.setStroke(dp(targetAct, 1), accCol);
+        updPill.setBackground(upBg);
+        updPill.setPadding(dp(targetAct, 7), dp(targetAct, 3), dp(targetAct, 7), dp(targetAct, 3));
+        headRow.addView(updPill);
 
-        final ProgressBar spinner = new ProgressBar(act);
-        spinner.setIndeterminate(true);
-        spinner.setVisibility(View.GONE);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(act, 42), dp(act, 42));
-        slp.gravity = Gravity.CENTER_HORIZONTAL;
-        slp.setMargins(0, 0, 0, dp(act, 8));
-        box.addView(spinner, slp);
+        TextView titleTv = new TextView(targetAct);
+        titleTv.setText("  MyTube " + tag);
+        titleTv.setTextColor(priCol);
+        titleTv.setTextSize(16.5f);
+        titleTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        headRow.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        final ProgressBar hBar = new ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal);
-        hBar.setMax(100);
-        hBar.setProgress(0);
+        final TextView pctBadge = new TextView(targetAct);
+        pctBadge.setText("v" + getInstalledVersion(targetAct) + " → " + tag);
+        pctBadge.setTextColor(accCol);
+        pctBadge.setTextSize(10.5f);
+        pctBadge.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable pbBg = new GradientDrawable();
+        pbBg.setColor(accSoft);
+        pbBg.setCornerRadius(dp(targetAct, 10));
+        pbBg.setStroke(dp(targetAct, 1), accCol);
+        pctBadge.setBackground(pbBg);
+        pctBadge.setPadding(dp(targetAct, 8), dp(targetAct, 3), dp(targetAct, 8), dp(targetAct, 3));
+        headRow.addView(pctBadge);
+        box.addView(headRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout notesCard = new LinearLayout(targetAct);
+        notesCard.setOrientation(LinearLayout.VERTICAL);
+        notesCard.setPadding(dp(targetAct, 12), dp(targetAct, 10), dp(targetAct, 12), dp(targetAct, 10));
+        GradientDrawable ncBg = new GradientDrawable();
+        ncBg.setColor(cardCol);
+        ncBg.setCornerRadius(dp(targetAct, 12));
+        ncBg.setStroke(dp(targetAct, 1), borderCol);
+        notesCard.setBackground(ncBg);
+
+        TextView msgTv = new TextView(targetAct);
+        msgTv.setText(formatReleaseNotes(notes).trim());
+        msgTv.setTextColor(secCol);
+        msgTv.setTextSize(12.5f);
+        msgTv.setLineSpacing(dp(targetAct, 3), 1.0f);
+        notesCard.addView(msgTv);
+
+        LinearLayout.LayoutParams nclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nclp.setMargins(0, dp(targetAct, 12), 0, dp(targetAct, 12));
+        box.addView(notesCard, nclp);
+
+        final SlimUpdateProgressBar hBar = new SlimUpdateProgressBar(targetAct);
         hBar.setVisibility(View.GONE);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 12));
-        blp.setMargins(0, 0, 0, dp(act, 6));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(targetAct, 10));
+        blp.setMargins(0, 0, 0, dp(targetAct, 7));
         box.addView(hBar, blp);
 
-        final TextView statusTv = new TextView(act);
-        statusTv.setText("Current: v" + getInstalledVersion(act) + "  →  New: " + tag);
-        statusTv.setTextColor(Color.parseColor("#64B5F6"));
-        statusTv.setTextSize(12);
+        final TextView statusTv = new TextView(targetAct);
+        statusTv.setText("Naya studio update download ke liye ready hai");
+        statusTv.setTextColor(secCol);
+        statusTv.setTextSize(11.5f);
+        statusTv.setTypeface(null, android.graphics.Typeface.BOLD);
         statusTv.setGravity(Gravity.CENTER);
-        statusTv.setPadding(0, 0, 0, dp(act, 14));
+        statusTv.setPadding(0, 0, 0, dp(targetAct, 12));
         box.addView(statusTv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final Button updBtn = new Button(act);
+        final Button updBtn = new Button(targetAct);
         updBtn.setText("Update Now");
         updBtn.setTextColor(Color.WHITE);
         updBtn.setAllCaps(false);
-        updBtn.setTextSize(15);
+        updBtn.setTextSize(14f);
+        updBtn.setTypeface(null, android.graphics.Typeface.BOLD);
         GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.parseColor("#1E88E5"));
-        gd.setCornerRadius(dp(act, 10));
+        gd.setColor(accCol);
+        gd.setCornerRadius(dp(targetAct, 14));
         updBtn.setBackground(gd);
-        box.addView(updBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 46)));
+        box.addView(updBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(targetAct, 44)));
 
         final AlertDialog dlg = new AlertDialog.Builder(targetAct)
             .setView(box)
@@ -383,55 +510,73 @@ public class AutoUpdateManager {
 
         sDialogRef = new WeakReference<>(dlg);
         sStatusTvRef = new WeakReference<>(statusTv);
-        sSpinRef = new WeakReference<>(spinner);
+        sPctBadgeRef = new WeakReference<>(pctBadge);
         sBarRef = new WeakReference<>(hBar);
         sActionBtnRef = new WeakReference<>(updBtn);
 
+        if (sShimmerTask != null) MAIN.removeCallbacks(sShimmerTask);
+        sShimmerTask = new Runnable() {
+            @Override public void run() {
+                AlertDialog cur = sDialogRef.get();
+                SlimUpdateProgressBar b = sBarRef.get();
+                if (cur == null || !cur.isShowing() || b == null) return;
+                if (b.getVisibility() == View.VISIBLE) b.stepShimmer();
+                MAIN.postDelayed(this, 45L);
+            }
+        };
+        dlg.setOnDismissListener(d -> {
+            if (sShimmerTask != null) MAIN.removeCallbacks(sShimmerTask);
+        });
+
         updBtn.setOnClickListener(v -> {
             if (sDownloading) return;
-            File existingApk = UpdateApkProvider.getUpdateApkFile(act.getApplicationContext());
-            if (tag.equals(sDownloadedTag) && existingApk.exists() && existingApk.length() > 1000000L) {
-                triggerInstallFromPopup(act, existingApk);
+            File existingApk = UpdateApkProvider.getUpdateApkFile(targetAct.getApplicationContext());
+            if (tag.equals(sDownloadedTag) && existingApk.exists() && existingApk.length() > 5000000L) {
+                triggerInstallFromPopup(targetAct, existingApk);
             } else {
-                startInPopupDownload(act, tag, apkUrl);
+                cleanStaleUpdateApks(targetAct.getApplicationContext());
+                startInPopupDownload(targetAct, tag, apkUrl);
             }
         });
 
         try {
             sDialogOwnerRef = new WeakReference<>(targetAct);
-        dlg.show();
-        if (dlg.getWindow() != null) { dlg.getWindow().setLayout(fixedDlgW, ViewGroup.LayoutParams.WRAP_CONTENT); }
-            try {
-                if (dlg.getWindow() != null) {
-                    android.graphics.drawable.GradientDrawable _ubg = new android.graphics.drawable.GradientDrawable();
-                    _ubg.setColor(0xFF1E1E1E);
-                    _ubg.setCornerRadius(36f);
-                    dlg.getWindow().setBackgroundDrawable(_ubg);
-                }
-                android.widget.Button _bp = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
-                if (_bp != null) { _bp.setText("Install now"); _bp.setTextColor(0xFFE07B39); }
-                android.widget.Button _bn = dlg.getButton(AlertDialog.BUTTON_NEGATIVE);
-                if (_bn != null) { _bn.setText("Ask later"); _bn.setTextColor(0xFF9E9E9E); }
-            } catch (Throwable ignored) {}
+            dlg.show();
+            if (dlg.getWindow() != null) {
+                dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+                dlg.getWindow().setLayout(fixedDlgW, ViewGroup.LayoutParams.WRAP_CONTENT);
+            }
+            MAIN.post(sShimmerTask);
         } catch (Throwable ignored) {}
     }
 
     private static void setUiState(final boolean spinVisible, final boolean barVisible, final int pct, final String status, final String btnText, final boolean btnEnabled) {
         MAIN.post(() -> {
-            ProgressBar sp = sSpinRef.get();
-            ProgressBar hb = sBarRef.get();
+            SlimUpdateProgressBar hb = sBarRef.get();
             TextView st = sStatusTvRef.get();
+            TextView pb = sPctBadgeRef.get();
             Button bt = sActionBtnRef.get();
-            if (sp != null) sp.setVisibility(spinVisible ? View.VISIBLE : View.GONE);
             if (hb != null) {
-                hb.setVisibility(barVisible ? View.VISIBLE : View.GONE);
-                if (pct >= 0) hb.setProgress(pct);
+                boolean showBar = barVisible || spinVisible;
+                hb.setVisibility(showBar ? View.VISIBLE : View.GONE);
+                if (barVisible && pct > 0) {
+                    hb.setPercent(pct);
+                } else if (showBar) {
+                    hb.setIndeterminate();
+                }
+            }
+            if (pb != null) {
+                if (barVisible && pct > 0) {
+                    pb.setText(pct + "%");
+                } else if (spinVisible) {
+                    pb.setText("LIVE");
+                }
             }
             if (st != null && status != null) st.setText(status);
             if (bt != null) {
                 if (btnText != null) bt.setText(btnText);
                 bt.setEnabled(btnEnabled);
-                bt.setAlpha(btnEnabled ? 1.0f : 0.6f);
+                bt.setAlpha(btnEnabled ? 1.0f : 0.65f);
             }
         });
     }
@@ -770,6 +915,7 @@ public class AutoUpdateManager {
             final android.content.SharedPreferences sp = act.getSharedPreferences("mytube_upd_notes", android.content.Context.MODE_PRIVATE);
             if (sp.getBoolean("shown_" + tag, false)) return;
             sp.edit().putBoolean("shown_" + tag, true).apply();
+            cleanStaleUpdateApks(act.getApplicationContext());
             String saved = sp.getString("notes_" + tag, "");
             if (saved == null || saved.trim().isEmpty()) {
                 saved = "• Online audio/video ab 1-2 second mein instant play hoga (16s delay khatam)\n"

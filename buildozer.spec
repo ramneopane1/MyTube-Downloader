@@ -7,11 +7,13 @@ package.name = clipflowsaver
 package.domain = com.clipflowapps
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
-version = 24.6
+source.exclude_dirs = scripts,__pycache__,.github,.git,bin,tests,venv
+source.exclude_patterns = ci_patch.py,track_build.py,PROJECT_MAP.txt,GEMINI.md,README.md,*.pyc,*.bak,*.log
+version = 24.7
 requirements = python3,kivy,yt-dlp,certifi,urllib3,charset-normalizer==2.1.1,pyjnius
 orientation = portrait
 fullscreen = 0
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_DATA_SYNC,SYSTEM_ALERT_WINDOW, READ_MEDIA_VIDEO, READ_MEDIA_AUDIO, READ_MEDIA_IMAGES, REQUEST_INSTALL_PACKAGES,WAKE_LOCK,MODIFY_AUDIO_SETTINGS,FOREGROUND_SERVICE_MEDIA_PLAYBACK
+android.permissions = INTERNET,ACCESS_NETWORK_STATE,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,POST_NOTIFICATIONS,FOREGROUND_SERVICE,FOREGROUND_SERVICE_DATA_SYNC,SYSTEM_ALERT_WINDOW,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,READ_MEDIA_IMAGES,REQUEST_INSTALL_PACKAGES,WAKE_LOCK,MODIFY_AUDIO_SETTINGS,FOREGROUND_SERVICE_MEDIA_PLAYBACK
 android.api = 34
 android.minapi = 24
 android.target_api = 34

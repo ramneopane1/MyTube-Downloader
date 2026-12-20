@@ -86,9 +86,7 @@ MANIFEST_COMPONENTS = """        <!-- MYTUBE_COMPONENTS_START -->
         </receiver>
         <activity android:name="com.clipflowapps.clipflowsaver.StudioToolsActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
         <activity android:name="com.clipflowapps.clipflowsaver.PrivateLockerActivity" android:exported="false" android:supportsPictureInPicture="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:theme="@android:style/Theme.Black.NoTitleBar" />
-        <service android:name="com.clipflowapps.clipflowsaver.UpdateCheckJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
-        <receiver android:name="com.clipflowapps.clipflowsaver.UpdateActionReceiver" android:exported="false" />
-        <activity
+<activity
             android:name="com.clipflowapps.clipflowsaver.ShareProxyActivity"
             android:label="MyTube Downloader"
             android:exported="true"
