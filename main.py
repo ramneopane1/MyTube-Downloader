@@ -3404,6 +3404,7 @@ def _install_safe_click_patch():
             _now = _mt_t.monotonic()
             _mt_prune_active(_now)
             _mt_active[touch.uid] = _now
+            touch.ud['_mt_real_t0'] = _now
             _rapid = (_now - _mt_guard['last_down']) < 0.09
             _mt_guard['last_down'] = _now
             if len(_mt_active) >= 2 or len(getattr(_mt_Loop, 'touches', ())) >= 2 or _rapid:
@@ -3466,7 +3467,7 @@ def _install_safe_click_patch():
                 if _d > touch.ud.get('_mt_maxd', 0.0):
                     touch.ud['_mt_maxd'] = _d
                 _multi_hit = (_now < _mt_guard['multi_until']) or (touch.ud.get('_mt_epoch') != _mt_guard['epoch']) or (len(_mt_active) >= 2) or (len(getattr(_mt_Loop, 'touches', ())) >= 2)
-                if _multi_hit or touch.ud.get('_mt_maxd', 0.0) > float(_mt_dp(10)) or (touch.grab_current is self and not self.collide_point(*touch.pos)):
+                if _multi_hit or touch.ud.get('_mt_maxd', 0.0) > float(_mt_dp(16)) or (touch.grab_current is self and not self.collide_point(*touch.pos)):
                     touch.ud['_mt_cancel'] = True
                     if touch.grab_current is self:
                         try:
@@ -3487,10 +3488,11 @@ def _install_safe_click_patch():
                 _x0, _y0 = touch.ud.get('_mt_spos', (_sx, _sy))
                 _d = _mt_m.hypot(_sx - _x0, _sy - _y0)
                 _maxd = max(_d, touch.ud.get('_mt_maxd', 0.0))
-                _slop = float(_mt_dp(10))
-                _same_cd = (_now - float(getattr(self, '_mt_last_tap', 0.0))) < 0.45
-                _glob_cd = (_now - _mt_guard['last_rel']) < 0.18
-                _too_fast = (_now - touch.ud.get('_mt_t0', _now)) < 0.025
+                _slop = float(_mt_dp(16))
+                _same_cd = (_now - float(getattr(self, '_mt_last_tap', 0.0))) < 0.28
+                _glob_cd = (_now - _mt_guard['last_rel']) < 0.10
+                _t0_real = touch.ud.get('_mt_real_t0', touch.ud.get('_mt_t0', _now))
+                _too_fast = (_now - _t0_real) < 0.012
                 _multi_hit = (_now < _mt_guard['multi_until']) or (touch.ud.get('_mt_epoch') != _mt_guard['epoch']) or (len(_mt_active) >= 1) or (len(getattr(_mt_Loop, 'touches', ())) > 1)
                 if _multi_hit or _too_fast or touch.ud.get('_mt_cancel', False) or (not self.collide_point(*touch.pos)) or _maxd > _slop or _same_cd or _glob_cd or _now < _mt_guard['block_until']:
                     try:
@@ -7188,10 +7190,18 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         self.title = "MyTube Downloader v23.3"
-        outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=True, bar_width=dp(3), scroll_type=["bars", "content"])
+        outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
-        root.bind(minimum_height=lambda inst, mh: setattr(inst, "height", max(mh, outer_scroll.height)))
-        outer_scroll.bind(height=lambda inst, h: setattr(root, "height", max(root.minimum_height, h)))
+        def _sync_home_scroll(*_):
+            mh = float(getattr(root, "minimum_height", 0) or 0)
+            sh = float(getattr(outer_scroll, "height", 0) or 0)
+            root.height = max(mh, sh)
+            need_scroll = mh > (sh + dp(4))
+            outer_scroll.do_scroll_y = need_scroll
+            if not need_scroll:
+                outer_scroll.scroll_y = 1.0
+        root.bind(minimum_height=_sync_home_scroll)
+        outer_scroll.bind(height=_sync_home_scroll)
         outer_scroll.add_widget(root)
         self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
         self._theme_mode = self._load_theme_mode()
