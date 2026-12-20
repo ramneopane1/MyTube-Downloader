@@ -1331,310 +1331,1012 @@ public class StudioToolsActivity extends Activity {
         }
     }
 
-    private void showVideoActionWithPreview(final File srcFile, final String dispName, final boolean delAfter, final boolean isStatusMode) {
-        saveActiveEditSession(isStatusMode ? MODE_STATUS : MODE_MP3, srcFile, dispName, delAfter, 0L, 0L);
-        long durMs = getDurationMs(srcFile);
-        int parts = Math.max(1, (int) Math.ceil(durMs / 30000.0));
+private String fmtTimePro(long ms) {
+    if (ms < 0L) ms = 0L;
+    long totalSec = ms / 1000L;
+    long h = totalSec / 3600L;
+    long m = (totalSec % 3600L) / 60L;
+    long s = totalSec % 60L;
+    if (h > 0L) {
+        return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+    }
+    return String.format(Locale.US, "%02d:%02d", m, s);
+}
 
-        final Dialog dlg = new Dialog(this);
-        dlg.setCancelable(false);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#121722"));
-        root.setPadding(dp(14), dp(14), dp(14), dp(14));
+private String fmtTimeDec(long ms) {
+    if (ms < 0L) ms = 0L;
+    long totalSec = ms / 1000L;
+    long tenths = (ms % 1000L) / 100L;
+    long h = totalSec / 3600L;
+    long m = (totalSec % 3600L) / 60L;
+    long s = totalSec % 60L;
+    if (h > 0L) {
+        return String.format(Locale.US, "%d:%02d:%02d", h, m, s);
+    }
+    return String.format(Locale.US, "%02d:%02d.%d", m, s, tenths);
+}
 
-        TextView title = new TextView(this);
-        title.setText(isStatusMode ? "30-Second Status Cutter" : "Video → MP3 Converter");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(17);
-        root.addView(title);
+private static void safeSeekPlayer(MediaPlayer mp, VideoView vv, long targetMs) {
+    long ms = Math.max(0L, targetMs);
+    try {
+        if (mp != null) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                mp.seekTo(ms, MediaPlayer.SEEK_CLOSEST);
+            } else {
+                mp.seekTo((int) ms);
+            }
+            return;
+        }
+    } catch (Throwable ignored) {}
+    try {
+        if (vv != null) vv.seekTo((int) ms);
+    } catch (Throwable ignored) {}
+}
 
-        TextView info = new TextView(this);
-        info.setText(dispName + "\nLength: " + fmtMs(durMs) + (isStatusMode ? (" (~" + parts + " Status clips)") : ""));
-        info.setTextColor(Color.parseColor("#B0BEC5"));
-        info.setTextSize(12);
-        info.setPadding(0, dp(4), 0, dp(8));
-        root.addView(info);
+private static class ProStudioTimelineView extends View {
+    interface Listener {
+        void onRangeChanged(long startMs, long endMs, boolean isStartThumb, boolean fromUser);
+        void onScrubPlayhead(long posMs);
+    }
 
-        final VideoView vv = new VideoView(this);
-        FrameLayout vBox = new FrameLayout(this);
-        vBox.setBackgroundColor(Color.BLACK);
-        FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(190));
-        vlp.gravity = Gravity.CENTER;
-        vBox.addView(vv, vlp);
-        root.addView(vBox, new LinearLayout.LayoutParams(dp(300), dp(190)));
-        vv.setVideoPath(srcFile.getAbsolutePath());
-        vv.setOnPreparedListener(mp -> { mp.setLooping(true); mp.start(); });
+    private long durationMs = 60000L;
+    private long startMs = 0L;
+    private long endMs = 60000L;
+    private long playheadMs = 0L;
+    private boolean isAudioMode = false;
+    private boolean lightTheme = false;
+    private int accentCol = Color.parseColor("#F97316");
+    private int surfaceCol = Color.parseColor("#182030");
+    private List<Bitmap> filmFrames = new ArrayList<>();
+    private float[] waveBars = new float[56];
+    private Listener listener;
+    private int activeDrag = 0;
 
-        if (isStatusMode) {
-            Button goBtn = makeBtn("30s Status Clips Banao (" + parts + " Parts)", "#1976D2");
-            goBtn.setOnClickListener(v -> {
-                dlg.dismiss();
-                clearActiveEditSession(false);
-                runStatusCut(srcFile, dispName, delAfter);
-            });
-            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-            glp.setMargins(0, dp(12), 0, dp(6));
-            root.addView(goBtn, glp);
+    private final Paint pBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pDim = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pHandle = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pGrip = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pWaveIn = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pWaveOut = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pPlay = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pBubble = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pBubbleTx = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rTmp = new RectF();
+    private final float d;
+
+    ProStudioTimelineView(Context ctx) {
+        super(ctx);
+        d = ctx.getResources().getDisplayMetrics().density;
+        refreshTheme(ctx);
+        generateWavePattern(1337L);
+    }
+
+    void refreshTheme(Context ctx) {
+        lightTheme = ThemeSyncManager.isLight(ctx);
+        accentCol = ThemeSyncManager.getAccentColor(ctx);
+        surfaceCol = lightTheme ? Color.parseColor("#E8EDF5") : Color.parseColor("#161D2B");
+
+        pBg.setColor(surfaceCol);
+        pDim.setColor(lightTheme ? Color.argb(145, 241, 245, 249) : Color.argb(175, 10, 14, 22));
+        pBorder.setColor(accentCol);
+        pBorder.setStyle(Paint.Style.STROKE);
+        pBorder.setStrokeWidth(2.6f * d);
+        pHandle.setColor(accentCol);
+        pGrip.setColor(Color.WHITE);
+        pGrip.setStrokeWidth(1.8f * d);
+        pGrip.setStrokeCap(Paint.Cap.ROUND);
+        pWaveIn.setColor(accentCol);
+        pWaveOut.setColor(lightTheme ? Color.parseColor("#94A3B8") : Color.parseColor("#475569"));
+        pPlay.setColor(lightTheme ? Color.parseColor("#0F172A") : Color.WHITE);
+        pPlay.setStrokeWidth(2.4f * d);
+        pBubble.setColor(lightTheme ? Color.parseColor("#0F172A") : Color.parseColor("#F8FAFC"));
+        pBubbleTx.setColor(lightTheme ? Color.WHITE : Color.parseColor("#0F172A"));
+        pBubbleTx.setTextSize(10.5f * d);
+        pBubbleTx.setFakeBoldText(true);
+        pBubbleTx.setTextAlign(Paint.Align.CENTER);
+        invalidate();
+    }
+
+    void generateWavePattern(long seed) {
+        long x = seed ^ 0x5DEECE66DL;
+        for (int i = 0; i < waveBars.length; i++) {
+            x = (x * 1103515245L + 12345L) & 0x7fffffffL;
+            float base = 0.22f + ((x % 1000) / 1000f) * 0.72f;
+            float env = (float) Math.sin((i + 1) * Math.PI / (waveBars.length + 1));
+            waveBars[i] = Math.max(0.16f, Math.min(0.95f, base * (0.55f + 0.45f * env)));
+        }
+        invalidate();
+    }
+
+    void setAudioMode(boolean aud) {
+        isAudioMode = aud;
+        invalidate();
+    }
+
+    void setFilmFrames(List<Bitmap> frames) {
+        filmFrames = frames != null ? frames : new ArrayList<>();
+        invalidate();
+    }
+
+    void setData(long durMs, long sMs, long eMs, Listener l) {
+        durationMs = Math.max(1000L, durMs);
+        startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
+        endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
+        playheadMs = startMs;
+        listener = l;
+        invalidate();
+    }
+
+    void setRange(long sMs, long eMs) {
+        startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
+        endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
+        if (playheadMs < startMs || playheadMs > endMs) playheadMs = startMs;
+        invalidate();
+    }
+
+    void setPlayhead(long ms) {
+        playheadMs = Math.max(startMs, Math.min(endMs, ms));
+        invalidate();
+    }
+
+    private float trackLeft() { return 18f * d; }
+    private float trackRight() { return Math.max(trackLeft() + 10f * d, getWidth() - 18f * d); }
+    private float trackTop() { return 24f * d; }
+    private float trackBottom() { return getHeight() - 8f * d; }
+
+    private float msToX(long ms) {
+        float l = trackLeft();
+        float w = trackRight() - l;
+        return l + w * ((float) ms / (float) Math.max(1L, durationMs));
+    }
+
+    private long xToMs(float x) {
+        float l = trackLeft();
+        float r = trackRight();
+        float f = Math.max(0f, Math.min(1f, (x - l) / Math.max(1f, r - l)));
+        return (long) (f * durationMs);
+    }
+
+    private String fmtBubble(long ms) {
+        long sec = Math.max(0L, ms / 1000L);
+        long h = sec / 3600L;
+        long m = (sec % 3600L) / 60L;
+        long s = sec % 60L;
+        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+                     : String.format(Locale.US, "%02d:%02d", m, s);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        float tl = trackLeft();
+        float tr = trackRight();
+        float tt = trackTop();
+        float tb = trackBottom();
+        float tw = tr - tl;
+        float th = tb - tt;
+        float rad = 9f * d;
+
+        rTmp.set(tl, tt, tr, tb);
+        c.drawRoundRect(rTmp, rad, rad, pBg);
+
+        float sx = msToX(startMs);
+        float ex = msToX(endMs);
+        float px = msToX(playheadMs);
+
+        if (!isAudioMode && !filmFrames.isEmpty()) {
+            int n = filmFrames.size();
+            float cellW = tw / n;
+            int save = c.save();
+            android.graphics.Path clip = new android.graphics.Path();
+            clip.addRoundRect(rTmp, rad, rad, android.graphics.Path.Direction.CW);
+            c.clipPath(clip);
+            for (int i = 0; i < n; i++) {
+                Bitmap bm = filmFrames.get(i);
+                if (bm != null && !bm.isRecycled()) {
+                    rTmp.set(tl + i * cellW, tt, tl + (i + 1) * cellW + 1f, tb);
+                    c.drawBitmap(bm, null, rTmp, null);
+                }
+            }
+            c.restoreToCount(save);
         } else {
-            String[] labels = new String[]{"320k High Quality MP3", "192k Standard MP3", "128k Light MP3"};
-            final String[] vals = new String[]{"320k", "192k", "128k"};
-            for (int i = 0; i < labels.length; i++) {
-                final String br = vals[i];
-                Button b = makeBtn(labels[i], i == 0 ? "#2E7D32" : "#1E3A2F");
-                b.setOnClickListener(v -> {
-                    dlg.dismiss();
-                    clearActiveEditSession(false);
-                    runVideoToMp3(srcFile, dispName, br, delAfter);
-                });
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-                blp.setMargins(0, dp(i == 0 ? 12 : 6), 0, 0);
-                root.addView(b, blp);
+            int n = waveBars.length;
+            float step = tw / n;
+            float barW = Math.max(2f * d, step * 0.56f);
+            float midY = (tt + tb) * 0.5f;
+            for (int i = 0; i < n; i++) {
+                float bx = tl + i * step + (step - barW) * 0.5f;
+                float bh = waveBars[i] * (th * 0.78f);
+                float cx = bx + barW * 0.5f;
+                boolean inside = cx >= sx && cx <= ex;
+                rTmp.set(bx, midY - bh * 0.5f, bx + barW, midY + bh * 0.5f);
+                c.drawRoundRect(rTmp, barW * 0.5f, barW * 0.5f, inside ? pWaveIn : pWaveOut);
             }
         }
 
-        Button cancelBtn = makeBtn("Band Karo", "#37474F");
-        cancelBtn.setOnClickListener(v -> { dlg.dismiss(); clearActiveEditSession(true); });
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        clp.setMargins(0, dp(8), 0, 0);
-        root.addView(cancelBtn, clp);
-
-        dlg.setOnDismissListener(d -> { try { vv.stopPlayback(); } catch (Throwable ignored) {} });
-        dlg.setContentView(root);
-        activeEditDialog = dlg;
-        dlg.show();
-    }
-
-    // Visual Interactive Trim Dialog (Live Video/Audio Preview + Finger-Draggable Cutter)
-    private void showVisualTrimDialog(final File src, final String dispName, final boolean delAfter, long savedStartMs, long savedEndMs) {
-        final long durMs = getDurationMs(src);
-        long initStart = (savedStartMs >= 0L && savedStartMs < durMs - 1000L) ? savedStartMs : 0L;
-        long initEnd = (savedEndMs > initStart + 900L && savedEndMs <= durMs) ? savedEndMs : Math.min(durMs, initStart + 30000L);
-        if (initEnd <= initStart) initEnd = durMs;
-
-        final long[] range = new long[]{initStart, initEnd};
-        saveActiveEditSession(MODE_TRIM, src, dispName, delAfter, range[0], range[1]);
-
-        String low = dispName.toLowerCase(Locale.US);
-        final boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
-            || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
-
-        final Dialog dlg = new Dialog(this);
-        dlg.setCancelable(false);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#121722"));
-        root.setPadding(dp(14), dp(14), dp(14), dp(14));
-        scroll.addView(root);
-
-        TextView title = new TextView(this);
-        title.setText("Visual Trim / Ringtone Cutter");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(17);
-        root.addView(title);
-
-        TextView nameTv = new TextView(this);
-        nameTv.setText(dispName + " (" + fmtMs(durMs) + ")");
-        nameTv.setTextColor(Color.parseColor("#9FB0C3"));
-        nameTv.setTextSize(12);
-        nameTv.setMaxLines(2);
-        nameTv.setPadding(0, dp(2), 0, dp(8));
-        root.addView(nameTv);
-
-        final VideoView[] vvH = new VideoView[1];
-        final MediaPlayer[] mpH = new MediaPlayer[1];
-        final boolean[] playing = new boolean[]{false};
-        final TextView audioWaveTv = new TextView(this);
-
-        if (isAud) {
-            audioWaveTv.setText("♪ Audio Ready — Ungli se neeche cutter khiskayein aur Play dabakar sunein");
-            audioWaveTv.setTextColor(Color.parseColor("#CE93D8"));
-            audioWaveTv.setGravity(Gravity.CENTER);
-            GradientDrawable abg = new GradientDrawable();
-            abg.setColor(Color.parseColor("#1E172E"));
-            abg.setCornerRadius(dp(10));
-            audioWaveTv.setBackground(abg);
-            audioWaveTv.setPadding(dp(12), dp(22), dp(12), dp(22));
-            root.addView(audioWaveTv, new LinearLayout.LayoutParams(dp(305), ViewGroup.LayoutParams.WRAP_CONTENT));
-            try {
-                MediaPlayer mp = new MediaPlayer();
-                mp.setDataSource(src.getAbsolutePath());
-                mp.prepare();
-                mp.seekTo((int) range[0]);
-                mpH[0] = mp;
-            } catch (Throwable ignored) {}
-        } else {
-            VideoView vv = new VideoView(this);
-            vvH[0] = vv;
-            FrameLayout vBox = new FrameLayout(this);
-            vBox.setBackgroundColor(Color.BLACK);
-            FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(185));
-            vlp.gravity = Gravity.CENTER;
-            vBox.addView(vv, vlp);
-            root.addView(vBox, new LinearLayout.LayoutParams(dp(305), dp(185)));
-            vv.setVideoPath(src.getAbsolutePath());
-            vv.setOnPreparedListener(mp -> {
-                mpH[0] = mp;
-                try { mp.seekTo((int) range[0]); } catch (Throwable ignored) {}
-            });
+        if (sx > tl) {
+            rTmp.set(tl, tt, sx, tb);
+            c.drawRect(rTmp, pDim);
+        }
+        if (ex < tr) {
+            rTmp.set(ex, tt, tr, tb);
+            c.drawRect(rTmp, pDim);
         }
 
-        final TextView rangeTv = new TextView(this);
-        rangeTv.setTextColor(Color.WHITE);
-        rangeTv.setTextSize(13);
-        rangeTv.setGravity(Gravity.CENTER);
-        rangeTv.setPadding(0, dp(10), 0, dp(4));
-        root.addView(rangeTv);
+        rTmp.set(sx, tt + 1.2f * d, ex, tb - 1.2f * d);
+        c.drawRect(rTmp, pBorder);
 
-        TextView hintTv = new TextView(this);
-        hintTv.setText("Green = Start   |   Orange = End   (Ungli se drag karein)");
-        hintTv.setTextColor(Color.parseColor("#90A4AE"));
-        hintTv.setTextSize(11);
-        hintTv.setGravity(Gravity.CENTER);
-        root.addView(hintTv);
+        if (px >= sx && px <= ex) {
+            c.drawLine(px, tt - 3f * d, px, tb + 3f * d, pPlay);
+            c.drawCircle(px, tt - 3f * d, 3.6f * d, pPlay);
+        }
 
-        final RangeCutterView cutter = new RangeCutterView(this);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
-        clp.setMargins(0, dp(4), 0, dp(4));
-        root.addView(cutter, clp);
+        float hw = 14f * d;
+        float midY = (tt + tb) * 0.5f;
+        rTmp.set(sx - hw * 0.5f, tt - 2f * d, sx + hw * 0.5f, tb + 2f * d);
+        c.drawRoundRect(rTmp, 6f * d, 6f * d, pHandle);
+        c.drawLine(sx - 1.8f * d, midY - 9f * d, sx - 1.8f * d, midY + 9f * d, pGrip);
+        c.drawLine(sx + 1.8f * d, midY - 9f * d, sx + 1.8f * d, midY + 9f * d, pGrip);
 
-        final Button playBtn = makeBtn("▶ Selected Cut Suno / Dekho", "#00897B");
-        root.addView(playBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        rTmp.set(ex - hw * 0.5f, tt - 2f * d, ex + hw * 0.5f, tb + 2f * d);
+        c.drawRoundRect(rTmp, 6f * d, 6f * d, pHandle);
+        c.drawLine(ex - 1.8f * d, midY - 9f * d, ex - 1.8f * d, midY + 9f * d, pGrip);
+        c.drawLine(ex + 1.8f * d, midY - 9f * d, ex + 1.8f * d, midY + 9f * d, pGrip);
 
-        final Runnable updateLabels = () -> {
-            long cutSec = Math.max(1L, (range[1] - range[0]) / 1000L);
-            rangeTv.setText("Start: " + fmtMs(range[0]) + "   |   End: " + fmtMs(range[1]) + "   |   Cut: " + cutSec + "s");
-            sp().edit().putLong(K_TRIM_START_MS, range[0]).putLong(K_TRIM_END_MS, range[1]).apply();
-        };
+        if (activeDrag != 0) {
+            long bMs = activeDrag == 1 ? startMs : (activeDrag == 2 ? endMs : playheadMs);
+            float bx = activeDrag == 1 ? sx : (activeDrag == 2 ? ex : px);
+            String bTxt = fmtBubble(bMs);
+            float bw = Math.max(44f * d, pBubbleTx.measureText(bTxt) + 14f * d);
+            bx = Math.max(bw * 0.5f + 2f * d, Math.min(getWidth() - bw * 0.5f - 2f * d, bx));
+            rTmp.set(bx - bw * 0.5f, 1f * d, bx + bw * 0.5f, 19f * d);
+            c.drawRoundRect(rTmp, 6f * d, 6f * d, pBubble);
+            c.drawText(bTxt, bx, 13.5f * d, pBubbleTx);
+        }
+    }
 
-        final Runnable seekPreviewToStart = () -> {
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        float x = ev.getX();
+        float sx = msToX(startMs);
+        float ex = msToX(endMs);
+        if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+            float ds = Math.abs(x - sx);
+            float de = Math.abs(x - ex);
+            float grabRadius = 30f * d;
+            if (ds <= grabRadius || de <= grabRadius) {
+                activeDrag = (ds <= de) ? 1 : 2;
+            } else if (x > sx && x < ex) {
+                activeDrag = 3;
+            } else {
+                activeDrag = (ds <= de) ? 1 : 2;
+            }
+            handleDrag(x);
+            return true;
+        } else if (ev.getAction() == MotionEvent.ACTION_MOVE) {
+            if (activeDrag != 0) handleDrag(x);
+            return true;
+        } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+            activeDrag = 0;
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+            invalidate();
+            return true;
+        }
+        return super.onTouchEvent(ev);
+    }
+
+    private void handleDrag(float x) {
+        long t = xToMs(x);
+        if (activeDrag == 1) {
+            startMs = Math.max(0L, Math.min(t, endMs - 1000L));
+            if (playheadMs < startMs) playheadMs = startMs;
+            invalidate();
+            if (listener != null) listener.onRangeChanged(startMs, endMs, true, true);
+        } else if (activeDrag == 2) {
+            endMs = Math.min(durationMs, Math.max(t, startMs + 1000L));
+            if (playheadMs > endMs) playheadMs = endMs;
+            invalidate();
+            if (listener != null) listener.onRangeChanged(startMs, endMs, false, true);
+        } else if (activeDrag == 3) {
+            playheadMs = Math.max(startMs, Math.min(endMs, t));
+            invalidate();
+            if (listener != null) listener.onScrubPlayhead(playheadMs);
+        }
+    }
+}
+
+private void showVideoActionWithPreview(final File srcFile, final String dispName, final boolean delAfter, final boolean isStatusMode) {
+    saveActiveEditSession(isStatusMode ? MODE_STATUS : MODE_MP3, srcFile, dispName, delAfter, 0L, 0L);
+    long durMs = getDurationMs(srcFile);
+    int parts = Math.max(1, (int) Math.ceil(durMs / 30000.0));
+
+    boolean light = ThemeSyncManager.isLight(this);
+    int bgCol = ThemeSyncManager.bgColor(this);
+    int borderCol = ThemeSyncManager.cardBorderColor(this);
+    int priCol = ThemeSyncManager.textPrimary(this);
+    int secCol = ThemeSyncManager.textSecondary(this);
+    int accCol = ThemeSyncManager.getAccentColor(this);
+
+    final Dialog dlg = new Dialog(this);
+    dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+    dlg.setCancelable(false);
+
+    ScrollView scroll = new ScrollView(this);
+    GradientDrawable dlgBg = new GradientDrawable();
+    dlgBg.setColor(bgCol);
+    dlgBg.setCornerRadius(dp(18));
+    dlgBg.setStroke(dp(1), borderCol);
+    scroll.setBackground(dlgBg);
+
+    LinearLayout root = new LinearLayout(this);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(dp(16), dp(16), dp(16), dp(16));
+    scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+    TextView title = new TextView(this);
+    title.setText(isStatusMode ? "WhatsApp 30s Status / Video Studio" : "Video → MP3 Audio Converter");
+    title.setTextColor(priCol);
+    title.setTextSize(17);
+    title.setTypeface(null, android.graphics.Typeface.BOLD);
+    root.addView(title);
+
+    TextView info = new TextView(this);
+    info.setText(dispName + "\nDuration: " + fmtTimePro(durMs) + (isStatusMode ? ("  •  ~" + parts + " Status parts") : ""));
+    info.setTextColor(secCol);
+    info.setTextSize(12);
+    info.setMaxLines(3);
+    info.setEllipsize(TextUtils.TruncateAt.END);
+    info.setPadding(0, dp(4), 0, dp(10));
+    root.addView(info);
+
+    final VideoView vv = new VideoView(this);
+    FrameLayout vBox = new FrameLayout(this);
+    GradientDrawable vBg = new GradientDrawable();
+    vBg.setColor(Color.BLACK);
+    vBg.setCornerRadius(dp(12));
+    vBox.setBackground(vBg);
+    vBox.setClipToOutline(true);
+    FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    vlp.gravity = Gravity.CENTER;
+    vBox.addView(vv, vlp);
+    root.addView(vBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+    vv.setVideoPath(srcFile.getAbsolutePath());
+    vv.setOnPreparedListener(mp -> { mp.setLooping(true); mp.start(); });
+
+    if (isStatusMode) {
+        Button customTrimBtn = makeBtn("✂ Custom Trim Video (Apni Marzi Se Kaatein)", String.format("#%06X", (0xFFFFFF & accCol)));
+        customTrimBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            showVisualTrimDialog(srcFile, dispName, delAfter, 0L, durMs);
+        });
+        LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        ctlp.setMargins(0, dp(12), 0, dp(8));
+        root.addView(customTrimBtn, ctlp);
+
+        Button goBtn = makeBtn("Auto 30s Status Clips Banao (" + parts + " Parts)", "#1976D2");
+        goBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            clearActiveEditSession(false);
+            runStatusCut(srcFile, dispName, delAfter);
+        });
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        glp.setMargins(0, 0, 0, dp(6));
+        root.addView(goBtn, glp);
+    } else {
+        String[] labels = new String[]{"320k High Quality MP3", "192k Standard MP3", "128k Light MP3"};
+        final String[] vals = new String[]{"320k", "192k", "128k"};
+        for (int i = 0; i < labels.length; i++) {
+            final String br = vals[i];
+            Button b = makeBtn(labels[i], i == 0 ? "#2E7D32" : (light ? "#334155" : "#1E3A2F"));
+            b.setOnClickListener(v -> {
+                dlg.dismiss();
+                clearActiveEditSession(false);
+                runVideoToMp3(srcFile, dispName, br, delAfter);
+            });
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+            blp.setMargins(0, dp(i == 0 ? 12 : 6), 0, 0);
+            root.addView(b, blp);
+        }
+    }
+
+    Button cancelBtn = makeBtn("Band Karo", light ? "#475569" : "#37474F");
+    cancelBtn.setOnClickListener(v -> { dlg.dismiss(); clearActiveEditSession(true); });
+    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+    clp.setMargins(0, dp(8), 0, 0);
+    root.addView(cancelBtn, clp);
+
+    dlg.setOnDismissListener(d -> { try { vv.stopPlayback(); } catch (Throwable ignored) {} });
+    dlg.setContentView(scroll);
+    if (dlg.getWindow() != null) {
+        dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        dlg.getWindow().setLayout(Math.round(screenW * 0.94f), ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+    activeEditDialog = dlg;
+    dlg.show();
+}
+
+// Unified Pro Studio Trimmer (Identical Studio-Grade UI for BOTH Video & Audio)
+private void showVisualTrimDialog(final File src, final String dispName, final boolean delAfter, long savedStartMs, long savedEndMs) {
+    final long durMs = getDurationMs(src);
+    long initStart = (savedStartMs >= 0L && savedStartMs < durMs - 1000L) ? savedStartMs : 0L;
+    long initEnd = (savedEndMs > initStart + 900L && savedEndMs <= durMs) ? savedEndMs : durMs;
+    if (initEnd <= initStart) initEnd = durMs;
+
+    final long[] range = new long[]{initStart, initEnd};
+    final boolean[] exactMode = new boolean[]{false};
+    final boolean[] loopMode = new boolean[]{true};
+    saveActiveEditSession(MODE_TRIM, src, dispName, delAfter, range[0], range[1]);
+
+    String low = dispName.toLowerCase(Locale.US);
+    final boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
+        || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
+    if (isAud) exactMode[0] = true;
+
+    final boolean light = ThemeSyncManager.isLight(this);
+    final int bgCol = ThemeSyncManager.bgColor(this);
+    final int cardCol = ThemeSyncManager.cardColor(this);
+    final int borderCol = ThemeSyncManager.cardBorderColor(this);
+    final int priCol = ThemeSyncManager.textPrimary(this);
+    final int secCol = ThemeSyncManager.textSecondary(this);
+    final int accCol = ThemeSyncManager.getAccentColor(this);
+    final int accSoft = ThemeSyncManager.getAccentSoftBg(this);
+    final String accHex = String.format("#%06X", (0xFFFFFF & accCol));
+
+    final Dialog dlg = new Dialog(this);
+    dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+    dlg.setCancelable(false);
+
+    ScrollView scroll = new ScrollView(this);
+    GradientDrawable sheetBg = new GradientDrawable();
+    sheetBg.setColor(bgCol);
+    sheetBg.setCornerRadius(dp(20));
+    sheetBg.setStroke(dp(1), borderCol);
+    scroll.setBackground(sheetBg);
+
+    LinearLayout root = new LinearLayout(this);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(dp(14), dp(14), dp(14), dp(14));
+    scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+    LinearLayout headRow = new LinearLayout(this);
+    headRow.setOrientation(LinearLayout.HORIZONTAL);
+    headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+    TextView badge = new TextView(this);
+    badge.setText(isAud ? "AUDIO STUDIO" : "VIDEO STUDIO");
+    badge.setTextColor(accCol);
+    badge.setTextSize(10);
+    badge.setTypeface(null, android.graphics.Typeface.BOLD);
+    GradientDrawable bBg = new GradientDrawable();
+    bBg.setColor(accSoft);
+    bBg.setCornerRadius(dp(6));
+    bBg.setStroke(dp(1), accCol);
+    badge.setBackground(bBg);
+    badge.setPadding(dp(7), dp(3), dp(7), dp(3));
+    headRow.addView(badge);
+
+    TextView title = new TextView(this);
+    title.setText("  Pro Trimmer");
+    title.setTextColor(priCol);
+    title.setTextSize(16);
+    title.setTypeface(null, android.graphics.Typeface.BOLD);
+    headRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+    TextView totBadge = new TextView(this);
+    totBadge.setText("Total " + fmtTimePro(durMs));
+    totBadge.setTextColor(secCol);
+    totBadge.setTextSize(11);
+    totBadge.setTypeface(null, android.graphics.Typeface.BOLD);
+    headRow.addView(totBadge);
+    root.addView(headRow);
+
+    TextView nameTv = new TextView(this);
+    nameTv.setText(dispName);
+    nameTv.setTextColor(secCol);
+    nameTv.setTextSize(12);
+    nameTv.setMaxLines(1);
+    nameTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+    nameTv.setPadding(0, dp(4), 0, dp(10));
+    root.addView(nameTv);
+
+    final VideoView[] vvH = new VideoView[1];
+    final MediaPlayer[] mpH = new MediaPlayer[1];
+    final boolean[] playing = new boolean[]{false};
+    final TextView liveTimeBadge = new TextView(this);
+    final TextView audioSubTv = new TextView(this);
+
+    FrameLayout stageBox = new FrameLayout(this);
+    GradientDrawable stBg = new GradientDrawable();
+    stBg.setColor(isAud ? (light ? Color.parseColor("#141926") : Color.parseColor("#0D121D")) : Color.BLACK);
+    stBg.setCornerRadius(dp(14));
+    stBg.setStroke(dp(1), borderCol);
+    stageBox.setBackground(stBg);
+    stageBox.setClipToOutline(true);
+
+    if (isAud) {
+        LinearLayout audStage = new LinearLayout(this);
+        audStage.setOrientation(LinearLayout.HORIZONTAL);
+        audStage.setGravity(Gravity.CENTER_VERTICAL);
+        audStage.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        final ImageView artIv = new ImageView(this);
+        artIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable artBg = new GradientDrawable();
+        artBg.setColor(Color.parseColor("#241B38"));
+        artBg.setCornerRadius(dp(12));
+        artIv.setBackground(artBg);
+        artIv.setClipToOutline(true);
+
+        FrameLayout artWrap = new FrameLayout(this);
+        final TextView noteIcon = new TextView(this);
+        noteIcon.setText("♪");
+        noteIcon.setTextColor(accCol);
+        noteIcon.setTextSize(28);
+        noteIcon.setGravity(Gravity.CENTER);
+        artWrap.addView(artIv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        artWrap.addView(noteIcon, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams awlp = new LinearLayout.LayoutParams(dp(74), dp(74));
+        awlp.setMargins(0, 0, dp(12), 0);
+        audStage.addView(artWrap, awlp);
+
+        LinearLayout audMeta = new LinearLayout(this);
+        audMeta.setOrientation(LinearLayout.VERTICAL);
+        TextView audHead = new TextView(this);
+        audHead.setText("Audio Preview Ready");
+        audHead.setTextColor(Color.WHITE);
+        audHead.setTextSize(14);
+        audHead.setTypeface(null, android.graphics.Typeface.BOLD);
+        audMeta.addView(audHead);
+
+        audioSubTv.setText("Timeline par Start / End drag karein ya beech mein tap karke sunein");
+        audioSubTv.setTextColor(Color.parseColor("#B0BEC5"));
+        audioSubTv.setTextSize(11.5f);
+        audioSubTv.setPadding(0, dp(4), 0, 0);
+        audMeta.addView(audioSubTv);
+
+        audStage.addView(audMeta, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        stageBox.addView(audStage, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(stageBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)));
+
+        thumbPool.execute(() -> {
+            Bitmap art = null;
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
             try {
-                if (isAud && mpH[0] != null) mpH[0].seekTo((int) range[0]);
-                else if (vvH[0] != null) vvH[0].seekTo((int) range[0]);
-            } catch (Throwable ignored) {}
-        };
+                mmr.setDataSource(src.getAbsolutePath());
+                byte[] raw = mmr.getEmbeddedPicture();
+                if (raw != null && raw.length > 0) art = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+            } catch (Throwable ignored) {
+            } finally {
+                try { mmr.release(); } catch (Throwable ignored) {}
+            }
+            if (art != null) {
+                final Bitmap fArt = art;
+                mainHandler.post(() -> {
+                    if (dlg.isShowing()) {
+                        artIv.setImageBitmap(fArt);
+                        noteIcon.setText("");
+                    }
+                });
+            }
+        });
 
-        cutter.setData(durMs, range[0], range[1], (sMs, eMs, isStartThumb, fromUser) -> {
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            mp.setDataSource(src.getAbsolutePath());
+            mp.prepare();
+            safeSeekPlayer(mp, null, range[0]);
+            mpH[0] = mp;
+        } catch (Throwable ignored) {}
+    } else {
+        VideoView vv = new VideoView(this);
+        vvH[0] = vv;
+        FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        vlp.gravity = Gravity.CENTER;
+        stageBox.addView(vv, vlp);
+        root.addView(stageBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+        vv.setVideoPath(src.getAbsolutePath());
+        vv.setOnPreparedListener(mp -> {
+            mpH[0] = mp;
+            safeSeekPlayer(mp, vv, range[0]);
+            try {
+                mp.start();
+                mainHandler.postDelayed(() -> {
+                    try {
+                        if (!playing[0] && mp.isPlaying()) {
+                            mp.pause();
+                            safeSeekPlayer(mp, vv, range[0]);
+                        }
+                    } catch (Throwable ignored) {}
+                }, 90L);
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    liveTimeBadge.setText(fmtTimePro(range[0]) + " / " + fmtTimePro(range[1]));
+    liveTimeBadge.setTextColor(Color.WHITE);
+    liveTimeBadge.setTextSize(10.5f);
+    liveTimeBadge.setTypeface(null, android.graphics.Typeface.BOLD);
+    GradientDrawable ltBg = new GradientDrawable();
+    ltBg.setColor(Color.argb(185, 10, 14, 22));
+    ltBg.setCornerRadius(dp(6));
+    liveTimeBadge.setBackground(ltBg);
+    liveTimeBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+    FrameLayout.LayoutParams ltlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    ltlp.gravity = Gravity.BOTTOM | Gravity.END;
+    ltlp.setMargins(0, 0, dp(8), dp(8));
+    stageBox.addView(liveTimeBadge, ltlp);
+
+    LinearLayout statRow = new LinearLayout(this);
+    statRow.setOrientation(LinearLayout.HORIZONTAL);
+    LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    srlp.setMargins(0, dp(10), 0, dp(4));
+
+    final TextView[] statVals = new TextView[3];
+    String[] statTitles = new String[]{"START", "SELECTED CUT", "END"};
+    for (int i = 0; i < 3; i++) {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.VERTICAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(6), dp(7), dp(6), dp(7));
+        GradientDrawable pBg = new GradientDrawable();
+        pBg.setColor(i == 1 ? accSoft : cardCol);
+        pBg.setCornerRadius(dp(10));
+        pBg.setStroke(dp(1), i == 1 ? accCol : borderCol);
+        pill.setBackground(pBg);
+
+        TextView kTv = new TextView(this);
+        kTv.setText(statTitles[i]);
+        kTv.setTextColor(i == 1 ? accCol : secCol);
+        kTv.setTextSize(9.5f);
+        kTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        pill.addView(kTv);
+
+        TextView vTv = new TextView(this);
+        vTv.setTextColor(i == 1 ? accCol : priCol);
+        vTv.setTextSize(13.5f);
+        vTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        vTv.setPadding(0, dp(1), 0, 0);
+        pill.addView(vTv);
+        statVals[i] = vTv;
+
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (i > 0) plp.setMargins(dp(6), 0, 0, 0);
+        statRow.addView(pill, plp);
+    }
+    root.addView(statRow, srlp);
+
+    final ProStudioTimelineView cutter = new ProStudioTimelineView(this);
+    cutter.setAudioMode(isAud);
+    cutter.generateWavePattern(dispName.hashCode() ^ durMs);
+    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(80));
+    clp.setMargins(0, dp(2), 0, dp(6));
+    root.addView(cutter, clp);
+
+    final List<Bitmap> extractedFrames = new ArrayList<>();
+    if (!isAud) {
+        thumbPool.execute(() -> {
+            List<Bitmap> frames = new ArrayList<>();
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            try {
+                mmr.setDataSource(src.getAbsolutePath());
+                int count = 8;
+                for (int i = 0; i < count; i++) {
+                    if (!dlg.isShowing()) break;
+                    long posUs = (long) ((durMs * 1000.0) * ((i + 0.5) / count));
+                    Bitmap fr = mmr.getFrameAtTime(posUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    if (fr != null) {
+                        Bitmap sc = Bitmap.createScaledBitmap(fr, 96, 72, true);
+                        if (sc != fr) fr.recycle();
+                        frames.add(sc);
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                try { mmr.release(); } catch (Throwable ignored) {}
+            }
+            if (!frames.isEmpty()) {
+                mainHandler.post(() -> {
+                    if (dlg.isShowing()) {
+                        extractedFrames.addAll(frames);
+                        cutter.setFilmFrames(frames);
+                    } else {
+                        for (Bitmap b : frames) { try { b.recycle(); } catch (Throwable ignored) {} }
+                    }
+                });
+            }
+        });
+    }
+
+    LinearLayout transRow = new LinearLayout(this);
+    transRow.setOrientation(LinearLayout.HORIZONTAL);
+    transRow.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+    trlp.setMargins(0, dp(2), 0, dp(8));
+
+    final Button startJumpBtn = makeBtn("⏮ Start", light ? "#334155" : "#242D3E");
+    startJumpBtn.setTextSize(11.5f);
+    transRow.addView(startJumpBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+
+    final Button playBtn = makeBtn("▶ Play Cut", "#00897B");
+    playBtn.setTextSize(13);
+    LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(0, dp(42), 1.6f);
+    pblp.setMargins(dp(6), 0, dp(6), 0);
+    transRow.addView(playBtn, pblp);
+
+    final Button endCheckBtn = makeBtn("End -3s ⏭", light ? "#334155" : "#242D3E");
+    endCheckBtn.setTextSize(11.5f);
+    transRow.addView(endCheckBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+    root.addView(transRow, trlp);
+
+    LinearLayout presetRow = new LinearLayout(this);
+    presetRow.setOrientation(LinearLayout.HORIZONTAL);
+    LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(33));
+    prlp.setMargins(0, 0, 0, dp(6));
+
+    final String[] pLbls = new String[]{"15s", "30s", "60s", "Full", "Loop: ON"};
+    final Button[] presetBtns = new Button[pLbls.length];
+    for (int i = 0; i < pLbls.length; i++) {
+        Button pb = makeBtn(pLbls[i], i == 4 ? "#1565C0" : (light ? "#475569" : "#232B3B"));
+        pb.setTextSize(11);
+        pb.setPadding(dp(2), 0, dp(2), 0);
+        presetBtns[i] = pb;
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, dp(32), i == 4 ? 1.35f : 1f);
+        if (i > 0) plp.setMargins(dp(4), 0, 0, 0);
+        presetRow.addView(pb, plp);
+    }
+    root.addView(presetRow, prlp);
+
+    LinearLayout fineRow = new LinearLayout(this);
+    fineRow.setOrientation(LinearLayout.HORIZONTAL);
+    LinearLayout.LayoutParams frlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(33));
+    frlp.setMargins(0, 0, 0, dp(10));
+
+    final String[] fLbls = new String[]{"S-5s", "S-1s", "S+1s", "E-1s", "E+1s", "E+5s"};
+    final Button[] fineBtns = new Button[fLbls.length];
+    for (int i = 0; i < fLbls.length; i++) {
+        Button fb = makeBtn(fLbls[i], light ? "#334155" : "#1F2736");
+        fb.setTextSize(10.5f);
+        fb.setPadding(dp(1), 0, dp(1), 0);
+        fineBtns[i] = fb;
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+        if (i > 0) flp.setMargins(dp(3), 0, 0, 0);
+        fineRow.addView(fb, flp);
+    }
+    root.addView(fineRow, frlp);
+
+    LinearLayout modeRow = new LinearLayout(this);
+    modeRow.setOrientation(LinearLayout.HORIZONTAL);
+    LinearLayout.LayoutParams mrlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+    mrlp.setMargins(0, 0, 0, dp(10));
+
+    final Button fastModeBtn = makeBtn(isAud ? "⚡ Fast Copy" : "⚡ Fast Cut (Original)", "#263238");
+    final Button exactModeBtn = makeBtn(isAud ? "🎵 High MP3 (320k)" : "🎯 Exact Cut (HD)", "#263238");
+    fastModeBtn.setTextSize(11.5f);
+    exactModeBtn.setTextSize(11.5f);
+    modeRow.addView(fastModeBtn, new LinearLayout.LayoutParams(0, dp(36), 1f));
+    LinearLayout.LayoutParams emlp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+    emlp.setMargins(dp(6), 0, 0, 0);
+    modeRow.addView(exactModeBtn, emlp);
+    root.addView(modeRow, mrlp);
+
+    final Runnable refreshModeBtns = () -> {
+        String inactiveHex = light ? "#64748B" : "#232B3B";
+        setBtnHex(fastModeBtn, !exactMode[0] ? accHex : inactiveHex);
+        setBtnHex(exactModeBtn, exactMode[0] ? accHex : inactiveHex);
+    };
+    fastModeBtn.setOnClickListener(v -> { exactMode[0] = false; refreshModeBtns.run(); });
+    exactModeBtn.setOnClickListener(v -> { exactMode[0] = true; refreshModeBtns.run(); });
+    refreshModeBtns.run();
+
+    final Runnable updateLabels = () -> {
+        long cutMs = Math.max(1000L, range[1] - range[0]);
+        statVals[0].setText(fmtTimeDec(range[0]));
+        statVals[1].setText(fmtTimeDec(cutMs));
+        statVals[2].setText(fmtTimeDec(range[1]));
+        liveTimeBadge.setText(fmtTimePro(range[0]) + " → " + fmtTimePro(range[1]));
+        sp().edit().putLong(K_TRIM_START_MS, range[0]).putLong(K_TRIM_END_MS, range[1]).apply();
+    };
+
+    final Runnable seekToStart = () -> {
+        safeSeekPlayer(mpH[0], vvH[0], range[0]);
+        cutter.setPlayhead(range[0]);
+    };
+
+    cutter.setData(durMs, range[0], range[1], new ProStudioTimelineView.Listener() {
+        @Override
+        public void onRangeChanged(long sMs, long eMs, boolean isStartThumb, boolean fromUser) {
             range[0] = sMs;
             range[1] = eMs;
             updateLabels.run();
-            long target = isStartThumb ? sMs : Math.max(sMs, eMs - 1500L);
-            try {
-                if (isAud && mpH[0] != null) mpH[0].seekTo((int) target);
-                else if (vvH[0] != null) vvH[0].seekTo((int) target);
-            } catch (Throwable ignored) {}
-        });
-        updateLabels.run();
+            long target = isStartThumb ? sMs : Math.max(sMs, eMs - 1200L);
+            safeSeekPlayer(mpH[0], vvH[0], target);
+            cutter.setPlayhead(target);
+        }
 
-        // Fine-tune -1s / +1s / 30s row
-        LinearLayout fineRow = new LinearLayout(this);
-        fineRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams frlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
-        frlp.setMargins(0, dp(8), 0, dp(10));
+        @Override
+        public void onScrubPlayhead(long posMs) {
+            safeSeekPlayer(mpH[0], vvH[0], posMs);
+            liveTimeBadge.setText(fmtTimePro(posMs) + " / " + fmtTimePro(range[1]));
+        }
+    });
+    updateLabels.run();
 
-        String[] fLbls = new String[]{"S -1s", "S +1s", "30s", "E -1s", "E +1s"};
-        for (int i = 0; i < fLbls.length; i++) {
-            final int idx = i;
-            Button fb = makeBtn(fLbls[i], i == 2 ? "#4A148C" : "#263238");
-            fb.setTextSize(11);
-            fb.setPadding(dp(2), 0, dp(2), 0);
-            fb.setOnClickListener(v -> {
-                if (idx == 0) range[0] = Math.max(0L, range[0] - 1000L);
-                else if (idx == 1) range[0] = Math.min(range[1] - 1000L, range[0] + 1000L);
-                else if (idx == 2) range[1] = Math.min(durMs, range[0] + 30000L);
-                else if (idx == 3) range[1] = Math.max(range[0] + 1000L, range[1] - 1000L);
-                else if (idx == 4) range[1] = Math.min(durMs, range[1] + 1000L);
+    presetBtns[0].setOnClickListener(v -> {
+        range[1] = Math.min(durMs, range[0] + 15000L);
+        cutter.setRange(range[0], range[1]); updateLabels.run(); seekToStart.run();
+    });
+    presetBtns[1].setOnClickListener(v -> {
+        range[1] = Math.min(durMs, range[0] + 30000L);
+        cutter.setRange(range[0], range[1]); updateLabels.run(); seekToStart.run();
+    });
+    presetBtns[2].setOnClickListener(v -> {
+        range[1] = Math.min(durMs, range[0] + 60000L);
+        cutter.setRange(range[0], range[1]); updateLabels.run(); seekToStart.run();
+    });
+    presetBtns[3].setOnClickListener(v -> {
+        range[0] = 0L; range[1] = durMs;
+        cutter.setRange(range[0], range[1]); updateLabels.run(); seekToStart.run();
+    });
+    presetBtns[4].setOnClickListener(v -> {
+        loopMode[0] = !loopMode[0];
+        presetBtns[4].setText(loopMode[0] ? "Loop: ON" : "Loop: OFF");
+        setBtnHex(presetBtns[4], loopMode[0] ? "#1565C0" : (light ? "#64748B" : "#232B3B"));
+    });
+
+    final long[] deltas = new long[]{-5000L, -1000L, 1000L, -1000L, 1000L, 5000L};
+    for (int i = 0; i < fineBtns.length; i++) {
+        final int idx = i;
+        fineBtns[i].setOnClickListener(v -> {
+            if (idx < 3) {
+                range[0] = Math.max(0L, Math.min(range[1] - 1000L, range[0] + deltas[idx]));
                 cutter.setRange(range[0], range[1]);
                 updateLabels.run();
-                seekPreviewToStart.run();
-            });
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-            if (i > 0) flp.setMargins(dp(4), 0, 0, 0);
-            fineRow.addView(fb, flp);
-        }
-        root.addView(fineRow, frlp);
-
-        final Runnable[] tickRef = new Runnable[1];
-        tickRef[0] = new Runnable() {
-            @Override
-            public void run() {
-                if (!playing[0] || !dlg.isShowing()) return;
-                try {
-                    long cur = isAud
-                        ? (mpH[0] != null ? mpH[0].getCurrentPosition() : range[0])
-                        : (vvH[0] != null ? vvH[0].getCurrentPosition() : range[0]);
-                    if (cur >= range[1] || cur < range[0] - 500L) {
-                        seekPreviewToStart.run();
-                        cur = range[0];
-                    }
-                    cutter.setPlayhead(cur);
-                    if (isAud) audioWaveTv.setText("♪ Playing: " + fmtMs(cur) + " / " + fmtMs(range[1]));
-                } catch (Throwable ignored) {}
-                mainHandler.postDelayed(this, 120L);
-            }
-        };
-
-        playBtn.setOnClickListener(v -> {
-            if (playing[0]) {
-                playing[0] = false;
-                playBtn.setText("▶ Selected Cut Suno / Dekho");
-                try {
-                    if (isAud && mpH[0] != null && mpH[0].isPlaying()) mpH[0].pause();
-                    else if (vvH[0] != null && vvH[0].isPlaying()) vvH[0].pause();
-                } catch (Throwable ignored) {}
+                safeSeekPlayer(mpH[0], vvH[0], range[0]);
+                cutter.setPlayhead(range[0]);
             } else {
-                playing[0] = true;
-                playBtn.setText("❚❚ Pause Preview");
-                try {
-                    if (isAud && mpH[0] != null) {
-                        mpH[0].seekTo((int) range[0]);
-                        mpH[0].start();
-                    } else if (vvH[0] != null) {
-                        vvH[0].seekTo((int) range[0]);
-                        vvH[0].start();
-                    }
-                } catch (Throwable ignored) {}
-                mainHandler.post(tickRef[0]);
+                range[1] = Math.max(range[0] + 1000L, Math.min(durMs, range[1] + deltas[idx]));
+                cutter.setRange(range[0], range[1]);
+                updateLabels.run();
+                long previewPos = Math.max(range[0], range[1] - 2000L);
+                safeSeekPlayer(mpH[0], vvH[0], previewPos);
+                cutter.setPlayhead(previewPos);
             }
         });
-
-        LinearLayout actRow = new LinearLayout(this);
-        actRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button saveBtn = makeBtn("Cut & Save", "#7B1FA2");
-        saveBtn.setOnClickListener(v -> {
-            playing[0] = false;
-            dlg.dismiss();
-            clearActiveEditSession(false);
-            runTrim(src, dispName, (int) (range[0] / 1000L), Math.max((int) (range[0] / 1000L) + 1, (int) (range[1] / 1000L)), delAfter);
-        });
-        actRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
-
-        Button closeBtn = makeBtn("Band Karo", "#37474F");
-        closeBtn.setOnClickListener(v -> {
-            playing[0] = false;
-            dlg.dismiss();
-            clearActiveEditSession(true);
-        });
-        LinearLayout.LayoutParams bclp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        bclp.setMargins(dp(8), 0, 0, 0);
-        actRow.addView(closeBtn, bclp);
-        root.addView(actRow);
-
-        dlg.setOnDismissListener(d -> {
-            playing[0] = false;
-            mainHandler.removeCallbacks(tickRef[0]);
-            if (isAud && mpH[0] != null) {
-                try { mpH[0].stop(); mpH[0].release(); } catch (Throwable ignored) {}
-            }
-            if (vvH[0] != null) {
-                try { vvH[0].stopPlayback(); } catch (Throwable ignored) {}
-            }
-        });
-        dlg.setContentView(scroll);
-        activeEditDialog = dlg;
-        dlg.show();
     }
+
+    final Runnable[] tickRef = new Runnable[1];
+    tickRef[0] = new Runnable() {
+        @Override
+        public void run() {
+            if (!playing[0] || !dlg.isShowing()) return;
+            try {
+                long cur = range[0];
+                if (isAud && mpH[0] != null) cur = mpH[0].getCurrentPosition();
+                else if (vvH[0] != null) cur = vvH[0].getCurrentPosition();
+                if (cur >= range[1]) {
+                    if (loopMode[0]) {
+                        safeSeekPlayer(mpH[0], vvH[0], range[0]);
+                        cur = range[0];
+                    } else {
+                        playing[0] = false;
+                        playBtn.setText("▶ Play Cut");
+                        try {
+                            if (isAud && mpH[0] != null && mpH[0].isPlaying()) mpH[0].pause();
+                            else if (vvH[0] != null && vvH[0].isPlaying()) vvH[0].pause();
+                        } catch (Throwable ignored) {}
+                        cutter.setPlayhead(range[0]);
+                        return;
+                    }
+                } else if (cur < range[0] - 400L) {
+                    safeSeekPlayer(mpH[0], vvH[0], range[0]);
+                    cur = range[0];
+                }
+                cutter.setPlayhead(cur);
+                liveTimeBadge.setText(fmtTimePro(cur) + " / " + fmtTimePro(range[1]));
+                if (isAud) {
+                    audioSubTv.setText("Playing selected cut  •  " + fmtTimeDec(cur) + " / " + fmtTimeDec(range[1]));
+                }
+            } catch (Throwable ignored) {}
+            mainHandler.postDelayed(this, 80L);
+        }
+    };
+
+    final Runnable startPlaybackAt = () -> {
+        playing[0] = true;
+        playBtn.setText("❚❚ Pause");
+        try {
+            if (isAud && mpH[0] != null) mpH[0].start();
+            else if (vvH[0] != null) vvH[0].start();
+        } catch (Throwable ignored) {}
+        mainHandler.removeCallbacks(tickRef[0]);
+        mainHandler.post(tickRef[0]);
+    };
+
+    final Runnable togglePlay = () -> {
+        if (playing[0]) {
+            playing[0] = false;
+            playBtn.setText("▶ Play Cut");
+            try {
+                if (isAud && mpH[0] != null && mpH[0].isPlaying()) mpH[0].pause();
+                else if (vvH[0] != null && vvH[0].isPlaying()) vvH[0].pause();
+            } catch (Throwable ignored) {}
+        } else {
+            long cur = range[0];
+            try {
+                if (isAud && mpH[0] != null) cur = mpH[0].getCurrentPosition();
+                else if (vvH[0] != null) cur = vvH[0].getCurrentPosition();
+            } catch (Throwable ignored) {}
+            if (cur < range[0] || cur >= range[1] - 300L) {
+                safeSeekPlayer(mpH[0], vvH[0], range[0]);
+            }
+            startPlaybackAt.run();
+        }
+    };
+
+    playBtn.setOnClickListener(v -> togglePlay.run());
+    stageBox.setOnClickListener(v -> togglePlay.run());
+    startJumpBtn.setOnClickListener(v -> {
+        safeSeekPlayer(mpH[0], vvH[0], range[0]);
+        cutter.setPlayhead(range[0]);
+        startPlaybackAt.run();
+    });
+    endCheckBtn.setOnClickListener(v -> {
+        long tailPos = Math.max(range[0], range[1] - 3000L);
+        safeSeekPlayer(mpH[0], vvH[0], tailPos);
+        cutter.setPlayhead(tailPos);
+        startPlaybackAt.run();
+    });
+
+    LinearLayout actRow = new LinearLayout(this);
+    actRow.setOrientation(LinearLayout.HORIZONTAL);
+    Button saveBtn = makeBtn(isAud ? "✂ Cut & Save Audio" : "✂ Cut & Save Video", accHex);
+    saveBtn.setTextSize(13.5f);
+    saveBtn.setOnClickListener(v -> {
+        playing[0] = false;
+        dlg.dismiss();
+        clearActiveEditSession(false);
+        runTrimPro(src, dispName, range[0], Math.max(range[0] + 1000L, range[1]), exactMode[0], delAfter);
+    });
+    actRow.addView(saveBtn, new LinearLayout.LayoutParams(0, dp(44), 1.55f));
+
+    Button closeBtn = makeBtn("Band Karo", light ? "#475569" : "#37474F");
+    closeBtn.setTextSize(13);
+    closeBtn.setOnClickListener(v -> {
+        playing[0] = false;
+        dlg.dismiss();
+        clearActiveEditSession(true);
+    });
+    LinearLayout.LayoutParams bclp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+    bclp.setMargins(dp(8), 0, 0, 0);
+    actRow.addView(closeBtn, bclp);
+    root.addView(actRow);
+
+    dlg.setOnDismissListener(d -> {
+        playing[0] = false;
+        mainHandler.removeCallbacks(tickRef[0]);
+        if (isAud && mpH[0] != null) {
+            try { mpH[0].stop(); mpH[0].release(); } catch (Throwable ignored) {}
+        }
+        if (vvH[0] != null) {
+            try { vvH[0].stopPlayback(); } catch (Throwable ignored) {}
+        }
+        for (Bitmap b : extractedFrames) {
+            try { if (b != null && !b.isRecycled()) b.recycle(); } catch (Throwable ignored) {}
+        }
+        extractedFrames.clear();
+    });
+    dlg.setContentView(scroll);
+    if (dlg.getWindow() != null) {
+        dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        dlg.getWindow().setLayout(Math.round(screenW * 0.95f), ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+    activeEditDialog = dlg;
+    dlg.show();
+}
 
     private String cleanStem(String name) {
         int dot = name.lastIndexOf('.');
@@ -1749,67 +2451,106 @@ public class StudioToolsActivity extends Activity {
         });
     }
 
-    private void runTrim(final File src, final String dispName, final int startSec, final int endSec, final boolean delAfter) {
-        final AlertDialog dlg = showWorkingDialog("Clip cut ho raha hai (" + fmtMs(startSec * 1000L) + " - " + fmtMs(endSec * 1000L) + ")...");
-        worker.execute(() -> {
-            String low = dispName.toLowerCase(Locale.US);
-            boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
-                || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
-            String stem = cleanStem(dispName) + "_cut_" + (System.currentTimeMillis() % 10000);
-            int len = Math.max(1, endSec - startSec);
-            String savedPath = null;
+private void runTrim(final File src, final String dispName, final int startSec, final int endSec, final boolean delAfter) {
+    runTrimPro(src, dispName, startSec * 1000L, endSec * 1000L, false, delAfter);
+}
 
-            if (isAud) {
-                File tmpMp3 = new File(getCacheDir(), stem + ".mp3");
-                File tmpM4a = new File(getCacheDir(), stem + ".m4a");
+private void runTrimPro(final File src, final String dispName, final long startMs, final long endMs, final boolean exactMode, final boolean delAfter) {
+    final long sMs = Math.max(0L, startMs);
+    final long eMs = Math.max(sMs + 1000L, endMs);
+    final long lenMs = eMs - sMs;
+    final String ssArg = String.format(Locale.US, "%.2f", sMs / 1000.0);
+    final String tArg = String.format(Locale.US, "%.2f", lenMs / 1000.0);
+    final AlertDialog dlg = showWorkingDialog("Clip cut ho raha hai (" + fmtTimePro(sMs) + " → " + fmtTimePro(eMs) + ")...");
+
+    worker.execute(() -> {
+        String low = dispName.toLowerCase(Locale.US);
+        final boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
+            || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
+        String stem = cleanStem(dispName) + "_cut_" + (System.currentTimeMillis() % 10000);
+        String savedPath = null;
+
+        if (isAud) {
+            File tmpMp3 = new File(getCacheDir(), stem + ".mp3");
+            File tmpM4a = new File(getCacheDir(), stem + ".m4a");
+            boolean ok = false;
+            if (!exactMode) {
+                String ext = getExtWithDot(dispName, ".mp3");
+                File tmpFast = new File(getCacheDir(), stem + ext);
+                List<String> cpy = new ArrayList<>();
+                Collections.addAll(cpy, "-ss", ssArg, "-i", src.getAbsolutePath(), "-t", tArg, "-vn", "-c:a", "copy", tmpFast.getAbsolutePath());
+                if (runFfmpeg(cpy) && tmpFast.exists() && tmpFast.length() > 512) {
+                    String mime = ".m4a".equals(ext) ? "audio/mp4" : "audio/mpeg";
+                    savedPath = saveToPublicMyTube(tmpFast, "MP3", stem + ext, mime);
+                    ok = (savedPath != null);
+                }
+                try { if (tmpFast.exists()) tmpFast.delete(); } catch (Throwable ignored) {}
+            }
+            if (!ok) {
                 List<String> args = new ArrayList<>();
-                Collections.addAll(args, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:a", "libmp3lame", "-b:a", "320k", tmpMp3.getAbsolutePath());
-                boolean ok = runFfmpeg(args) && tmpMp3.exists() && tmpMp3.length() > 512;
+                Collections.addAll(args, "-ss", ssArg, "-i", src.getAbsolutePath(), "-t", tArg, "-vn", "-c:a", "libmp3lame", "-b:a", "320k", tmpMp3.getAbsolutePath());
+                ok = runFfmpeg(args) && tmpMp3.exists() && tmpMp3.length() > 512;
                 if (!ok) {
                     List<String> cpy = new ArrayList<>();
-                    Collections.addAll(cpy, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:a", "copy", tmpMp3.getAbsolutePath());
+                    Collections.addAll(cpy, "-ss", ssArg, "-i", src.getAbsolutePath(), "-t", tArg, "-vn", "-c:a", "copy", tmpMp3.getAbsolutePath());
                     ok = runFfmpeg(cpy) && tmpMp3.exists() && tmpMp3.length() > 512;
                 }
                 if (ok) {
                     savedPath = saveToPublicMyTube(tmpMp3, "MP3", stem + ".mp3", "audio/mpeg");
                 } else {
                     List<String> fb = new ArrayList<>();
-                    Collections.addAll(fb, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:a", "aac", "-b:a", "256k", tmpM4a.getAbsolutePath());
+                    Collections.addAll(fb, "-ss", ssArg, "-i", src.getAbsolutePath(), "-t", tArg, "-vn", "-c:a", "aac", "-b:a", "256k", tmpM4a.getAbsolutePath());
                     boolean ok2 = runFfmpeg(fb) && tmpM4a.exists() && tmpM4a.length() > 512;
-                    if (!ok2) ok2 = muxNativeRange(src, tmpM4a, startSec * 1000L, endSec * 1000L, true);
+                    if (!ok2) ok2 = muxNativeRange(src, tmpM4a, sMs, eMs, true);
                     if (ok2) savedPath = saveToPublicMyTube(tmpM4a, "MP3", stem + ".m4a", "audio/mp4");
                 }
-                try { if (tmpMp3.exists()) tmpMp3.delete(); } catch (Throwable ignored) {}
-                try { if (tmpM4a.exists()) tmpM4a.delete(); } catch (Throwable ignored) {}
-            } else {
-                File tmpMp4 = new File(getCacheDir(), stem + ".mp4");
-                List<String> args = new ArrayList<>();
-                Collections.addAll(args, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c", "copy", tmpMp4.getAbsolutePath());
-                boolean ok = runFfmpeg(args) && tmpMp4.exists() && tmpMp4.length() > 1024;
-                if (!ok) {
-                    List<String> fb = new ArrayList<>();
-                    Collections.addAll(fb, "-ss", String.valueOf(startSec), "-i", src.getAbsolutePath(), "-t", String.valueOf(len), "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac", tmpMp4.getAbsolutePath());
-                    ok = runFfmpeg(fb) && tmpMp4.exists() && tmpMp4.length() > 1024;
-                }
-                if (!ok) {
-                    ok = muxNativeRange(src, tmpMp4, startSec * 1000L, endSec * 1000L, false);
-                }
-                if (ok) {
-                    savedPath = saveToPublicMyTube(tmpMp4, "Video", stem + ".mp4", "video/mp4");
-                }
-                try { if (tmpMp4.exists()) tmpMp4.delete(); } catch (Throwable ignored) {}
             }
+            try { if (tmpMp3.exists()) tmpMp3.delete(); } catch (Throwable ignored) {}
+            try { if (tmpM4a.exists()) tmpM4a.delete(); } catch (Throwable ignored) {}
+        } else {
+            File tmpMp4 = new File(getCacheDir(), stem + ".mp4");
+            boolean ok = false;
+            if (!exactMode) {
+                List<String> args = new ArrayList<>();
+                Collections.addAll(args, "-ss", ssArg, "-i", src.getAbsolutePath(), "-t", tArg, "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", tmpMp4.getAbsolutePath());
+                ok = runFfmpeg(args) && tmpMp4.exists() && tmpMp4.length() > 1024;
+            } else {
+                List<String> h264 = new ArrayList<>();
+                Collections.addAll(h264, "-ss", ssArg, "-i", src.getAbsolutePath(), "-t", tArg, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmpMp4.getAbsolutePath());
+                ok = runFfmpeg(h264) && tmpMp4.exists() && tmpMp4.length() > 1024;
+            }
+            if (!ok) {
+                List<String> fb = new ArrayList<>();
+                Collections.addAll(fb, "-ss", ssArg, "-i", src.getAbsolutePath(), "-t", tArg, "-c:v", "mpeg4", "-q:v", "4", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmpMp4.getAbsolutePath());
+                ok = runFfmpeg(fb) && tmpMp4.exists() && tmpMp4.length() > 1024;
+            }
+            if (!ok) {
+                ok = muxNativeRange(src, tmpMp4, sMs, eMs, false);
+            }
+            if (ok) {
+                savedPath = saveToPublicMyTube(tmpMp4, "Video", stem + ".mp4", "video/mp4");
+            }
+            try { if (tmpMp4.exists()) tmpMp4.delete(); } catch (Throwable ignored) {}
+        }
 
-            if (delAfter) { try { src.delete(); } catch (Throwable ignored) {} }
-            final String fSaved = savedPath;
-            final String fErr = lastFfmpegErr;
-            mainHandler.post(() -> {
-                try { dlg.dismiss(); } catch (Throwable ignored) {}
-                if (fSaved != null) Toast.makeText(this, "Saved: " + fSaved, Toast.LENGTH_LONG).show();
-                else Toast.makeText(this, "Trim fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
-            });
+        if (delAfter) { try { src.delete(); } catch (Throwable ignored) {} }
+        final String fSaved = savedPath;
+        final String fErr = lastFfmpegErr;
+        mainHandler.post(() -> {
+            try { dlg.dismiss(); } catch (Throwable ignored) {}
+            if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+            if (fSaved != null) {
+                new AlertDialog.Builder(this)
+                    .setTitle(isAud ? "Audio Trim Ready!" : "Video Trim Ready!")
+                    .setMessage("Clip safely save ho gaya hai:\n" + fSaved + "\n\nDuration: " + fmtTimePro(lenMs))
+                    .setPositiveButton("OK", null)
+                    .show();
+            } else {
+                Toast.makeText(this, "Trim fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
+            }
         });
-    }
+    });
+}
 
     private static boolean isMostlyBlackBmp(Bitmap b) {
         if (b == null || b.getWidth() < 4 || b.getHeight() < 4) return true;
