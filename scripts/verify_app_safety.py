@@ -450,6 +450,22 @@ if sip_p.exists() and "isBlockingLock(" not in read(sip_p):
 if sip_p.exists() and "AppLockManager.initForApplication(" not in read(sip_p):
     err("SplashInitProvider", "Missing AppLockManager.initForApplication() at process startup")
 
+# 25. Full-app ThemeSyncManager, 5-color AccentPaletteBar & Downloads Search/Sort/Cleaner guard
+if not (JDIR / "ThemeSyncManager.java").exists():
+    err("ThemeSyncManager", "Missing ThemeSyncManager.java full-app theme sync helper")
+if (ROOT / "main.py").exists() and "class AccentPaletteBar(" not in read(ROOT / "main.py"):
+    err("main.py", "AccentPaletteBar 5-color accent selector missing")
+dla_p = JDIR / "DownloadsLibraryActivity.java"
+if dla_p.exists():
+    d5 = read(dla_p)
+    for needle, desc in [
+        ("runSafeJunkCleaner()", "DownloadsLibraryActivity 1-tap safe junk cleaner missing"),
+        ("applyCurrentSort()", "DownloadsLibraryActivity dynamic sort missing"),
+        ("ThemeSyncManager.syncSystemBars(", "DownloadsLibraryActivity ThemeSyncManager sync missing"),
+    ]:
+        if needle not in d5:
+            err("DownloadsLibraryActivity", desc)
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:

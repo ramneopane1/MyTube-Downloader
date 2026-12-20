@@ -85,6 +85,15 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private String currentTab = TAB_ALL;
+    private String searchQuery = "";
+    private int sortMode = 0;
+    private EditText searchEt;
+    private Button sortBtn;
+    private TextView storageTitleTv;
+    private TextView storageFreeTv;
+    private View segVidView, segAudView, segOthView;
+    private Button cleanJunkBtn;
+    private LinearLayout rootLayout;
     private static final int REQ_DL_MULTI_DEL = 8841;
     private boolean inBinMode = false;
     private boolean selectionMode = false;
@@ -136,7 +145,9 @@ public class DownloadsLibraryActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#10141C"));
+        rootLayout = root;
+        ThemeSyncManager.syncSystemBars(this);
+        root.setBackgroundColor(ThemeSyncManager.bgColor(this));
         root.setPadding(dp(12), dp(16), dp(12), dp(12));
 
         headBar = new LinearLayout(this);
@@ -146,7 +157,7 @@ public class DownloadsLibraryActivity extends Activity {
 
         titleTv = new TextView(this);
         titleTv.setText("My Downloads");
-        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextColor(ThemeSyncManager.textPrimary(this));
         titleTv.setTextSize(19);
         head.addView(titleTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -161,7 +172,7 @@ public class DownloadsLibraryActivity extends Activity {
         });
         head.addView(binToggleBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
 
-        Button selStartBtn = makeBtn("Select", "#1565C0");
+        Button selStartBtn = makeBtn("Select", ThemeSyncManager.getAccentHex(this));
         selStartBtn.setTextSize(12);
         selStartBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         selStartBtn.setOnClickListener(v -> {
@@ -216,10 +227,108 @@ public class DownloadsLibraryActivity extends Activity {
         root.addView(selectionBar);
 
         infoTxt = new TextView(this);
-        infoTxt.setTextColor(Color.parseColor("#9FB0C3"));
+        infoTxt.setTextColor(ThemeSyncManager.textSecondary(this));
         infoTxt.setTextSize(12);
         infoTxt.setPadding(0, dp(4), 0, dp(8));
         root.addView(infoTxt);
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        srlp.setMargins(0, dp(6), 0, dp(6));
+
+        searchEt = new EditText(this);
+        searchEt.setHint("Search downloads...");
+        searchEt.setSingleLine(true);
+        searchEt.setTextSize(13.5f);
+        searchEt.setTextColor(ThemeSyncManager.textPrimary(this));
+        searchEt.setHintTextColor(ThemeSyncManager.textSecondary(this));
+        searchEt.setPadding(dp(12), dp(6), dp(12), dp(6));
+        GradientDrawable sbg = new GradientDrawable();
+        sbg.setColor(ThemeSyncManager.inputBgColor(this));
+        sbg.setCornerRadius(dp(12));
+        sbg.setStroke(dp(1), ThemeSyncManager.cardBorderColor(this));
+        searchEt.setBackground(sbg);
+        searchEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                searchQuery = (s != null) ? s.toString().trim() : "";
+                renderList();
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        searchRow.addView(searchEt, new LinearLayout.LayoutParams(0, dp(38), 1f));
+
+        sortBtn = makeBtn("Newest", ThemeSyncManager.getAccentHex(this));
+        sortBtn.setTextSize(11.5f);
+        sortBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        sortBtn.setOnClickListener(v -> {
+            sortMode = (sortMode + 1) % 3;
+            sortBtn.setText(sortMode == 0 ? "Newest" : (sortMode == 1 ? "Largest" : "A-Z"));
+            applyCurrentSort();
+            renderList();
+        });
+        LinearLayout.LayoutParams solp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        solp.setMargins(dp(6), 0, 0, 0);
+        searchRow.addView(sortBtn, solp);
+        root.addView(searchRow, srlp);
+
+        LinearLayout storageCard = new LinearLayout(this);
+        storageCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable stBg = new GradientDrawable();
+        stBg.setColor(ThemeSyncManager.cardColor(this));
+        stBg.setCornerRadius(dp(12));
+        stBg.setStroke(dp(1), ThemeSyncManager.cardBorderColor(this));
+        storageCard.setBackground(stBg);
+        storageCard.setPadding(dp(11), dp(8), dp(11), dp(8));
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.setMargins(0, 0, 0, dp(8));
+
+        LinearLayout stTop = new LinearLayout(this);
+        stTop.setOrientation(LinearLayout.HORIZONTAL);
+        stTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout stTextCol = new LinearLayout(this);
+        stTextCol.setOrientation(LinearLayout.VERTICAL);
+        storageTitleTv = new TextView(this);
+        storageTitleTv.setText("MyTube Storage: scanning...");
+        storageTitleTv.setTextSize(12f);
+        storageTitleTv.setTextColor(ThemeSyncManager.textPrimary(this));
+        storageFreeTv = new TextView(this);
+        storageFreeTv.setText("");
+        storageFreeTv.setTextSize(11f);
+        storageFreeTv.setTextColor(ThemeSyncManager.textSecondary(this));
+        stTextCol.addView(storageTitleTv);
+        stTextCol.addView(storageFreeTv);
+        stTop.addView(stTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        cleanJunkBtn = makeBtn("Clean Junk", "#2E7D32");
+        cleanJunkBtn.setTextSize(11f);
+        cleanJunkBtn.setPadding(dp(10), dp(3), dp(10), dp(3));
+        cleanJunkBtn.setOnClickListener(v -> runSafeJunkCleaner());
+        stTop.addView(cleanJunkBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
+        storageCard.addView(stTop);
+
+        LinearLayout barWrap = new LinearLayout(this);
+        barWrap.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable bwBg = new GradientDrawable();
+        bwBg.setColor(ThemeSyncManager.isLight(this) ? Color.parseColor("#E5E9F0") : Color.parseColor("#252D3D"));
+        bwBg.setCornerRadius(dp(4));
+        barWrap.setBackground(bwBg);
+        LinearLayout.LayoutParams bwLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(7));
+        bwLp.setMargins(0, dp(6), 0, 0);
+
+        segVidView = new View(this);
+        segVidView.setBackgroundColor(ThemeSyncManager.getAccentColor(this));
+        segAudView = new View(this);
+        segAudView.setBackgroundColor(Color.parseColor("#10B981"));
+        segOthView = new View(this);
+        segOthView.setBackgroundColor(Color.parseColor("#4285F4"));
+        barWrap.addView(segVidView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        barWrap.addView(segAudView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
+        barWrap.addView(segOthView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
+        storageCard.addView(barWrap, bwLp);
+        root.addView(storageCard, stLp);
 
         tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -324,9 +433,10 @@ public class DownloadsLibraryActivity extends Activity {
         LinearLayout card = rowCardMap.get(key);
         if (card != null) {
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor(isSel ? "#2E2216" : (inBinMode ? "#261B1D" : "#1C2331")));
+            bg.setColor(isSel ? ThemeSyncManager.getAccentSoftBg(this) : (inBinMode ? (ThemeSyncManager.isLight(this) ? Color.parseColor("#FFF4F4") : Color.parseColor("#261B1D")) : ThemeSyncManager.cardColor(this)));
+        if (!isSel && ThemeSyncManager.isLight(this)) bg.setStroke(dp(1), ThemeSyncManager.cardBorderColor(this));
             bg.setCornerRadius(dp(10));
-            if (isSel) bg.setStroke(dp(2), Color.parseColor("#FF8800"));
+            if (isSel) bg.setStroke(dp(2), ThemeSyncManager.getAccentColor(this));
             card.setBackground(bg);
         }
         TextView chk = rowChkMap.get(key);
@@ -334,8 +444,8 @@ public class DownloadsLibraryActivity extends Activity {
             chk.setText(isSel ? "✓" : "");
             GradientDrawable cbg = new GradientDrawable();
             cbg.setShape(GradientDrawable.OVAL);
-            cbg.setColor(isSel ? Color.parseColor("#FF8800") : Color.TRANSPARENT);
-            cbg.setStroke(dp(2), isSel ? Color.parseColor("#FF8800") : Color.parseColor("#78909C"));
+            cbg.setColor(isSel ? ThemeSyncManager.getAccentColor(this) : Color.TRANSPARENT);
+            cbg.setStroke(dp(2), isSel ? ThemeSyncManager.getAccentColor(this) : Color.parseColor("#78909C"));
             chk.setBackground(cbg);
         }
     }
@@ -682,7 +792,8 @@ public class DownloadsLibraryActivity extends Activity {
             collectFiles(base, lockedKeys);
         }
         scanBinFiles();
-        Collections.sort(allItems, (a, b) -> Long.compare(b.modified, a.modified));
+        applyCurrentSort();
+        updateStorageMeterUi();
         Collections.sort(binItems, (a, b) -> Long.compare(b.modified, a.modified));
 
         binToggleBtn.setText(inBinMode ? "Downloads" : ("Bin (" + binItems.size() + ")"));
@@ -755,6 +866,7 @@ public class DownloadsLibraryActivity extends Activity {
         currentDisplayed.clear();
         if (inBinMode) {
             currentDisplayed.addAll(binItems);
+            if (listLayout != null) listLayout.post(() -> ThemeSyncManager.rethemeTextTree(listLayout, DownloadsLibraryActivity.this));
             if (binItems.isEmpty()) {
                 if (selectionMode) exitSelectionMode();
                 infoTxt.setText("Recycle Bin khali hai.");
@@ -781,7 +893,19 @@ public class DownloadsLibraryActivity extends Activity {
                 filtered.add(it);
             }
         }
+        if (searchQuery != null && !searchQuery.isEmpty()) {
+            String qLow = searchQuery.toLowerCase(Locale.US);
+            List<MediaItem> qMatched = new ArrayList<>();
+            for (MediaItem qit : filtered) {
+                if ((qit.name != null && qit.name.toLowerCase(Locale.US).contains(qLow))
+                    || (qit.folderTag != null && qit.folderTag.toLowerCase(Locale.US).contains(qLow))) {
+                    qMatched.add(qit);
+                }
+            }
+            filtered = qMatched;
+        }
         currentDisplayed.addAll(filtered);
+        if (listLayout != null) listLayout.post(() -> ThemeSyncManager.rethemeTextTree(listLayout, DownloadsLibraryActivity.this));
 
         if (filtered.isEmpty()) {
             if (selectionMode) exitSelectionMode();
@@ -822,9 +946,10 @@ public class DownloadsLibraryActivity extends Activity {
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor(isSel ? "#2E2216" : (isBinItem ? "#261B1D" : "#1C2331")));
+        bg.setColor(isSel ? ThemeSyncManager.getAccentSoftBg(this) : (isBinItem ? (ThemeSyncManager.isLight(this) ? Color.parseColor("#FFF4F4") : Color.parseColor("#261B1D")) : ThemeSyncManager.cardColor(this)));
+        if (!isSel && ThemeSyncManager.isLight(this)) bg.setStroke(dp(1), ThemeSyncManager.cardBorderColor(this));
         bg.setCornerRadius(dp(10));
-        if (isSel) bg.setStroke(dp(2), Color.parseColor("#FF8800"));
+        if (isSel) bg.setStroke(dp(2), ThemeSyncManager.getAccentColor(this));
         card.setBackground(bg);
         card.setPadding(dp(8), dp(8), dp(8), dp(8));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
@@ -841,8 +966,8 @@ public class DownloadsLibraryActivity extends Activity {
             chk.setGravity(Gravity.CENTER);
             GradientDrawable cbg = new GradientDrawable();
             cbg.setShape(GradientDrawable.OVAL);
-            cbg.setColor(isSel ? Color.parseColor("#FF8800") : Color.TRANSPARENT);
-            cbg.setStroke(dp(2), isSel ? Color.parseColor("#FF8800") : Color.parseColor("#78909C"));
+            cbg.setColor(isSel ? ThemeSyncManager.getAccentColor(this) : Color.TRANSPARENT);
+            cbg.setStroke(dp(2), isSel ? ThemeSyncManager.getAccentColor(this) : Color.parseColor("#78909C"));
             chk.setBackground(cbg);
             LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
             cklp.setMargins(0, 0, dp(8), 0);
@@ -910,7 +1035,7 @@ public class DownloadsLibraryActivity extends Activity {
         String dt = new SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(new Date(it.modified));
         TextView metaTv = new TextView(this);
         metaTv.setText(it.folderTag + " • " + formatSize(it.size) + " • " + dt);
-        metaTv.setTextColor(Color.parseColor("#90A4AE"));
+        metaTv.setTextColor(ThemeSyncManager.textSecondary(this));
         metaTv.setTextSize(11);
         metaTv.setPadding(0, dp(3), 0, 0);
         infoCol.addView(metaTv);
@@ -1377,4 +1502,140 @@ public class DownloadsLibraryActivity extends Activity {
         }
     }
 
+
+    private void applyCurrentSort() {
+        if (sortMode == 1) {
+            Collections.sort(allItems, (a, b) -> Long.compare(b.size, a.size));
+        } else if (sortMode == 2) {
+            Collections.sort(allItems, (a, b) -> {
+                String na = a.name != null ? a.name : "";
+                String nb = b.name != null ? b.name : "";
+                return na.compareToIgnoreCase(nb);
+            });
+        } else {
+            Collections.sort(allItems, (a, b) -> Long.compare(b.modified, a.modified));
+        }
+    }
+
+    private String fmtBytesShort(long b) {
+        if (b >= 1073741824L) return String.format(Locale.US, "%.2f GB", b / 1073741824.0);
+        if (b >= 1048576L) return String.format(Locale.US, "%.1f MB", b / 1048576.0);
+        if (b >= 1024L) return String.format(Locale.US, "%.0f KB", b / 1024.0);
+        return b + " B";
+    }
+
+    private void collectSafeJunkFiles(File dir, long cutoffMs, List<File> out, int depth) {
+        if (dir == null || !dir.exists() || depth > 4) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File f : kids) {
+            String n = f.getName();
+            if (".locker".equalsIgnoreCase(n) || ".RecycleBin".equalsIgnoreCase(n)) continue;
+            if (f.isDirectory()) {
+                if (n.startsWith("ymdl_") || n.startsWith("ytdl_") || n.startsWith("mytube_tmp")) {
+                    if (f.lastModified() < cutoffMs) {
+                        collectAllInTempDir(f, out);
+                        out.add(f);
+                    }
+                } else {
+                    collectSafeJunkFiles(f, cutoffMs, out, depth + 1);
+                }
+            } else if (f.lastModified() < cutoffMs) {
+                String nl = n.toLowerCase(Locale.US);
+                if (nl.endsWith(".mytube_part") || nl.endsWith(".part") || nl.endsWith(".ytdl")
+                    || nl.endsWith(".tmp") || nl.endsWith(".log") || f.length() == 0L) {
+                    out.add(f);
+                }
+            }
+        }
+    }
+
+    private void collectAllInTempDir(File dir, List<File> out) {
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File f : kids) {
+            if (f.isDirectory()) collectAllInTempDir(f, out);
+            out.add(f);
+        }
+    }
+
+    private long estimateSafeJunkBytes() {
+        long cutoff = System.currentTimeMillis() - (5L * 60L * 1000L);
+        List<File> junk = new ArrayList<>();
+        try { collectSafeJunkFiles(getCacheDir(), cutoff, junk, 0); } catch (Throwable ignored) {}
+        try { collectSafeJunkFiles(getBaseDir(), cutoff, junk, 0); } catch (Throwable ignored) {}
+        long tot = 0L;
+        for (File f : junk) {
+            if (f.isFile()) tot += Math.max(0L, f.length());
+        }
+        return tot;
+    }
+
+    private void updateStorageMeterUi() {
+        if (storageTitleTv == null) return;
+        long vidB = 0L, audB = 0L, othB = 0L;
+        for (MediaItem it : allItems) {
+            if ("video".equals(it.type)) vidB += it.size;
+            else if ("audio".equals(it.type)) audB += it.size;
+            else othB += it.size;
+        }
+        long totB = vidB + audB + othB;
+        long freeB = 0L;
+        try {
+            File base = getBaseDir();
+            if (!base.exists()) base = Environment.getExternalStorageDirectory();
+            freeB = base.getUsableSpace();
+        } catch (Throwable ignored) {}
+
+        storageTitleTv.setText("MyTube Storage: " + fmtBytesShort(totB) + "  (" + fmtBytesShort(freeB) + " free)");
+        storageFreeTv.setText("Video " + fmtBytesShort(vidB) + "  •  Audio " + fmtBytesShort(audB) + "  •  Other " + fmtBytesShort(othB));
+
+        float denom = (float) Math.max(1L, totB);
+        float wV = Math.max(totB > 0 && vidB > 0 ? 0.04f : 0f, vidB / denom);
+        float wA = Math.max(totB > 0 && audB > 0 ? 0.04f : 0f, audB / denom);
+        float wO = Math.max(totB > 0 && othB > 0 ? 0.04f : 0f, othB / denom);
+        if (totB == 0L) { wV = 0f; wA = 0f; wO = 0f; }
+        try {
+            ((LinearLayout.LayoutParams) segVidView.getLayoutParams()).weight = wV;
+            ((LinearLayout.LayoutParams) segAudView.getLayoutParams()).weight = wA;
+            ((LinearLayout.LayoutParams) segOthView.getLayoutParams()).weight = wO;
+            segVidView.requestLayout();
+        } catch (Throwable ignored) {}
+
+        if (cleanJunkBtn != null) {
+            long junkB = estimateSafeJunkBytes();
+            cleanJunkBtn.setText(junkB >= 102400L ? ("Clean " + fmtBytesShort(junkB)) : "Clean Junk");
+        }
+    }
+
+    private void runSafeJunkCleaner() {
+        long cutoff = System.currentTimeMillis() - (5L * 60L * 1000L);
+        List<File> junk = new ArrayList<>();
+        try { collectSafeJunkFiles(getCacheDir(), cutoff, junk, 0); } catch (Throwable ignored) {}
+        try { collectSafeJunkFiles(getBaseDir(), cutoff, junk, 0); } catch (Throwable ignored) {}
+        long freed = 0L;
+        int removed = 0;
+        for (File f : junk) {
+            if (f.isFile()) {
+                long sz = Math.max(0L, f.length());
+                if (f.delete()) {
+                    freed += sz;
+                    removed++;
+                }
+            }
+        }
+        for (int i = junk.size() - 1; i >= 0; i--) {
+            File f = junk.get(i);
+            if (f.isDirectory()) {
+                try { f.delete(); } catch (Throwable ignored) {}
+            }
+        }
+        try { DL_THUMB_CACHE.evictAll(); } catch (Throwable ignored) {}
+        if (removed > 0) {
+            Toast.makeText(this, "Junk saaf: " + removed + " temp files (" + fmtBytesShort(freed) + " free!)", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "Cache & temp pehle se bilkul clean hai!", Toast.LENGTH_SHORT).show();
+        }
+        scanAndRender();
+    }
 }

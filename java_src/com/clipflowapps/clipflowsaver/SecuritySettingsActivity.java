@@ -122,10 +122,10 @@ public class SecuritySettingsActivity extends Activity {
 
     private GradientDrawable cardBg(String hex, int radDp, String strokeHex, int strokeDp) {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.parseColor(hex));
+        g.setColor(Color.parseColor(ThemeSyncManager.mapSurfaceHex(this, hex)));
         g.setCornerRadius(dp(radDp));
         if (strokeHex != null && strokeDp > 0) {
-            g.setStroke(dp(strokeDp), Color.parseColor(strokeHex));
+            g.setStroke(dp(strokeDp), Color.parseColor(ThemeSyncManager.mapStrokeHex(this, strokeHex)));
         }
         return g;
     }
@@ -233,20 +233,19 @@ public class SecuritySettingsActivity extends Activity {
         try {
             Window w = getWindow();
             if (w != null && Build.VERSION.SDK_INT >= 21) {
-                w.setStatusBarColor(Color.parseColor("#111318"));
-                w.setNavigationBarColor(Color.parseColor("#111318"));
+                ThemeSyncManager.syncSystemBars(this);
             }
         } catch (Throwable ignored) {}
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#111318"));
+        root.setBackgroundColor(ThemeSyncManager.bgColor(this));
 
         // Top Header
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setBackgroundColor(Color.parseColor("#1A1E26"));
+        hdr.setBackgroundColor(ThemeSyncManager.headerColor(this));
         hdr.setPadding(dp(10), dp(10), dp(14), dp(10));
 
         Button backBtn = new Button(this);
@@ -447,7 +446,7 @@ public class SecuritySettingsActivity extends Activity {
         modesCard.addView(rowSystemMode);
 
         divCredRow = new View(this);
-        divCredRow.setBackgroundColor(Color.parseColor("#2D3444"));
+        divCredRow.setBackgroundColor(ThemeSyncManager.cardBorderColor(this));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
         dLp.topMargin = dp(12);
         dLp.bottomMargin = dp(8);
@@ -570,6 +569,7 @@ public class SecuritySettingsActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ));
+        ThemeSyncManager.rethemeTextTree(root, this);
         setContentView(root);
 
         refreshUiState();

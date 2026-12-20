@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v22.8_click_guard]
+            try:  # [v22.9_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -449,8 +449,9 @@ class ThemeCapsuleSwitch(_ThemeWidgetBase):
                 thumb_bg = (1.0, 1.0, 1.0, 1)
                 thumb_bd = (0.80, 0.83, 0.88, 1)
             else:
-                thumb_bg = (0.976, 0.451, 0.086, 1)
-                thumb_bd = (1.0, 0.62, 0.30, 0.65)
+                _ac = getattr(self, "_accent_rgba", (0.976, 0.451, 0.086, 1))
+                thumb_bg = _ac
+                thumb_bd = (min(1.0, _ac[0] + 0.15), min(1.0, _ac[1] + 0.15), min(1.0, _ac[2] + 0.15), 0.72)
 
             inact_col = (0.42, 0.46, 0.54, 1) if is_light else (0.52, 0.55, 0.63, 1)
             moon_col = (0.99, 0.86, 0.30, 1) if self._mode == "dark" else inact_col
@@ -499,6 +500,92 @@ class ThemeCapsuleSwitch(_ThemeWidgetBase):
                         width=dp(1.35),
                         cap="round",
                     )
+        except Exception:
+            pass
+
+
+_ACCENT_PRESETS = (
+    ("orange", "#F97316", (0.976, 0.451, 0.086, 1.0), (0.82, 0.34, 0.04, 1.0), (1.0, 0.95, 0.90, 1.0), (0.17, 0.13, 0.10, 1.0)),
+    ("blue", "#4285F4", (0.259, 0.522, 0.957, 1.0), (0.12, 0.36, 0.78, 1.0), (0.92, 0.95, 1.0, 1.0), (0.10, 0.14, 0.21, 1.0)),
+    ("green", "#10B981", (0.063, 0.725, 0.506, 1.0), (0.04, 0.48, 0.33, 1.0), (0.91, 0.98, 0.95, 1.0), (0.09, 0.17, 0.14, 1.0)),
+    ("purple", "#8B5CF6", (0.545, 0.361, 0.965, 1.0), (0.38, 0.20, 0.76, 1.0), (0.95, 0.93, 1.0, 1.0), (0.15, 0.11, 0.21, 1.0)),
+    ("crimson", "#EF4444", (0.937, 0.267, 0.267, 1.0), (0.74, 0.14, 0.14, 1.0), (1.0, 0.93, 0.93, 1.0), (0.19, 0.10, 0.10, 1.0)),
+)
+_ACCENT_MAP = {p[0]: p for p in _ACCENT_PRESETS}
+
+
+def _sync_java_theme_prefs(mode, accent):
+    if not ANDROID_READY:
+        return
+    try:
+        act = PythonActivity.mActivity
+        if act is not None:
+            autoclass("com.clipflowapps.clipflowsaver.ThemeSyncManager").save(act, str(mode), str(accent))
+    except Exception:
+        pass
+
+
+class AccentPaletteBar(_ThemeWidgetBase):
+    """Compact 5-dot accent colour picker synced across Home & native Android screens."""
+    def __init__(self, initial_accent="orange", on_change=None, **kwargs):
+        super().__init__(**kwargs)
+        self._on_change = on_change
+        self._accent = initial_accent if initial_accent in _ACCENT_MAP else "orange"
+        self._is_light_ui = False
+        self.bind(pos=self._redraw, size=self._redraw)
+
+    def set_state(self, accent, is_light_ui=False):
+        self._accent = accent if accent in _ACCENT_MAP else "orange"
+        self._is_light_ui = bool(is_light_ui)
+        self._redraw()
+
+    def _dot_centers(self):
+        n = len(_ACCENT_PRESETS)
+        r = dp(8.2)
+        gap = dp(10)
+        total_w = n * (r * 2.0) + (n - 1) * gap
+        start_x = float(self.right) - total_w + r - dp(3)
+        cy = float(self.y) + float(self.height) * 0.5
+        return [(start_x + i * (r * 2.0 + gap), cy, r, _ACCENT_PRESETS[i]) for i in range(n)]
+
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return super().on_touch_down(touch)
+        tx, ty = float(touch.x), float(touch.y)
+        best, best_d = None, dp(18)
+        for cx, cy, r, preset in self._dot_centers():
+            d = _theme_math.hypot(tx - cx, ty - cy)
+            if d < best_d:
+                best_d, best = d, preset[0]
+        if best is not None:
+            if best != self._accent:
+                self._accent = best
+                self._redraw()
+                if callable(self._on_change):
+                    try:
+                        self._on_change(best)
+                    except Exception:
+                        pass
+            return True
+        return super().on_touch_down(touch)
+
+    def _redraw(self, *_):
+        if self.width < 20 or self.height < 10:
+            return
+        try:
+            from kivy.graphics import Color, Ellipse, Line
+            self.canvas.clear()
+            ring_col = (0.12, 0.14, 0.18, 1) if self._is_light_ui else (1.0, 1.0, 1.0, 1)
+            with self.canvas:
+                for cx, cy, r, preset in self._dot_centers():
+                    key, _, rgba = preset[0], preset[1], preset[2]
+                    is_sel = (key == self._accent)
+                    dr = r * (1.08 if is_sel else 0.86)
+                    Color(*rgba)
+                    Ellipse(pos=(cx - dr, cy - dr), size=(dr * 2.0, dr * 2.0))
+                    if is_sel:
+                        Color(*ring_col)
+                        Line(circle=(cx, cy, dr + dp(2.3)), width=dp(1.45))
         except Exception:
             pass
 
@@ -4031,7 +4118,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.8"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.9"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4055,7 +4142,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.8")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.9")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5367,7 +5454,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.8.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.9.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5443,7 +5530,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v22.8: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v22.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -6967,12 +7054,12 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v22.8"
+        self.title = "MyTube Downloader v22.9"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
         self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v22.8", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v22.9", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -6983,6 +7070,14 @@ class MyTubeApp(App):
         header_row.add_widget(self._header_title_lbl)
         header_row.add_widget(self.theme_switch)
         root.add_widget(header_row)
+        self._accent_key = self._load_accent_key()
+        accent_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(26), spacing=dp(6))
+        self._accent_lbl = Label(text="Accent", size_hint_x=None, width=dp(58), font_size="12sp", halign="left", valign="middle")
+        self._accent_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self.accent_bar = AccentPaletteBar(initial_accent=self._accent_key, on_change=self._on_accent_selected, size_hint=(1, 1))
+        accent_row.add_widget(self._accent_lbl)
+        accent_row.add_widget(self.accent_bar)
+        root.add_widget(accent_row)
 
         self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
@@ -7301,12 +7396,41 @@ class MyTubeApp(App):
             pass
         return "system"
 
-    def _save_theme_mode(self, mode):
+    def _load_accent_key(self):
+        try:
+            p = getattr(self, "_theme_pref_file", "")
+            if p and os.path.exists(p):
+                d = json.loads(open(p, "r", encoding="utf-8").read())
+                a = str(d.get("accent") or "orange").lower()
+                if a in _ACCENT_MAP:
+                    return a
+        except Exception:
+            pass
+        return "orange"
+
+    def _save_theme_mode(self, mode, accent=None):
+        acc = accent or getattr(self, "_accent_key", "orange")
+        if acc not in _ACCENT_MAP:
+            acc = "orange"
         try:
             p = getattr(self, "_theme_pref_file", "")
             if p:
                 with open(p, "w", encoding="utf-8") as fp:
-                    json.dump({"mode": mode}, fp)
+                    json.dump({"mode": mode, "accent": acc}, fp)
+        except Exception:
+            pass
+        _sync_java_theme_prefs(mode, acc)
+
+    def _on_accent_selected(self, new_accent):
+        if new_accent not in _ACCENT_MAP:
+            new_accent = "orange"
+        self._accent_key = new_accent
+        self._save_theme_mode(getattr(self, "_theme_mode", "system"), new_accent)
+        if getattr(self, "_theme_root", None) is not None:
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+        try:
+            names = {"orange": "Sunset Orange", "blue": "Google Blue", "green": "Emerald Green", "purple": "Royal Purple", "crimson": "Crimson Red"}
+            show_toast(f"Accent: {names.get(new_accent, new_accent)}")
         except Exception:
             pass
 
@@ -7363,7 +7487,10 @@ class MyTubeApp(App):
             mode = getattr(self, "_theme_mode", "system")
             is_light = self._resolve_is_light_theme(mode)
             self._applied_is_light = is_light
+            acc_key = getattr(self, "_accent_key", "orange")
+            _, acc_hex, acc_rgba, acc_tx_l, acc_soft_l, acc_soft_d = _ACCENT_MAP.get(acc_key, _ACCENT_PRESETS[0])
             _sync_android_system_bars(is_light)
+            _sync_java_theme_prefs(mode, acc_key)
 
             Window.clearcolor = (0.961, 0.965, 0.980, 1) if is_light else (0.078, 0.078, 0.078, 1)
             root.padding = [dp(14), dp(12), dp(14), dp(12)]
@@ -7371,7 +7498,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v22.8"
+                ver_s = "v22.9"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -7380,7 +7507,7 @@ class MyTubeApp(App):
                         hdr_lbl = ch
                         break
             if hdr_lbl is not None:
-                hdr_lbl.text = f'[b][color=#F97316]>[/color]  MyTube[/b]  [size=13sp][color=#F97316]{ver_s}[/color][/size]'
+                hdr_lbl.text = f'[b][color={acc_hex}]>[/color]  MyTube[/b]  [size=13sp][color={acc_hex}]{ver_s}[/color][/size]'
                 hdr_lbl.markup = True
                 hdr_lbl.font_size = sp(21)
                 hdr_lbl.color = (0.10, 0.11, 0.15, 1) if is_light else (0.98, 0.98, 0.98, 1)
@@ -7392,7 +7519,12 @@ class MyTubeApp(App):
 
             sw = getattr(self, "theme_switch", None)
             if sw is not None:
+                sw._accent_rgba = acc_rgba
                 sw.set_mode(mode, is_light_ui=is_light, animate=False)
+            if getattr(self, "accent_bar", None) is not None:
+                self.accent_bar.set_state(acc_key, is_light_ui=is_light)
+            if getattr(self, "_accent_lbl", None) is not None:
+                self._accent_lbl.color = (0.36, 0.40, 0.48, 1) if is_light else (0.58, 0.60, 0.66, 1)
 
             for ch in list(root.children):
                 if isinstance(ch, TextInput):
@@ -7406,20 +7538,20 @@ class MyTubeApp(App):
                         ch.background_color = (0.125, 0.125, 0.125, 1)
                         ch.foreground_color = (0.96, 0.96, 0.96, 1)
                         ch.hint_text_color = (0.56, 0.56, 0.60, 1)
-                    ch.cursor_color = (0.976, 0.451, 0.086, 1)
+                    ch.cursor_color = acc_rgba
                     ch.font_size = sp(14)
                     ch.padding = [dp(12), dp(10), dp(12), dp(10)]
                     break
 
-            orange_bg = (0.976, 0.451, 0.086, 1)
+            orange_bg = acc_rgba
             if is_light:
                 card_bg = (1.0, 1.0, 1.0, 1)
                 card_bd = (0.84, 0.86, 0.90, 1)
                 card_tx = (0.12, 0.14, 0.18, 1)
                 sub_tx  = (0.20, 0.23, 0.29, 1)
-                orange_bd = (0.95, 0.52, 0.18, 0.65)
-                orange_soft = (1.0, 0.95, 0.90, 1)
-                orange_tx = (0.82, 0.34, 0.04, 1)
+                orange_bd = (acc_rgba[0], acc_rgba[1], acc_rgba[2], 0.62)
+                orange_soft = acc_soft_l
+                orange_tx = acc_tx_l
 
                 self._ym_style_btn(paste_btn, card_bg, card_bd, card_tx, h_dp=40, radius_dp=18, f_sp=13)
                 self._ym_style_btn(clear_btn, (1.0, 0.94, 0.94, 1), (0.94, 0.72, 0.72, 1), (0.76, 0.16, 0.16, 1), h_dp=40, radius_dp=18, f_sp=13)
@@ -7432,7 +7564,7 @@ class MyTubeApp(App):
                     self._ym_style_btn(getattr(self, "clip_x_btn", None), (0.90, 0.91, 0.94, 1), None, (0.25, 0.27, 0.32, 1), h_dp=32, radius_dp=14, f_sp=12)
 
                 self._ym_style_btn(getattr(self, "fetch_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
-                self._ym_style_btn(getattr(self, "ym_online_btn", None), orange_soft, (0.976, 0.451, 0.086, 0.78), orange_tx, h_dp=45, radius_dp=14, f_sp=14)
+                self._ym_style_btn(getattr(self, "ym_online_btn", None), orange_soft, (acc_rgba[0], acc_rgba[1], acc_rgba[2], 0.78), orange_tx, h_dp=45, radius_dp=14, f_sp=14)
                 self._ym_style_btn(getattr(self, "yt_beta_btn", None), (1.0, 0.93, 0.93, 1), (0.88, 0.24, 0.24, 0.80), (0.78, 0.12, 0.12, 1), h_dp=45, radius_dp=12, f_sp=14)
                 self._ym_style_btn(getattr(self, "browser_btn", None), card_bg, card_bd, card_tx, h_dp=45, radius_dp=13, f_sp=13.5)
                 self._ym_style_btn(getattr(self, "wa_btn", None), card_bg, card_bd, card_tx, h_dp=45, radius_dp=13, f_sp=13.5)
@@ -7466,7 +7598,7 @@ class MyTubeApp(App):
             else:
                 card_bg = (0.125, 0.125, 0.125, 1)
                 card_bd = (0.22, 0.22, 0.22, 1)
-                orange_bd = (0.976, 0.451, 0.086, 0.48)
+                orange_bd = (acc_rgba[0], acc_rgba[1], acc_rgba[2], 0.52)
 
                 self._ym_style_btn(paste_btn, (0.16, 0.16, 0.16, 1), card_bd, (0.95, 0.95, 0.95, 1), h_dp=40, radius_dp=18, f_sp=13)
                 self._ym_style_btn(clear_btn, (0.19, 0.13, 0.13, 1), (0.42, 0.20, 0.20, 1), (0.96, 0.65, 0.65, 1), h_dp=40, radius_dp=18, f_sp=13)
@@ -7479,12 +7611,12 @@ class MyTubeApp(App):
                     self._ym_style_btn(getattr(self, "clip_x_btn", None), (0.22, 0.22, 0.22, 1), None, (0.85, 0.85, 0.85, 1), h_dp=32, radius_dp=14, f_sp=12)
 
                 self._ym_style_btn(getattr(self, "fetch_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
-                self._ym_style_btn(getattr(self, "ym_online_btn", None), (0.17, 0.13, 0.10, 1), (0.976, 0.451, 0.086, 0.75), (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=14, f_sp=14)
+                self._ym_style_btn(getattr(self, "ym_online_btn", None), acc_soft_d, (acc_rgba[0], acc_rgba[1], acc_rgba[2], 0.75), acc_rgba, h_dp=45, radius_dp=14, f_sp=14)
                 self._ym_style_btn(getattr(self, "yt_beta_btn", None), (0.16, 0.08, 0.08, 1), (0.85, 0.22, 0.22, 0.85), (1, 1, 1, 1), h_dp=45, radius_dp=12, f_sp=14)
                 self._ym_style_btn(getattr(self, "browser_btn", None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
                 self._ym_style_btn(getattr(self, "wa_btn", None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13.5)
-                self._ym_style_btn(getattr(self, "media_lib_btn", None), (0.15, 0.11, 0.08, 1), (0.88, 0.45, 0.16, 0.65), (0.99, 0.56, 0.22, 1), h_dp=45, radius_dp=14, f_sp=12.5)
-                self._ym_style_btn(getattr(self, "audio_lib_btn", None), (0.17, 0.13, 0.10, 1), orange_bd, (0.976, 0.451, 0.086, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "media_lib_btn", None), acc_soft_d, (acc_rgba[0], acc_rgba[1], acc_rgba[2], 0.65), acc_rgba, h_dp=45, radius_dp=14, f_sp=12.5)
+                self._ym_style_btn(getattr(self, "audio_lib_btn", None), acc_soft_d, orange_bd, acc_rgba, h_dp=45, radius_dp=13, f_sp=13.5)
                 self._ym_style_btn(getattr(self, "video_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "image_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "pdf_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
@@ -8029,7 +8161,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(22.8, _ov_watchdog)
+            _t = _ov_th.Timer(22.9, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t

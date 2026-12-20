@@ -112,10 +112,10 @@ public class AppLockActivity extends Activity {
 
     private GradientDrawable roundBg(String hex, int radDp, String strokeHex, int strokeDp) {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.parseColor(hex));
+        g.setColor(Color.parseColor(ThemeSyncManager.mapSurfaceHex(this, hex)));
         g.setCornerRadius(dp(radDp));
         if (strokeHex != null && strokeDp > 0) {
-            g.setStroke(dp(strokeDp), Color.parseColor(strokeHex));
+            g.setStroke(dp(strokeDp), Color.parseColor(ThemeSyncManager.mapStrokeHex(this, strokeHex)));
         }
         return g;
     }
@@ -139,7 +139,7 @@ public class AppLockActivity extends Activity {
             float cx = w / 2f, cy = h / 2f;
             float u = dp(1);
             p.setStyle(Paint.Style.STROKE);
-            p.setColor(Color.parseColor("#FF8A2B"));
+            p.setColor(ThemeSyncManager.getAccentColor(getContext()));
             p.setStrokeWidth(3.2f * u);
             RectF arch = new RectF(cx - 10 * u, cy - 20 * u, cx + 10 * u, cy);
             cv.drawArc(arch, 180, 180, false, p);
@@ -147,7 +147,7 @@ public class AppLockActivity extends Activity {
             cv.drawLine(cx + 10 * u, cy - 10 * u, cx + 10 * u, cy - 2 * u, p);
             p.setStyle(Paint.Style.FILL);
             cv.drawRoundRect(new RectF(cx - 15 * u, cy - 4 * u, cx + 15 * u, cy + 19 * u), 5 * u, 5 * u, p);
-            p.setColor(Color.parseColor("#111318"));
+            p.setColor(ThemeSyncManager.bgColor(getContext()));
             cv.drawCircle(cx, cy + 6 * u, 3.2f * u, p);
             cv.drawRoundRect(new RectF(cx - 1.6f * u, cy + 7 * u, cx + 1.6f * u, cy + 14 * u), u, u, p);
         }
@@ -163,8 +163,7 @@ public class AppLockActivity extends Activity {
             if (w != null) {
                 w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
                 if (Build.VERSION.SDK_INT >= 21) {
-                    w.setStatusBarColor(Color.parseColor("#111318"));
-                    w.setNavigationBarColor(Color.parseColor("#111318"));
+                    ThemeSyncManager.syncSystemBars(this);
                 }
             }
         } catch (Throwable ignored) {}
@@ -187,12 +186,12 @@ public class AppLockActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.parseColor("#111318"));
+        scroll.setBackgroundColor(ThemeSyncManager.bgColor(this));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Color.parseColor("#111318"));
+        root.setBackgroundColor(ThemeSyncManager.bgColor(this));
         root.setPadding(dp(24), dp(24), dp(24), dp(24));
 
         LinearLayout iconBadge = new LinearLayout(this);
@@ -205,7 +204,7 @@ public class AppLockActivity extends Activity {
 
         TextView tvTitle = new TextView(this);
         tvTitle.setText("MyTube Locked");
-        tvTitle.setTextColor(Color.WHITE);
+        tvTitle.setTextColor(ThemeSyncManager.textPrimary(this));
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setGravity(Gravity.CENTER);
@@ -218,6 +217,7 @@ public class AppLockActivity extends Activity {
         }
 
         scroll.addView(root);
+        ThemeSyncManager.rethemeTextTree(scroll, this);
         setContentView(scroll);
 
         if (activeMode == AppLockManager.MODE_PERSONAL && AppLockManager.getLockoutRemainingSec(this) > 0) {
