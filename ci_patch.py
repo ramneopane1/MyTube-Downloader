@@ -398,6 +398,68 @@ def patch_gradle_for_vlc():
         except Exception as e:
             print(f"[PATCH] Skipped gradle {gf}: {e}", flush=True)
 
+def _tune_gradle_memory():
+    for gp in sorted(set(glob.glob(".buildozer/android/platform/build-*/dists/*/gradle.properties"))):
+        try:
+            txt = open(gp, encoding="utf-8", errors="ignore").read()
+            if "-Xmx4096m" not in txt:
+                if "org.gradle.jvmargs=" in txt:
+                    txt = re.sub(r"(?m)^org\.gradle\.jvmargs=.*$", "org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m", txt)
+                else:
+                    txt = txt.rstrip() + "\norg.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m\n"
+                open(gp, "w", encoding="utf-8").write(txt)
+                print(f"[PATCH] Boosted Gradle JVM heap in {gp}", flush=True)
+        except Exception as e:
+            print(f"[PATCH] Skipped gradle.properties {gp}: {e}", flush=True)
+
+
+def _try_direct_gradle_with_stacktrace():
+    import shutil
+    gws = sorted(glob.glob(".buildozer/android/platform/build-*/dists/*/gradlew"))
+    if not gws:
+        return False
+    dist_dir = os.path.dirname(gws[0])
+    _tune_gradle_memory()
+    print(f"[PATCH] Running direct Gradle recovery with --stacktrace in {dist_dir}...", flush=True)
+    dk = os.path.expanduser("~/.android/debug.keystore")
+    if os.path.exists(dk):
+        try:
+            os.remove(dk)
+            print("[PATCH] Removed cached ~/.android/debug.keystore for clean regeneration", flush=True)
+        except Exception:
+            pass
+    r = subprocess.run(
+        ["bash", "./gradlew", "assembleDebug", "--no-daemon", "--stacktrace", "--info"],
+        cwd=dist_dir,
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode == 0:
+        apks = sorted(glob.glob(os.path.join(dist_dir, "build/outputs/apk/debug/*.apk")), key=os.path.getmtime, reverse=True)
+        if apks:
+            os.makedirs("bin", exist_ok=True)
+            dst = os.path.join("bin", os.path.basename(apks[0]))
+            shutil.copy2(apks[0], dst)
+            print(f"[PATCH] Direct Gradle recovery SUCCEEDED -> {dst}", flush=True)
+            return True
+    print("[PATCH] === GRADLE --stacktrace FAILURE DETAILS ===", flush=True)
+    combined = (r.stdout or "") + "\n" + (r.stderr or "")
+    lines = combined.splitlines()
+    shown = 0
+    for i, ln in enumerate(lines):
+        if any(k in ln for k in ("FAILURE:", "* What went wrong:", "Caused by:", "Exception:", "Error:", "Execution failed for task", "ZipException", "No space", "OutOfMemory", "Unable to", "Could not", "packageDebug")):
+            for j in range(max(0, i), min(len(lines), i + 4)):
+                print(lines[j], flush=True)
+                shown += 1
+            if shown >= 120:
+                break
+    if shown == 0:
+        for ln in lines[-80:]:
+            print(ln, flush=True)
+    print("[PATCH] === END GRADLE --stacktrace ===", flush=True)
+    return False
+
 def main():
     os.environ.pop("PIP_NO_BINARY", None)
     ensure_java17()
@@ -408,14 +470,19 @@ def main():
     patch_android_manifests()
     patch_gradle_for_vlc()
     cmd = ["buildozer", "-v", "android", "debug"]
-    for attempt in range(1, 5):
+    for attempt in range(1, 3):
         print(f"[PATCH] Starting Buildozer attempt {attempt}...", flush=True)
         ensure_java17()
         install_req_sanitizer()
         ensure_libcxx_shared()
         patch_android_manifests()
         patch_gradle_for_vlc()
+        _tune_gradle_memory()
         res = subprocess.run(cmd, env=os.environ.copy())
+        if res.returncode != 0 and _try_direct_gradle_with_stacktrace():
+            if manifest_has_components() and apk_has_libcxx():
+                print("[PATCH] Recovered APK via direct Gradle build!", flush=True)
+                return
         if res.returncode == 0:
             if manifest_has_components() and apk_has_libcxx():
                 print("[PATCH] Buildozer SUCCEEDED with all custom components!", flush=True)
