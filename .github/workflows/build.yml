@@ -138,29 +138,29 @@ jobs:
 
       - name: Enforce Standard Task Retention & FileProvider Cache Paths
         run: |
-          python3 -c '
+          python3 - << "ENFORCE_EOF"
           import os, re, glob, shutil, subprocess
           fp_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<paths>\n    <cache-path name=\"apk_updates\" path=\"apk_updates/\" />\n    <cache-path name=\"cache\" path=\".\" />\n    <files-path name=\"files\" path=\".\" />\n    <external-files-path name=\"external_files\" path=\".\" />\n    <external-path name=\"external\" path=\".\" />\n</paths>\n"
           rebuilt = False
+          bg_backups = {}
           for gw in glob.glob(".buildozer/android/platform/build-*/dists/*/gradlew"):
               dist_dir = os.path.dirname(gw)
               xml_dir = os.path.join(dist_dir, "src/main/res/xml")
               os.makedirs(xml_dir, exist_ok=True)
-              bg_path = os.path.join(dist_dir, "build.gradle")
-              if os.path.isfile(bg_path):
-                  bg_orig = open(bg_path, encoding="utf-8").read()
-                  bg_upd = bg_orig
-                  if "debuggable false" not in bg_upd and "buildTypes {" in bg_upd:
-                      bg_upd = bg_upd.replace("buildTypes {", "buildTypes {\n        debug { debuggable false }", 1)
-                  if "checkReleaseBuilds" not in bg_upd and "buildTypes {" in bg_upd:
-                      bg_upd = bg_upd.replace("buildTypes {", "lint { checkReleaseBuilds = false; abortOnError = false }\n    buildTypes {", 1)
-                  if bg_upd != bg_orig:
-                      open(bg_path, "w", encoding="utf-8").write(bg_upd)
-                      rebuilt = True
               fp_path = os.path.join(xml_dir, "file_paths.xml")
               if not os.path.isfile(fp_path) or open(fp_path, encoding="utf-8").read() != fp_xml:
                   open(fp_path, "w", encoding="utf-8").write(fp_xml)
                   rebuilt = True
+              bg_path = os.path.join(dist_dir, "build.gradle")
+              if os.path.isfile(bg_path):
+                  bg_raw = open(bg_path, encoding="utf-8").read()
+                  bg_clean = re.sub(r"[ \t]*lint\s*\{[^\n]*checkReleaseBuilds[^\n]*\}\n?", "", bg_raw)
+                  bg_clean = re.sub(r"[ \t]*debug\s*\{\s*debuggable\s+false\s*\}\n?", "", bg_clean)
+                  bg_backups[bg_path] = bg_clean
+                  if "buildTypes {" in bg_clean:
+                      bg_patched = bg_clean.replace("buildTypes {", "buildTypes {\n        debug { debuggable false }", 1)
+                      open(bg_path, "w", encoding="utf-8").write(bg_patched)
+                      rebuilt = True
           for root, _, files in os.walk(".buildozer"):
               for fn in files:
                   if fn in ("AndroidManifest.xml", "AndroidManifest.tmpl.xml"):
@@ -172,16 +172,23 @@ jobs:
                           open(p, "w", encoding="utf-8").write(upd)
                           if fn == "AndroidManifest.xml":
                               rebuilt = True
-          if rebuilt:
-              for gw in glob.glob(".buildozer/android/platform/build-*/dists/*/gradlew"):
-                  dist_dir = os.path.dirname(gw)
-                  subprocess.run(["bash", "./gradlew", "assembleDebug", "-x", "lintVitalDebug"], cwd=dist_dir, check=True)
-                  built = glob.glob(os.path.join(dist_dir, "build/outputs/apk/debug/*.apk"))
-                  if built:
-                      for dst in glob.glob("bin/*.apk"):
-                          if "unsigned" not in dst:
-                              shutil.copy2(built[0], dst)
-          '
+          try:
+              if rebuilt:
+                  for gw in glob.glob(".buildozer/android/platform/build-*/dists/*/gradlew"):
+                      dist_dir = os.path.dirname(gw)
+                      subprocess.run(["bash", "./gradlew", "assembleDebug", "-x", "lintVitalDebug"], cwd=dist_dir, check=True)
+                      built = glob.glob(os.path.join(dist_dir, "build/outputs/apk/debug/*.apk"))
+                      if built:
+                          for dst in glob.glob("bin/*.apk"):
+                              if "unsigned" not in dst:
+                                  shutil.copy2(built[0], dst)
+          finally:
+              for bg_path, bg_clean in bg_backups.items():
+                  try:
+                      open(bg_path, "w", encoding="utf-8").write(bg_clean)
+                  except Exception:
+                      pass
+          ENFORCE_EOF
       - name: Sign APK with Permanent Keystore
         run: |
           set -e
@@ -200,7 +207,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v24.8.apk"
+          OUT_APK="bin/MyTube_v24.9.apk"
           "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
             "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
@@ -218,7 +225,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v24.8"
+          TAG="v24.9"
           REL_APK="bin/MyTube_${TAG}.apk"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true
