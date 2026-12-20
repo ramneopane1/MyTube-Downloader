@@ -239,6 +239,14 @@ public class ThemeSyncManager {
         return r >= 120 && r <= 209 && g >= 120 && g <= 209 && b >= 120 && b <= 209 && spread <= 45;
     }
 
+    private static boolean isLightBgColor(int col) {
+        if (Color.alpha(col) < 200) return false;
+        int r = Color.red(col);
+        int g = Color.green(col);
+        int b = Color.blue(col);
+        return (r * 299 + g * 587 + b * 114) >= 195000;
+    }
+
     private static int mapDarkSurfaceColor(Context ctx, int color, boolean isThinDivider) {
         int a = Color.alpha(color);
         if (a < 220) return color;
@@ -275,7 +283,7 @@ public class ThemeSyncManager {
                 @Override
                 public void onGlobalLayout() {
                     long now = SystemClock.uptimeMillis();
-                    if (now - lastRun[0] < 220L) return;
+                    if (now - lastRun[0] < 160L) return;
                     lastRun[0] = now;
                     applyUniversalTree(root, act);
                 }
@@ -300,6 +308,7 @@ public class ThemeSyncManager {
         if (v == null) return;
         boolean nowBlackBox = inBlackBox;
         boolean hasColoredOwnBg = false;
+        boolean hasLightOwnBg = false;
 
         Drawable bg = v.getBackground();
         if (bg instanceof ColorDrawable) {
@@ -312,11 +321,11 @@ public class ThemeSyncManager {
                 int mapped = mapDarkSurfaceColor(ctx, col, thin);
                 if (mapped != col) {
                     v.setBackgroundColor(mapped);
-                } else if (Color.alpha(col) >= 200) {
-                    int r = Color.red(col), g = Color.green(col), b = Color.blue(col);
-                    if (Math.max(r, Math.max(g, b)) < 200) {
-                        hasColoredOwnBg = true;
-                    }
+                }
+                if (isLightBgColor(mapped)) {
+                    hasLightOwnBg = true;
+                } else if (Color.alpha(mapped) >= 200) {
+                    hasColoredOwnBg = true;
                 }
             }
         } else if (bg instanceof GradientDrawable && Build.VERSION.SDK_INT >= 24 && !nowBlackBox) {
@@ -331,11 +340,11 @@ public class ThemeSyncManager {
                         if (light && mapped == Color.WHITE) {
                             gd.setStroke(Math.max(1, Math.round(density)), border);
                         }
-                    } else if (Color.alpha(col) >= 200) {
-                        int r = Color.red(col), g = Color.green(col), b = Color.blue(col);
-                        if (Math.max(r, Math.max(g, b)) < 200) {
-                            hasColoredOwnBg = true;
-                        }
+                    }
+                    if (isLightBgColor(mapped)) {
+                        hasLightOwnBg = true;
+                    } else if (Color.alpha(mapped) >= 200) {
+                        hasColoredOwnBg = true;
                     }
                 }
             } catch (Throwable ignored) {}
@@ -345,9 +354,15 @@ public class ThemeSyncManager {
             TextView tv = (TextView) v;
             int col = tv.getCurrentTextColor();
             int rgb = col & 0x00FFFFFF;
-            if (isOrangeAccentRgb(rgb)) {
+            if (v instanceof Button) {
+                if (light && hasLightOwnBg && isLightTextRgb(rgb)) {
+                    tv.setTextColor(pri);
+                } else if (hasColoredOwnBg && rgb == (pri & 0x00FFFFFF)) {
+                    tv.setTextColor(Color.WHITE);
+                }
+            } else if (isOrangeAccentRgb(rgb)) {
                 tv.setTextColor(acc);
-            } else if (light && !hasColoredOwnBg && !(v instanceof Button)) {
+            } else if (light && !hasColoredOwnBg) {
                 if (isLightTextRgb(rgb)) {
                     tv.setTextColor(pri);
                 } else if (isMutedTextRgb(rgb)) {
