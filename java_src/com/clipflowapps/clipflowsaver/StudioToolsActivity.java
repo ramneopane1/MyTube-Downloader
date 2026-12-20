@@ -2684,6 +2684,124 @@ private void runTrimPro(final File src, final String dispName, final long startM
         return TextUtils.join(",", f);
     }
 
+    private static class ProSlimSliderView extends View {
+        interface Listener {
+            void onChanged(int progress, boolean fromUser);
+            void onStartDrag();
+        }
+
+        private int max = 12;
+        private int progress = 6;
+        private int centerMark = 6;
+        private int accentCol = Color.parseColor("#F97316");
+        private int trackCol = Color.parseColor("#CBD5E1");
+        private boolean dragging = false;
+        private Listener listener;
+
+        private final Paint pTrack = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pThumb = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pThumbStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rTmp = new RectF();
+        private final float d;
+
+        ProSlimSliderView(Context ctx, int maxVal, int initVal, int centerVal) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            max = Math.max(1, maxVal);
+            progress = Math.max(0, Math.min(max, initVal));
+            centerMark = centerVal;
+            boolean light = ThemeSyncManager.isLight(ctx);
+            accentCol = ThemeSyncManager.getAccentColor(ctx);
+            trackCol = light ? Color.parseColor("#DCE3EE") : Color.parseColor("#2A3447");
+
+            pTrack.setColor(trackCol);
+            pFill.setColor(accentCol);
+            pMark.setColor(light ? Color.parseColor("#94A3B8") : Color.parseColor("#64748B"));
+            pHalo.setColor(Color.argb(46, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)));
+            pThumb.setColor(Color.WHITE);
+            pThumbStroke.setColor(accentCol);
+            pThumbStroke.setStyle(Paint.Style.STROKE);
+            pThumbStroke.setStrokeWidth(2.4f * d);
+        }
+
+        void setListener(Listener l) { listener = l; }
+
+        void setProgress(int p) {
+            int np = Math.max(0, Math.min(max, p));
+            if (np != progress) {
+                progress = np;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float pad = 12f * d;
+            float l = pad;
+            float r = Math.max(l + 10f * d, getWidth() - pad);
+            float cy = getHeight() * 0.5f;
+            float trH = 4.2f * d;
+
+            rTmp.set(l, cy - trH * 0.5f, r, cy + trH * 0.5f);
+            c.drawRoundRect(rTmp, trH * 0.5f, trH * 0.5f, pTrack);
+
+            if (centerMark > 0 && centerMark < max) {
+                float mx = l + (r - l) * ((float) centerMark / (float) max);
+                c.drawCircle(mx, cy, 2.4f * d, pMark);
+            }
+
+            float tx = l + (r - l) * ((float) progress / (float) max);
+            rTmp.set(l, cy - trH * 0.5f, tx, cy + trH * 0.5f);
+            c.drawRoundRect(rTmp, trH * 0.5f, trH * 0.5f, pFill);
+
+            float haloR = dragging ? 13.5f * d : 10.5f * d;
+            float thumbR = dragging ? 8.2f * d : 7.0f * d;
+            c.drawCircle(tx, cy, haloR, pHalo);
+            c.drawCircle(tx, cy, thumbR, pThumb);
+            c.drawCircle(tx, cy, thumbR, pThumbStroke);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            float pad = 12f * d;
+            float l = pad;
+            float r = Math.max(l + 10f * d, getWidth() - pad);
+            int act = ev.getAction();
+            if (act == MotionEvent.ACTION_DOWN) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                dragging = true;
+                if (listener != null) listener.onStartDrag();
+                updateFromX(ev.getX(), l, r);
+                return true;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                if (dragging) updateFromX(ev.getX(), l, r);
+                return true;
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                invalidate();
+                return true;
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void updateFromX(float x, float l, float r) {
+            float f = Math.max(0f, Math.min(1f, (x - l) / Math.max(1f, r - l)));
+            int np = Math.round(f * max);
+            if (np != progress) {
+                progress = np;
+                invalidate();
+                if (listener != null) listener.onChanged(progress, true);
+            } else {
+                invalidate();
+            }
+        }
+    }
+
     private void showProAudioFxDialog(final File src, final String dispName, final boolean delAfter) {
         saveActiveEditSession(MODE_FX, src, dispName, delAfter, 0L, 0L);
         final long durMs = getDurationMs(src);
@@ -2853,14 +2971,8 @@ private void runTrimPro(final File src, final String dispName, final long startM
         pitchHead.addView(pitchValTv);
         sliderCard.addView(pitchHead);
 
-        final android.widget.SeekBar pitchSeek = new android.widget.SeekBar(this);
-        pitchSeek.setMax(12);
-        pitchSeek.setProgress(pitchSemi[0] + 6);
-        if (Build.VERSION.SDK_INT >= 21) {
-            pitchSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(accCol));
-            pitchSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(accCol));
-        }
-        sliderCard.addView(pitchSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final ProSlimSliderView pitchSeek = new ProSlimSliderView(this, 12, pitchSemi[0] + 6, 6);
+        sliderCard.addView(pitchSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
 
         LinearLayout speedHead = new LinearLayout(this);
         speedHead.setOrientation(LinearLayout.HORIZONTAL);
@@ -2878,14 +2990,8 @@ private void runTrimPro(final File src, final String dispName, final long startM
         speedHead.addView(speedValTv);
         sliderCard.addView(speedHead);
 
-        final android.widget.SeekBar speedSeek = new android.widget.SeekBar(this);
-        speedSeek.setMax(16);
-        speedSeek.setProgress((speedPct[0] - 70) / 5);
-        if (Build.VERSION.SDK_INT >= 21) {
-            speedSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(accCol));
-            speedSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(accCol));
-        }
-        sliderCard.addView(speedSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final ProSlimSliderView speedSeek = new ProSlimSliderView(this, 16, (speedPct[0] - 70) / 5, 6);
+        sliderCard.addView(speedSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
 
         LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sclp.setMargins(0, 0, 0, dp(10));
@@ -2916,12 +3022,35 @@ private void runTrimPro(final File src, final String dispName, final long startM
 
         final Runnable refreshUi = () -> {
             for (int i = 0; i < presetKeys.length; i++) {
-                setBtnHex(presetBtns[i], presetKeys[i].equals(curPreset[0]) ? accHex : offHex);
+                boolean on = presetKeys[i].equals(curPreset[0]);
+                GradientDrawable g = new GradientDrawable();
+                g.setCornerRadius(dp(18));
+                if (on) {
+                    g.setColor(accCol);
+                    presetBtns[i].setTextColor(Color.WHITE);
+                } else {
+                    g.setColor(cardCol);
+                    g.setStroke(dp(1), borderCol);
+                    presetBtns[i].setTextColor(priCol);
+                }
+                presetBtns[i].setBackground(g);
             }
-            setBtnHex(bBass, optBass[0] ? "#7B1FA2" : offHex);
-            setBtnHex(bRev, optReverb[0] ? "#1976D2" : offHex);
-            setBtnHex(b8d, opt8d[0] ? "#C2185B" : offHex);
-            setBtnHex(bMast, optMaster[0] ? "#2E7D32" : offHex);
+            Button[] dBtns = new Button[]{bBass, bRev, b8d, bMast};
+            boolean[] dOn = new boolean[]{optBass[0], optReverb[0], opt8d[0], optMaster[0]};
+            int[] dCols = new int[]{Color.parseColor("#7B1FA2"), Color.parseColor("#1976D2"), Color.parseColor("#C2185B"), Color.parseColor("#2E7D32")};
+            for (int i = 0; i < dBtns.length; i++) {
+                GradientDrawable g = new GradientDrawable();
+                g.setCornerRadius(dp(16));
+                if (dOn[i]) {
+                    g.setColor(dCols[i]);
+                    dBtns[i].setTextColor(Color.WHITE);
+                } else {
+                    g.setColor(cardCol);
+                    g.setStroke(dp(1), borderCol);
+                    dBtns[i].setTextColor(secCol);
+                }
+                dBtns[i].setBackground(g);
+            }
             pitchValTv.setText(pitchSemi[0] == 0 ? "0 st (Normal)" : ((pitchSemi[0] > 0 ? "+" : "") + pitchSemi[0] + " st"));
             speedValTv.setText(String.format(Locale.US, "%.2fx", speedPct[0] / 100.0));
         };
@@ -2961,26 +3090,24 @@ private void runTrimPro(final File src, final String dispName, final long startM
         b8d.setOnClickListener(v -> { stopPreview.run(); opt8d[0] = !opt8d[0]; refreshUi.run(); });
         bMast.setOnClickListener(v -> { stopPreview.run(); optMaster[0] = !optMaster[0]; refreshUi.run(); });
 
-        pitchSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean fromUser) {
+        pitchSeek.setListener(new ProSlimSliderView.Listener() {
+            @Override public void onChanged(int p, boolean fromUser) {
                 if (fromUser) {
                     pitchSemi[0] = p - 6;
                     refreshUi.run();
                 }
             }
-            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { stopPreview.run(); }
-            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStartDrag() { stopPreview.run(); }
         });
 
-        speedSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean fromUser) {
+        speedSeek.setListener(new ProSlimSliderView.Listener() {
+            @Override public void onChanged(int p, boolean fromUser) {
                 if (fromUser) {
                     speedPct[0] = 70 + p * 5;
                     refreshUi.run();
                 }
             }
-            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { stopPreview.run(); }
-            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+            @Override public void onStartDrag() { stopPreview.run(); }
         });
         refreshUi.run();
 
