@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v23.0_click_guard]
+            try:  # [v23.1_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -4251,7 +4251,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="23.0"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="23.1"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4275,7 +4275,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "23.0")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "23.1")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5587,7 +5587,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "23.0.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "23.1.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5663,7 +5663,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v23.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v23.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -7187,12 +7187,16 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v23.0"
-        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
+        self.title = "MyTube Downloader v23.1"
+        outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=True, bar_width=dp(3), scroll_type=["bars", "content"])
+        root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
+        root.bind(minimum_height=lambda inst, mh: setattr(inst, "height", max(mh, outer_scroll.height)))
+        outer_scroll.bind(height=lambda inst, h: setattr(root, "height", max(root.minimum_height, h)))
+        outer_scroll.add_widget(root)
         self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v23.0", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v23.1", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7216,7 +7220,7 @@ class MyTubeApp(App):
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
         root.add_widget(self.overlay_btn)
 
-        self.url_input = TextInput(hint_text="Link paste karo, Share karo, ya Browser kholo...", multiline=True, size_hint_y=None, height=dp(80), font_size="16sp", padding=[dp(12), dp(10)])
+        self.url_input = TextInput(hint_text="Link paste karo...", multiline=True, size_hint_y=None, height=dp(64), font_size="15sp", padding=[dp(12), dp(10)])
         self.url_input.bind(text=lambda _, v: self.on_url_text_change(v))
         root.add_widget(self.url_input)
 
@@ -7323,7 +7327,7 @@ class MyTubeApp(App):
         self.stop_btn.bind(on_release=lambda *_: self.stop_all_downloads())
         root.add_widget(self.stop_btn)
 
-        self.status_lbl = Label(text="Ready! Link paste karo, Share karo, ya Google Browser kholo.", size_hint_y=None, height=dp(120), font_size="14sp", halign="center", valign="middle")
+        self.status_lbl = Label(text="", size_hint_y=None, height=0, opacity=0, font_size="12.5sp", halign="center", valign="middle")
         self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
 
         # === Persistent Floating Mini-Player Bar (v17.8) ===
@@ -7352,7 +7356,7 @@ class MyTubeApp(App):
             _ThWin.bind(focus=lambda _w, val: Clock.schedule_once(lambda *_: self._refresh_system_theme_if_needed(True), 0.05) if val else None)
         except Exception:
             pass
-        return root
+        return outer_scroll
 
 
     def open_device_audio_library(self):
@@ -7629,12 +7633,12 @@ class MyTubeApp(App):
             _sync_java_theme_prefs(mode, acc_key)
 
             Window.clearcolor = (0.961, 0.965, 0.980, 1) if is_light else (0.078, 0.078, 0.078, 1)
-            root.padding = [dp(14), dp(12), dp(14), dp(12)]
-            root.spacing = dp(9)
+            root.padding = [dp(14), dp(14), dp(14), dp(16)]
+            root.spacing = dp(6.5)
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v23.0"
+                ver_s = "v23.1"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -7709,7 +7713,7 @@ class MyTubeApp(App):
                 self._ym_style_btn(getattr(self, "video_lib_btn", None), card_bg, orange_bd, card_tx, h_dp=44, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "image_lib_btn", None), card_bg, orange_bd, card_tx, h_dp=44, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "pdf_lib_btn", None), card_bg, orange_bd, card_tx, h_dp=44, radius_dp=13, f_sp=13)
-                self._ym_style_btn(getattr(self, "downloads_btn", None), (1.0, 0.97, 0.93, 1), orange_bd, (0.58, 0.28, 0.05, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "downloads_btn", None), orange_soft, orange_bd, orange_tx, h_dp=44, radius_dp=13, f_sp=13.5)
                 self._ym_style_btn(getattr(self, "update_btn", None), card_bg, card_bd, sub_tx, h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "studio_btn", None), card_bg, card_bd, sub_tx, h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "locker_btn", None), card_bg, card_bd, card_tx, h_dp=45, radius_dp=13, f_sp=13)
@@ -7756,7 +7760,7 @@ class MyTubeApp(App):
                 self._ym_style_btn(getattr(self, "video_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "image_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "pdf_lib_btn", None), card_bg, orange_bd, (0.95, 0.95, 0.95, 1), h_dp=44, radius_dp=13, f_sp=13)
-                self._ym_style_btn(getattr(self, "downloads_btn", None), (0.15, 0.125, 0.105, 1), orange_bd, (0.99, 0.86, 0.74, 1), h_dp=45, radius_dp=13, f_sp=13.5)
+                self._ym_style_btn(getattr(self, "downloads_btn", None), acc_soft_d, orange_bd, acc_rgba, h_dp=44, radius_dp=13, f_sp=13.5)
                 self._ym_style_btn(getattr(self, "update_btn", None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "studio_btn", None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "locker_btn", None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13)
@@ -7858,11 +7862,13 @@ class MyTubeApp(App):
                     box.height = n_sh * dp(60) + max(0, n_sh - 1) * dp(6)
                     box.opacity = 1
                 if cnt > 3:
-                    self.status_lbl.height = dp(34)
+                    self.status_lbl.height = dp(32)
+                    self.status_lbl.opacity = 1
                     self.status_lbl.text = f"+ {cnt - 3} aur downloads queue mein chal rahe hain..."
                 else:
-                    self.status_lbl.height = dp(32)
-                    self.status_lbl.text = f"Active Downloads: {cnt} (X tap karke kisi ek ko rokein)"
+                    self.status_lbl.height = 0
+                    self.status_lbl.opacity = 0
+                    self.status_lbl.text = ""
             else:
                 self.stop_btn.height = 0; self.stop_btn.opacity = 0; self.stop_btn.disabled = True
                 if box is not None:
@@ -7871,8 +7877,15 @@ class MyTubeApp(App):
                     box.opacity = 0
                 if cmap is not None:
                     cmap.clear()
-                self.status_lbl.height = dp(120)
-                if fallback_msg: self.status_lbl.text = fallback_msg
+                _fm = str(fallback_msg or "").strip()
+                if _fm and ("fail" in _fm.lower() or "error" in _fm.lower()):
+                    self.status_lbl.text = _fm
+                    self.status_lbl.height = dp(40)
+                    self.status_lbl.opacity = 1
+                else:
+                    self.status_lbl.text = ""
+                    self.status_lbl.height = 0
+                    self.status_lbl.opacity = 0
         Clock.schedule_once(_ui, 0)
 
     def stop_all_downloads(self):
@@ -8363,7 +8376,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(23.0, _ov_watchdog)
+            _t = _ov_th.Timer(23.1, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
@@ -9496,13 +9509,23 @@ class MyTubeApp(App):
             Clock.schedule_once(lambda *_: self.show_quality_popup(url, title, thumb, all_items, used_client, meta, custom_headers=custom_headers))
 
     def set_status(self, msg, enable_btn=False):
-        if self.active_download_count() == 0: self.status_lbl.text = msg
+        if self.active_download_count() == 0:
+            _m = str(msg or "").strip()
+            _ml = _m.lower()
+            if (not _m) or _ml.startswith("ready") or ("link paste karo" in _ml) or ("quality chuno" in _ml) or ("stop kar diya" in _ml):
+                self.status_lbl.text = ""
+                self.status_lbl.height = 0
+                self.status_lbl.opacity = 0
+            else:
+                self.status_lbl.text = _m
+                self.status_lbl.height = dp(38)
+                self.status_lbl.opacity = 1
         if enable_btn: self.fetch_btn.disabled = False
 
     def show_quality_popup(self, url, title, thumb, items, used_client, meta, custom_headers=None):
         self.fetch_btn.disabled = False
         self.reopen_btn.height = dp(48); self.reopen_btn.opacity = 1; self.reopen_btn.disabled = False
-        if self.active_download_count() == 0: self.status_lbl.text = "Quality chuno!"
+        if self.active_download_count() == 0: self.set_status("")
         box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(12))
         if thumb: box.add_widget(AsyncImage(source=thumb, size_hint_y=None, height=dp(145)))
         t_lbl = Label(text=title[:70], size_hint_y=None, height=dp(44), font_size="14sp", halign="center")

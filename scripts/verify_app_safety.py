@@ -482,6 +482,10 @@ for _tf in ("PrivateLockerActivity.java", "StudioToolsActivity.java", "WhatsAppS
     if _tp.exists() and "ThemeSyncManager.attachLiveThemeObserver(" not in read(_tp):
         err(_tf, "Missing ThemeSyncManager.attachLiveThemeObserver() hook")
 
+# 27. Home ScrollView top-clipping protection guard
+if (ROOT / "main.py").exists() and "outer_scroll = ScrollView(" not in read(ROOT / "main.py"):
+    err("main.py", "Missing outer_scroll ScrollView wrapper preventing Home top-header clipping")
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:
