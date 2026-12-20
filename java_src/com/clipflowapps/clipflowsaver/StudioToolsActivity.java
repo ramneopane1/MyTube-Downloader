@@ -73,6 +73,7 @@ public class StudioToolsActivity extends Activity {
     private static final String MODE_STATUS = "status";
     private static final String MODE_MP3 = "mp3";
     private static final String MODE_TRIM = "trim";
+    private static final String MODE_FX = "fx";
 
     private static final String FILTER_AUDIO = "audio";
     private static final String FILTER_VIDEO = "video";
@@ -256,7 +257,7 @@ public class StudioToolsActivity extends Activity {
     private String libDir = "";
     private volatile String lastFfmpegErr = "";
 
-    private Button tabStatus, tabMp3, tabTrim;
+    private Button tabStatus, tabMp3, tabTrim, tabFx;
     private LinearLayout filterRow;
     private Button fltAudio, fltVideo, fltAll;
     private Button permBtn;
@@ -314,20 +315,30 @@ public class StudioToolsActivity extends Activity {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabStatus = makeBtn("30s Status", "#1976D2");
-        tabMp3 = makeBtn("Vid → MP3", "#1C2331");
-        tabTrim = makeBtn("Trim / Ring", "#1C2331");
+        tabMp3 = makeBtn("Vid→MP3", "#1C2331");
+        tabTrim = makeBtn("Trim/Ring", "#1C2331");
+        tabFx = makeBtn("Pro FX", "#1C2331");
+
+        for (Button tb : new Button[]{tabStatus, tabMp3, tabTrim, tabFx}) {
+            tb.setTextSize(11.5f);
+            tb.setPadding(dp(2), 0, dp(2), 0);
+        }
 
         tabStatus.setOnClickListener(v -> switchMode(MODE_STATUS));
         tabMp3.setOnClickListener(v -> switchMode(MODE_MP3));
         tabTrim.setOnClickListener(v -> switchMode(MODE_TRIM));
+        tabFx.setOnClickListener(v -> switchMode(MODE_FX));
 
         tabs.addView(tabStatus, new LinearLayout.LayoutParams(0, dp(38), 1f));
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        lp2.setMargins(dp(6), 0, 0, 0);
+        lp2.setMargins(dp(4), 0, 0, 0);
         tabs.addView(tabMp3, lp2);
         LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, dp(38), 1f);
-        lp3.setMargins(dp(6), 0, 0, 0);
+        lp3.setMargins(dp(4), 0, 0, 0);
         tabs.addView(tabTrim, lp3);
+        LinearLayout.LayoutParams lp4 = new LinearLayout.LayoutParams(0, dp(38), 1f);
+        lp4.setMargins(dp(4), 0, 0, 0);
+        tabs.addView(tabFx, lp4);
         root.addView(tabs);
 
         Button pickGalleryBtn = makeBtn("+ Gallery / Apps / File Manager Se Chuno", "#00695C");
@@ -609,16 +620,20 @@ public class StudioToolsActivity extends Activity {
         setBtnHex(tabStatus, MODE_STATUS.equals(m) ? "#1976D2" : "#1C2331");
         setBtnHex(tabMp3, MODE_MP3.equals(m) ? "#2E7D32" : "#1C2331");
         setBtnHex(tabTrim, MODE_TRIM.equals(m) ? "#7B1FA2" : "#1C2331");
+        setBtnHex(tabFx, MODE_FX.equals(m) ? "#C2185B" : "#1C2331");
 
-        filterRow.setVisibility(MODE_TRIM.equals(m) ? View.VISIBLE : View.GONE);
+        boolean dualMedia = MODE_TRIM.equals(m) || MODE_FX.equals(m);
+        filterRow.setVisibility(dualMedia ? View.VISIBLE : View.GONE);
         updateFilterButtons();
 
         if (MODE_STATUS.equals(m)) {
-            descTv.setText("Video preview dekhein aur 1 tap mein 30-30 second ke WhatsApp Status clips banayein.");
+            descTv.setText("Video preview dekhein, 30s WhatsApp Status clips ya apni marzi ka custom video cut banayein.");
         } else if (MODE_MP3.equals(m)) {
             descTv.setText("Video preview dekhein aur turant high-quality MP3/Audio gaane mein badlein.");
+        } else if (MODE_FX.equals(m)) {
+            descTv.setText("Hi-Fi Studio FX: Slowed+Reverb, 8D Audio, Lofi, Pitch/Speed, Voice Cleaner aur -14 LUFS Mastering.");
         } else {
-            descTv.setText("Ungli se cutter adjust karke Audio/Video sun aur dekh kar Ringtone ya Clip kaatein.");
+            descTv.setText("Pro Studio Trimmer: Audio aur Video dono ko filmstrip/waveform se exact cut karein.");
         }
         scanFilesAndRender();
     }
@@ -639,7 +654,7 @@ public class StudioToolsActivity extends Activity {
     // Tool-specific Native Chooser showing ALL related apps (Video apps / Audio apps / File Manager)
     private void openRelatedAppsChooser() {
         try {
-            if (MODE_TRIM.equals(mode) && FILTER_AUDIO.equals(trimFilter)) {
+            if ((MODE_TRIM.equals(mode) || MODE_FX.equals(mode)) && FILTER_AUDIO.equals(trimFilter)) {
                 Intent getAud = new Intent(Intent.ACTION_GET_CONTENT);
                 getAud.addCategory(Intent.CATEGORY_OPENABLE);
                 getAud.setType("audio/*");
@@ -647,7 +662,7 @@ public class StudioToolsActivity extends Activity {
                 Intent chooser = Intent.createChooser(getAud, "Audio Apps / Music / File Manager Chunein");
                 chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{pickAud});
                 startActivityForResult(chooser, REQ_PICK_MEDIA);
-            } else if (MODE_TRIM.equals(mode) && FILTER_ALL.equals(trimFilter)) {
+            } else if ((MODE_TRIM.equals(mode) || MODE_FX.equals(mode)) && FILTER_ALL.equals(trimFilter)) {
                 Intent getAny = new Intent(Intent.ACTION_GET_CONTENT);
                 getAny.addCategory(Intent.CATEGORY_OPENABLE);
                 getAny.setType("*/*");
@@ -672,7 +687,7 @@ public class StudioToolsActivity extends Activity {
             try {
                 Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
                 fb.addCategory(Intent.CATEGORY_OPENABLE);
-                fb.setType(MODE_TRIM.equals(mode) ? "*/*" : "video/*");
+                fb.setType((MODE_TRIM.equals(mode) || MODE_FX.equals(mode)) ? "*/*" : "video/*");
                 startActivityForResult(Intent.createChooser(fb, "App Chunein"), REQ_PICK_MEDIA);
             } catch (Throwable ignored) {
                 Toast.makeText(this, "Picker open nahi ho paya", Toast.LENGTH_SHORT).show();
@@ -682,7 +697,7 @@ public class StudioToolsActivity extends Activity {
 
     private void scanFilesAndRender() {
         countTv.setText("Files scan ho rahi hain...");
-        final boolean includeAudio = MODE_TRIM.equals(mode);
+        final boolean includeAudio = (MODE_TRIM.equals(mode) || MODE_FX.equals(mode));
         scanPool.execute(() -> {
             List<MediaEntry> found = new ArrayList<>();
             Set<String> seen = new HashSet<>();
@@ -786,7 +801,7 @@ public class StudioToolsActivity extends Activity {
 
         for (MediaEntry it : mediaList) {
             if (it.isAudio) audCount++; else vidCount++;
-            if (MODE_TRIM.equals(mode)) {
+            if ((MODE_TRIM.equals(mode) || MODE_FX.equals(mode))) {
                 if (FILTER_AUDIO.equals(trimFilter) && !it.isAudio) continue;
                 if (FILTER_VIDEO.equals(trimFilter) && it.isAudio) continue;
             } else {
@@ -798,7 +813,7 @@ public class StudioToolsActivity extends Activity {
             shown.add(it);
         }
 
-        if (MODE_TRIM.equals(mode)) {
+        if ((MODE_TRIM.equals(mode) || MODE_FX.equals(mode))) {
             fltAudio.setText("Audio (" + audCount + ")");
             fltVideo.setText("Video (" + vidCount + ")");
             fltAll.setText("Sabhi (" + (audCount + vidCount) + ")");
@@ -884,8 +899,8 @@ public class StudioToolsActivity extends Activity {
         col.addView(meta);
         card.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        String actTxt = MODE_STATUS.equals(mode) ? "Cut 30s" : (MODE_MP3.equals(mode) ? "To MP3" : "Trim");
-        String actHex = MODE_STATUS.equals(mode) ? "#1976D2" : (MODE_MP3.equals(mode) ? "#2E7D32" : "#7B1FA2");
+        String actTxt = MODE_STATUS.equals(mode) ? "Cut 30s" : (MODE_MP3.equals(mode) ? "To MP3" : (MODE_FX.equals(mode) ? "Pro FX" : "Trim"));
+        String actHex = MODE_STATUS.equals(mode) ? "#1976D2" : (MODE_MP3.equals(mode) ? "#2E7D32" : (MODE_FX.equals(mode) ? "#C2185B" : "#7B1FA2"));
         Button btn = makeBtn(actTxt, actHex);
         btn.setTextSize(11);
         btn.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -1078,7 +1093,7 @@ public class StudioToolsActivity extends Activity {
     private void copyUriAndHandle(final Uri uri, final String dispName) {
         final AlertDialog dlg = showWorkingDialog("File load ho rahi hai...");
         worker.execute(() -> {
-            String ext = getExtWithDot(dispName, MODE_TRIM.equals(mode) && FILTER_AUDIO.equals(trimFilter) ? ".mp3" : ".mp4");
+            String ext = getExtWithDot(dispName, (MODE_TRIM.equals(mode) || MODE_FX.equals(mode)) && FILTER_AUDIO.equals(trimFilter) ? ".mp3" : ".mp4");
             File tmp = new File(getCacheDir(), "mt_in_" + System.currentTimeMillis() + ext);
             boolean ok = false;
             try (InputStream in = getContentResolver().openInputStream(uri);
@@ -1115,7 +1130,7 @@ public class StudioToolsActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_PICK_MEDIA && resultCode == RESULT_OK && data != null && data.getData() != null) {
             final Uri uri = data.getData();
-            String dispName = "media_" + System.currentTimeMillis() + (MODE_TRIM.equals(mode) && FILTER_AUDIO.equals(trimFilter) ? ".mp3" : ".mp4");
+            String dispName = "media_" + System.currentTimeMillis() + ((MODE_TRIM.equals(mode) || MODE_FX.equals(mode)) && FILTER_AUDIO.equals(trimFilter) ? ".mp3" : ".mp4");
             try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
                 if (c != null && c.moveToFirst() && c.getString(0) != null) dispName = c.getString(0);
             } catch (Throwable ignored) {}
@@ -1326,6 +1341,8 @@ public class StudioToolsActivity extends Activity {
             showVideoActionWithPreview(srcFile, dispName, deleteSrcAfter, true);
         } else if (MODE_MP3.equals(mode)) {
             showVideoActionWithPreview(srcFile, dispName, deleteSrcAfter, false);
+        } else if (MODE_FX.equals(mode)) {
+            showProAudioFxDialog(srcFile, dispName, deleteSrcAfter);
         } else {
             showVisualTrimDialog(srcFile, dispName, deleteSrcAfter, savedStartMs, savedEndMs);
         }
@@ -2551,6 +2568,616 @@ private void runTrimPro(final File src, final String dispName, final long startM
         });
     });
 }
+
+    private int detectSampleRateHz(File f) {
+        MediaExtractor ex = new MediaExtractor();
+        try {
+            ex.setDataSource(f.getAbsolutePath());
+            int n = ex.getTrackCount();
+            for (int i = 0; i < n; i++) {
+                MediaFormat fmt = ex.getTrackFormat(i);
+                String mime = fmt.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("audio/") && fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                    int sr = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    if (sr >= 16000 && sr <= 96000) return sr;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try { ex.release(); } catch (Throwable ignored) {}
+        }
+        return 44100;
+    }
+
+    private String buildProFxFilterChain(
+        int sampleRate, String preset, int pitchSemi, float speed,
+        boolean optBass, boolean optReverb, boolean opt8d, boolean optMaster, boolean fallbackSafe
+    ) {
+        List<String> f = new ArrayList<>();
+        int sr = (sampleRate >= 16000 && sampleRate <= 96000) ? sampleRate : 44100;
+
+        double pFactor = Math.pow(2.0, pitchSemi / 12.0);
+        double targetTempo = speed / pFactor;
+        if (pitchSemi != 0) {
+            int newRate = Math.max(8000, (int) Math.round(sr * pFactor));
+            f.add("asetrate=" + newRate);
+            f.add("aresample=" + sr);
+        }
+        if (Math.abs(targetTempo - 1.0) > 0.008) {
+            double rem = targetTempo;
+            while (rem > 2.0) {
+                f.add("atempo=2.0");
+                rem /= 2.0;
+            }
+            while (rem < 0.5) {
+                f.add("atempo=0.5");
+                rem /= 0.5;
+            }
+            f.add(String.format(Locale.US, "atempo=%.4f", rem));
+        }
+
+        if ("lofi".equals(preset)) {
+            f.add("highpass=f=70");
+            f.add("lowpass=f=3900");
+            f.add("equalizer=f=220:t=q:w=1.2:g=3.5");
+        } else if ("voice".equals(preset)) {
+            f.add("highpass=f=100");
+            if (!fallbackSafe) {
+                f.add("afftdn=nf=-25");
+            } else {
+                f.add("lowpass=f=7500");
+            }
+            f.add("equalizer=f=2600:t=q:w=1.4:g=3.2");
+            f.add("equalizer=f=250:t=q:w=1.2:g=-2.0");
+        } else if ("master".equals(preset)) {
+            f.add("highpass=f=32");
+            f.add("equalizer=f=90:t=q:w=1.1:g=2.2");
+            f.add("equalizer=f=3200:t=q:w=1.4:g=2.0");
+            f.add("equalizer=f=10000:t=q:w=1.2:g=2.4");
+        }
+
+        if (optBass) {
+            f.add("bass=g=5.5:f=85:w=0.6");
+            f.add("treble=g=1.8:f=6000");
+        }
+        if (optReverb) {
+            f.add("aecho=0.82:0.86:55|110:0.34|0.20");
+        }
+        if (opt8d) {
+            f.add("apulsator=hz=0.14:amount=0.88:mode=sine");
+        }
+        if (optMaster) {
+            if (!fallbackSafe) {
+                f.add("loudnorm=I=-14:TP=-1.5:LRA=11");
+            } else {
+                f.add("dynaudnorm=f=150:g=15");
+            }
+        }
+        if (!f.isEmpty()) {
+            f.add("alimiter=limit=0.95");
+        }
+        return TextUtils.join(",", f);
+    }
+
+    private void showProAudioFxDialog(final File src, final String dispName, final boolean delAfter) {
+        saveActiveEditSession(MODE_FX, src, dispName, delAfter, 0L, 0L);
+        final long durMs = getDurationMs(src);
+        final int sampleRate = detectSampleRateHz(src);
+
+        String low = dispName.toLowerCase(Locale.US);
+        final boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
+            || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
+
+        final boolean light = ThemeSyncManager.isLight(this);
+        final int bgCol = ThemeSyncManager.bgColor(this);
+        final int cardCol = ThemeSyncManager.cardColor(this);
+        final int borderCol = ThemeSyncManager.cardBorderColor(this);
+        final int priCol = ThemeSyncManager.textPrimary(this);
+        final int secCol = ThemeSyncManager.textSecondary(this);
+        final int accCol = ThemeSyncManager.getAccentColor(this);
+        final int accSoft = ThemeSyncManager.getAccentSoftBg(this);
+        final String accHex = String.format("#%06X", (0xFFFFFF & accCol));
+        final String offHex = light ? "#64748B" : "#232B3B";
+
+        final String[] curPreset = new String[]{"slowed"};
+        final int[] pitchSemi = new int[]{-1};
+        final int[] speedPct = new int[]{85};
+        final boolean[] optBass = new boolean[]{false};
+        final boolean[] optReverb = new boolean[]{true};
+        final boolean[] opt8d = new boolean[]{false};
+        final boolean[] optMaster = new boolean[]{true};
+        final boolean[] previewing = new boolean[]{false};
+        final boolean[] renderingPreview = new boolean[]{false};
+        final MediaPlayer[] previewMp = new MediaPlayer[1];
+        final File[] previewFile = new File[1];
+
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dlg.setCancelable(false);
+
+        ScrollView scroll = new ScrollView(this);
+        GradientDrawable sheetBg = new GradientDrawable();
+        sheetBg.setColor(bgCol);
+        sheetBg.setCornerRadius(dp(20));
+        sheetBg.setStroke(dp(1), borderCol);
+        scroll.setBackground(sheetBg);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(14), dp(14), dp(14), dp(14));
+        scroll.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView badge = new TextView(this);
+        badge.setText("HI-FI PRO FX");
+        badge.setTextColor(accCol);
+        badge.setTextSize(10);
+        badge.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable bBg = new GradientDrawable();
+        bBg.setColor(accSoft);
+        bBg.setCornerRadius(dp(6));
+        bBg.setStroke(dp(1), accCol);
+        badge.setBackground(bBg);
+        badge.setPadding(dp(7), dp(3), dp(7), dp(3));
+        headRow.addView(badge);
+
+        TextView title = new TextView(this);
+        title.setText("  Audio FX & Mastering");
+        title.setTextColor(priCol);
+        title.setTextSize(16);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        headRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView durTv = new TextView(this);
+        durTv.setText(fmtTimePro(durMs));
+        durTv.setTextColor(secCol);
+        durTv.setTextSize(11);
+        durTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        headRow.addView(durTv);
+        root.addView(headRow);
+
+        TextView nameTv = new TextView(this);
+        nameTv.setText((isAud ? "♪ " : "🎬 ") + dispName);
+        nameTv.setTextColor(secCol);
+        nameTv.setTextSize(12);
+        nameTv.setMaxLines(1);
+        nameTv.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        nameTv.setPadding(0, dp(4), 0, dp(10));
+        root.addView(nameTv);
+
+        TextView pLbl = new TextView(this);
+        pLbl.setText("ONE-TAP STUDIO PRESETS");
+        pLbl.setTextColor(secCol);
+        pLbl.setTextSize(10.5f);
+        pLbl.setTypeface(null, android.graphics.Typeface.BOLD);
+        pLbl.setPadding(dp(2), 0, 0, dp(6));
+        root.addView(pLbl);
+
+        final String[] presetKeys = new String[]{"slowed", "8d", "lofi", "master", "voice", "custom"};
+        final String[] presetNames = new String[]{"Slowed+Rev", "8D Audio", "Lofi Warm", "Master -14", "Voice Clean", "Custom Flat"};
+        final Button[] presetBtns = new Button[6];
+
+        for (int row = 0; row < 2; row++) {
+            LinearLayout pr = new LinearLayout(this);
+            pr.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+            prlp.setMargins(0, 0, 0, dp(6));
+            for (int col = 0; col < 3; col++) {
+                int idx = row * 3 + col;
+                Button pb = makeBtn(presetNames[idx], offHex);
+                pb.setTextSize(11.5f);
+                pb.setPadding(dp(2), 0, dp(2), 0);
+                presetBtns[idx] = pb;
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+                if (col > 0) blp.setMargins(dp(5), 0, 0, 0);
+                pr.addView(pb, blp);
+            }
+            root.addView(pr, prlp);
+        }
+
+        TextView tLbl = new TextView(this);
+        tLbl.setText("DSP EFFECTS LAYER (ON / OFF)");
+        tLbl.setTextColor(secCol);
+        tLbl.setTextSize(10.5f);
+        tLbl.setTypeface(null, android.graphics.Typeface.BOLD);
+        tLbl.setPadding(dp(2), dp(4), 0, dp(6));
+        root.addView(tLbl);
+
+        LinearLayout togRow = new LinearLayout(this);
+        togRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        trlp.setMargins(0, 0, 0, dp(10));
+        final Button bBass = makeBtn("Deep Bass", offHex);
+        final Button bRev = makeBtn("Hall Reverb", offHex);
+        final Button b8d = makeBtn("8D Surround", offHex);
+        final Button bMast = makeBtn("-14 LUFS", offHex);
+        Button[] togBtns = new Button[]{bBass, bRev, b8d, bMast};
+        for (int i = 0; i < togBtns.length; i++) {
+            togBtns[i].setTextSize(10.5f);
+            togBtns[i].setPadding(dp(2), 0, dp(2), 0);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            if (i > 0) tlp.setMargins(dp(4), 0, 0, 0);
+            togRow.addView(togBtns[i], tlp);
+        }
+        root.addView(togRow, trlp);
+
+        LinearLayout sliderCard = new LinearLayout(this);
+        sliderCard.setOrientation(LinearLayout.VERTICAL);
+        sliderCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable scBg = new GradientDrawable();
+        scBg.setColor(cardCol);
+        scBg.setCornerRadius(dp(12));
+        scBg.setStroke(dp(1), borderCol);
+        sliderCard.setBackground(scBg);
+
+        LinearLayout pitchHead = new LinearLayout(this);
+        pitchHead.setOrientation(LinearLayout.HORIZONTAL);
+        TextView pitchLbl = new TextView(this);
+        pitchLbl.setText("Pitch / Scale (Semitones)");
+        pitchLbl.setTextColor(priCol);
+        pitchLbl.setTextSize(12);
+        pitchLbl.setTypeface(null, android.graphics.Typeface.BOLD);
+        pitchHead.addView(pitchLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView pitchValTv = new TextView(this);
+        pitchValTv.setTextColor(accCol);
+        pitchValTv.setTextSize(12);
+        pitchValTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        pitchHead.addView(pitchValTv);
+        sliderCard.addView(pitchHead);
+
+        final android.widget.SeekBar pitchSeek = new android.widget.SeekBar(this);
+        pitchSeek.setMax(12);
+        pitchSeek.setProgress(pitchSemi[0] + 6);
+        if (Build.VERSION.SDK_INT >= 21) {
+            pitchSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(accCol));
+            pitchSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(accCol));
+        }
+        sliderCard.addView(pitchSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout speedHead = new LinearLayout(this);
+        speedHead.setOrientation(LinearLayout.HORIZONTAL);
+        speedHead.setPadding(0, dp(8), 0, 0);
+        TextView speedLbl = new TextView(this);
+        speedLbl.setText("Speed / Tempo");
+        speedLbl.setTextColor(priCol);
+        speedLbl.setTextSize(12);
+        speedLbl.setTypeface(null, android.graphics.Typeface.BOLD);
+        speedHead.addView(speedLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView speedValTv = new TextView(this);
+        speedValTv.setTextColor(accCol);
+        speedValTv.setTextSize(12);
+        speedValTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        speedHead.addView(speedValTv);
+        sliderCard.addView(speedHead);
+
+        final android.widget.SeekBar speedSeek = new android.widget.SeekBar(this);
+        speedSeek.setMax(16);
+        speedSeek.setProgress((speedPct[0] - 70) / 5);
+        if (Build.VERSION.SDK_INT >= 21) {
+            speedSeek.setThumbTintList(android.content.res.ColorStateList.valueOf(accCol));
+            speedSeek.setProgressTintList(android.content.res.ColorStateList.valueOf(accCol));
+        }
+        sliderCard.addView(speedSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sclp.setMargins(0, 0, 0, dp(10));
+        root.addView(sliderCard, sclp);
+
+        final TextView previewStatusTv = new TextView(this);
+        previewStatusTv.setText("Live Preview: 10s FX sample render karke sun sakte hain");
+        previewStatusTv.setTextColor(secCol);
+        previewStatusTv.setTextSize(11);
+        previewStatusTv.setGravity(Gravity.CENTER);
+        previewStatusTv.setPadding(0, 0, 0, dp(6));
+        root.addView(previewStatusTv);
+
+        final Button previewBtn = makeBtn("▶ 10s Live FX Preview Suno", "#00897B");
+        previewBtn.setTextSize(12.5f);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        pblp.setMargins(0, 0, 0, dp(10));
+        root.addView(previewBtn, pblp);
+
+        final Runnable stopPreview = () -> {
+            previewing[0] = false;
+            if (previewMp[0] != null) {
+                try { previewMp[0].stop(); previewMp[0].release(); } catch (Throwable ignored) {}
+                previewMp[0] = null;
+            }
+            if (!renderingPreview[0]) previewBtn.setText("▶ 10s Live FX Preview Suno");
+        };
+
+        final Runnable refreshUi = () -> {
+            for (int i = 0; i < presetKeys.length; i++) {
+                setBtnHex(presetBtns[i], presetKeys[i].equals(curPreset[0]) ? accHex : offHex);
+            }
+            setBtnHex(bBass, optBass[0] ? "#7B1FA2" : offHex);
+            setBtnHex(bRev, optReverb[0] ? "#1976D2" : offHex);
+            setBtnHex(b8d, opt8d[0] ? "#C2185B" : offHex);
+            setBtnHex(bMast, optMaster[0] ? "#2E7D32" : offHex);
+            pitchValTv.setText(pitchSemi[0] == 0 ? "0 st (Normal)" : ((pitchSemi[0] > 0 ? "+" : "") + pitchSemi[0] + " st"));
+            speedValTv.setText(String.format(Locale.US, "%.2fx", speedPct[0] / 100.0));
+        };
+
+        for (int i = 0; i < presetKeys.length; i++) {
+            final String pk = presetKeys[i];
+            presetBtns[i].setOnClickListener(v -> {
+                stopPreview.run();
+                curPreset[0] = pk;
+                if ("slowed".equals(pk)) {
+                    pitchSemi[0] = -1; speedPct[0] = 85;
+                    optBass[0] = false; optReverb[0] = true; opt8d[0] = false; optMaster[0] = true;
+                } else if ("8d".equals(pk)) {
+                    pitchSemi[0] = 0; speedPct[0] = 100;
+                    optBass[0] = false; optReverb[0] = true; opt8d[0] = true; optMaster[0] = true;
+                } else if ("lofi".equals(pk)) {
+                    pitchSemi[0] = -1; speedPct[0] = 90;
+                    optBass[0] = true; optReverb[0] = true; opt8d[0] = false; optMaster[0] = true;
+                } else if ("master".equals(pk)) {
+                    pitchSemi[0] = 0; speedPct[0] = 100;
+                    optBass[0] = false; optReverb[0] = false; opt8d[0] = false; optMaster[0] = true;
+                } else if ("voice".equals(pk)) {
+                    pitchSemi[0] = 0; speedPct[0] = 100;
+                    optBass[0] = false; optReverb[0] = false; opt8d[0] = false; optMaster[0] = true;
+                } else {
+                    pitchSemi[0] = 0; speedPct[0] = 100;
+                    optBass[0] = false; optReverb[0] = false; opt8d[0] = false; optMaster[0] = false;
+                }
+                pitchSeek.setProgress(pitchSemi[0] + 6);
+                speedSeek.setProgress((speedPct[0] - 70) / 5);
+                refreshUi.run();
+            });
+        }
+
+        bBass.setOnClickListener(v -> { stopPreview.run(); optBass[0] = !optBass[0]; refreshUi.run(); });
+        bRev.setOnClickListener(v -> { stopPreview.run(); optReverb[0] = !optReverb[0]; refreshUi.run(); });
+        b8d.setOnClickListener(v -> { stopPreview.run(); opt8d[0] = !opt8d[0]; refreshUi.run(); });
+        bMast.setOnClickListener(v -> { stopPreview.run(); optMaster[0] = !optMaster[0]; refreshUi.run(); });
+
+        pitchSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean fromUser) {
+                if (fromUser) {
+                    pitchSemi[0] = p - 6;
+                    refreshUi.run();
+                }
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { stopPreview.run(); }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+        });
+
+        speedSeek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int p, boolean fromUser) {
+                if (fromUser) {
+                    speedPct[0] = 70 + p * 5;
+                    refreshUi.run();
+                }
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { stopPreview.run(); }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {}
+        });
+        refreshUi.run();
+
+        previewBtn.setOnClickListener(v -> {
+            if (renderingPreview[0]) return;
+            if (previewing[0]) {
+                stopPreview.run();
+                previewStatusTv.setText("Preview paused — dubara sunne ya FX badalne ke liye tap karein");
+                return;
+            }
+            renderingPreview[0] = true;
+            previewBtn.setText("⏳ 10s Sample Render Ho Raha Hai...");
+            previewStatusTv.setText("FFmpeg Hi-Fi DSP apply kar raha hai...");
+
+            final String pKey = curPreset[0];
+            final int pSemi = pitchSemi[0];
+            final float spd = speedPct[0] / 100.0f;
+            final boolean fBass = optBass[0], fRev = optReverb[0], f8d = opt8d[0], fMast = optMaster[0];
+            final long startSec = durMs > 28000L ? (durMs / 4000L) : 0L;
+
+            worker.execute(() -> {
+                File outTmp = new File(getCacheDir(), "mt_fx_prev_" + System.currentTimeMillis() + ".m4a");
+                String af = buildProFxFilterChain(sampleRate, pKey, pSemi, spd, fBass, fRev, f8d, fMast, false);
+                List<String> args = new ArrayList<>();
+                Collections.addAll(args, "-ss", String.valueOf(startSec), "-t", "10", "-i", src.getAbsolutePath(), "-vn");
+                if (!af.isEmpty()) Collections.addAll(args, "-af", af);
+                Collections.addAll(args, "-c:a", "aac", "-b:a", "192k", outTmp.getAbsolutePath());
+                boolean ok = runFfmpeg(args) && outTmp.exists() && outTmp.length() > 512;
+                if (!ok) {
+                    String afSafe = buildProFxFilterChain(sampleRate, pKey, pSemi, spd, fBass, fRev, f8d, fMast, true);
+                    List<String> fb = new ArrayList<>();
+                    Collections.addAll(fb, "-ss", String.valueOf(startSec), "-t", "10", "-i", src.getAbsolutePath(), "-vn");
+                    if (!afSafe.isEmpty()) Collections.addAll(fb, "-af", afSafe);
+                    Collections.addAll(fb, "-c:a", "aac", "-b:a", "192k", outTmp.getAbsolutePath());
+                    ok = runFfmpeg(fb) && outTmp.exists() && outTmp.length() > 512;
+                }
+                final boolean fOk = ok;
+                final String fErr = lastFfmpegErr;
+                mainHandler.post(() -> {
+                    renderingPreview[0] = false;
+                    if (!dlg.isShowing()) {
+                        try { if (outTmp.exists()) outTmp.delete(); } catch (Throwable ignored) {}
+                        return;
+                    }
+                    if (!fOk) {
+                        previewBtn.setText("▶ 10s Live FX Preview Suno");
+                        previewStatusTv.setText("Preview error: " + (fErr.isEmpty() ? "Audio track nahi mila" : fErr));
+                        try { if (outTmp.exists()) outTmp.delete(); } catch (Throwable ignored) {}
+                        return;
+                    }
+                    if (previewFile[0] != null) {
+                        try { previewFile[0].delete(); } catch (Throwable ignored) {}
+                    }
+                    previewFile[0] = outTmp;
+                    try {
+                        MediaPlayer mp = new MediaPlayer();
+                        mp.setDataSource(outTmp.getAbsolutePath());
+                        mp.setLooping(true);
+                        mp.prepare();
+                        mp.start();
+                        previewMp[0] = mp;
+                        previewing[0] = true;
+                        previewBtn.setText("⏹ Stop Live Preview");
+                        previewStatusTv.setText("♪ Playing 10s Hi-Fi FX Preview (from " + fmtTimePro(startSec * 1000L) + ")");
+                    } catch (Throwable t) {
+                        previewBtn.setText("▶ 10s Live FX Preview Suno");
+                        previewStatusTv.setText("Preview play nahi ho paya");
+                    }
+                });
+            });
+        });
+
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button saveMainBtn = makeBtn(isAud ? "✨ Save 320k MP3" : "✨ Save FX Video", accHex);
+        saveMainBtn.setTextSize(13);
+        saveMainBtn.setOnClickListener(v -> {
+            stopPreview.run();
+            dlg.dismiss();
+            clearActiveEditSession(false);
+            runProAudioFxExport(src, dispName, sampleRate, curPreset[0], pitchSemi[0], speedPct[0] / 100.0f,
+                optBass[0], optReverb[0], opt8d[0], optMaster[0], isAud, delAfter);
+        });
+        actRow.addView(saveMainBtn, new LinearLayout.LayoutParams(0, dp(44), 1.45f));
+
+        if (!isAud) {
+            Button saveAudioOnlyBtn = makeBtn("♪ Save MP3", "#2E7D32");
+            saveAudioOnlyBtn.setTextSize(12);
+            saveAudioOnlyBtn.setOnClickListener(v -> {
+                stopPreview.run();
+                dlg.dismiss();
+                clearActiveEditSession(false);
+                runProAudioFxExport(src, dispName, sampleRate, curPreset[0], pitchSemi[0], speedPct[0] / 100.0f,
+                    optBass[0], optReverb[0], opt8d[0], optMaster[0], true, delAfter);
+            });
+            LinearLayout.LayoutParams aolp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            aolp.setMargins(dp(6), 0, 0, 0);
+            actRow.addView(saveAudioOnlyBtn, aolp);
+        }
+
+        Button closeBtn = makeBtn("Band", light ? "#475569" : "#37474F");
+        closeBtn.setTextSize(12.5f);
+        closeBtn.setOnClickListener(v -> {
+            stopPreview.run();
+            dlg.dismiss();
+            clearActiveEditSession(true);
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(74), dp(44));
+        clp.setMargins(dp(6), 0, 0, 0);
+        actRow.addView(closeBtn, clp);
+        root.addView(actRow);
+
+        dlg.setOnDismissListener(d -> {
+            stopPreview.run();
+            if (previewFile[0] != null) {
+                try { previewFile[0].delete(); } catch (Throwable ignored) {}
+                previewFile[0] = null;
+            }
+        });
+
+        dlg.setContentView(scroll);
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            dlg.getWindow().setLayout(Math.round(screenW * 0.95f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        activeEditDialog = dlg;
+        dlg.show();
+    }
+
+    private void runProAudioFxExport(
+        final File src, final String dispName, final int sampleRate,
+        final String preset, final int pitchSemi, final float speed,
+        final boolean optBass, final boolean optReverb, final boolean opt8d, final boolean optMaster,
+        final boolean outputAudioOnly, final boolean delAfter
+    ) {
+        final AlertDialog dlg = showWorkingDialog("Hi-Fi Studio FX render ho raha hai (" + preset.toUpperCase(Locale.US) + ")...");
+        worker.execute(() -> {
+            String stem = cleanStem(dispName) + "_" + preset + "_" + (System.currentTimeMillis() % 10000);
+            String savedPath = null;
+            String afMain = buildProFxFilterChain(sampleRate, preset, pitchSemi, speed, optBass, optReverb, opt8d, optMaster, false);
+            String afSafe = buildProFxFilterChain(sampleRate, preset, pitchSemi, speed, optBass, optReverb, opt8d, optMaster, true);
+
+            if (outputAudioOnly) {
+                File tmpMp3 = new File(getCacheDir(), stem + ".mp3");
+                File tmpM4a = new File(getCacheDir(), stem + ".m4a");
+                List<String> args = new ArrayList<>();
+                Collections.addAll(args, "-i", src.getAbsolutePath(), "-vn");
+                if (!afMain.isEmpty()) Collections.addAll(args, "-af", afMain);
+                Collections.addAll(args, "-c:a", "libmp3lame", "-b:a", "320k", tmpMp3.getAbsolutePath());
+                boolean ok = runFfmpeg(args) && tmpMp3.exists() && tmpMp3.length() > 1024;
+                if (!ok) {
+                    List<String> fb = new ArrayList<>();
+                    Collections.addAll(fb, "-i", src.getAbsolutePath(), "-vn");
+                    if (!afSafe.isEmpty()) Collections.addAll(fb, "-af", afSafe);
+                    Collections.addAll(fb, "-c:a", "libmp3lame", "-b:a", "320k", tmpMp3.getAbsolutePath());
+                    ok = runFfmpeg(fb) && tmpMp3.exists() && tmpMp3.length() > 1024;
+                }
+                if (ok) {
+                    savedPath = saveToPublicMyTube(tmpMp3, "ProFX", stem + ".mp3", "audio/mpeg");
+                } else {
+                    List<String> fb2 = new ArrayList<>();
+                    Collections.addAll(fb2, "-i", src.getAbsolutePath(), "-vn");
+                    if (!afSafe.isEmpty()) Collections.addAll(fb2, "-af", afSafe);
+                    Collections.addAll(fb2, "-c:a", "aac", "-b:a", "256k", tmpM4a.getAbsolutePath());
+                    if (runFfmpeg(fb2) && tmpM4a.exists() && tmpM4a.length() > 1024) {
+                        savedPath = saveToPublicMyTube(tmpM4a, "ProFX", stem + ".m4a", "audio/mp4");
+                    }
+                }
+                try { if (tmpMp3.exists()) tmpMp3.delete(); } catch (Throwable ignored) {}
+                try { if (tmpM4a.exists()) tmpM4a.delete(); } catch (Throwable ignored) {}
+            } else {
+                File tmpMp4 = new File(getCacheDir(), stem + ".mp4");
+                boolean speedChanged = Math.abs(speed - 1.0f) > 0.01f;
+                List<String> args = new ArrayList<>();
+                Collections.addAll(args, "-i", src.getAbsolutePath());
+                if (speedChanged) {
+                    String vf = String.format(Locale.US, "setpts=%.4f*PTS", 1.0f / speed);
+                    Collections.addAll(args, "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "21");
+                } else {
+                    Collections.addAll(args, "-c:v", "copy");
+                }
+                if (!afMain.isEmpty()) Collections.addAll(args, "-af", afMain);
+                Collections.addAll(args, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", tmpMp4.getAbsolutePath());
+                boolean ok = runFfmpeg(args) && tmpMp4.exists() && tmpMp4.length() > 1024;
+                if (!ok) {
+                    List<String> fb = new ArrayList<>();
+                    Collections.addAll(fb, "-i", src.getAbsolutePath());
+                    if (speedChanged) {
+                        String vf = String.format(Locale.US, "setpts=%.4f*PTS", 1.0f / speed);
+                        Collections.addAll(fb, "-vf", vf, "-c:v", "mpeg4", "-q:v", "4");
+                    } else {
+                        Collections.addAll(fb, "-c:v", "copy");
+                    }
+                    if (!afSafe.isEmpty()) Collections.addAll(fb, "-af", afSafe);
+                    Collections.addAll(fb, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", tmpMp4.getAbsolutePath());
+                    ok = runFfmpeg(fb) && tmpMp4.exists() && tmpMp4.length() > 1024;
+                }
+                if (ok) {
+                    savedPath = saveToPublicMyTube(tmpMp4, "ProFX", stem + ".mp4", "video/mp4");
+                }
+                try { if (tmpMp4.exists()) tmpMp4.delete(); } catch (Throwable ignored) {}
+            }
+
+            if (delAfter) { try { src.delete(); } catch (Throwable ignored) {} }
+            final String fSaved = savedPath;
+            final String fErr = lastFfmpegErr;
+            mainHandler.post(() -> {
+                try { dlg.dismiss(); } catch (Throwable ignored) {}
+                if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+                if (fSaved != null) {
+                    new AlertDialog.Builder(this)
+                        .setTitle("Hi-Fi Pro FX Ready!")
+                        .setMessage("Mastered file safely save ho gayi hai:\n" + fSaved)
+                        .setPositiveButton("OK", null)
+                        .show();
+                } else {
+                    Toast.makeText(this, "Pro FX fail: " + (fErr.isEmpty() ? "Audio track nahi mila" : fErr), Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
 
     private static boolean isMostlyBlackBmp(Bitmap b) {
         if (b == null || b.getWidth() < 4 || b.getHeight() < 4) return true;
