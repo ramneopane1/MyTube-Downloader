@@ -397,6 +397,7 @@ public class DownloadsLibraryActivity extends Activity {
         root.addView(closeBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
         setContentView(root);
+        ThemeSyncManager.attachLiveThemeObserver(this, root);
         updateTabColors();
         updateModeUi();
         scanAndRender();

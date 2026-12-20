@@ -914,7 +914,7 @@ public class StudioToolsActivity extends Activity {
                     bmp = getContentResolver().loadThumbnail(item.uri, new Size(140, 140), null);
                 }
             } catch (Throwable ignored) {}
-            if (bmp == null) {
+            if (bmp == null || (!item.isAudio && isMostlyBlackBmp(bmp))) {
                 MediaMetadataRetriever mmr = new MediaMetadataRetriever();
                 try {
                     if (item.uri != null) mmr.setDataSource(this, item.uri);
@@ -923,8 +923,24 @@ public class StudioToolsActivity extends Activity {
                         byte[] art = mmr.getEmbeddedPicture();
                         if (art != null && art.length > 0) bmp = BitmapFactory.decodeByteArray(art, 0, art.length);
                     } else {
-                        bmp = mmr.getFrameAtTime(1000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                        if (bmp == null) bmp = mmr.getFrameAtTime(0L);
+                        long durMs = 0L;
+                        try {
+                            String ds = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                            if (ds != null) durMs = Long.parseLong(ds);
+                        } catch (Throwable ignored) {}
+                        long[] probes = new long[]{
+                            durMs > 12000L ? (durMs * 150L) : 3000000L,
+                            5000000L,
+                            1000000L,
+                            0L
+                        };
+                        for (long tUs : probes) {
+                            Bitmap cand = mmr.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                            if (cand != null) {
+                                bmp = cand;
+                                if (!isMostlyBlackBmp(cand)) break;
+                            }
+                        }
                     }
                 } catch (Throwable ignored) {
                 } finally {
@@ -1793,5 +1809,20 @@ public class StudioToolsActivity extends Activity {
                 else Toast.makeText(this, "Trim fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
             });
         });
+    }
+
+    private static boolean isMostlyBlackBmp(Bitmap b) {
+        if (b == null || b.getWidth() < 4 || b.getHeight() < 4) return true;
+        int w = b.getWidth(), h = b.getHeight();
+        int dark = 0, total = 0;
+        for (int y = h / 6; y < h * 5 / 6; y += Math.max(1, h / 6)) {
+            for (int x = w / 6; x < w * 5 / 6; x += Math.max(1, w / 6)) {
+                int p = b.getPixel(x, y);
+                int lum = (Color.red(p) * 3 + Color.green(p) * 6 + Color.blue(p)) / 10;
+                if (lum < 18) dark++;
+                total++;
+            }
+        }
+        return total > 0 && (dark * 100 / total) >= 85;
     }
 }

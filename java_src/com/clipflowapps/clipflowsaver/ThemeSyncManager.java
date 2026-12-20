@@ -10,7 +10,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
-import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -19,12 +18,16 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
+import android.widget.VideoView;
 
 public class ThemeSyncManager {
     public static final String PREF_NAME = "mytube_theme_prefs_v1";
     public static final String KEY_MODE = "mode";
     public static final String KEY_ACCENT = "accent";
+    private static final int TAG_STROKE_ADDED = 0x5A17E101;
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
@@ -193,35 +196,44 @@ public class ThemeSyncManager {
         int pri = textPrimary(ctx);
         int sec = textSecondary(ctx);
         int acc = getAccentColor(ctx);
-        rethemeWalk(root, light, pri, sec, acc);
+        rethemeWalk(root, light, pri, sec, acc, false);
     }
 
-    private static void rethemeWalk(View v, boolean light, int pri, int sec, int acc) {
-        if (v instanceof TextView && !(v instanceof Button)) {
+    private static void rethemeWalk(View v, boolean light, int pri, int sec, int acc, boolean inMediaBox) {
+        if (v == null || v.getVisibility() == View.GONE) return;
+        boolean nowMedia = inMediaBox || isMediaThumbnailBox(v);
+        if (!nowMedia && v instanceof TextView && !(v instanceof Button)) {
             TextView tv = (TextView) v;
             int col = tv.getCurrentTextColor();
             int rgb = col & 0x00FFFFFF;
             if (isOrangeAccentRgb(rgb)) {
-                tv.setTextColor(acc);
+                if (col != acc) tv.setTextColor(acc);
             } else if (light && tv.getBackground() == null) {
                 if (isLightTextRgb(rgb)) {
-                    tv.setTextColor(pri);
+                    if (col != pri) tv.setTextColor(pri);
                 } else if (isMutedTextRgb(rgb)) {
-                    tv.setTextColor(sec);
+                    if (col != sec) tv.setTextColor(sec);
                 }
             }
         }
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
-                rethemeWalk(vg.getChildAt(i), light, pri, sec, acc);
+                rethemeWalk(vg.getChildAt(i), light, pri, sec, acc, nowMedia);
             }
         }
     }
 
     private static boolean isOrangeAccentRgb(int rgb) {
-        return rgb == 0xFF9800 || rgb == 0xFF8A2B || rgb == 0xF97316
-            || rgb == 0xE67624 || rgb == 0xFF8800 || rgb == 0xFF6D00 || rgb == 0xFF7A00;
+        if (rgb == 0xFF9800 || rgb == 0xFF8A2B || rgb == 0xF97316
+            || rgb == 0xE67624 || rgb == 0xFF8800 || rgb == 0xFF6D00
+            || rgb == 0xFF7A00 || rgb == 0xFB8C00 || rgb == 0xFF9000) {
+            return true;
+        }
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        return r >= 230 && g >= 100 && g <= 165 && b <= 50;
     }
 
     private static boolean isLightTextRgb(int rgb) {
@@ -247,6 +259,19 @@ public class ThemeSyncManager {
         return (r * 299 + g * 587 + b * 114) >= 195000;
     }
 
+    private static boolean isMediaThumbnailBox(View v) {
+        if (!(v instanceof FrameLayout)) return false;
+        FrameLayout fl = (FrameLayout) v;
+        int n = fl.getChildCount();
+        for (int i = 0; i < n; i++) {
+            View c = fl.getChildAt(i);
+            if (c instanceof ImageView || c instanceof VideoView) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static int mapDarkSurfaceColor(Context ctx, int color, boolean isThinDivider) {
         int a = Color.alpha(color);
         if (a < 220) return color;
@@ -261,13 +286,15 @@ public class ThemeSyncManager {
         int b = rgb & 0xFF;
         int mx = Math.max(r, Math.max(g, b));
         int mn = Math.min(r, Math.min(g, b));
+        int diff = mx - mn;
 
         if (mx <= 60 && r > b + 10 && r >= g) {
             return getAccentSoftBg(ctx);
         }
-        if (mx <= 62 && (mx - mn) <= 28) {
+        boolean isNeutralOrSlate = (diff <= 12) || (b >= g && g >= r && diff <= 28);
+        if (mx <= 62 && isNeutralOrSlate) {
             if (isThinDivider) return cardBorderColor(ctx);
-            if (mx <= 23) return bgColor(ctx);
+            if (mx <= 25) return bgColor(ctx);
             return cardColor(ctx);
         }
         return color;
@@ -277,15 +304,12 @@ public class ThemeSyncManager {
         if (act == null || root == null) return;
         syncSystemBars(act);
         applyUniversalTree(root, act);
-        final long[] lastRun = new long[] { 0L };
         try {
-            root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override
-                public void onGlobalLayout() {
-                    long now = SystemClock.uptimeMillis();
-                    if (now - lastRun[0] < 160L) return;
-                    lastRun[0] = now;
+                public boolean onPreDraw() {
                     applyUniversalTree(root, act);
+                    return true;
                 }
             });
         } catch (Throwable ignored) {}
@@ -294,6 +318,8 @@ public class ThemeSyncManager {
     public static void applyUniversalTree(View root, Context ctx) {
         if (root == null || ctx == null) return;
         boolean light = isLight(ctx);
+        String accKey = getAccentKey(ctx);
+        if (!light && "orange".equals(accKey)) return;
         int pri = textPrimary(ctx);
         int sec = textSecondary(ctx);
         int acc = getAccentColor(ctx);
@@ -303,10 +329,12 @@ public class ThemeSyncManager {
     }
 
     private static void universalWalk(
-        View v, Context ctx, boolean light, int pri, int sec, int acc, int border, float density, boolean inBlackBox
+        View v, Context ctx, boolean light, int pri, int sec, int acc, int border, float density, boolean inMediaBox
     ) {
-        if (v == null) return;
-        boolean nowBlackBox = inBlackBox;
+        if (v == null || v.getVisibility() == View.GONE) return;
+        if (v instanceof ImageView || v instanceof VideoView) return;
+
+        boolean nowMediaBox = inMediaBox || isMediaThumbnailBox(v);
         boolean hasColoredOwnBg = false;
         boolean hasLightOwnBg = false;
 
@@ -314,8 +342,8 @@ public class ThemeSyncManager {
         if (bg instanceof ColorDrawable) {
             int col = ((ColorDrawable) bg).getColor();
             if ((col & 0x00FFFFFF) == 0x000000 && Color.alpha(col) >= 240) {
-                nowBlackBox = true;
-            } else if (!nowBlackBox) {
+                nowMediaBox = true;
+            } else if (!nowMediaBox) {
                 ViewGroup.LayoutParams lp = v.getLayoutParams();
                 boolean thin = (lp != null && lp.height > 0 && lp.height <= Math.round(3f * density));
                 int mapped = mapDarkSurfaceColor(ctx, col, thin);
@@ -328,7 +356,7 @@ public class ThemeSyncManager {
                     hasColoredOwnBg = true;
                 }
             }
-        } else if (bg instanceof GradientDrawable && Build.VERSION.SDK_INT >= 24 && !nowBlackBox) {
+        } else if (bg instanceof GradientDrawable && Build.VERSION.SDK_INT >= 24 && !nowMediaBox) {
             try {
                 GradientDrawable gd = (GradientDrawable) bg;
                 ColorStateList csl = gd.getColor();
@@ -339,37 +367,45 @@ public class ThemeSyncManager {
                         gd.setColor(mapped);
                         if (light && mapped == Color.WHITE) {
                             gd.setStroke(Math.max(1, Math.round(density)), border);
+                            v.setTag(TAG_STROKE_ADDED, Boolean.TRUE);
                         }
                     }
                     if (isLightBgColor(mapped)) {
                         hasLightOwnBg = true;
                     } else if (Color.alpha(mapped) >= 200) {
                         hasColoredOwnBg = true;
+                        if (Boolean.TRUE.equals(v.getTag(TAG_STROKE_ADDED))) {
+                            gd.setStroke(0, 0);
+                            v.setTag(TAG_STROKE_ADDED, null);
+                        }
                     }
                 }
             } catch (Throwable ignored) {}
         }
 
-        if (!nowBlackBox && v instanceof TextView) {
+        if (!nowMediaBox && v instanceof TextView) {
             TextView tv = (TextView) v;
             int col = tv.getCurrentTextColor();
             int rgb = col & 0x00FFFFFF;
             if (v instanceof Button) {
-                if (light && hasLightOwnBg && isLightTextRgb(rgb)) {
-                    tv.setTextColor(pri);
-                } else if (hasColoredOwnBg && rgb == (pri & 0x00FFFFFF)) {
-                    tv.setTextColor(Color.WHITE);
+                if (light && hasLightOwnBg) {
+                    if (col != pri) tv.setTextColor(pri);
+                } else if (hasColoredOwnBg) {
+                    if (col != Color.WHITE) tv.setTextColor(Color.WHITE);
                 }
             } else if (isOrangeAccentRgb(rgb)) {
-                tv.setTextColor(acc);
+                if (col != acc) tv.setTextColor(acc);
             } else if (light && !hasColoredOwnBg) {
                 if (isLightTextRgb(rgb)) {
-                    tv.setTextColor(pri);
+                    if (col != pri) tv.setTextColor(pri);
                 } else if (isMutedTextRgb(rgb)) {
-                    tv.setTextColor(sec);
+                    if (col != sec) tv.setTextColor(sec);
                 }
                 if (v instanceof EditText) {
-                    ((EditText) v).setHintTextColor(sec);
+                    EditText et = (EditText) v;
+                    if (et.getCurrentHintTextColor() != sec) {
+                        et.setHintTextColor(sec);
+                    }
                 }
             }
         }
@@ -377,7 +413,7 @@ public class ThemeSyncManager {
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
-                universalWalk(vg.getChildAt(i), ctx, light, pri, sec, acc, border, density, nowBlackBox);
+                universalWalk(vg.getChildAt(i), ctx, light, pri, sec, acc, border, density, nowMediaBox);
             }
         }
     }
