@@ -186,6 +186,7 @@ public class WhatsAppStatusActivity extends Activity {
         root.addView(closeBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
         setContentView(root);
+        ThemeSyncManager.attachLiveThemeObserver(this, root);
         updateTabStyles();
         loadCurrentTab();
     }

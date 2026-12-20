@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v22.9_click_guard]
+            try:  # [v23.0_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -586,6 +586,139 @@ class AccentPaletteBar(_ThemeWidgetBase):
                     if is_sel:
                         Color(*ring_col)
                         Line(circle=(cx, cy, dr + dp(2.3)), width=dp(1.45))
+        except Exception:
+            pass
+
+
+class LiveDownloadCard(_ThemeWidgetBase):
+    """Per-download live progress card with accent bar and 1-tap individual cancel."""
+    def __init__(self, job_id, title, status_txt, is_light_ui=False, accent_rgba=(0.976, 0.451, 0.086, 1.0), on_cancel=None, **kwargs):
+        super().__init__(**kwargs)
+        self.job_id = job_id
+        self._title = str(title or "Downloading...")
+        self._status = str(status_txt or "Starting...")
+        self._is_light = bool(is_light_ui)
+        self._accent = accent_rgba
+        self._on_cancel = on_cancel
+        self._pct = self._parse_pct(self._status)
+        self._cancel_rect = (0.0, 0.0, 0.0, 0.0)
+
+        self._title_lbl = Label(
+            text=self._title[:48],
+            halign="left",
+            valign="middle",
+            shorten=True,
+            shorten_from="right",
+            bold=True,
+            font_size="12.5sp",
+        )
+        self._status_lbl = Label(
+            text=self._status[:58],
+            halign="left",
+            valign="middle",
+            shorten=True,
+            shorten_from="right",
+            font_size="11sp",
+        )
+        self.add_widget(self._title_lbl)
+        self.add_widget(self._status_lbl)
+        self.bind(pos=self._layout_and_draw, size=self._layout_and_draw)
+        self._layout_and_draw()
+
+    @staticmethod
+    def _parse_pct(st):
+        s = str(st or "")
+        m = re.search(r"(\d+(?:\.\d+)?)\s*%", s)
+        if m:
+            try:
+                return max(0.03, min(1.0, float(m.group(1)) / 100.0))
+            except Exception:
+                pass
+        sl = s.lower()
+        if any(k in sl for k in ("saving", "finaliz")):
+            return 0.96
+        if any(k in sl for k in ("merg", "mux", "convert", "mp3")):
+            return 0.88
+        if "audio" in sl:
+            return 0.72
+        return 0.14
+
+    def update_state(self, title, status_txt, is_light_ui=False, accent_rgba=(0.976, 0.451, 0.086, 1.0)):
+        self._title = str(title or "Downloading...")
+        self._status = str(status_txt or "Starting...")
+        self._is_light = bool(is_light_ui)
+        self._accent = accent_rgba
+        self._pct = self._parse_pct(self._status)
+        self._title_lbl.text = self._title[:48]
+        self._status_lbl.text = self._status[:58]
+        self._layout_and_draw()
+
+    def on_touch_down(self, touch):
+        cx, cy, cw, ch = self._cancel_rect
+        if cw > 0 and (cx - dp(6)) <= touch.x <= (cx + cw + dp(6)) and (cy - dp(6)) <= touch.y <= (cy + ch + dp(6)):
+            if callable(self._on_cancel):
+                try:
+                    self._on_cancel(self.job_id)
+                except Exception:
+                    pass
+            return True
+        return super().on_touch_down(touch)
+
+    def _layout_and_draw(self, *_):
+        if self.width < 20 or self.height < 20:
+            return
+        try:
+            from kivy.graphics import Color, RoundedRectangle, Line
+            x, y, w, h = float(self.x), float(self.y), float(self.width), float(self.height)
+            pad_x = dp(11)
+            btn_sz = dp(26)
+            btn_x = x + w - pad_x - btn_sz
+            btn_y = y + h - dp(9) - btn_sz
+            self._cancel_rect = (btn_x, btn_y, btn_sz, btn_sz)
+
+            text_w = max(dp(40), btn_x - (x + pad_x) - dp(8))
+            self._title_lbl.pos = (x + pad_x, y + h - dp(25))
+            self._title_lbl.size = (text_w, dp(19))
+            self._title_lbl.text_size = self._title_lbl.size
+            self._title_lbl.color = (0.10, 0.12, 0.16, 1) if self._is_light else (0.96, 0.97, 0.99, 1)
+
+            self._status_lbl.pos = (x + pad_x, y + dp(18))
+            self._status_lbl.size = (text_w, dp(16))
+            self._status_lbl.text_size = self._status_lbl.size
+            self._status_lbl.color = (0.34, 0.39, 0.48, 1) if self._is_light else (0.68, 0.73, 0.80, 1)
+
+            card_bg = (1.0, 1.0, 1.0, 1) if self._is_light else (0.125, 0.145, 0.185, 1)
+            card_bd = (self._accent[0], self._accent[1], self._accent[2], 0.45)
+            track_bg = (0.89, 0.91, 0.95, 1) if self._is_light else (0.20, 0.23, 0.29, 1)
+            can_bg = (1.0, 0.91, 0.91, 1) if self._is_light else (0.30, 0.14, 0.14, 1)
+            can_fg = (0.82, 0.16, 0.16, 1) if self._is_light else (0.98, 0.62, 0.62, 1)
+
+            bar_x = x + pad_x
+            bar_y = y + dp(8)
+            bar_w = max(dp(20), w - pad_x * 2.0)
+            bar_h = dp(5.5)
+            fill_w = max(bar_h, bar_w * self._pct)
+
+            self.canvas.before.clear()
+            with self.canvas.before:
+                Color(*card_bg)
+                RoundedRectangle(pos=(x, y), size=(w, h), radius=[dp(12)])
+                Color(*card_bd)
+                Line(rounded_rectangle=(x, y, w, h, dp(12)), width=1.1)
+
+                Color(*track_bg)
+                RoundedRectangle(pos=(bar_x, bar_y), size=(bar_w, bar_h), radius=[bar_h * 0.5])
+                Color(*self._accent)
+                RoundedRectangle(pos=(bar_x, bar_y), size=(fill_w, bar_h), radius=[bar_h * 0.5])
+
+                Color(*can_bg)
+                RoundedRectangle(pos=(btn_x, btn_y), size=(btn_sz, btn_sz), radius=[btn_sz * 0.5])
+                Color(*can_fg)
+                cx_m = btn_x + btn_sz * 0.5
+                cy_m = btn_y + btn_sz * 0.5
+                d_x = dp(4.3)
+                Line(points=[cx_m - d_x, cy_m - d_x, cx_m + d_x, cy_m + d_x], width=dp(1.5), cap="round")
+                Line(points=[cx_m - d_x, cy_m + d_x, cx_m + d_x, cy_m - d_x], width=dp(1.5), cap="round")
         except Exception:
             pass
 
@@ -4118,7 +4251,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="22.9"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="23.0"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4142,7 +4275,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "22.9")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "23.0")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5454,7 +5587,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "22.9.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "23.0.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5530,7 +5663,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v22.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v23.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -7054,12 +7187,12 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v22.9"
+        self.title = "MyTube Downloader v23.0"
         root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(11))
         self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v22.9", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v23.0", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7206,6 +7339,9 @@ class MyTubeApp(App):
         self.mini_player_box.add_widget(self.mini_next_btn)
         root.add_widget(self.mini_player_box)
 
+        self.dl_cards_box = BoxLayout(orientation="vertical", size_hint_y=None, height=0, opacity=0, spacing=dp(6))
+        self._dl_card_widgets = {}
+        root.add_widget(self.dl_cards_box)
         root.add_widget(self.status_lbl)
         root.add_widget(BoxLayout())
         self._apply_ymusic_home_theme(root, paste_btn, clear_btn)
@@ -7498,7 +7634,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v22.9"
+                ver_s = "v23.0"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -7642,6 +7778,11 @@ class MyTubeApp(App):
                     st.font_size = sp(12.5)
                     st.padding = [dp(12), dp(8)]
                     self._ym_paint_box(st, (0.11, 0.11, 0.11, 1), (0.19, 0.19, 0.19, 1), radius_dp=12)
+            for _cid, _cw in list(getattr(self, "_dl_card_widgets", {}).items()):
+                try:
+                    _cw.update_state(_cw._title, _cw._status, is_light_ui=is_light, accent_rgba=acc_rgba)
+                except Exception:
+                    pass
         except Exception as _ym_e:
             print("YMusic theme fallback:", _ym_e)
 
@@ -7655,6 +7796,29 @@ class MyTubeApp(App):
         else:
             self.overlay_btn.height = dp(44); self.overlay_btn.opacity = 1; self.overlay_btn.disabled = False
 
+    def cancel_single_download(self, job_id):
+        title_s = ""
+        with self._jobs_lock:
+            j = self.active_jobs.get(job_id)
+            if j is not None:
+                title_s = str(j.get("title") or "")
+                j["status"] = "Cancelling..."
+                try:
+                    j["cancel_event"].set()
+                except Exception:
+                    pass
+        if BRIDGE_READY and ShareBridge is not None:
+            try:
+                ShareBridge.requestCancelJob(int(job_id))
+            except Exception:
+                pass
+        if title_s:
+            try:
+                show_toast(f"Stopping: {title_s[:28]}")
+            except Exception:
+                pass
+        self.refresh_multi_dl_ui()
+
     def refresh_multi_dl_ui(self, fallback_msg=None):
         with self._jobs_lock: snap = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
         cnt = len(snap)
@@ -7662,14 +7826,52 @@ class MyTubeApp(App):
             fg_title = f"MyTube: {cnt} Download chal raha hai" if cnt == 1 else f"MyTube: {cnt} Downloads chal rahe hain"
             update_fg_download_notification(fg_title, snap[0][1][:45] if cnt == 1 else "Alag-alag notification mein progress dekho", progress=0, show_stop=True)
         def _ui(*_):
+            is_light = bool(getattr(self, "_applied_is_light", False))
+            acc_key = getattr(self, "_accent_key", "orange")
+            acc_rgba = _ACCENT_MAP.get(acc_key, _ACCENT_PRESETS[0])[2] if "_ACCENT_MAP" in globals() else (0.976, 0.451, 0.086, 1.0)
+            box = getattr(self, "dl_cards_box", None)
+            cmap = getattr(self, "_dl_card_widgets", None)
             if cnt > 0:
                 self.stop_btn.text = f"Stop All Downloads ({cnt})" if cnt > 1 else "Stop Download"
-                self.stop_btn.height = dp(50); self.stop_btn.opacity = 1; self.stop_btn.disabled = False
-                lines = [f"Active Downloads ({cnt}):"] + [f"• {t[:24]}: {st}" for _, t, st in snap[:3]]
-                if cnt > 3: lines.append(f"+ {cnt - 3} aur chal rahe hain...")
-                self.status_lbl.text = "\n".join(lines)
+                self.stop_btn.height = dp(44); self.stop_btn.opacity = 1; self.stop_btn.disabled = False
+                shown = snap[:3]
+                if box is not None and cmap is not None:
+                    active_ids = [jid for jid, _, _ in shown]
+                    if list(cmap.keys()) != active_ids:
+                        box.clear_widgets()
+                        cmap.clear()
+                        for jid, t, st in shown:
+                            card = LiveDownloadCard(
+                                jid, t, st,
+                                is_light_ui=is_light,
+                                accent_rgba=acc_rgba,
+                                on_cancel=self.cancel_single_download,
+                                size_hint_y=None,
+                                height=dp(60),
+                            )
+                            cmap[jid] = card
+                            box.add_widget(card)
+                    else:
+                        for jid, t, st in shown:
+                            cmap[jid].update_state(t, st, is_light_ui=is_light, accent_rgba=acc_rgba)
+                    n_sh = len(shown)
+                    box.height = n_sh * dp(60) + max(0, n_sh - 1) * dp(6)
+                    box.opacity = 1
+                if cnt > 3:
+                    self.status_lbl.height = dp(34)
+                    self.status_lbl.text = f"+ {cnt - 3} aur downloads queue mein chal rahe hain..."
+                else:
+                    self.status_lbl.height = dp(32)
+                    self.status_lbl.text = f"Active Downloads: {cnt} (X tap karke kisi ek ko rokein)"
             else:
                 self.stop_btn.height = 0; self.stop_btn.opacity = 0; self.stop_btn.disabled = True
+                if box is not None:
+                    box.clear_widgets()
+                    box.height = 0
+                    box.opacity = 0
+                if cmap is not None:
+                    cmap.clear()
+                self.status_lbl.height = dp(120)
                 if fallback_msg: self.status_lbl.text = fallback_msg
         Clock.schedule_once(_ui, 0)
 
@@ -8161,7 +8363,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(22.9, _ov_watchdog)
+            _t = _ov_th.Timer(23.0, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t

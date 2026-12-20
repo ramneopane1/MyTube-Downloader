@@ -406,6 +406,7 @@ public class StudioToolsActivity extends Activity {
         root.addView(closeBtn, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
 
         setContentView(root);
+        ThemeSyncManager.attachLiveThemeObserver(this, root);
         requestMediaPermissions(false);
         switchMode(mode);
         mainHandler.postDelayed(this::restoreActiveEditIfAny, 280L);

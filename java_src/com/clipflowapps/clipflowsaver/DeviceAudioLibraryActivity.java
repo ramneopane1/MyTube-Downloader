@@ -664,6 +664,7 @@ public class DeviceAudioLibraryActivity extends Activity {
         root.addView(miniPlayerBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
 
         setContentView(root);
+        ThemeSyncManager.attachLiveThemeObserver(this, root);
         selectTab(1);
         checkPermAndScan();
     }

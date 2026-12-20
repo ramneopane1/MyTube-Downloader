@@ -940,6 +940,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         outer.addView(fabPlay, flp);
 
         setContentView(outer);
+        ThemeSyncManager.attachLiveThemeObserver(this, outer);
         updateNavStyles();
         checkPermAndScan();
     }

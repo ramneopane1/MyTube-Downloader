@@ -3,15 +3,22 @@ package com.clipflowapps.clipflowsaver;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 
 public class ThemeSyncManager {
@@ -194,12 +201,12 @@ public class ThemeSyncManager {
             TextView tv = (TextView) v;
             int col = tv.getCurrentTextColor();
             int rgb = col & 0x00FFFFFF;
-            if (rgb == 0xFF9800 || rgb == 0xFF8A2B || rgb == 0xF97316 || rgb == 0xE67624) {
+            if (isOrangeAccentRgb(rgb)) {
                 tv.setTextColor(acc);
             } else if (light && tv.getBackground() == null) {
-                if (rgb == 0xFFFFFF || rgb == 0xDCE2EC || rgb == 0xD6DCE6 || rgb == 0xF0F4F8) {
+                if (isLightTextRgb(rgb)) {
                     tv.setTextColor(pri);
-                } else if (rgb == 0x90A4AE || rgb == 0x9FB0C3 || rgb == 0x9BA4B5 || rgb == 0xA0A8B8 || rgb == 0x78909C) {
+                } else if (isMutedTextRgb(rgb)) {
                     tv.setTextColor(sec);
                 }
             }
@@ -208,6 +215,154 @@ public class ThemeSyncManager {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
                 rethemeWalk(vg.getChildAt(i), light, pri, sec, acc);
+            }
+        }
+    }
+
+    private static boolean isOrangeAccentRgb(int rgb) {
+        return rgb == 0xFF9800 || rgb == 0xFF8A2B || rgb == 0xF97316
+            || rgb == 0xE67624 || rgb == 0xFF8800 || rgb == 0xFF6D00 || rgb == 0xFF7A00;
+    }
+
+    private static boolean isLightTextRgb(int rgb) {
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        return r >= 210 && g >= 210 && b >= 210;
+    }
+
+    private static boolean isMutedTextRgb(int rgb) {
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        int spread = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+        return r >= 120 && r <= 209 && g >= 120 && g <= 209 && b >= 120 && b <= 209 && spread <= 45;
+    }
+
+    private static int mapDarkSurfaceColor(Context ctx, int color, boolean isThinDivider) {
+        int a = Color.alpha(color);
+        if (a < 220) return color;
+        int rgb = color & 0x00FFFFFF;
+        if (isOrangeAccentRgb(rgb)) {
+            return getAccentColor(ctx);
+        }
+        if (!isLight(ctx)) return color;
+        if (rgb == 0x000000) return color;
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        int mx = Math.max(r, Math.max(g, b));
+        int mn = Math.min(r, Math.min(g, b));
+
+        if (mx <= 60 && r > b + 10 && r >= g) {
+            return getAccentSoftBg(ctx);
+        }
+        if (mx <= 62 && (mx - mn) <= 28) {
+            if (isThinDivider) return cardBorderColor(ctx);
+            if (mx <= 23) return bgColor(ctx);
+            return cardColor(ctx);
+        }
+        return color;
+    }
+
+    public static void attachLiveThemeObserver(final Activity act, final View root) {
+        if (act == null || root == null) return;
+        syncSystemBars(act);
+        applyUniversalTree(root, act);
+        final long[] lastRun = new long[] { 0L };
+        try {
+            root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                @Override
+                public void onGlobalLayout() {
+                    long now = SystemClock.uptimeMillis();
+                    if (now - lastRun[0] < 220L) return;
+                    lastRun[0] = now;
+                    applyUniversalTree(root, act);
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    public static void applyUniversalTree(View root, Context ctx) {
+        if (root == null || ctx == null) return;
+        boolean light = isLight(ctx);
+        int pri = textPrimary(ctx);
+        int sec = textSecondary(ctx);
+        int acc = getAccentColor(ctx);
+        int border = cardBorderColor(ctx);
+        float density = ctx.getResources().getDisplayMetrics().density;
+        universalWalk(root, ctx, light, pri, sec, acc, border, density, false);
+    }
+
+    private static void universalWalk(
+        View v, Context ctx, boolean light, int pri, int sec, int acc, int border, float density, boolean inBlackBox
+    ) {
+        if (v == null) return;
+        boolean nowBlackBox = inBlackBox;
+        boolean hasColoredOwnBg = false;
+
+        Drawable bg = v.getBackground();
+        if (bg instanceof ColorDrawable) {
+            int col = ((ColorDrawable) bg).getColor();
+            if ((col & 0x00FFFFFF) == 0x000000 && Color.alpha(col) >= 240) {
+                nowBlackBox = true;
+            } else if (!nowBlackBox) {
+                ViewGroup.LayoutParams lp = v.getLayoutParams();
+                boolean thin = (lp != null && lp.height > 0 && lp.height <= Math.round(3f * density));
+                int mapped = mapDarkSurfaceColor(ctx, col, thin);
+                if (mapped != col) {
+                    v.setBackgroundColor(mapped);
+                } else if (Color.alpha(col) >= 200) {
+                    int r = Color.red(col), g = Color.green(col), b = Color.blue(col);
+                    if (Math.max(r, Math.max(g, b)) < 200) {
+                        hasColoredOwnBg = true;
+                    }
+                }
+            }
+        } else if (bg instanceof GradientDrawable && Build.VERSION.SDK_INT >= 24 && !nowBlackBox) {
+            try {
+                GradientDrawable gd = (GradientDrawable) bg;
+                ColorStateList csl = gd.getColor();
+                if (csl != null) {
+                    int col = csl.getDefaultColor();
+                    int mapped = mapDarkSurfaceColor(ctx, col, false);
+                    if (mapped != col) {
+                        gd.setColor(mapped);
+                        if (light && mapped == Color.WHITE) {
+                            gd.setStroke(Math.max(1, Math.round(density)), border);
+                        }
+                    } else if (Color.alpha(col) >= 200) {
+                        int r = Color.red(col), g = Color.green(col), b = Color.blue(col);
+                        if (Math.max(r, Math.max(g, b)) < 200) {
+                            hasColoredOwnBg = true;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (!nowBlackBox && v instanceof TextView) {
+            TextView tv = (TextView) v;
+            int col = tv.getCurrentTextColor();
+            int rgb = col & 0x00FFFFFF;
+            if (isOrangeAccentRgb(rgb)) {
+                tv.setTextColor(acc);
+            } else if (light && !hasColoredOwnBg && !(v instanceof Button)) {
+                if (isLightTextRgb(rgb)) {
+                    tv.setTextColor(pri);
+                } else if (isMutedTextRgb(rgb)) {
+                    tv.setTextColor(sec);
+                }
+                if (v instanceof EditText) {
+                    ((EditText) v).setHintTextColor(sec);
+                }
+            }
+        }
+
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                universalWalk(vg.getChildAt(i), ctx, light, pri, sec, acc, border, density, nowBlackBox);
             }
         }
     }

@@ -480,6 +480,7 @@ public class PrivateLockerActivity extends Activity {
         rootContainer.setOrientation(LinearLayout.VERTICAL);
         rootContainer.setBackgroundColor(Color.parseColor("#0D1118"));
         setContentView(rootContainer);
+        ThemeSyncManager.attachLiveThemeObserver(this, rootContainer);
         showPinScreen(false);
     }
 

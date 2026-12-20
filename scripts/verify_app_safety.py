@@ -466,6 +466,22 @@ if dla_p.exists():
         if needle not in d5:
             err("DownloadsLibraryActivity", desc)
 
+# 26. Batch 2 LiveDownloadCard + universal ThemeSyncManager observer across all native screens
+if (ROOT / "main.py").exists():
+    m_b2 = read(ROOT / "main.py")
+    for needle, desc in [
+        ("class LiveDownloadCard(", "LiveDownloadCard progress widget missing in main.py"),
+        ("def cancel_single_download(", "Per-job single download cancel helper missing in main.py"),
+    ]:
+        if needle not in m_b2:
+            err("main.py", desc)
+if (JDIR / "ThemeSyncManager.java").exists() and "attachLiveThemeObserver(" not in read(JDIR / "ThemeSyncManager.java"):
+    err("ThemeSyncManager", "Missing attachLiveThemeObserver() universal theme sync")
+for _tf in ("PrivateLockerActivity.java", "StudioToolsActivity.java", "WhatsAppStatusActivity.java", "DeviceAudioLibraryActivity.java", "DeviceMediaLibrariesActivity.java"):
+    _tp = JDIR / _tf
+    if _tp.exists() and "ThemeSyncManager.attachLiveThemeObserver(" not in read(_tp):
+        err(_tf, "Missing ThemeSyncManager.attachLiveThemeObserver() hook")
+
 if errors:
     print("!!! APP SAFETY GUARD FAILED !!!")
     for e in errors:
