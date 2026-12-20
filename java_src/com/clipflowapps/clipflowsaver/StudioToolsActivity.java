@@ -260,6 +260,7 @@ public class StudioToolsActivity extends Activity {
     private String ffmpegBin = "";
     private String libDir = "";
     private volatile String lastFfmpegErr = "";
+    private volatile WorkProgressHandle activeWorkHandle = null;
 
     private Button tabStatus, tabMp3, tabTrim, tabFx, tabViz, tabMix;
     private android.webkit.ValueCallback<Object[]> mixAudioCallback = null;
@@ -1227,21 +1228,222 @@ public class StudioToolsActivity extends Activity {
         return String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L);
     }
 
+    private static class ProSlimProgressBar extends View {
+        private float fraction = -1f;
+        private float shimmerPos = 0f;
+        private final int trackCol;
+        private final int fillCol;
+        private final Paint pTrack = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rTmp = new RectF();
+        private final float d;
+
+        ProSlimProgressBar(Context ctx) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            boolean light = ThemeSyncManager.isLight(ctx);
+            trackCol = light ? Color.parseColor("#DCE3EE") : Color.parseColor("#253045");
+            fillCol = ThemeSyncManager.getAccentColor(ctx);
+            pTrack.setColor(trackCol);
+            pFill.setColor(fillCol);
+        }
+
+        void setFraction(float f) {
+            fraction = Math.max(0f, Math.min(1f, f));
+            invalidate();
+        }
+
+        void stepShimmer() {
+            if (fraction >= 0f) return;
+            shimmerPos += 0.045f;
+            if (shimmerPos > 1.35f) shimmerPos = -0.35f;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float barH = Math.min(h, 6.5f * d);
+            float top = (h - barH) * 0.5f;
+            float rad = barH * 0.5f;
+            rTmp.set(0f, top, w, top + barH);
+            c.drawRoundRect(rTmp, rad, rad, pTrack);
+            if (fraction >= 0f) {
+                float fw = Math.max(barH, w * fraction);
+                rTmp.set(0f, top, Math.min(w, fw), top + barH);
+                c.drawRoundRect(rTmp, rad, rad, pFill);
+            } else {
+                float segW = w * 0.34f;
+                float l = Math.max(0f, (shimmerPos - 0.17f) * w);
+                float r = Math.min(w, l + segW);
+                if (r > l) {
+                    rTmp.set(l, top, r, top + barH);
+                    c.drawRoundRect(rTmp, rad, rad, pFill);
+                }
+            }
+        }
+    }
+
+    private static class WorkProgressHandle {
+        final AlertDialog dialog;
+        final TextView pctTv;
+        final TextView leftTv;
+        final TextView rightTv;
+        final ProSlimProgressBar bar;
+        final long expectedDurMs;
+        final long startedMs;
+
+        WorkProgressHandle(AlertDialog d, TextView pct, TextView l, TextView r, ProSlimProgressBar b, long durMs) {
+            dialog = d;
+            pctTv = pct;
+            leftTv = l;
+            rightTv = r;
+            bar = b;
+            expectedDurMs = durMs;
+            startedMs = android.os.SystemClock.uptimeMillis();
+        }
+    }
+
     private AlertDialog showWorkingDialog(String msg) {
-        TextView tv = new TextView(this);
-        tv.setText(msg);
-        tv.setPadding(dp(20), dp(18), dp(20), dp(18));
-        tv.setTextSize(14);
-        AlertDialog d = new AlertDialog.Builder(this)
-            .setTitle("Processing...")
-            .setView(tv)
+        return showWorkingDialog(msg, 0L);
+    }
+
+    private AlertDialog showWorkingDialog(String msg, final long expectedDurMs) {
+        final int bgCol = ThemeSyncManager.bgColor(this);
+        final int borderCol = ThemeSyncManager.cardBorderColor(this);
+        final int priCol = ThemeSyncManager.textPrimary(this);
+        final int secCol = ThemeSyncManager.textSecondary(this);
+        final int accCol = ThemeSyncManager.getAccentColor(this);
+        final int accSoft = ThemeSyncManager.getAccentSoftBg(this);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgCol);
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), borderCol);
+        card.setBackground(bg);
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText("Processing Studio...");
+        titleTv.setTextColor(priCol);
+        titleTv.setTextSize(16);
+        titleTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        topRow.addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView pctTv = new TextView(this);
+        pctTv.setText(expectedDurMs > 0L ? "0%" : "LIVE");
+        pctTv.setTextColor(accCol);
+        pctTv.setTextSize(12);
+        pctTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable pbg = new GradientDrawable();
+        pbg.setColor(accSoft);
+        pbg.setCornerRadius(dp(10));
+        pbg.setStroke(dp(1), accCol);
+        pctTv.setBackground(pbg);
+        pctTv.setPadding(dp(9), dp(3), dp(9), dp(3));
+        topRow.addView(pctTv);
+        card.addView(topRow);
+
+        TextView msgTv = new TextView(this);
+        msgTv.setText(msg);
+        msgTv.setTextColor(secCol);
+        msgTv.setTextSize(12.5f);
+        msgTv.setPadding(0, dp(6), 0, dp(12));
+        card.addView(msgTv);
+
+        final ProSlimProgressBar bar = new ProSlimProgressBar(this);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12));
+        blp.setMargins(0, 0, 0, dp(10));
+        card.addView(bar, blp);
+
+        LinearLayout statRow = new LinearLayout(this);
+        statRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView leftTv = new TextView(this);
+        leftTv.setText(expectedDurMs > 0L ? ("00:00 / " + fmtTimePro(expectedDurMs)) : "FFmpeg engine starting...");
+        leftTv.setTextColor(priCol);
+        leftTv.setTextSize(11.5f);
+        leftTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        statRow.addView(leftTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView rightTv = new TextView(this);
+        rightTv.setText("Speed: --");
+        rightTv.setTextColor(accCol);
+        rightTv.setTextSize(11.5f);
+        rightTv.setTypeface(null, android.graphics.Typeface.BOLD);
+        statRow.addView(rightTv);
+        card.addView(statRow);
+
+        final AlertDialog d = new AlertDialog.Builder(this)
+            .setView(card)
             .setCancelable(false)
             .create();
+        final WorkProgressHandle handle = new WorkProgressHandle(d, pctTv, leftTv, rightTv, bar, expectedDurMs);
+        activeWorkHandle = handle;
+
+        final Runnable[] shimRef = new Runnable[1];
+        shimRef[0] = new Runnable() {
+            @Override public void run() {
+                if (!d.isShowing()) return;
+                bar.stepShimmer();
+                mainHandler.postDelayed(this, 45L);
+            }
+        };
+        d.setOnDismissListener(di -> {
+            mainHandler.removeCallbacks(shimRef[0]);
+            if (activeWorkHandle == handle) activeWorkHandle = null;
+        });
         d.show();
+        if (d.getWindow() != null) {
+            d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            d.getWindow().setLayout(Math.round(sw * 0.90f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        mainHandler.post(shimRef[0]);
         return d;
     }
 
-    // Save output from private cache to public Download/MyTube/<subFolder> using Android 10+ MediaStore.Downloads
+    private void dispatchFfmpegProgress(final long outMs, final String speedStr, final boolean done) {
+        final WorkProgressHandle h = activeWorkHandle;
+        if (h == null) return;
+        mainHandler.post(() -> {
+            try {
+                if (!h.dialog.isShowing()) return;
+                String spd = (speedStr != null && !speedStr.isEmpty() && !"N/A".equalsIgnoreCase(speedStr)) ? speedStr : "";
+                if (h.expectedDurMs > 0L) {
+                    float frac = done ? 1.0f : Math.max(0.01f, Math.min(0.99f, (float) outMs / (float) h.expectedDurMs));
+                    int pct = Math.round(frac * 100f);
+                    h.bar.setFraction(frac);
+                    h.pctTv.setText(pct + "%");
+                    h.leftTv.setText(fmtTimePro(Math.min(outMs, h.expectedDurMs)) + " / " + fmtTimePro(h.expectedDurMs));
+                    String etaTxt = "";
+                    if (!done && !spd.isEmpty()) {
+                        try {
+                            double spVal = Double.parseDouble(spd.replace("x", "").trim());
+                            if (spVal > 0.05) {
+                                long remSec = Math.max(1L, Math.round(((h.expectedDurMs - outMs) / 1000.0) / spVal));
+                                etaTxt = " • ~" + remSec + "s";
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    h.rightTv.setText(done ? "Finalizing..." : ("Speed: " + (spd.isEmpty() ? "--" : spd) + etaTxt));
+                } else {
+                    h.pctTv.setText(done ? "100%" : fmtTimePro(outMs));
+                    if (done) h.bar.setFraction(1.0f);
+                    h.leftTv.setText("Processed: " + fmtTimePro(outMs));
+                    h.rightTv.setText("Speed: " + (spd.isEmpty() ? "--" : spd));
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
     private String saveToPublicMyTube(File tempFile, String subFolder, String outName, String mime) {
         if (tempFile == null || !tempFile.exists() || tempFile.length() == 0) return null;
         if (Build.VERSION.SDK_INT >= 29) {
@@ -1314,6 +1516,9 @@ public class StudioToolsActivity extends Activity {
             cmd.add("-nostdin");
             cmd.add("-loglevel");
             cmd.add("error");
+            cmd.add("-progress");
+            cmd.add("pipe:1");
+            cmd.add("-nostats");
             cmd.addAll(args);
 
             ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -1324,10 +1529,35 @@ public class StudioToolsActivity extends Activity {
             pb.redirectErrorStream(true);
             Process p = pb.start();
             StringBuilder errSb = new StringBuilder();
+            long curOutMs = 0L;
+            String curSpeed = "";
+            long lastUiPush = 0L;
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 String line;
                 while ((line = br.readLine()) != null) {
-                    if (errSb.length() < 300) errSb.append(line).append(" ");
+                    String tr = line.trim();
+                    if (tr.isEmpty()) continue;
+                    if (tr.startsWith("out_time_us=") || tr.startsWith("out_time_ms=")) {
+                        try {
+                            long us = Long.parseLong(tr.substring(tr.indexOf('=') + 1).trim());
+                            if (us > 0L) curOutMs = us / 1000L;
+                        } catch (Throwable ignored) {}
+                    } else if (tr.startsWith("speed=")) {
+                        curSpeed = tr.substring(6).trim();
+                    } else if (tr.startsWith("progress=")) {
+                        boolean isEnd = tr.endsWith("end");
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (isEnd || (now - lastUiPush) >= 160L) {
+                            lastUiPush = now;
+                            dispatchFfmpegProgress(curOutMs, curSpeed, isEnd);
+                        }
+                    } else if (tr.startsWith("frame=") || tr.startsWith("fps=") || tr.startsWith("stream_")
+                        || tr.startsWith("bitrate=") || tr.startsWith("total_size=") || tr.startsWith("out_time=")
+                        || tr.startsWith("dup_frames=") || tr.startsWith("drop_frames=")) {
+                        // Normal FFmpeg progress telemetry key; skip from error buffer
+                    } else {
+                        if (errSb.length() < 320) errSb.append(tr).append(" ");
+                    }
                 }
             }
             int rc = p.waitFor();
@@ -1339,7 +1569,6 @@ public class StudioToolsActivity extends Activity {
         }
     }
 
-    // Pure-Android Hardware Fallback using MediaExtractor + MediaMuxer (works even if FFmpeg fails!)
     private boolean muxNativeRange(File src, File dst, long startMs, long endMs, boolean audioOnly) {
         MediaExtractor ex = new MediaExtractor();
         MediaMuxer mux = null;
@@ -2459,7 +2688,7 @@ private void showVisualTrimDialog(final File src, final String dispName, final b
     }
 
     private void runStatusCut(final File src, final String dispName, final boolean delAfter) {
-        final AlertDialog dlg = showWorkingDialog("30-second WhatsApp Status clips ban rahe hain...");
+        final AlertDialog dlg = showWorkingDialog("30-second WhatsApp Status clips ban rahe hain...", getDurationMs(src));
         worker.execute(() -> {
             File workDir = new File(getCacheDir(), "mt_status_" + System.currentTimeMillis());
             workDir.mkdirs();
@@ -2522,7 +2751,7 @@ private void showVisualTrimDialog(final File src, final String dispName, final b
     }
 
     private void runVideoToMp3(final File src, final String dispName, final String bitrate, final boolean delAfter) {
-        final AlertDialog dlg = showWorkingDialog("Video ko MP3 (" + bitrate + ") mein badal rahe hain...");
+        final AlertDialog dlg = showWorkingDialog("Video ko MP3 (" + bitrate + ") mein badal rahe hain...", getDurationMs(src));
         worker.execute(() -> {
             String stem = cleanStem(dispName) + "_" + (System.currentTimeMillis() % 10000);
             File tmpMp3 = new File(getCacheDir(), stem + ".mp3");
@@ -2573,7 +2802,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
     final long lenMs = eMs - sMs;
     final String ssArg = String.format(Locale.US, "%.2f", sMs / 1000.0);
     final String tArg = String.format(Locale.US, "%.2f", lenMs / 1000.0);
-    final AlertDialog dlg = showWorkingDialog("Clip cut ho raha hai (" + fmtTimePro(sMs) + " → " + fmtTimePro(eMs) + ")...");
+    final AlertDialog dlg = showWorkingDialog("Clip cut ho raha hai (" + fmtTimePro(sMs) + " → " + fmtTimePro(eMs) + ")...", lenMs);
 
     worker.execute(() -> {
         String low = dispName.toLowerCase(Locale.US);
@@ -3314,7 +3543,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
         final boolean optBass, final boolean optReverb, final boolean opt8d, final boolean optMaster,
         final boolean outputAudioOnly, final boolean delAfter
     ) {
-        final AlertDialog dlg = showWorkingDialog("Hi-Fi Studio FX render ho raha hai (" + preset.toUpperCase(Locale.US) + ")...");
+        final AlertDialog dlg = showWorkingDialog("Hi-Fi Studio FX render ho raha hai (" + preset.toUpperCase(Locale.US) + ")...", Math.round(getDurationMs(src) / Math.max(0.5f, speed)));
         worker.execute(() -> {
             String stem = cleanStem(dispName) + "_" + preset + "_" + (System.currentTimeMillis() % 10000);
             String savedPath = null;
@@ -3408,10 +3637,12 @@ private void runTrimPro(final File src, final String dispName, final long startM
         private Bitmap bgBmp = null;
         private Bitmap coverBmp = null;
         private String songTitle = "MyTube Studio";
+        private boolean overlayOnly = false;
         private float phase = 0f;
 
         private final Paint pBg = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint pShade = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pDock = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pSpec = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pGlow = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3427,15 +3658,17 @@ private void runTrimPro(final File src, final String dispName, final long startM
             pText.setTextAlign(Paint.Align.CENTER);
             pSub.setColor(Color.parseColor("#CBD5E1"));
             pSub.setTextAlign(Paint.Align.CENTER);
+            pDock.setColor(Color.argb(145, 6, 10, 18));
         }
 
-        void updateConfig(boolean isVert, String st, int col, Bitmap bg, Bitmap cov, String title) {
+        void updateConfig(boolean isVert, String st, int col, Bitmap bg, Bitmap cov, String title, boolean isOverlayOnly) {
             vertical = isVert;
             style = st != null ? st : "bars";
             specColor = col;
             bgBmp = bg;
             coverBmp = cov;
             songTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "MyTube Studio";
+            overlayOnly = isOverlayOnly;
             invalidate();
         }
 
@@ -3451,19 +3684,8 @@ private void runTrimPro(final File src, final String dispName, final long startM
             int w = getWidth(), h = getHeight();
             if (w <= 0 || h <= 0) return;
 
-            float aspect = vertical ? (9f / 16f) : (16f / 9f);
-            float fw, fh;
-            if ((float) w / h > aspect) {
-                fh = h - 8f * d;
-                fw = fh * aspect;
-            } else {
-                fw = w - 8f * d;
-                fh = fw / aspect;
-            }
-            float fl = (w - fw) * 0.5f;
-            float ft = (h - fh) * 0.5f;
-            float fr = fl + fw;
-            float fb = ft + fh;
+            float fl = 0f, ft = 0f, fw = w, fh = h;
+            float fr = fw, fb = fh;
 
             int save = c.save();
             android.graphics.Path clip = new android.graphics.Path();
@@ -3471,79 +3693,84 @@ private void runTrimPro(final File src, final String dispName, final long startM
             clip.addRoundRect(rTmp, 12f * d, 12f * d, android.graphics.Path.Direction.CW);
             c.clipPath(clip);
 
-            Bitmap useBg = (bgBmp != null && !bgBmp.isRecycled()) ? bgBmp : coverBmp;
-            if (useBg != null && !useBg.isRecycled()) {
-                drawCenterCrop(c, useBg, fl, ft, fw, fh, pBg);
-                pShade.setColor(Color.argb(145, 8, 12, 22));
-                c.drawRect(fl, ft, fr, fb, pShade);
-            } else {
-                android.graphics.LinearGradient lg = new android.graphics.LinearGradient(
-                    fl, ft, fr, fb,
-                    Color.parseColor("#0F172A"),
-                    Color.argb(255, Color.red(specColor) / 3, Color.green(specColor) / 3, Color.blue(specColor) / 3 + 28),
-                    android.graphics.Shader.TileMode.CLAMP
-                );
-                pShade.setShader(lg);
-                c.drawRect(fl, ft, fr, fb, pShade);
-                pShade.setShader(null);
-            }
+            if (!overlayOnly) {
+                Bitmap useBg = (bgBmp != null && !bgBmp.isRecycled()) ? bgBmp : coverBmp;
+                if (useBg != null && !useBg.isRecycled()) {
+                    drawCenterCrop(c, useBg, fl, ft, fw, fh, pBg);
+                    pShade.setColor(Color.argb(145, 8, 12, 22));
+                    c.drawRect(fl, ft, fr, fb, pShade);
+                } else {
+                    android.graphics.LinearGradient lg = new android.graphics.LinearGradient(
+                        fl, ft, fr, fb,
+                        Color.parseColor("#0F172A"),
+                        Color.argb(255, Color.red(specColor) / 3, Color.green(specColor) / 3, Color.blue(specColor) / 3 + 28),
+                        android.graphics.Shader.TileMode.CLAMP
+                    );
+                    pShade.setShader(lg);
+                    c.drawRect(fl, ft, fr, fb, pShade);
+                    pShade.setShader(null);
+                }
 
-            float artSize = vertical ? fw * 0.44f : fh * 0.36f;
-            float artCx = fl + fw * 0.5f;
-            float artTop = vertical ? (ft + fh * 0.14f) : (ft + fh * 0.10f);
-            if (coverBmp != null && !coverBmp.isRecycled()) {
-                int s2 = c.save();
-                android.graphics.Path cp = new android.graphics.Path();
-                rTmp.set(artCx - artSize * 0.5f, artTop, artCx + artSize * 0.5f, artTop + artSize);
-                cp.addRoundRect(rTmp, 10f * d, 10f * d, android.graphics.Path.Direction.CW);
-                c.clipPath(cp);
-                drawCenterCrop(c, coverBmp, rTmp.left, rTmp.top, artSize, artSize, pBg);
-                c.restoreToCount(s2);
-            } else {
-                pGlow.setColor(Color.argb(45, Color.red(specColor), Color.green(specColor), Color.blue(specColor)));
-                c.drawCircle(artCx, artTop + artSize * 0.5f, artSize * 0.46f, pGlow);
-                pText.setTextSize(artSize * 0.45f);
-                pText.setColor(specColor);
-                c.drawText("♪", artCx, artTop + artSize * 0.66f, pText);
-                pText.setColor(Color.WHITE);
-            }
+                float artSize = vertical ? fw * 0.44f : fh * 0.36f;
+                float artCx = fl + fw * 0.5f;
+                float artTop = vertical ? (ft + fh * 0.12f) : (ft + fh * 0.08f);
+                if (coverBmp != null && !coverBmp.isRecycled()) {
+                    int s2 = c.save();
+                    android.graphics.Path cp = new android.graphics.Path();
+                    rTmp.set(artCx - artSize * 0.5f, artTop, artCx + artSize * 0.5f, artTop + artSize);
+                    cp.addRoundRect(rTmp, 10f * d, 10f * d, android.graphics.Path.Direction.CW);
+                    c.clipPath(cp);
+                    drawCenterCrop(c, coverBmp, rTmp.left, rTmp.top, artSize, artSize, pBg);
+                    c.restoreToCount(s2);
+                } else {
+                    pGlow.setColor(Color.argb(45, Color.red(specColor), Color.green(specColor), Color.blue(specColor)));
+                    c.drawCircle(artCx, artTop + artSize * 0.5f, artSize * 0.46f, pGlow);
+                    pText.setTextSize(artSize * 0.45f);
+                    pText.setColor(specColor);
+                    c.drawText("♪", artCx, artTop + artSize * 0.66f, pText);
+                    pText.setColor(Color.WHITE);
+                }
 
-            float titleY = artTop + artSize + (vertical ? 18f * d : 15f * d);
-            pText.setTextSize(vertical ? 10.5f * d : 11f * d);
-            String shortTitle = songTitle.length() > 26 ? (songTitle.substring(0, 25) + "…") : songTitle;
-            c.drawText(shortTitle, artCx, titleY, pText);
-            pSub.setTextSize(8f * d);
-            c.drawText(vertical ? "9:16 HD REEL / STATUS" : "16:9 HD YOUTUBE", artCx, titleY + 11f * d, pSub);
+                float titleY = artTop + artSize + (vertical ? 16f * d : 14f * d);
+                pText.setTextSize(vertical ? 10.5f * d : 11f * d);
+                String shortTitle = songTitle.length() > 26 ? (songTitle.substring(0, 25) + "…") : songTitle;
+                c.drawText(shortTitle, artCx, titleY, pText);
+                pSub.setTextSize(8f * d);
+                c.drawText(vertical ? "9:16 HD REEL / STATUS" : "16:9 HD YOUTUBE", artCx, titleY + 11f * d, pSub);
+            }
 
             float sl = fl + fw * 0.08f;
             float sr = fr - fw * 0.08f;
             float sw = sr - sl;
-            float sh = fh * 0.22f;
-            float sb = fb - fh * 0.10f;
+            float sh = fh * 0.24f;
+            float sb = fb - fh * 0.08f;
             float st = sb - sh;
             float midY = (st + sb) * 0.5f;
 
+            rTmp.set(sl - 6f * d, st - 5f * d, sr + 6f * d, sb + 5f * d);
+            c.drawRoundRect(rTmp, 8f * d, 8f * d, pDock);
+
             pSpec.setColor(specColor);
             pSpec.setStyle(Paint.Style.FILL);
-            pSpec.setStrokeWidth(2f * d);
-            pGlow.setColor(Color.argb(65, Color.red(specColor), Color.green(specColor), Color.blue(specColor)));
+            pSpec.setStrokeWidth(2.2f * d);
+            pGlow.setColor(Color.argb(80, Color.red(specColor), Color.green(specColor), Color.blue(specColor)));
 
             int bars = 28;
             float step = sw / bars;
             if ("bars".equals(style)) {
-                float bw = Math.max(1.5f * d, step * 0.62f);
+                float bw = Math.max(1.8f * d, step * 0.64f);
                 for (int i = 0; i < bars; i++) {
-                    float amp = 0.2f + 0.78f * (float) Math.abs(Math.sin(phase + i * 0.48f) * Math.cos(phase * 0.55f + i * 0.21f));
+                    float amp = 0.25f + 0.72f * (float) Math.abs(Math.sin(phase + i * 0.48f) * Math.cos(phase * 0.55f + i * 0.21f));
                     float bh = amp * sh;
                     float bx = sl + i * step;
                     rTmp.set(bx, sb - bh, bx + bw, sb);
                     c.drawRoundRect(rTmp, bw * 0.4f, bw * 0.4f, pSpec);
                 }
             } else if ("wave".equals(style)) {
-                float bw = Math.max(1.5f * d, step * 0.55f);
+                float bw = Math.max(1.8f * d, step * 0.58f);
                 for (int i = 0; i < bars; i++) {
                     float env = (float) Math.sin((i + 1) * Math.PI / (bars + 1));
-                    float amp = (0.18f + 0.78f * (float) Math.abs(Math.sin(phase * 1.1f + i * 0.42f))) * env;
+                    float amp = (0.22f + 0.74f * (float) Math.abs(Math.sin(phase * 1.1f + i * 0.42f))) * env;
                     float bh = amp * sh;
                     float bx = sl + i * step;
                     rTmp.set(bx, midY - bh * 0.5f, bx + bw, midY + bh * 0.5f);
@@ -3551,12 +3778,12 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 }
             } else if ("line".equals(style)) {
                 pSpec.setStyle(Paint.Style.STROKE);
-                pSpec.setStrokeWidth(2.2f * d);
+                pSpec.setStrokeWidth(2.6f * d);
                 android.graphics.Path lp = new android.graphics.Path();
                 for (int i = 0; i <= bars; i++) {
                     float lx = sl + i * step;
                     float env = (float) Math.sin(i * Math.PI / bars);
-                    float ly = midY + (float) Math.sin(phase * 1.3f + i * 0.55f) * (sh * 0.42f) * env;
+                    float ly = midY + (float) Math.sin(phase * 1.3f + i * 0.55f) * (sh * 0.44f) * env;
                     if (i == 0) lp.moveTo(lx, ly); else lp.lineTo(lx, ly);
                 }
                 c.drawPath(lp, pSpec);
@@ -3564,9 +3791,9 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 for (int i = 0; i < bars; i++) {
                     float lx = sl + i * step + step * 0.5f;
                     float env = (float) Math.sin((i + 1) * Math.PI / (bars + 1));
-                    float ly = midY + (float) Math.sin(phase * 1.2f + i * 0.58f) * (sh * 0.42f) * env;
-                    c.drawCircle(lx, ly, 3.6f * d, pGlow);
-                    c.drawCircle(lx, ly, 2.0f * d, pSpec);
+                    float ly = midY + (float) Math.sin(phase * 1.2f + i * 0.58f) * (sh * 0.44f) * env;
+                    c.drawCircle(lx, ly, 4.0f * d, pGlow);
+                    c.drawCircle(lx, ly, 2.3f * d, pSpec);
                 }
             }
             c.restoreToCount(save);
@@ -3607,8 +3834,11 @@ private void runTrimPro(final File src, final String dispName, final long startM
             if (raw != null && raw.length > 0) {
                 return BitmapFactory.decodeByteArray(raw, 0, raw.length);
             }
-            Bitmap fr = mmr.getFrameAtTime(2000000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (fr != null && !isMostlyBlackBmp(fr)) return fr;
+            long[] probes = new long[]{2000000L, 5000000L, 10000000L, 500000L};
+            for (long us : probes) {
+                Bitmap fr = mmr.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (fr != null && !isMostlyBlackBmp(fr)) return fr;
+            }
         } catch (Throwable ignored) {
         } finally {
             try { mmr.release(); } catch (Throwable ignored) {}
@@ -3618,7 +3848,8 @@ private void runTrimPro(final File src, final String dispName, final long startM
 
     private boolean renderVisualizerBasePng(
         File outPng, int outW, int outH, boolean isVertical,
-        int accentCol, Bitmap customBg, Bitmap coverArt, String displayTitle
+        int accentCol, Bitmap customBg, Bitmap coverArt, String displayTitle,
+        int vx, int vy, int vw, int vh
     ) {
         Bitmap canvasBmp = null;
         try {
@@ -3634,7 +3865,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 c.drawBitmap(bgSrc, null, new RectF((outW - rw) * 0.5f, (outH - rh) * 0.5f, (outW + rw) * 0.5f, (outH + rh) * 0.5f), pImg);
                 android.graphics.LinearGradient vig = new android.graphics.LinearGradient(
                     0, 0, 0, outH,
-                    new int[]{Color.argb(140, 8, 12, 22), Color.argb(120, 8, 12, 22), Color.argb(220, 6, 9, 18)},
+                    new int[]{Color.argb(140, 8, 12, 22), Color.argb(120, 8, 12, 22), Color.argb(225, 6, 9, 18)},
                     new float[]{0f, 0.52f, 1f},
                     android.graphics.Shader.TileMode.CLAMP
                 );
@@ -3656,24 +3887,24 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 pShade.setShader(null);
             }
 
-            float artSize = isVertical ? 320f : 250f;
+            float artSize = isVertical ? 310f : 230f;
             float artCx = outW * 0.5f;
-            float artTop = isVertical ? 200f : 86f;
+            float artTop = isVertical ? 190f : 72f;
             if (coverArt != null && !coverArt.isRecycled()) {
                 Paint pBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
-                pBorder.setColor(Color.argb(165, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)));
+                pBorder.setColor(Color.argb(175, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)));
                 pBorder.setStyle(Paint.Style.STROKE);
                 pBorder.setStrokeWidth(6f);
                 RectF cardR = new RectF(artCx - artSize * 0.5f, artTop, artCx + artSize * 0.5f, artTop + artSize);
                 int sv = c.save();
                 android.graphics.Path cp = new android.graphics.Path();
-                cp.addRoundRect(cardR, 28f, 28f, android.graphics.Path.Direction.CW);
+                cp.addRoundRect(cardR, 26f, 26f, android.graphics.Path.Direction.CW);
                 c.clipPath(cp);
                 float sc = Math.max(artSize / coverArt.getWidth(), artSize / coverArt.getHeight());
                 float rw = coverArt.getWidth() * sc, rh = coverArt.getHeight() * sc;
                 c.drawBitmap(coverArt, null, new RectF(artCx - rw * 0.5f, artTop + (artSize - rh) * 0.5f, artCx + rw * 0.5f, artTop + (artSize + rh) * 0.5f), pImg);
                 c.restoreToCount(sv);
-                c.drawRoundRect(cardR, 28f, 28f, pBorder);
+                c.drawRoundRect(cardR, 26f, 26f, pBorder);
             } else if (customBg == null) {
                 Paint pRing = new Paint(Paint.ANTI_ALIAS_FLAG);
                 pRing.setColor(Color.argb(60, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)));
@@ -3684,7 +3915,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 c.drawCircle(artCx, artTop + artSize * 0.5f, artSize * 0.42f, pRing);
                 Paint pNote = new Paint(Paint.ANTI_ALIAS_FLAG);
                 pNote.setColor(Color.WHITE);
-                pNote.setTextSize(130f);
+                pNote.setTextSize(124f);
                 pNote.setTextAlign(Paint.Align.CENTER);
                 pNote.setFakeBoldText(true);
                 c.drawText("♪", artCx, artTop + artSize * 0.65f, pNote);
@@ -3694,19 +3925,29 @@ private void runTrimPro(final File src, final String dispName, final long startM
             if (cleanTitle.length() > 36) cleanTitle = cleanTitle.substring(0, 35) + "…";
             Paint pTitle = new Paint(Paint.ANTI_ALIAS_FLAG);
             pTitle.setColor(Color.WHITE);
-            pTitle.setTextSize(isVertical ? 36f : 34f);
+            pTitle.setTextSize(isVertical ? 36f : 32f);
             pTitle.setFakeBoldText(true);
             pTitle.setTextAlign(Paint.Align.CENTER);
             pTitle.setShadowLayer(10f, 0f, 3f, Color.BLACK);
-            float textY = (coverArt != null || customBg == null) ? (artTop + artSize + 68f) : (outH * 0.58f);
+            float textY = (coverArt != null || customBg == null) ? (artTop + artSize + 64f) : (outH * 0.54f);
             c.drawText(cleanTitle, artCx, textY, pTitle);
 
             Paint pTag = new Paint(Paint.ANTI_ALIAS_FLAG);
             pTag.setColor(accentCol);
-            pTag.setTextSize(isVertical ? 22f : 20f);
+            pTag.setTextSize(isVertical ? 22f : 19f);
             pTag.setFakeBoldText(true);
             pTag.setTextAlign(Paint.Align.CENTER);
-            c.drawText("HI-FI AUDIO SPECTRUM", artCx, textY + 38f, pTag);
+            c.drawText("HI-FI AUDIO SPECTRUM", artCx, textY + 34f, pTag);
+
+            Paint pDock = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pDock.setColor(Color.argb(150, 6, 10, 18));
+            RectF dockR = new RectF(vx - 16f, vy - 14f, vx + vw + 16f, vy + vh + 14f);
+            c.drawRoundRect(dockR, 22f, 22f, pDock);
+            Paint pDockStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pDockStroke.setColor(Color.argb(110, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol)));
+            pDockStroke.setStyle(Paint.Style.STROKE);
+            pDockStroke.setStrokeWidth(2.5f);
+            c.drawRoundRect(dockR, 22f, 22f, pDockStroke);
 
             try (FileOutputStream fos = new FileOutputStream(outPng)) {
                 canvasBmp.compress(Bitmap.CompressFormat.PNG, 95, fos);
@@ -3722,6 +3963,10 @@ private void runTrimPro(final File src, final String dispName, final long startM
     private void showVisualizerStudioDialog(final File src, final String dispName, final boolean delAfter) {
         saveActiveEditSession(MODE_VIZ, src, dispName, delAfter, 0L, 0L);
         final long durMs = getDurationMs(src);
+        String low = dispName.toLowerCase(Locale.US);
+        final boolean isAud = low.endsWith(".mp3") || low.endsWith(".m4a") || low.endsWith(".wav") || low.endsWith(".aac")
+            || low.endsWith(".ogg") || low.endsWith(".opus") || low.endsWith(".flac") || low.endsWith(".amr");
+        final boolean isVidSrc = !isAud;
 
         final boolean light = ThemeSyncManager.isLight(this);
         final int bgCol = ThemeSyncManager.bgColor(this);
@@ -3733,7 +3978,9 @@ private void runTrimPro(final File src, final String dispName, final long startM
         final int accSoft = ThemeSyncManager.getAccentSoftBg(this);
         final String accHex = String.format("#%06X", (0xFFFFFF & accCol));
 
-        final boolean[] isVertical = new boolean[]{true};
+        int[] vDims = isVidSrc ? detectVideoResolution(src) : new int[]{0, 0};
+        final boolean[] isVertical = new boolean[]{isVidSrc ? (vDims[1] >= vDims[0]) : true};
+        final boolean[] useLiveVideo = new boolean[]{isVidSrc};
         final String[] curStyle = new String[]{"bars"};
         final int[] clipSec = new int[]{durMs > 70000L ? 30 : 0};
         final String[] colorKeys = new String[]{"0xFF6D00", "0x00E5FF", "0xC084FC", "0xFACC15", "0xFFFFFF"};
@@ -3747,6 +3994,9 @@ private void runTrimPro(final File src, final String dispName, final long startM
         final File[] customBgFile = new File[1];
         final Bitmap[] customBgBmp = new Bitmap[1];
         final Bitmap[] coverBmp = new Bitmap[1];
+        final VideoView[] liveVvH = new VideoView[1];
+        final MediaPlayer[] audMpH = new MediaPlayer[1];
+        final boolean[] playing = new boolean[]{isVidSrc};
 
         final Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -3797,7 +4047,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
         root.addView(headRow);
 
         TextView nameTv = new TextView(this);
-        nameTv.setText("♪ " + dispName);
+        nameTv.setText((isVidSrc ? "🎬 " : "♪ ") + dispName);
         nameTv.setTextColor(secCol);
         nameTv.setTextSize(12);
         nameTv.setMaxLines(1);
@@ -3805,16 +4055,65 @@ private void runTrimPro(final File src, final String dispName, final long startM
         nameTv.setPadding(0, dp(4), 0, dp(8));
         root.addView(nameTv);
 
-        final VisualizerPreviewView previewView = new VisualizerPreviewView(this);
-        FrameLayout prevWrap = new FrameLayout(this);
+        final FrameLayout prevWrap = new FrameLayout(this);
         GradientDrawable pvBg = new GradientDrawable();
         pvBg.setColor(light ? Color.parseColor("#E8EDF5") : Color.parseColor("#0B0F19"));
         pvBg.setCornerRadius(dp(14));
         pvBg.setStroke(dp(1), borderCol);
         prevWrap.setBackground(pvBg);
         prevWrap.setPadding(dp(6), dp(6), dp(6), dp(6));
-        prevWrap.addView(previewView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(196)));
-        LinearLayout.LayoutParams pvlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(208));
+
+        final FrameLayout aspectStage = new FrameLayout(this);
+        GradientDrawable asBg = new GradientDrawable();
+        asBg.setColor(Color.BLACK);
+        asBg.setCornerRadius(dp(12));
+        aspectStage.setBackground(asBg);
+        aspectStage.setClipToOutline(true);
+
+        if (isVidSrc) {
+            VideoView vv = new VideoView(this);
+            liveVvH[0] = vv;
+            FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            vlp.gravity = Gravity.CENTER;
+            aspectStage.addView(vv, vlp);
+            vv.setVideoPath(src.getAbsolutePath());
+            vv.setOnPreparedListener(mp -> {
+                mp.setLooping(true);
+                if (playing[0]) mp.start();
+            });
+        } else {
+            try {
+                MediaPlayer mp = new MediaPlayer();
+                mp.setDataSource(src.getAbsolutePath());
+                mp.setLooping(true);
+                mp.prepare();
+                audMpH[0] = mp;
+            } catch (Throwable ignored) {}
+        }
+
+        final VisualizerPreviewView previewView = new VisualizerPreviewView(this);
+        aspectStage.addView(previewView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final TextView playPill = new TextView(this);
+        playPill.setText(isVidSrc ? "❚❚ Live Video" : "▶ Tap to Preview");
+        playPill.setTextColor(Color.WHITE);
+        playPill.setTextSize(10f);
+        playPill.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable ppBg = new GradientDrawable();
+        ppBg.setColor(Color.argb(175, 10, 14, 22));
+        ppBg.setCornerRadius(dp(10));
+        playPill.setBackground(ppBg);
+        playPill.setPadding(dp(8), dp(3), dp(8), dp(3));
+        FrameLayout.LayoutParams pplp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pplp.gravity = Gravity.TOP | Gravity.END;
+        pplp.setMargins(0, dp(6), dp(6), 0);
+        aspectStage.addView(playPill, pplp);
+
+        FrameLayout.LayoutParams stageFlp = new FrameLayout.LayoutParams(dp(116), dp(204));
+        stageFlp.gravity = Gravity.CENTER;
+        prevWrap.addView(aspectStage, stageFlp);
+
+        LinearLayout.LayoutParams pvlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(216));
         pvlp.setMargins(0, 0, 0, dp(10));
         root.addView(prevWrap, pvlp);
 
@@ -3887,7 +4186,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
         LinearLayout.LayoutParams drlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
         drlp.setMargins(0, 0, 0, dp(8));
         final int[] durOpts = new int[]{30, 60, 0};
-        final String[] durNames = new String[]{"30s Clip", "60s Reel", "Full Song"};
+        final String[] durNames = new String[]{"30s Clip", "60s Reel", "Full Length"};
         final Button[] durBtns = new Button[3];
         for (int i = 0; i < 3; i++) {
             Button db = makeBtn(durNames[i], "#232B3B");
@@ -3904,17 +4203,39 @@ private void runTrimPro(final File src, final String dispName, final long startM
         bgRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
         brlp.setMargins(0, 0, 0, dp(10));
-        final Button pickBgBtn = makeBtn("🖼 Gallery Se Background Photo Chuno", "#00695C");
+        final Button pickBgBtn = makeBtn("🖼 Gallery Se Photo Chuno", "#00695C");
         pickBgBtn.setTextSize(11.5f);
-        bgRow.addView(pickBgBtn, new LinearLayout.LayoutParams(0, dp(36), 1.6f));
-        final Button clearBgBtn = makeBtn("Auto Art", "#37474F");
+        bgRow.addView(pickBgBtn, new LinearLayout.LayoutParams(0, dp(36), 1.5f));
+        final Button clearBgBtn = makeBtn(isVidSrc ? "🎬 Live Video" : "Auto Art", "#37474F");
         clearBgBtn.setTextSize(11f);
-        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(0, dp(36), 0.7f);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(0, dp(36), 0.85f);
         cblp.setMargins(dp(6), 0, 0, 0);
         bgRow.addView(clearBgBtn, cblp);
         root.addView(bgRow, brlp);
 
         final Runnable refreshVizUi = () -> {
+            boolean showLiveVid = isVidSrc && useLiveVideo[0] && customBgFile[0] == null;
+            FrameLayout.LayoutParams slp = (FrameLayout.LayoutParams) aspectStage.getLayoutParams();
+            if (isVertical[0]) {
+                slp.width = dp(115);
+                slp.height = dp(204);
+            } else {
+                int maxW = Math.min(dp(310), Math.round(getResources().getDisplayMetrics().widthPixels * 0.82f));
+                slp.width = maxW;
+                slp.height = Math.round(maxW * 9f / 16f);
+            }
+            aspectStage.setLayoutParams(slp);
+
+            if (liveVvH[0] != null) {
+                liveVvH[0].setVisibility(showLiveVid ? View.VISIBLE : View.GONE);
+                if (!showLiveVid) {
+                    try { if (liveVvH[0].isPlaying()) liveVvH[0].pause(); } catch (Throwable ignored) {}
+                } else if (playing[0]) {
+                    try { if (!liveVvH[0].isPlaying()) liveVvH[0].start(); } catch (Throwable ignored) {}
+                }
+            }
+            playPill.setText(playing[0] ? (showLiveVid ? "❚❚ Live Video" : "❚❚ Playing") : "▶ Tap to Play");
+
             Button[] fBtns = new Button[]{bVert, bLand};
             boolean[] fOn = new boolean[]{isVertical[0], !isVertical[0]};
             for (int i = 0; i < 2; i++) {
@@ -3952,9 +4273,19 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 else { g.setColor(cardCol); g.setStroke(dp(1), borderCol); durBtns[i].setTextColor(secCol); }
                 durBtns[i].setBackground(g);
             }
-            pickBgBtn.setText(customBgFile[0] != null ? "✓ Custom Photo Selected (Badlo)" : "🖼 Gallery Se Background Photo Chuno");
-            previewView.updateConfig(isVertical[0], curStyle[0], colorInts[colorIdx[0]], customBgBmp[0], coverBmp[0], dispName);
+            pickBgBtn.setText(customBgFile[0] != null ? "✓ Photo Selected (Badlo)" : "🖼 Gallery Se Photo Chuno");
+            previewView.updateConfig(isVertical[0], curStyle[0], colorInts[colorIdx[0]], customBgBmp[0], coverBmp[0], dispName, showLiveVid);
         };
+
+        aspectStage.setOnClickListener(v -> {
+            playing[0] = !playing[0];
+            if (isVidSrc && liveVvH[0] != null && useLiveVideo[0] && customBgFile[0] == null) {
+                try { if (playing[0]) liveVvH[0].start(); else liveVvH[0].pause(); } catch (Throwable ignored) {}
+            } else if (audMpH[0] != null) {
+                try { if (playing[0]) audMpH[0].start(); else audMpH[0].pause(); } catch (Throwable ignored) {}
+            }
+            refreshVizUi.run();
+        });
 
         bVert.setOnClickListener(v -> { isVertical[0] = true; refreshVizUi.run(); });
         bLand.setOnClickListener(v -> { isVertical[0] = false; refreshVizUi.run(); });
@@ -3978,6 +4309,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 if (customBgBmp[0] != null) { try { customBgBmp[0].recycle(); } catch (Throwable ignored) {} }
                 customBgFile[0] = f;
                 customBgBmp[0] = loadSampledBitmapSafe(f, 1280);
+                useLiveVideo[0] = false;
                 refreshVizUi.run();
             };
             try {
@@ -3993,6 +4325,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
         clearBgBtn.setOnClickListener(v -> {
             if (customBgFile[0] != null) { try { customBgFile[0].delete(); } catch (Throwable ignored) {} customBgFile[0] = null; }
             if (customBgBmp[0] != null) { try { customBgBmp[0].recycle(); } catch (Throwable ignored) {} customBgBmp[0] = null; }
+            if (isVidSrc) useLiveVideo[0] = true;
             refreshVizUi.run();
         });
 
@@ -4014,7 +4347,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
         animRef[0] = new Runnable() {
             @Override public void run() {
                 if (!dlg.isShowing()) return;
-                previewView.stepAnim();
+                if (playing[0] || !isVidSrc) previewView.stepAnim();
                 mainHandler.postDelayed(this, 65L);
             }
         };
@@ -4025,12 +4358,17 @@ private void runTrimPro(final File src, final String dispName, final long startM
         Button renderBtn = makeBtn("🎬 Render HD Visualizer Video", accHex);
         renderBtn.setTextSize(13f);
         renderBtn.setOnClickListener(v -> {
+            if (!hasAudioTrack(src)) {
+                Toast.makeText(this, "Is video mein audio track nahi hai! Sound wala video ya MP3 gaana chunein.", Toast.LENGTH_LONG).show();
+                return;
+            }
             final File bgFileSnap = customBgFile[0];
+            final boolean liveVidMode = isVidSrc && useLiveVideo[0] && bgFileSnap == null;
             customBgFile[0] = null;
             dlg.dismiss();
             clearActiveEditSession(false);
             runVisualizerVideoExport(
-                src, dispName, isVertical[0], curStyle[0],
+                src, dispName, durMs, liveVidMode, isVertical[0], curStyle[0],
                 colorKeys[colorIdx[0]], colorInts[colorIdx[0]],
                 clipSec[0], bgFileSnap, delAfter
             );
@@ -4050,7 +4388,10 @@ private void runTrimPro(final File src, final String dispName, final long startM
 
         dlg.setOnDismissListener(d -> {
             vizBgCallback = null;
+            playing[0] = false;
             mainHandler.removeCallbacks(animRef[0]);
+            if (liveVvH[0] != null) { try { liveVvH[0].stopPlayback(); } catch (Throwable ignored) {} }
+            if (audMpH[0] != null) { try { audMpH[0].stop(); audMpH[0].release(); } catch (Throwable ignored) {} audMpH[0] = null; }
             if (customBgFile[0] != null) { try { customBgFile[0].delete(); } catch (Throwable ignored) {} customBgFile[0] = null; }
             if (customBgBmp[0] != null) { try { customBgBmp[0].recycle(); } catch (Throwable ignored) {} customBgBmp[0] = null; }
             if (coverBmp[0] != null) { try { coverBmp[0].recycle(); } catch (Throwable ignored) {} coverBmp[0] = null; }
@@ -4068,83 +4409,123 @@ private void runTrimPro(final File src, final String dispName, final long startM
     }
 
     private void runVisualizerVideoExport(
-        final File src, final String dispName, final boolean isVertical,
-        final String style, final String ffColor, final int colorInt,
+        final File src, final String dispName, final long totalDurMs, final boolean liveVideoBg,
+        final boolean isVertical, final String style, final String ffColor, final int colorInt,
         final int maxSec, final File customBgFile, final boolean delAfter
     ) {
-        final String fmtLabel = isVertical ? "9:16 HD Reel" : "16:9 HD YouTube";
-        final AlertDialog dlg = showWorkingDialog("HD Visualizer Video ban raha hai (" + fmtLabel + ")...\nThoda intezaar karein.");
+        final long expectedMs = (maxSec > 0) ? Math.min(totalDurMs, maxSec * 1000L) : totalDurMs;
+        final String fmtLabel = (liveVideoBg ? "Live Video + " : "") + (isVertical ? "9:16 HD Reel" : "16:9 HD YouTube");
+        final AlertDialog dlg = showWorkingDialog("HD Visualizer Video render ho raha hai (" + fmtLabel + ")...", expectedMs);
+
         worker.execute(() -> {
             int outW = isVertical ? 720 : 1280;
             int outH = isVertical ? 1280 : 720;
-            int vw = isVertical ? 600 : 1040;
-            int vh = isVertical ? 230 : 180;
+            int barCnt = isVertical ? 32 : 48;
+            int barPitch = isVertical ? 18 : 20;
+            int vw = barCnt * barPitch;
+            int vh = isVertical ? 210 : 176;
             int vx = (outW - vw) / 2;
-            int vy = isVertical ? (outH - vh - 125) : (outH - vh - 58);
+            int vy = isVertical ? (outH - vh - 110) : (outH - vh - 46);
 
-            File basePng = new File(getCacheDir(), "mt_viz_canvas_" + System.currentTimeMillis() + ".png");
-            Bitmap cBg = loadSampledBitmapSafe(customBgFile, 1280);
-            Bitmap cov = extractEmbeddedArtSafe(src);
-            boolean pngOk = renderVisualizerBasePng(basePng, outW, outH, isVertical, colorInt, cBg, cov, dispName);
-            if (cBg != null) { try { cBg.recycle(); } catch (Throwable ignored) {} }
-            if (cov != null) { try { cov.recycle(); } catch (Throwable ignored) {} }
-            if (customBgFile != null) { try { customBgFile.delete(); } catch (Throwable ignored) {} }
+            String specCore;
+            if ("bars".equals(style)) {
+                specCore = String.format(Locale.US,
+                    "showfreqs=s=%dx%d:mode=bar:ascale=log:fscale=log:averaging=2:win_size=1024:colors=%s,scale=%d:%d:flags=neighbor,drawgrid=w=%d:h=9999:t=5:c=black,fps=24,format=rgba,colorkey=0x000000:0.10:0.02",
+                    barCnt, vh, ffColor, vw, vh, barPitch);
+            } else if ("line".equals(style)) {
+                specCore = String.format(Locale.US,
+                    "showwaves=s=%dx%d:mode=p2p:rate=24:scale=sqrt:draw=full:colors=%s,dilation,format=rgba,colorkey=0x000000:0.10:0.02",
+                    vw, vh, ffColor);
+            } else if ("dots".equals(style)) {
+                specCore = String.format(Locale.US,
+                    "showwaves=s=%dx%d:mode=point:rate=24:scale=sqrt:draw=full:colors=%s,dilation,dilation,format=rgba,colorkey=0x000000:0.10:0.02",
+                    vw, vh, ffColor);
+            } else {
+                specCore = String.format(Locale.US,
+                    "showwaves=s=%dx%d:mode=cline:rate=24:scale=sqrt:draw=full:colors=%s,format=rgba,colorkey=0x000000:0.10:0.02",
+                    vw, vh, ffColor);
+            }
+            String safeCore = String.format(Locale.US,
+                "showwaves=s=%dx%d:mode=cline:rate=24:scale=sqrt:colors=%s,format=rgba,colorkey=0x000000:0.10:0.02",
+                vw, vh, ffColor);
 
+            String stem = cleanStem(dispName) + "_viz_" + (isVertical ? "9x16_" : "16x9_") + (System.currentTimeMillis() % 10000);
+            File tmpMp4 = new File(getCacheDir(), stem + ".mp4");
             String savedPath = null;
-            if (pngOk) {
-                String stem = cleanStem(dispName) + "_viz_" + (isVertical ? "9x16_" : "16x9_") + (System.currentTimeMillis() % 10000);
-                File tmpMp4 = new File(getCacheDir(), stem + ".mp4");
 
-                String specFilter;
-                if ("bars".equals(style)) {
-                    specFilter = String.format(Locale.US,
-                        "[1:a]showfreqs=s=%dx%d:mode=bar:ascale=sqrt:fscale=log:win_size=512:colors=%s,format=rgba,colorkey=0x000000:0.18:0.15[vs];[0:v][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]",
-                        vw, vh, ffColor, vx, vy);
-                } else if ("line".equals(style)) {
-                    specFilter = String.format(Locale.US,
-                        "[1:a]showwaves=s=%dx%d:mode=line:rate=24:scale=cbrt:colors=%s,format=rgba,colorkey=0x000000:0.18:0.15[vs];[0:v][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]",
-                        vw, vh, ffColor, vx, vy);
-                } else if ("dots".equals(style)) {
-                    specFilter = String.format(Locale.US,
-                        "[1:a]showwaves=s=%dx%d:mode=point:rate=24:scale=sqrt:colors=%s,format=rgba,colorkey=0x000000:0.18:0.15[vs];[0:v][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]",
-                        vw, vh, ffColor, vx, vy);
-                } else {
-                    specFilter = String.format(Locale.US,
-                        "[1:a]showwaves=s=%dx%d:mode=cline:rate=24:scale=sqrt:colors=%s,format=rgba,colorkey=0x000000:0.18:0.15[vs];[0:v][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]",
-                        vw, vh, ffColor, vx, vy);
-                }
-                String safeFilter = String.format(Locale.US,
-                    "[1:a]showwaves=s=%dx%d:mode=cline:rate=24:colors=%s[vs];[0:v][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]",
-                    vw, vh, ffColor, vx, vy);
+            if (liveVideoBg) {
+                String bgPrep = String.format(Locale.US,
+                    "[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,fps=24,drawbox=x=%d:y=%d:w=%d:h=%d:color=black@0.50:t=fill[bg];",
+                    outW, outH, outW, outH, vx - 14, vy - 12, vw + 28, vh + 24);
+                String fcMain = bgPrep
+                    + "[0:a]asplit=2[a_out][av0];[av0]dynaudnorm=f=75:g=5:m=20,volume=2.0," + specCore + "[vs];"
+                    + String.format(Locale.US, "[bg][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]", vx, vy);
+                String fcSafe = bgPrep
+                    + "[0:a]asplit=2[a_out][av0];[av0]volume=2.4," + safeCore + "[vs];"
+                    + String.format(Locale.US, "[bg][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]", vx, vy);
 
                 List<String> args = new ArrayList<>();
-                Collections.addAll(args, "-loop", "1", "-framerate", "24", "-i", basePng.getAbsolutePath());
+                Collections.addAll(args, "-i", src.getAbsolutePath());
                 if (maxSec > 0) Collections.addAll(args, "-t", String.valueOf(maxSec));
-                Collections.addAll(args, "-i", src.getAbsolutePath(), "-filter_complex", specFilter,
-                    "-map", "[vout]", "-map", "1:a:0",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-crf", "23",
+                Collections.addAll(args, "-filter_complex", fcMain,
+                    "-map", "[vout]", "-map", "[a_out]",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
                     "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
                     tmpMp4.getAbsolutePath());
                 boolean ok = runFfmpeg(args) && tmpMp4.exists() && tmpMp4.length() > 4096;
-
                 if (!ok) {
                     List<String> fb = new ArrayList<>();
-                    Collections.addAll(fb, "-loop", "1", "-framerate", "24", "-i", basePng.getAbsolutePath());
+                    Collections.addAll(fb, "-i", src.getAbsolutePath());
                     if (maxSec > 0) Collections.addAll(fb, "-t", String.valueOf(maxSec));
-                    Collections.addAll(fb, "-i", src.getAbsolutePath(), "-filter_complex", safeFilter,
-                        "-map", "[vout]", "-map", "1:a:0",
-                        "-c:v", "mpeg4", "-q:v", "5",
+                    Collections.addAll(fb, "-filter_complex", fcSafe,
+                        "-map", "[vout]", "-map", "[a_out]",
+                        "-c:v", "mpeg4", "-q:v", "4",
                         "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
                         tmpMp4.getAbsolutePath());
                     ok = runFfmpeg(fb) && tmpMp4.exists() && tmpMp4.length() > 4096;
                 }
-                if (ok) {
-                    savedPath = saveToPublicMyTube(tmpMp4, "Visualizer", stem + ".mp4", "video/mp4");
+                if (ok) savedPath = saveToPublicMyTube(tmpMp4, "Visualizer", stem + ".mp4", "video/mp4");
+            } else {
+                File basePng = new File(getCacheDir(), "mt_viz_canvas_" + System.currentTimeMillis() + ".png");
+                Bitmap cBg = loadSampledBitmapSafe(customBgFile, 1280);
+                Bitmap cov = extractEmbeddedArtSafe(src);
+                boolean pngOk = renderVisualizerBasePng(basePng, outW, outH, isVertical, colorInt, cBg, cov, dispName, vx, vy, vw, vh);
+                if (cBg != null) { try { cBg.recycle(); } catch (Throwable ignored) {} }
+                if (cov != null) { try { cov.recycle(); } catch (Throwable ignored) {} }
+                if (customBgFile != null) { try { customBgFile.delete(); } catch (Throwable ignored) {} }
+
+                if (pngOk) {
+                    String fcMain = "[1:a]asplit=2[a_out][av0];[av0]dynaudnorm=f=75:g=5:m=20,volume=2.0," + specCore + "[vs];"
+                        + String.format(Locale.US, "[0:v][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]", vx, vy);
+                    String fcSafe = "[1:a]asplit=2[a_out][av0];[av0]volume=2.4," + safeCore + "[vs];"
+                        + String.format(Locale.US, "[0:v][vs]overlay=%d:%d:shortest=1,format=yuv420p[vout]", vx, vy);
+
+                    List<String> args = new ArrayList<>();
+                    Collections.addAll(args, "-loop", "1", "-framerate", "24", "-i", basePng.getAbsolutePath());
+                    if (maxSec > 0) Collections.addAll(args, "-t", String.valueOf(maxSec));
+                    Collections.addAll(args, "-i", src.getAbsolutePath(), "-filter_complex", fcMain,
+                        "-map", "[vout]", "-map", "[a_out]",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-crf", "22",
+                        "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+                        tmpMp4.getAbsolutePath());
+                    boolean ok = runFfmpeg(args) && tmpMp4.exists() && tmpMp4.length() > 4096;
+                    if (!ok) {
+                        List<String> fb = new ArrayList<>();
+                        Collections.addAll(fb, "-loop", "1", "-framerate", "24", "-i", basePng.getAbsolutePath());
+                        if (maxSec > 0) Collections.addAll(fb, "-t", String.valueOf(maxSec));
+                        Collections.addAll(fb, "-i", src.getAbsolutePath(), "-filter_complex", fcSafe,
+                            "-map", "[vout]", "-map", "[a_out]",
+                            "-c:v", "mpeg4", "-q:v", "4",
+                            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+                            tmpMp4.getAbsolutePath());
+                        ok = runFfmpeg(fb) && tmpMp4.exists() && tmpMp4.length() > 4096;
+                    }
+                    if (ok) savedPath = saveToPublicMyTube(tmpMp4, "Visualizer", stem + ".mp4", "video/mp4");
                 }
-                try { if (tmpMp4.exists()) tmpMp4.delete(); } catch (Throwable ignored) {}
+                try { if (basePng.exists()) basePng.delete(); } catch (Throwable ignored) {}
             }
 
-            try { if (basePng.exists()) basePng.delete(); } catch (Throwable ignored) {}
+            try { if (tmpMp4.exists()) tmpMp4.delete(); } catch (Throwable ignored) {}
             if (delAfter) { try { src.delete(); } catch (Throwable ignored) {} }
 
             final String fSaved = savedPath;
@@ -4889,7 +5270,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
         final int vidVolPct, final int bgmVolPct, final int bgmOffsetSec,
         final boolean fadeIn, final boolean fadeOut, final boolean loopBgm, final boolean delVidAfter
     ) {
-        final AlertDialog dlg = showWorkingDialog("HD Video + BGM Audio mix ho raha hai (Zero Video Quality Loss)...");
+        final AlertDialog dlg = showWorkingDialog("HD Video + BGM Audio mix ho raha hai (Zero Video Quality Loss)...", vidDurMs);
         worker.execute(() -> {
             String stem = cleanStem(dispName) + "_mix_" + (System.currentTimeMillis() % 10000);
             File tmpMp4 = new File(getCacheDir(), stem + ".mp4");
