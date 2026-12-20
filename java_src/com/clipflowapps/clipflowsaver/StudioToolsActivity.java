@@ -3960,6 +3960,25 @@ private void runTrimPro(final File src, final String dispName, final long startM
         }
     }
 
+    private int[] detectVideoResolution(File f) {
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(f.getAbsolutePath());
+            String ws = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String hs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            String rot = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            int w = ws != null ? Integer.parseInt(ws) : 0;
+            int h = hs != null ? Integer.parseInt(hs) : 0;
+            int r = rot != null ? Integer.parseInt(rot) : 0;
+            if (r == 90 || r == 270) return new int[]{h, w};
+            return new int[]{w, h};
+        } catch (Throwable ignored) {
+            return new int[]{0, 0};
+        } finally {
+            try { mmr.release(); } catch (Throwable ignored) {}
+        }
+    }
+
     private void showVisualizerStudioDialog(final File src, final String dispName, final boolean delAfter) {
         saveActiveEditSession(MODE_VIZ, src, dispName, delAfter, 0L, 0L);
         final long durMs = getDurationMs(src);
