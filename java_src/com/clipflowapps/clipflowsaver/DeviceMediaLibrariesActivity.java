@@ -969,9 +969,11 @@ public class DeviceMediaLibrariesActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (scanDone) {
-            allVideos.removeIf(x -> x.file == null || !x.file.exists());
-            allImages.removeIf(x -> x.file == null || !x.file.exists());
-            allPdfs.removeIf(x -> x.file == null || !x.file.exists());
+            final java.util.Set<String> lkKeysR = PrivateLockerActivity.getLockedKeysSnapshot(this);
+            final java.util.Set<String> lkNamesR = PrivateLockerActivity.getLockedFileNamesSnapshot(this);
+            allVideos.removeIf(x -> x.file == null || !x.file.exists() || PrivateLockerActivity.isFileHiddenByLocker(lkKeysR, lkNamesR, x.file));
+            allImages.removeIf(x -> x.file == null || !x.file.exists() || PrivateLockerActivity.isFileHiddenByLocker(lkKeysR, lkNamesR, x.file));
+            allPdfs.removeIf(x -> x.file == null || !x.file.exists() || PrivateLockerActivity.isFileHiddenByLocker(lkKeysR, lkNamesR, x.file));
             long ver = MediaDeleteHelper.getChangeVersion();
             if (ver != lastMediaSyncVer) {
                 lastMediaSyncVer = ver;
@@ -1197,6 +1199,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
         SCAN_POOL.submit(() -> {
             final java.util.Set<String> lockedKeys = PrivateLockerActivity.getLockedKeysSnapshot(this);
+            final java.util.Set<String> lockedNames = PrivateLockerActivity.getLockedFileNamesSnapshot(this);
             final LinkedHashMap<String, MediaItem> vids = new LinkedHashMap<>();
             final LinkedHashMap<String, MediaItem> imgs = new LinkedHashMap<>();
             final LinkedHashMap<String, MediaItem> pdfs = new LinkedHashMap<>();
@@ -1236,6 +1239,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
                         long sz = iSize >= 0 ? cv.getLong(iSize) : f.length();
                         int vw = iW >= 0 ? cv.getInt(iW) : 0;
                         int vh = iH >= 0 ? cv.getInt(iH) : 0;
+                        if (dur <= 0L && vw <= 0 && vh <= 0 && sz < 120L * 1024L) continue;
                         vids.put(normPath(f.getAbsolutePath()), new MediaItem(TYPE_VIDEO, id, f, nm, dur, dt, sz, vw, vh));
                     }
                 }
@@ -1325,11 +1329,9 @@ public class DeviceMediaLibrariesActivity extends Activity {
             vids.values().removeIf(m -> isHiddenOrTrashedFile(m.file));
             imgs.values().removeIf(m -> isHiddenOrTrashedFile(m.file));
             pdfs.values().removeIf(m -> isHiddenOrTrashedFile(m.file));
-            if (!lockedKeys.isEmpty()) {
-                vids.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
-                imgs.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
-                pdfs.values().removeIf(m -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, m.file, false));
-            }
+            vids.values().removeIf(m -> PrivateLockerActivity.isFileHiddenByLocker(lockedKeys, lockedNames, m.file));
+            imgs.values().removeIf(m -> PrivateLockerActivity.isFileHiddenByLocker(lockedKeys, lockedNames, m.file));
+            pdfs.values().removeIf(m -> PrivateLockerActivity.isFileHiddenByLocker(lockedKeys, lockedNames, m.file));
 
             MAIN.post(() -> {
                 isScanning = false;
@@ -1352,7 +1354,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         String nm = f.getName();
         if (nm == null || nm.isEmpty()) return true;
         String low = nm.toLowerCase(Locale.US);
-        if (nm.startsWith(".") || low.contains(".trashed") || low.contains(".pending")
+        if (nm.startsWith(".") || low.startsWith("vplay_") || low.endsWith(".vault") || low.contains(".trashed") || low.contains(".pending")
             || low.endsWith(".tmp") || low.endsWith(".part") || low.endsWith(".ytdl")) {
             return true;
         }
@@ -1430,7 +1432,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
                         pg.items.add(m);
                     } else if (!pth.isEmpty()) {
                         File f = new File(pth);
-                        if (f.exists() && f.isFile()) {
+                        if (f.exists() && f.isFile() && !PrivateLockerActivity.isFileHiddenByLocker(PrivateLockerActivity.getLockedKeysSnapshot(this), PrivateLockerActivity.getLockedFileNamesSnapshot(this), f)) {
                             pg.items.add(new MediaItem(TYPE_VIDEO, 0L, f, e.optString("title", f.getName()), 0L, f.lastModified() / 1000L, f.length(), 0, 0));
                         }
                     }
@@ -2474,7 +2476,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_MED_DEL) {
+        if (requestCode == REQ_MED_DEL || requestCode == PrivateLockerActivity.REQ_DELETE_ORIG) {
             MediaDeleteHelper.bumpChangeVersion();
             scanAllDeviceMedia();
         }

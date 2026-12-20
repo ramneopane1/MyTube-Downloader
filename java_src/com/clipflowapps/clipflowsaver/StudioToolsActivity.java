@@ -727,6 +727,10 @@ public class StudioToolsActivity extends Activity {
             for (File d : dirs) {
                 if (d != null && d.exists() && d.isDirectory()) collectDirectFiles(d, includeAudio, 0, seen, found);
             }
+            final java.util.Set<String> lkKeys = PrivateLockerActivity.getLockedKeysSnapshot(this);
+            final java.util.Set<String> lkNames = PrivateLockerActivity.getLockedFileNamesSnapshot(this);
+            found.removeIf(m -> (m.file != null && PrivateLockerActivity.isFileHiddenByLocker(lkKeys, lkNames, m.file))
+                || (m.name != null && (m.name.toLowerCase(Locale.US).startsWith("vplay_") || lkNames.contains(m.name.toLowerCase(Locale.US)))));
             Collections.sort(found, (a, b) -> Long.compare(b.modified, a.modified));
 
             mainHandler.post(() -> {
@@ -740,6 +744,7 @@ public class StudioToolsActivity extends Activity {
 
     private void collectDirectFiles(File dir, boolean includeAudio, int depth, Set<String> seen, List<MediaEntry> out) {
         if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 2 || out.size() > 900) return;
+        if (new File(dir, ".nomedia").exists()) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
@@ -1390,279 +1395,269 @@ private static void safeSeekPlayer(MediaPlayer mp, VideoView vv, long targetMs) 
     } catch (Throwable ignored) {}
 }
 
-private static class ProStudioTimelineView extends View {
-    interface Listener {
-        void onRangeChanged(long startMs, long endMs, boolean isStartThumb, boolean fromUser);
-        void onScrubPlayhead(long posMs);
-    }
-
-    private long durationMs = 60000L;
-    private long startMs = 0L;
-    private long endMs = 60000L;
-    private long playheadMs = 0L;
-    private boolean isAudioMode = false;
-    private boolean lightTheme = false;
-    private int accentCol = Color.parseColor("#F97316");
-    private int surfaceCol = Color.parseColor("#182030");
-    private List<Bitmap> filmFrames = new ArrayList<>();
-    private float[] waveBars = new float[56];
-    private Listener listener;
-    private int activeDrag = 0;
-
-    private final Paint pBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pDim = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pHandle = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pGrip = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pWaveIn = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pWaveOut = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pPlay = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pBubble = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pBubbleTx = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF rTmp = new RectF();
-    private final float d;
-
-    ProStudioTimelineView(Context ctx) {
-        super(ctx);
-        d = ctx.getResources().getDisplayMetrics().density;
-        refreshTheme(ctx);
-        generateWavePattern(1337L);
-    }
-
-    void refreshTheme(Context ctx) {
-        lightTheme = ThemeSyncManager.isLight(ctx);
-        accentCol = ThemeSyncManager.getAccentColor(ctx);
-        surfaceCol = lightTheme ? Color.parseColor("#E8EDF5") : Color.parseColor("#161D2B");
-
-        pBg.setColor(surfaceCol);
-        pDim.setColor(lightTheme ? Color.argb(145, 241, 245, 249) : Color.argb(175, 10, 14, 22));
-        pBorder.setColor(accentCol);
-        pBorder.setStyle(Paint.Style.STROKE);
-        pBorder.setStrokeWidth(2.6f * d);
-        pHandle.setColor(accentCol);
-        pGrip.setColor(Color.WHITE);
-        pGrip.setStrokeWidth(1.8f * d);
-        pGrip.setStrokeCap(Paint.Cap.ROUND);
-        pWaveIn.setColor(accentCol);
-        pWaveOut.setColor(lightTheme ? Color.parseColor("#94A3B8") : Color.parseColor("#475569"));
-        pPlay.setColor(lightTheme ? Color.parseColor("#0F172A") : Color.WHITE);
-        pPlay.setStrokeWidth(2.4f * d);
-        pBubble.setColor(lightTheme ? Color.parseColor("#0F172A") : Color.parseColor("#F8FAFC"));
-        pBubbleTx.setColor(lightTheme ? Color.WHITE : Color.parseColor("#0F172A"));
-        pBubbleTx.setTextSize(10.5f * d);
-        pBubbleTx.setFakeBoldText(true);
-        pBubbleTx.setTextAlign(Paint.Align.CENTER);
-        invalidate();
-    }
-
-    void generateWavePattern(long seed) {
-        long x = seed ^ 0x5DEECE66DL;
-        for (int i = 0; i < waveBars.length; i++) {
-            x = (x * 1103515245L + 12345L) & 0x7fffffffL;
-            float base = 0.22f + ((x % 1000) / 1000f) * 0.72f;
-            float env = (float) Math.sin((i + 1) * Math.PI / (waveBars.length + 1));
-            waveBars[i] = Math.max(0.16f, Math.min(0.95f, base * (0.55f + 0.45f * env)));
+    private static class ProStudioTimelineView extends View {
+        interface Listener {
+            void onRangeChanged(long startMs, long endMs, boolean isStartThumb, boolean fromUser);
+            void onScrubPlayhead(long posMs, boolean isFinal);
         }
-        invalidate();
-    }
 
-    void setAudioMode(boolean aud) {
-        isAudioMode = aud;
-        invalidate();
-    }
+        private long durationMs = 60000L;
+        private long startMs = 0L;
+        private long endMs = 60000L;
+        private long playheadMs = 0L;
+        private boolean isAudioMode = false;
+        private boolean lightTheme = false;
+        private int accentCol = Color.parseColor("#F97316");
+        private int surfaceCol = Color.parseColor("#182030");
+        private List<Bitmap> filmFrames = new ArrayList<>();
+        private float[] waveBars = new float[56];
+        private Listener listener;
+        private int activeDrag = 0;
 
-    void setFilmFrames(List<Bitmap> frames) {
-        filmFrames = frames != null ? frames : new ArrayList<>();
-        invalidate();
-    }
+        private final Paint pBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pDim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pHandle = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pGrip = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pWaveIn = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pWaveOut = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pPlay = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pPlayRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pBubble = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pBubbleTx = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rTmp = new RectF();
+        private final float d;
 
-    void setData(long durMs, long sMs, long eMs, Listener l) {
-        durationMs = Math.max(1000L, durMs);
-        startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
-        endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
-        playheadMs = startMs;
-        listener = l;
-        invalidate();
-    }
+        ProStudioTimelineView(Context ctx) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            refreshTheme(ctx);
+            generateWavePattern(1337L);
+        }
 
-    void setRange(long sMs, long eMs) {
-        startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
-        endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
-        if (playheadMs < startMs || playheadMs > endMs) playheadMs = startMs;
-        invalidate();
-    }
+        boolean isUserDragging() { return activeDrag != 0; }
+        long getPlayheadMs() { return playheadMs; }
 
-    void setPlayhead(long ms) {
-        playheadMs = Math.max(startMs, Math.min(endMs, ms));
-        invalidate();
-    }
+        void refreshTheme(Context ctx) {
+            lightTheme = ThemeSyncManager.isLight(ctx);
+            accentCol = ThemeSyncManager.getAccentColor(ctx);
+            surfaceCol = lightTheme ? Color.parseColor("#E8EDF5") : Color.parseColor("#161D2B");
 
-    private float trackLeft() { return 18f * d; }
-    private float trackRight() { return Math.max(trackLeft() + 10f * d, getWidth() - 18f * d); }
-    private float trackTop() { return 24f * d; }
-    private float trackBottom() { return getHeight() - 8f * d; }
+            pBg.setColor(surfaceCol);
+            pDim.setColor(lightTheme ? Color.argb(145, 241, 245, 249) : Color.argb(175, 10, 14, 22));
+            pBorder.setColor(accentCol);
+            pBorder.setStyle(Paint.Style.STROKE);
+            pBorder.setStrokeWidth(2.6f * d);
+            pHandle.setColor(accentCol);
+            pGrip.setColor(Color.WHITE);
+            pGrip.setStrokeWidth(1.8f * d);
+            pGrip.setStrokeCap(Paint.Cap.ROUND);
+            pWaveIn.setColor(accentCol);
+            pWaveOut.setColor(lightTheme ? Color.parseColor("#94A3B8") : Color.parseColor("#475569"));
+            pPlay.setColor(lightTheme ? Color.parseColor("#0F172A") : Color.WHITE);
+            pPlay.setStrokeWidth(2.8f * d);
+            pPlayRing.setColor(lightTheme ? Color.WHITE : Color.parseColor("#0F172A"));
+            pPlayRing.setStyle(Paint.Style.STROKE);
+            pPlayRing.setStrokeWidth(2.0f * d);
+            pBubble.setColor(lightTheme ? Color.parseColor("#0F172A") : Color.parseColor("#F8FAFC"));
+            pBubbleTx.setColor(lightTheme ? Color.WHITE : Color.parseColor("#0F172A"));
+            pBubbleTx.setTextSize(10.5f * d);
+            pBubbleTx.setFakeBoldText(true);
+            pBubbleTx.setTextAlign(Paint.Align.CENTER);
+            invalidate();
+        }
 
-    private float msToX(long ms) {
-        float l = trackLeft();
-        float w = trackRight() - l;
-        return l + w * ((float) ms / (float) Math.max(1L, durationMs));
-    }
+        void generateWavePattern(long seed) {
+            long x = seed ^ 0x5DEECE66DL;
+            for (int i = 0; i < waveBars.length; i++) {
+                x = (x * 1103515245L + 12345L) & 0x7fffffffL;
+                float base = 0.22f + ((x % 1000) / 1000f) * 0.72f;
+                float env = (float) Math.sin((i + 1) * Math.PI / (waveBars.length + 1));
+                waveBars[i] = Math.max(0.16f, Math.min(0.95f, base * (0.55f + 0.45f * env)));
+            }
+            invalidate();
+        }
 
-    private long xToMs(float x) {
-        float l = trackLeft();
-        float r = trackRight();
-        float f = Math.max(0f, Math.min(1f, (x - l) / Math.max(1f, r - l)));
-        return (long) (f * durationMs);
-    }
+        void setAudioMode(boolean aud) { isAudioMode = aud; invalidate(); }
+        void setFilmFrames(List<Bitmap> frames) { filmFrames = frames != null ? frames : new ArrayList<>(); invalidate(); }
 
-    private String fmtBubble(long ms) {
-        long sec = Math.max(0L, ms / 1000L);
-        long h = sec / 3600L;
-        long m = (sec % 3600L) / 60L;
-        long s = sec % 60L;
-        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, s)
-                     : String.format(Locale.US, "%02d:%02d", m, s);
-    }
+        void setData(long durMs, long sMs, long eMs, Listener l) {
+            durationMs = Math.max(1000L, durMs);
+            startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
+            endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
+            playheadMs = startMs;
+            listener = l;
+            invalidate();
+        }
 
-    @Override
-    protected void onDraw(Canvas c) {
-        super.onDraw(c);
-        float tl = trackLeft();
-        float tr = trackRight();
-        float tt = trackTop();
-        float tb = trackBottom();
-        float tw = tr - tl;
-        float th = tb - tt;
-        float rad = 9f * d;
+        void setRange(long sMs, long eMs) {
+            startMs = Math.max(0L, Math.min(sMs, durationMs - 1000L));
+            endMs = Math.max(startMs + 1000L, Math.min(eMs, durationMs));
+            if (playheadMs < startMs || playheadMs > endMs) playheadMs = startMs;
+            invalidate();
+        }
 
-        rTmp.set(tl, tt, tr, tb);
-        c.drawRoundRect(rTmp, rad, rad, pBg);
+        void setPlayhead(long ms) {
+            if (activeDrag == 3) return;
+            playheadMs = Math.max(startMs, Math.min(endMs, ms));
+            invalidate();
+        }
 
-        float sx = msToX(startMs);
-        float ex = msToX(endMs);
-        float px = msToX(playheadMs);
+        void forcePlayhead(long ms) {
+            playheadMs = Math.max(startMs, Math.min(endMs, ms));
+            invalidate();
+        }
 
-        if (!isAudioMode && !filmFrames.isEmpty()) {
-            int n = filmFrames.size();
-            float cellW = tw / n;
-            int save = c.save();
-            android.graphics.Path clip = new android.graphics.Path();
-            clip.addRoundRect(rTmp, rad, rad, android.graphics.Path.Direction.CW);
-            c.clipPath(clip);
-            for (int i = 0; i < n; i++) {
-                Bitmap bm = filmFrames.get(i);
-                if (bm != null && !bm.isRecycled()) {
-                    rTmp.set(tl + i * cellW, tt, tl + (i + 1) * cellW + 1f, tb);
-                    c.drawBitmap(bm, null, rTmp, null);
+        private float trackLeft() { return 18f * d; }
+        private float trackRight() { return Math.max(trackLeft() + 10f * d, getWidth() - 18f * d); }
+        private float trackTop() { return 26f * d; }
+        private float trackBottom() { return getHeight() - 10f * d; }
+
+        private float msToX(long ms) {
+            float l = trackLeft();
+            float w = trackRight() - l;
+            return l + w * ((float) ms / (float) Math.max(1L, durationMs));
+        }
+
+        private long xToMs(float x) {
+            float l = trackLeft();
+            float r = trackRight();
+            float f = Math.max(0f, Math.min(1f, (x - l) / Math.max(1f, r - l)));
+            return (long) (f * durationMs);
+        }
+
+        private String fmtBubble(long ms) {
+            long sec = Math.max(0L, ms / 1000L);
+            long h = sec / 3600L;
+            long m = (sec % 3600L) / 60L;
+            long s = sec % 60L;
+            return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+                         : String.format(Locale.US, "%02d:%02d", m, s);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float tl = trackLeft(), tr = trackRight(), tt = trackTop(), tb = trackBottom();
+            float tw = tr - tl, th = tb - tt, rad = 9f * d;
+            rTmp.set(tl, tt, tr, tb);
+            c.drawRoundRect(rTmp, rad, rad, pBg);
+
+            float sx = msToX(startMs), ex = msToX(endMs), px = msToX(playheadMs);
+
+            if (!isAudioMode && !filmFrames.isEmpty()) {
+                int n = filmFrames.size();
+                float cellW = tw / n;
+                int save = c.save();
+                android.graphics.Path clip = new android.graphics.Path();
+                clip.addRoundRect(rTmp, rad, rad, android.graphics.Path.Direction.CW);
+                c.clipPath(clip);
+                for (int i = 0; i < n; i++) {
+                    Bitmap bm = filmFrames.get(i);
+                    if (bm != null && !bm.isRecycled()) {
+                        rTmp.set(tl + i * cellW, tt, tl + (i + 1) * cellW + 1f, tb);
+                        c.drawBitmap(bm, null, rTmp, null);
+                    }
+                }
+                c.restoreToCount(save);
+            } else {
+                int n = waveBars.length;
+                float step = tw / n;
+                float barW = Math.max(2f * d, step * 0.56f);
+                float midY = (tt + tb) * 0.5f;
+                for (int i = 0; i < n; i++) {
+                    float bx = tl + i * step + (step - barW) * 0.5f;
+                    float bh = waveBars[i] * (th * 0.78f);
+                    float cx = bx + barW * 0.5f;
+                    rTmp.set(bx, midY - bh * 0.5f, bx + barW, midY + bh * 0.5f);
+                    c.drawRoundRect(rTmp, barW * 0.5f, barW * 0.5f, (cx >= sx && cx <= ex) ? pWaveIn : pWaveOut);
                 }
             }
-            c.restoreToCount(save);
-        } else {
-            int n = waveBars.length;
-            float step = tw / n;
-            float barW = Math.max(2f * d, step * 0.56f);
-            float midY = (tt + tb) * 0.5f;
-            for (int i = 0; i < n; i++) {
-                float bx = tl + i * step + (step - barW) * 0.5f;
-                float bh = waveBars[i] * (th * 0.78f);
-                float cx = bx + barW * 0.5f;
-                boolean inside = cx >= sx && cx <= ex;
-                rTmp.set(bx, midY - bh * 0.5f, bx + barW, midY + bh * 0.5f);
-                c.drawRoundRect(rTmp, barW * 0.5f, barW * 0.5f, inside ? pWaveIn : pWaveOut);
+
+            if (sx > tl) { rTmp.set(tl, tt, sx, tb); c.drawRect(rTmp, pDim); }
+            if (ex < tr) { rTmp.set(ex, tt, tr, tb); c.drawRect(rTmp, pDim); }
+
+            rTmp.set(sx, tt + 1.2f * d, ex, tb - 1.2f * d);
+            c.drawRect(rTmp, pBorder);
+
+            float hw = 14f * d, midY = (tt + tb) * 0.5f;
+            rTmp.set(sx - hw * 0.5f, tt - 2f * d, sx + hw * 0.5f, tb + 2f * d);
+            c.drawRoundRect(rTmp, 6f * d, 6f * d, pHandle);
+            c.drawLine(sx - 1.8f * d, midY - 9f * d, sx - 1.8f * d, midY + 9f * d, pGrip);
+            c.drawLine(sx + 1.8f * d, midY - 9f * d, sx + 1.8f * d, midY + 9f * d, pGrip);
+
+            rTmp.set(ex - hw * 0.5f, tt - 2f * d, ex + hw * 0.5f, tb + 2f * d);
+            c.drawRoundRect(rTmp, 6f * d, 6f * d, pHandle);
+            c.drawLine(ex - 1.8f * d, midY - 9f * d, ex - 1.8f * d, midY + 9f * d, pGrip);
+            c.drawLine(ex + 1.8f * d, midY - 9f * d, ex + 1.8f * d, midY + 9f * d, pGrip);
+
+            if (px >= sx - 2f * d && px <= ex + 2f * d) {
+                float cpx = Math.max(sx, Math.min(ex, px));
+                c.drawLine(cpx, tt - 4f * d, cpx, tb + 4f * d, pPlay);
+                float knobR = (activeDrag == 3) ? (7.5f * d) : (5.8f * d);
+                c.drawCircle(cpx, tt - 4f * d, knobR, pPlay);
+                c.drawCircle(cpx, tt - 4f * d, knobR, pPlayRing);
+                c.drawCircle(cpx, tb + 4f * d, 3.6f * d, pPlay);
+            }
+
+            if (activeDrag != 0) {
+                long bMs = activeDrag == 1 ? startMs : (activeDrag == 2 ? endMs : playheadMs);
+                float bx = activeDrag == 1 ? sx : (activeDrag == 2 ? ex : px);
+                String bTxt = fmtBubble(bMs);
+                float bw = Math.max(46f * d, pBubbleTx.measureText(bTxt) + 14f * d);
+                bx = Math.max(bw * 0.5f + 2f * d, Math.min(getWidth() - bw * 0.5f - 2f * d, bx));
+                rTmp.set(bx - bw * 0.5f, 1f * d, bx + bw * 0.5f, 18.5f * d);
+                c.drawRoundRect(rTmp, 6f * d, 6f * d, pBubble);
+                c.drawText(bTxt, bx, 13.2f * d, pBubbleTx);
             }
         }
 
-        if (sx > tl) {
-            rTmp.set(tl, tt, sx, tb);
-            c.drawRect(rTmp, pDim);
-        }
-        if (ex < tr) {
-            rTmp.set(ex, tt, tr, tb);
-            c.drawRect(rTmp, pDim);
-        }
-
-        rTmp.set(sx, tt + 1.2f * d, ex, tb - 1.2f * d);
-        c.drawRect(rTmp, pBorder);
-
-        if (px >= sx && px <= ex) {
-            c.drawLine(px, tt - 3f * d, px, tb + 3f * d, pPlay);
-            c.drawCircle(px, tt - 3f * d, 3.6f * d, pPlay);
-        }
-
-        float hw = 14f * d;
-        float midY = (tt + tb) * 0.5f;
-        rTmp.set(sx - hw * 0.5f, tt - 2f * d, sx + hw * 0.5f, tb + 2f * d);
-        c.drawRoundRect(rTmp, 6f * d, 6f * d, pHandle);
-        c.drawLine(sx - 1.8f * d, midY - 9f * d, sx - 1.8f * d, midY + 9f * d, pGrip);
-        c.drawLine(sx + 1.8f * d, midY - 9f * d, sx + 1.8f * d, midY + 9f * d, pGrip);
-
-        rTmp.set(ex - hw * 0.5f, tt - 2f * d, ex + hw * 0.5f, tb + 2f * d);
-        c.drawRoundRect(rTmp, 6f * d, 6f * d, pHandle);
-        c.drawLine(ex - 1.8f * d, midY - 9f * d, ex - 1.8f * d, midY + 9f * d, pGrip);
-        c.drawLine(ex + 1.8f * d, midY - 9f * d, ex + 1.8f * d, midY + 9f * d, pGrip);
-
-        if (activeDrag != 0) {
-            long bMs = activeDrag == 1 ? startMs : (activeDrag == 2 ? endMs : playheadMs);
-            float bx = activeDrag == 1 ? sx : (activeDrag == 2 ? ex : px);
-            String bTxt = fmtBubble(bMs);
-            float bw = Math.max(44f * d, pBubbleTx.measureText(bTxt) + 14f * d);
-            bx = Math.max(bw * 0.5f + 2f * d, Math.min(getWidth() - bw * 0.5f - 2f * d, bx));
-            rTmp.set(bx - bw * 0.5f, 1f * d, bx + bw * 0.5f, 19f * d);
-            c.drawRoundRect(rTmp, 6f * d, 6f * d, pBubble);
-            c.drawText(bTxt, bx, 13.5f * d, pBubbleTx);
-        }
-    }
-
-    @Override
-    public boolean onTouchEvent(MotionEvent ev) {
-        float x = ev.getX();
-        float sx = msToX(startMs);
-        float ex = msToX(endMs);
-        if (ev.getAction() == MotionEvent.ACTION_DOWN) {
-            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-            float ds = Math.abs(x - sx);
-            float de = Math.abs(x - ex);
-            float grabRadius = 30f * d;
-            if (ds <= grabRadius || de <= grabRadius) {
-                activeDrag = (ds <= de) ? 1 : 2;
-            } else if (x > sx && x < ex) {
-                activeDrag = 3;
-            } else {
-                activeDrag = (ds <= de) ? 1 : 2;
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            float x = ev.getX(), y = ev.getY();
+            float sx = msToX(startMs), ex = msToX(endMs), px = msToX(playheadMs);
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                float ds = Math.abs(x - sx), de = Math.abs(x - ex), dpDist = Math.abs(x - px);
+                boolean nearTopKnob = (y <= trackTop() + 8f * d) && dpDist <= 24f * d;
+                if (nearTopKnob || (dpDist <= 18f * d && dpDist < ds && dpDist < de)) activeDrag = 3;
+                else if (ds <= 20f * d || de <= 20f * d) activeDrag = (ds <= de) ? 1 : 2;
+                else if (x > sx && x < ex) activeDrag = 3;
+                else activeDrag = (ds <= de) ? 1 : 2;
+                handleDrag(x, false);
+                return true;
+            } else if (ev.getAction() == MotionEvent.ACTION_MOVE) {
+                if (activeDrag != 0) handleDrag(x, false);
+                return true;
+            } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                if (activeDrag == 3 && listener != null) listener.onScrubPlayhead(playheadMs, true);
+                activeDrag = 0;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                invalidate();
+                return true;
             }
-            handleDrag(x);
-            return true;
-        } else if (ev.getAction() == MotionEvent.ACTION_MOVE) {
-            if (activeDrag != 0) handleDrag(x);
-            return true;
-        } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
-            activeDrag = 0;
-            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
-            invalidate();
-            return true;
+            return super.onTouchEvent(ev);
         }
-        return super.onTouchEvent(ev);
-    }
 
-    private void handleDrag(float x) {
-        long t = xToMs(x);
-        if (activeDrag == 1) {
-            startMs = Math.max(0L, Math.min(t, endMs - 1000L));
-            if (playheadMs < startMs) playheadMs = startMs;
-            invalidate();
-            if (listener != null) listener.onRangeChanged(startMs, endMs, true, true);
-        } else if (activeDrag == 2) {
-            endMs = Math.min(durationMs, Math.max(t, startMs + 1000L));
-            if (playheadMs > endMs) playheadMs = endMs;
-            invalidate();
-            if (listener != null) listener.onRangeChanged(startMs, endMs, false, true);
-        } else if (activeDrag == 3) {
-            playheadMs = Math.max(startMs, Math.min(endMs, t));
-            invalidate();
-            if (listener != null) listener.onScrubPlayhead(playheadMs);
+        private void handleDrag(float x, boolean isFinal) {
+            long t = xToMs(x);
+            if (activeDrag == 1) {
+                startMs = Math.max(0L, Math.min(t, endMs - 1000L));
+                if (playheadMs < startMs) playheadMs = startMs;
+                invalidate();
+                if (listener != null) listener.onRangeChanged(startMs, endMs, true, true);
+            } else if (activeDrag == 2) {
+                endMs = Math.min(durationMs, Math.max(t, startMs + 1000L));
+                if (playheadMs > endMs) playheadMs = endMs;
+                invalidate();
+                if (listener != null) listener.onRangeChanged(startMs, endMs, false, true);
+            } else if (activeDrag == 3) {
+                playheadMs = Math.max(startMs, Math.min(endMs, t));
+                invalidate();
+                if (listener != null) listener.onScrubPlayhead(playheadMs, isFinal);
+            }
         }
     }
-}
 
 private void showVideoActionWithPreview(final File srcFile, final String dispName, final boolean delAfter, final boolean isStatusMode) {
     saveActiveEditSession(isStatusMode ? MODE_STATUS : MODE_MP3, srcFile, dispName, delAfter, 0L, 0L);
@@ -2157,28 +2152,41 @@ private void showVisualTrimDialog(final File src, final String dispName, final b
         sp().edit().putLong(K_TRIM_START_MS, range[0]).putLong(K_TRIM_END_MS, range[1]).apply();
     };
 
-    final Runnable seekToStart = () -> {
-        safeSeekPlayer(mpH[0], vvH[0], range[0]);
-        cutter.setPlayhead(range[0]);
-    };
+        final long[] playheadPos = new long[]{range[0]};
+        final long[] lastScrubSeekTs = new long[]{0L};
 
-    cutter.setData(durMs, range[0], range[1], new ProStudioTimelineView.Listener() {
-        @Override
-        public void onRangeChanged(long sMs, long eMs, boolean isStartThumb, boolean fromUser) {
-            range[0] = sMs;
-            range[1] = eMs;
-            updateLabels.run();
-            long target = isStartThumb ? sMs : Math.max(sMs, eMs - 1200L);
-            safeSeekPlayer(mpH[0], vvH[0], target);
-            cutter.setPlayhead(target);
-        }
+        final Runnable seekToStart = () -> {
+            playheadPos[0] = range[0];
+            safeSeekPlayer(mpH[0], vvH[0], range[0]);
+            cutter.forcePlayhead(range[0]);
+        };
 
-        @Override
-        public void onScrubPlayhead(long posMs) {
-            safeSeekPlayer(mpH[0], vvH[0], posMs);
-            liveTimeBadge.setText(fmtTimePro(posMs) + " / " + fmtTimePro(range[1]));
-        }
-    });
+        cutter.setData(durMs, range[0], range[1], new ProStudioTimelineView.Listener() {
+            @Override
+            public void onRangeChanged(long sMs, long eMs, boolean isStartThumb, boolean fromUser) {
+                range[0] = sMs;
+                range[1] = eMs;
+                updateLabels.run();
+                long target = isStartThumb ? sMs : Math.max(sMs, eMs - 1200L);
+                playheadPos[0] = target;
+                safeSeekPlayer(mpH[0], vvH[0], target);
+                cutter.forcePlayhead(target);
+            }
+
+            @Override
+            public void onScrubPlayhead(long posMs, boolean isFinal) {
+                playheadPos[0] = posMs;
+                liveTimeBadge.setText(fmtTimePro(posMs) + " / " + fmtTimePro(range[1]));
+                if (isAud) {
+                    audioSubTv.setText((playing[0] ? "Playing  •  " : "Playhead  •  ") + fmtTimeDec(posMs) + " / " + fmtTimeDec(range[1]));
+                }
+                long now = android.os.SystemClock.uptimeMillis();
+                if (isFinal || (now - lastScrubSeekTs[0]) >= 65L) {
+                    lastScrubSeekTs[0] = now;
+                    safeSeekPlayer(mpH[0], vvH[0], posMs);
+                }
+            }
+        });
     updateLabels.run();
 
     presetBtns[0].setOnClickListener(v -> {
@@ -2224,88 +2232,105 @@ private void showVisualTrimDialog(final File src, final String dispName, final b
         });
     }
 
-    final Runnable[] tickRef = new Runnable[1];
-    tickRef[0] = new Runnable() {
-        @Override
-        public void run() {
-            if (!playing[0] || !dlg.isShowing()) return;
-            try {
-                long cur = range[0];
-                if (isAud && mpH[0] != null) cur = mpH[0].getCurrentPosition();
-                else if (vvH[0] != null) cur = vvH[0].getCurrentPosition();
-                if (cur >= range[1]) {
-                    if (loopMode[0]) {
+        final Runnable[] tickRef = new Runnable[1];
+        tickRef[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (!playing[0] || !dlg.isShowing()) return;
+                if (cutter.isUserDragging()) {
+                    mainHandler.postDelayed(this, 80L);
+                    return;
+                }
+                try {
+                    long cur = playheadPos[0];
+                    if (isAud && mpH[0] != null) cur = mpH[0].getCurrentPosition();
+                    else if (vvH[0] != null) cur = vvH[0].getCurrentPosition();
+                    if (cur >= range[1]) {
+                        if (loopMode[0]) {
+                            playheadPos[0] = range[0];
+                            safeSeekPlayer(mpH[0], vvH[0], range[0]);
+                            cur = range[0];
+                        } else {
+                            playing[0] = false;
+                            playBtn.setText("▶ Play Cut");
+                            try {
+                                if (isAud && mpH[0] != null && mpH[0].isPlaying()) mpH[0].pause();
+                                else if (vvH[0] != null && vvH[0].isPlaying()) vvH[0].pause();
+                            } catch (Throwable ignored) {}
+                            playheadPos[0] = range[0];
+                            cutter.forcePlayhead(range[0]);
+                            return;
+                        }
+                    } else if (cur < range[0] - 400L) {
+                        playheadPos[0] = range[0];
                         safeSeekPlayer(mpH[0], vvH[0], range[0]);
                         cur = range[0];
-                    } else {
-                        playing[0] = false;
-                        playBtn.setText("▶ Play Cut");
-                        try {
-                            if (isAud && mpH[0] != null && mpH[0].isPlaying()) mpH[0].pause();
-                            else if (vvH[0] != null && vvH[0].isPlaying()) vvH[0].pause();
-                        } catch (Throwable ignored) {}
-                        cutter.setPlayhead(range[0]);
-                        return;
                     }
-                } else if (cur < range[0] - 400L) {
-                    safeSeekPlayer(mpH[0], vvH[0], range[0]);
-                    cur = range[0];
-                }
-                cutter.setPlayhead(cur);
-                liveTimeBadge.setText(fmtTimePro(cur) + " / " + fmtTimePro(range[1]));
-                if (isAud) {
-                    audioSubTv.setText("Playing selected cut  •  " + fmtTimeDec(cur) + " / " + fmtTimeDec(range[1]));
-                }
-            } catch (Throwable ignored) {}
-            mainHandler.postDelayed(this, 80L);
-        }
-    };
-
-    final Runnable startPlaybackAt = () -> {
-        playing[0] = true;
-        playBtn.setText("❚❚ Pause");
-        try {
-            if (isAud && mpH[0] != null) mpH[0].start();
-            else if (vvH[0] != null) vvH[0].start();
-        } catch (Throwable ignored) {}
-        mainHandler.removeCallbacks(tickRef[0]);
-        mainHandler.post(tickRef[0]);
-    };
-
-    final Runnable togglePlay = () -> {
-        if (playing[0]) {
-            playing[0] = false;
-            playBtn.setText("▶ Play Cut");
-            try {
-                if (isAud && mpH[0] != null && mpH[0].isPlaying()) mpH[0].pause();
-                else if (vvH[0] != null && vvH[0].isPlaying()) vvH[0].pause();
-            } catch (Throwable ignored) {}
-        } else {
-            long cur = range[0];
-            try {
-                if (isAud && mpH[0] != null) cur = mpH[0].getCurrentPosition();
-                else if (vvH[0] != null) cur = vvH[0].getCurrentPosition();
-            } catch (Throwable ignored) {}
-            if (cur < range[0] || cur >= range[1] - 300L) {
-                safeSeekPlayer(mpH[0], vvH[0], range[0]);
+                    playheadPos[0] = cur;
+                    cutter.setPlayhead(cur);
+                    liveTimeBadge.setText(fmtTimePro(cur) + " / " + fmtTimePro(range[1]));
+                    if (isAud) {
+                        audioSubTv.setText("Playing  •  " + fmtTimeDec(cur) + " / " + fmtTimeDec(range[1]));
+                    }
+                } catch (Throwable ignored) {}
+                mainHandler.postDelayed(this, 80L);
             }
-            startPlaybackAt.run();
-        }
-    };
+        };
 
-    playBtn.setOnClickListener(v -> togglePlay.run());
-    stageBox.setOnClickListener(v -> togglePlay.run());
-    startJumpBtn.setOnClickListener(v -> {
-        safeSeekPlayer(mpH[0], vvH[0], range[0]);
-        cutter.setPlayhead(range[0]);
-        startPlaybackAt.run();
-    });
-    endCheckBtn.setOnClickListener(v -> {
-        long tailPos = Math.max(range[0], range[1] - 3000L);
-        safeSeekPlayer(mpH[0], vvH[0], tailPos);
-        cutter.setPlayhead(tailPos);
-        startPlaybackAt.run();
-    });
+        final Runnable startPlaybackAt = () -> {
+            playing[0] = true;
+            playBtn.setText("❚❚ Pause");
+            try {
+                if (isAud && mpH[0] != null) mpH[0].start();
+                else if (vvH[0] != null) vvH[0].start();
+            } catch (Throwable ignored) {}
+            mainHandler.removeCallbacks(tickRef[0]);
+            mainHandler.post(tickRef[0]);
+        };
+
+        final Runnable togglePlay = () -> {
+            if (playing[0]) {
+                playing[0] = false;
+                playBtn.setText("▶ Play Cut");
+                try {
+                    if (isAud && mpH[0] != null && mpH[0].isPlaying()) {
+                        playheadPos[0] = mpH[0].getCurrentPosition();
+                        mpH[0].pause();
+                    } else if (vvH[0] != null && vvH[0].isPlaying()) {
+                        playheadPos[0] = vvH[0].getCurrentPosition();
+                        vvH[0].pause();
+                    }
+                } catch (Throwable ignored) {}
+                if (isAud) {
+                    audioSubTv.setText("Paused  •  " + fmtTimeDec(playheadPos[0]) + " / " + fmtTimeDec(range[1]));
+                }
+            } else {
+                long target = cutter.getPlayheadMs();
+                if (target < range[0] || target >= range[1] - 250L) {
+                    target = range[0];
+                }
+                playheadPos[0] = target;
+                safeSeekPlayer(mpH[0], vvH[0], target);
+                cutter.forcePlayhead(target);
+                startPlaybackAt.run();
+            }
+        };
+
+        playBtn.setOnClickListener(v -> togglePlay.run());
+        stageBox.setOnClickListener(v -> togglePlay.run());
+        startJumpBtn.setOnClickListener(v -> {
+            playheadPos[0] = range[0];
+            safeSeekPlayer(mpH[0], vvH[0], range[0]);
+            cutter.forcePlayhead(range[0]);
+            startPlaybackAt.run();
+        });
+        endCheckBtn.setOnClickListener(v -> {
+            long tailPos = Math.max(range[0], range[1] - 3000L);
+            playheadPos[0] = tailPos;
+            safeSeekPlayer(mpH[0], vvH[0], tailPos);
+            cutter.forcePlayhead(tailPos);
+            startPlaybackAt.run();
+        });
 
     LinearLayout actRow = new LinearLayout(this);
     actRow.setOrientation(LinearLayout.HORIZONTAL);

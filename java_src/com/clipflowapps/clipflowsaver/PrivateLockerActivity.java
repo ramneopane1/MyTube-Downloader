@@ -262,6 +262,63 @@ public class PrivateLockerActivity extends Activity {
         return new String[]{"file", "*/*"};
     }
 
+    public static java.util.Set<String> getLockedFileNamesSnapshot(Context ctx) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (ctx == null) return out;
+        try {
+            File dir = getLockerDir(ctx);
+            SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE);
+            java.util.Map<String, ?> all = sp.getAll();
+            for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+                String k = e.getKey();
+                if (k == null || !k.startsWith("item_") || !(e.getValue() instanceof String)) continue;
+                String vName = k.substring(5);
+                File vf = new File(dir, vName);
+                if (!vf.exists() || !vf.isFile()) continue;
+                try {
+                    JSONObject m = new JSONObject((String) e.getValue());
+                    String on = m.optString("origName", "").trim();
+                    String op = m.optString("origPath", "").trim();
+                    if (!on.isEmpty()) {
+                        out.add(on.toLowerCase(java.util.Locale.US));
+                    }
+                    if (!op.isEmpty()) {
+                        String norm = op.startsWith("/sdcard/")
+                            ? ("/storage/emulated/0/" + op.substring(8))
+                            : op;
+                        out.add(norm.toLowerCase(java.util.Locale.US));
+                        int slash = norm.lastIndexOf('/');
+                        if (slash >= 0 && slash < norm.length() - 1) {
+                            out.add(norm.substring(slash + 1).toLowerCase(java.util.Locale.US));
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    public static boolean isFileHiddenByLocker(java.util.Set<String> lockedKeys, java.util.Set<String> lockedNames, File f) {
+        if (f == null) return true;
+        String nm = f.getName();
+        if (nm != null) {
+            String low = nm.toLowerCase(java.util.Locale.US);
+            if (low.startsWith("vplay_") || low.endsWith(".vault")) return true;
+            if (lockedNames != null && lockedNames.contains(low)) return true;
+        }
+        String p = f.getAbsolutePath();
+        if (p != null) {
+            String pl = p.toLowerCase(java.util.Locale.US);
+            if (pl.contains("/vault_secure/") || pl.contains("/.locker/") || pl.contains("/.recyclebin/")) return true;
+            String norm = pl.startsWith("/sdcard/") ? ("/storage/emulated/0/" + pl.substring(8)) : pl;
+            if (lockedNames != null && lockedNames.contains(norm)) return true;
+        }
+        if (lockedKeys != null && !lockedKeys.isEmpty() && matchesLockedKeys(lockedKeys, f, false)) {
+            return true;
+        }
+        return false;
+    }
+
     private static Uri queryMediaStoreUriStatic(Context ctx, File file) {
         try {
             Uri base = MediaStore.Files.getContentUri("external");
@@ -1263,6 +1320,7 @@ public class PrivateLockerActivity extends Activity {
                             .edit().putString("item_" + vaultName, meta.toString()).apply();
                     } catch (Throwable ignored) {}
                     deleteOriginalFileCompletely(this, origRestore.exists() ? origRestore : null, uri);
+                    MediaDeleteHelper.bumpChangeVersion();
                     mainHandler.post(() -> {
                         if (isFinishing()) return;
                         Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
