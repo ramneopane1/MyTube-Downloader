@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "24.9";
+            String curVer = "25.0";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -564,6 +564,7 @@ public class ProAudioPlayer {
         });
     }
     private static volatile boolean endlessLoading = false;
+    private static volatile int radioSessionGen = 0;
     private static volatile int artSyncVer = 0;
 
     public static boolean isOnlineVideoActive() {
@@ -587,10 +588,15 @@ public class ProAudioPlayer {
         if (!isOnlineFile(seedFile)) return;
         final String seedVid = extractOnlineVid(seedFile);
         if (seedVid == null || seedVid.length() != 11) return;
-        final String hint = (curArtist != null && !curArtist.isEmpty() && !"YouTube Music".equals(curArtist))
-            ? curArtist
+        TrackMeta seedMeta = ONLINE_META.get(seedVid);
+        final String seedTitle = (seedMeta != null && seedMeta.title != null && !seedMeta.title.isEmpty())
+            ? seedMeta.title
             : (curTitle != null ? curTitle : "");
-        final String seedTitle = (curTitle != null ? curTitle : "");
+        final String seedArtist = (seedMeta != null && seedMeta.artist != null && !seedMeta.artist.isEmpty() && !"YouTube Music".equals(seedMeta.artist))
+            ? seedMeta.artist
+            : ((curArtist != null && !curArtist.isEmpty() && !"YouTube Music".equals(curArtist)) ? curArtist : "");
+        final String hint = !seedArtist.isEmpty() ? seedArtist : seedTitle;
+        final int reqGen = radioSessionGen;
         endlessLoading = true;
         STREAM_POOL.submit(() -> {
             HttpURLConnection c = null;
@@ -599,13 +605,14 @@ public class ProAudioPlayer {
                 String tEnc = java.net.URLEncoder.encode(seedTitle, "UTF-8");
                 URL u = new URL("http://127.0.0.1:" + port + "/related?id=" + seedVid + "&q=" + qEnc + "&t=" + tEnc);
                 c = (HttpURLConnection) u.openConnection();
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(12000);
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(14000);
                 if (c.getResponseCode() == 200) {
                     JSONObject obj = new JSONObject(readStreamAutoGzip(c));
                     final org.json.JSONArray arr = obj.optJSONArray("items");
                     if (arr != null && arr.length() > 0) {
                         MAIN.post(() -> {
+                            if (reqGen != radioSessionGen) return;
                             try {
                                 HashSet<String> existing = new HashSet<>();
                                 HashSet<String> existingKeys = new HashSet<>();
@@ -624,7 +631,8 @@ public class ProAudioPlayer {
                                     }
                                 }
                                 int added = 0;
-                                for (int i = 0; i < arr.length() && added < 18; i++) {
+                                final StringBuilder preIds = new StringBuilder();
+                                for (int i = 0; i < arr.length() && added < 20; i++) {
                                     JSONObject it = arr.optJSONObject(i);
                                     if (it == null) continue;
                                     String nvid = it.optString("id", "");
@@ -643,9 +651,30 @@ public class ProAudioPlayer {
                                     if (pre != null && !pre.isRecycled()) ntm.art = pre;
                                     ONLINE_META.put(nvid, ntm);
                                     queue.add(new File("/online/" + nvid + ".m4a"));
+                                    if (added < 3) {
+                                        if (preIds.length() > 0) preIds.append(",");
+                                        preIds.append(nvid);
+                                    }
                                     added++;
                                 }
-                                if (added > 0) notifyUi();
+                                if (added > 0) {
+                                    notifyUi();
+                                    if (preIds.length() > 0) {
+                                        final String pStr = preIds.toString();
+                                        STREAM_POOL.submit(() -> {
+                                            HttpURLConnection pc = null;
+                                            try {
+                                                pc = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/prewarm?ids=" + pStr).openConnection();
+                                                pc.setConnectTimeout(3000);
+                                                pc.setReadTimeout(4000);
+                                                pc.getResponseCode();
+                                            } catch (Throwable ignored) {
+                                            } finally {
+                                                if (pc != null) pc.disconnect();
+                                            }
+                                        });
+                                    }
+                                }
                             } catch (Throwable ignored) {}
                         });
                     }
@@ -653,7 +682,7 @@ public class ProAudioPlayer {
             } catch (Throwable ignored) {
             } finally {
                 if (c != null) c.disconnect();
-                endlessLoading = false;
+                if (reqGen == radioSessionGen) endlessLoading = false;
             }
         });
     }
@@ -4718,6 +4747,8 @@ public class ProAudioPlayer {
         if (act == null || videoIds == null || videoIds.isEmpty()) return;
         ensureInit(act);
         isPrivateMode = false;
+        radioSessionGen++;
+        endlessLoading = false;
         queue.clear();
         for (int i = 0; i < videoIds.size(); i++) {
             String vid = videoIds.get(i);
@@ -4730,6 +4761,7 @@ public class ProAudioPlayer {
         }
         int idx = Math.max(0, Math.min(startIdx, queue.size() - 1));
         playAt(idx, null);
+        if (!endlessLoading && queue.size() - idx <= 6) maybeExtendEndlessQueue(idx);
         showInternal(act, queue.get(idx), curTitle, null, null, true);
     }
 

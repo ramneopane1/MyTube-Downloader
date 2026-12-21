@@ -867,6 +867,24 @@ public class YMusicOnlineActivity extends Activity {
         });
     }
 
+    private void playSingleOnlineRadio(TrackItem clicked) {
+        if (clicked == null || clicked.id == null || clicked.id.length() != 11) return;
+        ArrayList<String> ids = new ArrayList<>(1);
+        ArrayList<String> titles = new ArrayList<>(1);
+        ArrayList<String> artists = new ArrayList<>(1);
+        ids.add(clicked.id);
+        titles.add(clicked.title != null ? clicked.title : "YT Music");
+        artists.add(clicked.artist != null ? clicked.artist : "YouTube Music");
+        Bitmap _rbmp = RAW_THUMB_CACHE.get(clicked.id);
+        if (_rbmp != null && !_rbmp.isRecycled()) ProAudioPlayer.seedOnlineThumb(clicked.id, _rbmp);
+        try {
+            ProAudioPlayer.playOnlineList(YMusicOnlineActivity.this, ids, titles, artists, 0);
+            syncMiniPlayer();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Player error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void playPageQueue(TabPage page, int startPos, boolean shuffle) {
         if (page == null || page.items.isEmpty()) return;
         ArrayList<String> ids = new ArrayList<>();
@@ -2863,7 +2881,7 @@ public class YMusicOnlineActivity extends Activity {
         }
 
         recordHistory(clicked);
-        playPageQueue(page, position, false);
+        playSingleOnlineRadio(clicked);
     }
 
     private void showCardMenu(final TabPage page, final TrackItem item, final int position) {
@@ -3886,7 +3904,7 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v24.9");
+        dSub.setText("Audio & Video Hub  ·  v25.0");
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

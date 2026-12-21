@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v24.9_click_guard]
+            try:  # [v25.0_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -4253,7 +4253,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="24.9"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.0"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4277,7 +4277,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "24.9")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.0")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -4855,22 +4855,171 @@ def _start_ytm_socket_bridge():
             tok = _extract_cont_token(data)
             return items, tok
 
-        def _innertube_related(vid, limit=22, skip_ids=None):
+        def _extract_radio_panel_v25(node, out, seen, skip_ids, limit=40):
+            if len(out) >= limit:
+                return
+            if isinstance(node, dict):
+                ppr = node.get("playlistPanelVideoRenderer")
+                if isinstance(ppr, dict):
+                    v = str(ppr.get("videoId") or "").strip()
+                    if len(v) == 11 and v not in seen and v not in skip_ids:
+                        title = ""
+                        t_obj = ppr.get("title") or {}
+                        if isinstance(t_obj, dict):
+                            title = str(t_obj.get("simpleText") or "").strip()
+                            if not title and isinstance(t_obj.get("runs"), list):
+                                title = "".join(str(r.get("text") or "") for r in t_obj["runs"] if isinstance(r, dict)).strip()
+                        artist = ""
+                        for ak in ("longBylineText", "shortBylineText"):
+                            a_obj = ppr.get(ak) or {}
+                            if isinstance(a_obj, dict) and isinstance(a_obj.get("runs"), list):
+                                parts = []
+                                for r in a_obj["runs"]:
+                                    if not isinstance(r, dict):
+                                        continue
+                                    tx = str(r.get("text") or "").strip()
+                                    if tx in ("•", "·", "-", "|", ""):
+                                        if parts:
+                                            break
+                                        continue
+                                    if re.search(r"\b(views?|ago|subscribers?)\b", tx, re.I):
+                                        continue
+                                    parts.append(tx)
+                                    if len(parts) >= 2:
+                                        break
+                                artist = "".join(parts).strip()
+                                if artist:
+                                    break
+                        dur = ""
+                        l_obj = ppr.get("lengthText") or {}
+                        if isinstance(l_obj, dict):
+                            dur = str(l_obj.get("simpleText") or "").strip()
+                            if not dur and isinstance(l_obj.get("runs"), list):
+                                dur = "".join(str(r.get("text") or "") for r in l_obj["runs"] if isinstance(r, dict)).strip()
+                        if title:
+                            seen.add(v)
+                            out.append({
+                                "id": v,
+                                "title": title,
+                                "artist": artist or "YouTube Music",
+                                "duration": dur,
+                                "thumb": f"https://i.ytimg.com/vi/{v}/hqdefault.jpg",
+                                "isMix": False,
+                            })
+                            if len(out) >= limit:
+                                return
+                for val in node.values():
+                    if isinstance(val, (dict, list)):
+                        _extract_radio_panel_v25(val, out, seen, skip_ids, limit)
+                        if len(out) >= limit:
+                            return
+            elif isinstance(node, list):
+                for val in node:
+                    if isinstance(val, (dict, list)):
+                        _extract_radio_panel_v25(val, out, seen, skip_ids, limit)
+                        if len(out) >= limit:
+                            return
+
+        def _detect_song_mood_v25(title, artist=""):
+            s = f"{title or ''} {artist or ''}".lower()
+            moods = [
+                ("sad heartbreak hindi", ("sad", "dard", "bewafa", "judai", "tanhai", "rona", "aansu", "breakup", "heartbreak", "alvida", "khamoshi", "dil toot", "dhokha", "channa mereya", "agar tum saath", "hamari adhuri", "bekhayali", "kabira", "tujhe bhula", "bhula dena", "humnava", "phir bhi tumko")),
+                ("romantic love hindi", ("love", "romantic", "ishq", "pyar", "pyaar", "mohabbat", "dil", "sanam", "jogi", "humdard", "tera ban", "kesariya", "tum hi ho", "raabta", "janam", "sajna", "dhadkan", "shaadi", "saiyaara", "shayad", "chaahat", "chahat", "mera mann", "jeene laga", "pehla nasha", "tum se hi", "dilruba", "humsafar")),
+                ("sufi qawwali", ("sufi", "qawwali", "nusrat", "rahat fateh", "maula", "kun faya", "khwaja", "chhaap tilak", "afreen", "mere rashke")),
+                ("bhajan devotional", ("bhajan", "aarti", "chalisa", "mantra", "shiv", "krishna", "radha", "ram ", "hanuman", "shri ", "stotra", "kirtan", "devotional", "upanishad", "upnishad", "satsang", "pravachan", "guru")),
+                ("lofi chill slowed reverb", ("lofi", "lo-fi", "slowed", "reverb", "chill", "aesthetic")),
+                ("punjabi", ("punjabi", "sidhu", "karan aujla", "diljit", "ammy virk", "ap dhillon", "shubh", "b praak", "jatt", "patiala")),
+                ("party dance bollywood", ("party", "dj ", "remix", "dance", "club", "badshah", "honey singh", "nach")),
+                ("90s evergreen retro hindi", ("90s", "80s", "kumar sanu", "udit narayan", "alka yagnik", "kishore kumar", "lata mangeshkar", "mohammed rafi", "mukesh", "old song", "evergreen")),
+            ]
+            for label, kws in moods:
+                if any(k in s for k in kws):
+                    return label
+            return "bollywood hindi"
+
+        def _ytm_radio_next_v25(vid, limit=36, skip_ids=None):
             sk = set(skip_ids or [])
             sk.add(vid)
-            payload = {
-                "context": {
-                    "client": {
-                        "clientName": "WEB",
-                        "clientVersion": "2.20250116.11.00",
-                        "hl": "en",
-                        "gl": "IN",
-                    }
-                },
-                "videoId": vid,
-            }
-            data = _it_post("next", payload, timeout=9, use_auth=bool(_YTM_AUTH_COOKIE))
-            return _extract_videos_from_tree(data, limit=limit, skip_ids=sk)
+            out = []
+            seen = set()
+            try:
+                body = json.dumps({
+                    "context": {
+                        "client": {
+                            "clientName": "WEB_REMIX",
+                            "clientVersion": "1.20250219.01.00",
+                            "hl": "en",
+                            "gl": "IN",
+                        }
+                    },
+                    "videoId": vid,
+                    "playlistId": f"RDAMVM{vid}",
+                    "enablePersistentPlaylistPanel": True,
+                    "isAudioOnly": True,
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                    data=body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "Origin": "https://music.youtube.com",
+                        "Referer": "https://music.youtube.com/",
+                        "X-YouTube-Client-Name": "67",
+                        "X-YouTube-Client-Version": "1.20250219.01.00",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=7) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                _extract_radio_panel_v25(data, out, seen, sk, limit=limit)
+            except Exception:
+                pass
+            return out
+
+        def _innertube_related(vid, limit=28, skip_ids=None):
+            sk = set(skip_ids or [])
+            sk.add(vid)
+            items = _ytm_radio_next_v25(vid, limit=limit, skip_ids=sk)
+            if len(items) >= 8:
+                return items[:limit]
+            seen = {x["id"] for x in items}
+            try:
+                payload_rd = {
+                    "context": {
+                        "client": {
+                            "clientName": "WEB",
+                            "clientVersion": "2.20250116.11.00",
+                            "hl": "en",
+                            "gl": "IN",
+                        }
+                    },
+                    "videoId": vid,
+                    "playlistId": f"RD{vid}",
+                }
+                data_rd = _it_post("next", payload_rd, timeout=8, use_auth=bool(_YTM_AUTH_COOKIE))
+                _extract_radio_panel_v25(data_rd, items, seen, sk, limit=limit)
+                if len(items) >= 8:
+                    return items[:limit]
+            except Exception:
+                pass
+            try:
+                payload = {
+                    "context": {
+                        "client": {
+                            "clientName": "WEB",
+                            "clientVersion": "2.20250116.11.00",
+                            "hl": "en",
+                            "gl": "IN",
+                        }
+                    },
+                    "videoId": vid,
+                }
+                data = _it_post("next", payload, timeout=8, use_auth=bool(_YTM_AUTH_COOKIE))
+                extra = _extract_videos_from_tree(data, limit=limit, skip_ids=sk | seen)
+                items.extend(extra)
+            except Exception:
+                pass
+            return items[:limit]
 
         def _innertube_browse_ex(btype, force=False, rev=0):
             if not _YTM_AUTH_COOKIE:
@@ -5589,7 +5738,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "24.9.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.0.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5665,7 +5814,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v24.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v25.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -6761,41 +6910,81 @@ def _start_ytm_socket_bridge():
                     cur_t = (qs.get("t", [""])[0] or "").strip()
                     if len(vid) != 11:
                         return _reply_json(conn, 400, {"ok": False, "err": "bad_id"})
-                    rkey = f"{vid}:{cur_t.lower()[:24]}"
+                    rkey = f"v25_radio:{vid}:{cur_t.lower()[:24]}"
                     rc = _YTM_REL_CACHE.get(rkey)
                     if rc and time.time() < rc[1]:
                         return _reply_json(conn, 200, {"ok": True, "items": rc[0]})
-                    from concurrent.futures import ThreadPoolExecutor as _TPE186R
                     rel_raw = []
-                    fresh_raw = []
-                    with _TPE186R(max_workers=2) as ex_r:
-                        f_rel = ex_r.submit(_innertube_related, vid, 36)
-                        f_fr = ex_r.submit(_fetch_multi_diverse_v186, int(time.time()) % 997, 2, 16)
+                    try:
+                        rel_raw = _innertube_related(vid, 38) or []
+                    except Exception:
+                        rel_raw = []
+
+                    mood_q = _detect_song_mood_v25(cur_t, hint)
+                    seed_l = f"{cur_t} {hint}".lower()
+                    allow_long_seed = any(k in seed_l for k in ("qawwali", "bhajan", "classical", "raag", "katha", "upanishad", "upnishad", "satsang", "pravachan", "hanuman", "sunderkand", "aarti", "ghazal", "mashup", "jukebox", "lofi"))
+                    allow_mix_seed = any(k in seed_l for k in ("mashup", "jukebox", "nonstop", "non-stop", "medley", "lofi"))
+
+                    seed_pk, seed_ts = _song_sig_v186(cur_t) if cur_t else ("", set())
+                    items = []
+                    seen_ids = {vid}
+                    seen_sigs = [(seed_pk, seed_ts)] if seed_pk else []
+                    artist_cnt = {}
+
+                    def _absorb_radio(cand_list):
+                        for it in cand_list:
+                            if not isinstance(it, dict):
+                                continue
+                            cvid = str(it.get("id") or "").strip()
+                            ctitle = str(it.get("title") or "").strip()
+                            cartist = str(it.get("artist") or "YouTube Music").strip()
+                            cdur = str(it.get("duration") or "").strip()
+                            if len(cvid) != 11 or not ctitle or cvid in seen_ids:
+                                continue
+                            ctl = ctitle.lower()
+                            dsec = _parse_dur_sec_v186(cdur)
+                            if not allow_mix_seed and any(b in ctl for b in _MIX_BAD_V186):
+                                continue
+                            if not allow_long_seed and dsec >= 600:
+                                continue
+                            if 0 < dsec < 45:
+                                continue
+                            if any(bad in ctl for bad in ("full movie", "official trailer", "teaser", "news live", "podcast", "interview", "reaction", "status video", "whatsapp status")):
+                                continue
+                            pk, ts = _song_sig_v186(ctitle)
+                            if any(_is_same_song_v186(pk, ts, spk, sts) for spk, sts in seen_sigs):
+                                continue
+                            art_n = _norm_artist_v186(cartist)
+                            if art_n and artist_cnt.get(art_n, 0) >= 3:
+                                continue
+                            seen_ids.add(cvid)
+                            seen_sigs.append((pk, ts))
+                            if art_n:
+                                artist_cnt[art_n] = artist_cnt.get(art_n, 0) + 1
+                            icopy = dict(it)
+                            icopy["isMix"] = False
+                            items.append(icopy)
+                            if len(items) >= 24:
+                                break
+
+                    _absorb_radio(rel_raw)
+
+                    if len(items) < 8:
                         try:
-                            rel_raw = f_rel.result(timeout=7) or []
+                            clean_seed = re.sub(r"\([^)]*\)|\[[^\]]*\]|\|.*$", " ", cur_t or "").strip()
+                            clean_seed = re.sub(r"\b(lyrical|official|video|audio|full song|hd|4k|song)\b", " ", clean_seed, flags=re.I)
+                            clean_seed = re.sub(r"\s+", " ", clean_seed).strip()[:32]
+                            if hint and hint.lower() not in ("youtube music", "zee music company", "t-series", "sony music india", "yrf", "tips official", "saregama music"):
+                                fallback_q = f"{hint} {mood_q} songs"
+                            elif clean_seed:
+                                fallback_q = f"{clean_seed} {mood_q} songs"
+                            else:
+                                fallback_q = f"{mood_q} songs"
+                            s_extra, _ = _do_fast_search(fallback_q)
+                            _absorb_radio(s_extra or [])
                         except Exception:
-                            rel_raw = []
-                        try:
-                            fresh_raw, _ = f_fr.result(timeout=7)
-                        except Exception:
-                            fresh_raw = []
-                    rel_div = _diversify_music_items_v186(
-                        rel_raw, query="", max_per_artist=1, allow_mix=False,
-                        seed_title=cur_t, seed_artist=hint, limit=18
-                    )
-                    # Blend 2 related + 1 fresh diverse track so Up Next never repeats same vibe/artist
-                    blended = []
-                    ri, fi = 0, 0
-                    while (ri < len(rel_div) or fi < len(fresh_raw)) and len(blended) < 28:
-                        for _ in range(2):
-                            if ri < len(rel_div):
-                                blended.append(rel_div[ri]); ri += 1
-                        if fi < len(fresh_raw):
-                            blended.append(fresh_raw[fi]); fi += 1
-                    items = _diversify_music_items_v186(
-                        blended, query="", max_per_artist=1, allow_mix=False,
-                        seed_title=cur_t, seed_artist=hint, limit=22
-                    )
+                            pass
+
                     if items:
                         _YTM_REL_CACHE[rkey] = (items, time.time() + 600)
                         _prewarm_vids([it["id"] for it in items[:3]])
@@ -7189,7 +7378,7 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v24.9"
+        self.title = "MyTube Downloader v25.0"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
         def _sync_home_scroll(*_):
@@ -7206,7 +7395,7 @@ class MyTubeApp(App):
         self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v24.9", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v25.0", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7648,7 +7837,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v24.9"
+                ver_s = "v25.0"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -8386,7 +8575,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(24.9, _ov_watchdog)
+            _t = _ov_th.Timer(25.0, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
