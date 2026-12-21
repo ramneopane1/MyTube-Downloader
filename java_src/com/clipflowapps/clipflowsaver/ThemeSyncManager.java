@@ -37,7 +37,17 @@ public class ThemeSyncManager {
         if (ctx == null) return;
         String m = ("dark".equalsIgnoreCase(mode) || "light".equalsIgnoreCase(mode)) ? mode.toLowerCase() : "system";
         String a = normalizeAccent(accent);
-        prefs(ctx).edit().putString(KEY_MODE, m).putString(KEY_ACCENT, a).apply();
+        prefs(ctx).edit().putString(KEY_MODE, m).putString(KEY_ACCENT, a).commit();
+    }
+
+    public static boolean hasSaved(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            SharedPreferences p = prefs(ctx);
+            return p.contains(KEY_ACCENT) || p.contains(KEY_MODE);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static String getMode(Context ctx) {

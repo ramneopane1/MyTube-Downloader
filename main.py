@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v25.0_click_guard]
+            try:  # [v25.1_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -523,6 +523,40 @@ def _sync_java_theme_prefs(mode, accent):
             autoclass("com.clipflowapps.clipflowsaver.ThemeSyncManager").save(act, str(mode), str(accent))
     except Exception:
         pass
+
+
+def _load_java_theme_prefs():
+    if not ANDROID_READY:
+        return None, None
+    try:
+        act = PythonActivity.mActivity
+        if act is not None:
+            tsm = autoclass("com.clipflowapps.clipflowsaver.ThemeSyncManager")
+            if bool(tsm.hasSaved(act)):
+                m = str(tsm.getMode(act) or "system").strip().lower()
+                a = str(tsm.getAccentKey(act) or "orange").strip().lower()
+                if m not in ("dark", "system", "light"):
+                    m = "system"
+                if a not in _ACCENT_MAP:
+                    a = "orange"
+                return m, a
+    except Exception:
+        pass
+    return None, None
+
+
+def _get_android_files_dir():
+    if not ANDROID_READY:
+        return ""
+    try:
+        act = PythonActivity.mActivity
+        if act is not None:
+            fd = act.getFilesDir()
+            if fd is not None:
+                return str(fd.getAbsolutePath() or "")
+    except Exception:
+        pass
+    return ""
 
 
 class AccentPaletteBar(_ThemeWidgetBase):
@@ -4253,7 +4287,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.0"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.1"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4277,7 +4311,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.0")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.1")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5738,7 +5772,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.0.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.1.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5814,7 +5848,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v25.0: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v25.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -7378,7 +7412,7 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v25.0"
+        self.title = "MyTube Downloader v25.1"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
         def _sync_home_scroll(*_):
@@ -7392,10 +7426,10 @@ class MyTubeApp(App):
         root.bind(minimum_height=_sync_home_scroll)
         outer_scroll.bind(height=_sync_home_scroll)
         outer_scroll.add_widget(root)
-        self._theme_pref_file = os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
+        self._theme_pref_file = self._resolve_theme_pref_path()
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v25.0", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v25.1", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7723,42 +7757,90 @@ class MyTubeApp(App):
         except Exception:
             pass
 
+
+    def _theme_pref_candidates(self):
+        cands = []
+        af = _get_android_files_dir()
+        if af:
+            cands.append(os.path.join(af, "mytube_theme_mode.json"))
+        ud = str(getattr(self, "user_data_dir", "") or "").strip()
+        if ud:
+            cands.append(os.path.join(ud, ".mytube_theme_mode.json"))
+        home = os.path.expanduser("~")
+        if home and home != "~":
+            cands.append(os.path.join(home, ".mytube_theme_mode.json"))
+        out = []
+        for p in cands:
+            if p and p not in out:
+                out.append(p)
+        return out
+
+    def _resolve_theme_pref_path(self):
+        cands = self._theme_pref_candidates()
+        return cands[0] if cands else os.path.join(os.path.expanduser("~"), ".mytube_theme_mode.json")
+
+    def _read_theme_json_any(self):
+        for p in self._theme_pref_candidates():
+            try:
+                if p and os.path.exists(p):
+                    with open(p, "r", encoding="utf-8") as fp:
+                        d = json.loads(fp.read())
+                    if isinstance(d, dict):
+                        return d
+            except Exception:
+                pass
+        return {}
+
     def _load_theme_mode(self):
-        try:
-            p = getattr(self, "_theme_pref_file", "")
-            if p and os.path.exists(p):
-                d = json.loads(open(p, "r", encoding="utf-8").read())
-                m = str(d.get("mode") or "system").lower()
-                if m in ("dark", "system", "light"):
-                    return m
-        except Exception:
-            pass
+        jm, _ = _load_java_theme_prefs()
+        if jm in ("dark", "system", "light"):
+            self._theme_loaded_from_java = True
+            return jm
+        d = self._read_theme_json_any()
+        m = str(d.get("mode") or "system").strip().lower()
+        if m in ("dark", "system", "light"):
+            if d.get("mode"):
+                self._theme_loaded_from_json = True
+            return m
         return "system"
 
     def _load_accent_key(self):
-        try:
-            p = getattr(self, "_theme_pref_file", "")
-            if p and os.path.exists(p):
-                d = json.loads(open(p, "r", encoding="utf-8").read())
-                a = str(d.get("accent") or "orange").lower()
-                if a in _ACCENT_MAP:
-                    return a
-        except Exception:
-            pass
+        _, ja = _load_java_theme_prefs()
+        if ja in _ACCENT_MAP:
+            self._accent_loaded_from_java = True
+            return ja
+        d = self._read_theme_json_any()
+        a = str(d.get("accent") or "orange").strip().lower()
+        if a in _ACCENT_MAP:
+            if d.get("accent"):
+                self._accent_loaded_from_json = True
+            return a
         return "orange"
 
     def _save_theme_mode(self, mode, accent=None):
-        acc = accent or getattr(self, "_accent_key", "orange")
+        m = str(mode or "system").strip().lower()
+        if m not in ("dark", "system", "light"):
+            m = "system"
+        acc = str(accent or getattr(self, "_accent_key", "orange") or "orange").strip().lower()
         if acc not in _ACCENT_MAP:
             acc = "orange"
-        try:
-            p = getattr(self, "_theme_pref_file", "")
-            if p:
+        self._theme_loaded_from_java = True
+        payload = json.dumps({"mode": m, "accent": acc})
+        for p in self._theme_pref_candidates():
+            try:
+                parent = os.path.dirname(p)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
                 with open(p, "w", encoding="utf-8") as fp:
-                    json.dump({"mode": mode, "accent": acc}, fp)
-        except Exception:
-            pass
-        _sync_java_theme_prefs(mode, acc)
+                    fp.write(payload)
+                    fp.flush()
+                    try:
+                        os.fsync(fp.fileno())
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        _sync_java_theme_prefs(m, acc)
 
     def _on_accent_selected(self, new_accent):
         if new_accent not in _ACCENT_MAP:
@@ -7829,7 +7911,8 @@ class MyTubeApp(App):
             acc_key = getattr(self, "_accent_key", "orange")
             _, acc_hex, acc_rgba, acc_tx_l, acc_soft_l, acc_soft_d = _ACCENT_MAP.get(acc_key, _ACCENT_PRESETS[0])
             _sync_android_system_bars(is_light)
-            _sync_java_theme_prefs(mode, acc_key)
+            if getattr(self, '_theme_loaded_from_java', False) or getattr(self, '_accent_loaded_from_json', False) or getattr(self, '_theme_loaded_from_json', False):
+                _sync_java_theme_prefs(mode, acc_key)
 
             Window.clearcolor = (0.961, 0.965, 0.980, 1) if is_light else (0.078, 0.078, 0.078, 1)
             root.padding = [dp(14), dp(14), dp(14), dp(16)]
@@ -7837,7 +7920,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v25.0"
+                ver_s = "v25.1"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -8575,7 +8658,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(25.0, _ov_watchdog)
+            _t = _ov_th.Timer(25.1, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
