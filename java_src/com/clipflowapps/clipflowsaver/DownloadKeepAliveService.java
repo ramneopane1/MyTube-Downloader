@@ -18,6 +18,7 @@ public class DownloadKeepAliveService extends Service {
     public static final String ACTION_CANCEL_ALL = "com.clipflowapps.clipflowsaver.DL_CANCEL_ALL";
     public static final String ACTION_CANCEL_JOB = "com.clipflowapps.clipflowsaver.DL_CANCEL_JOB";
     public static final String ACTION_PAUSE_RESUME_JOB = "com.clipflowapps.clipflowsaver.ACTION_PAUSE_RESUME_JOB";
+    public static final String ACTION_OPEN_DL_PROGRESS = "com.clipflowapps.clipflowsaver.ACTION_OPEN_DL_PROGRESS";
     private static final java.util.concurrent.ConcurrentHashMap<Integer, String[]> sLastJobMeta = new java.util.concurrent.ConcurrentHashMap<Integer, String[]>();
     private static final String CHANNEL_ID = "mytube_dl_channel";
     private static final String DONE_CHANNEL_ID = "mytube_done_channel";
@@ -45,11 +46,33 @@ public class DownloadKeepAliveService extends Service {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         Intent openIntent = new Intent();
         openIntent.setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity");
-        openIntent.setAction(Intent.ACTION_MAIN);
-        openIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        openIntent.setAction(ACTION_OPEN_DL_PROGRESS);
+        openIntent.setData(Uri.parse("mytube://open-downloads/" + reqCode));
         openIntent.putExtra("mytube_open_downloads_progress", true);
+        openIntent.putExtra("mytube_open_dl_ts", System.currentTimeMillis());
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         return PendingIntent.getActivity(ctx, reqCode, openIntent, piFlags);
+    }
+
+    public static String getActiveJobsJson() {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (java.util.Map.Entry<Integer, String[]> e : sLastJobMeta.entrySet()) {
+                String[] m = e.getValue();
+                if (m == null || m.length < 3) continue;
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("id", e.getKey().intValue());
+                o.put("title", m[0] != null ? m[0] : "Downloading...");
+                String pct = (m[2] != null && !m[2].isEmpty() && !"-1".equals(m[2])) ? (m[2] + "%") : "";
+                String st = (m[1] != null && !m[1].isEmpty()) ? m[1] : "Downloading...";
+                if (!pct.isEmpty() && !st.contains("%")) st = pct + " · " + st;
+                o.put("status", st);
+                arr.put(o);
+            }
+            return arr.toString();
+        } catch (Throwable ignored) {
+            return "[]";
+        }
     }
 
     
@@ -476,6 +499,7 @@ public class DownloadKeepAliveService extends Service {
               .setContentText("Download active...")
               .setSmallIcon(android.R.drawable.stat_sys_download)
               .setOngoing(true);
+            nb.setContentIntent(buildOpenAppPi(this, FG_NOTIF_ID));
             android.app.Notification n = nb.build();
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 try {

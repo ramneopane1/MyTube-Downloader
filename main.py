@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v25.2_click_guard]
+            try:  # [v25.3_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -4287,7 +4287,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.2"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.3"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4311,7 +4311,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.2")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.3")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5772,7 +5772,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.2.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.3.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5848,7 +5848,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v25.2: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v25.3: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -7412,7 +7412,7 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v25.2"
+        self.title = "MyTube Downloader v25.3"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
         def _sync_home_scroll(*_):
@@ -7429,7 +7429,7 @@ class MyTubeApp(App):
         self._theme_pref_file = self._resolve_theme_pref_path()
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v25.2", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v25.3", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7920,7 +7920,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v25.2"
+                ver_s = "v25.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -8105,6 +8105,89 @@ class MyTubeApp(App):
                 pass
         self.refresh_multi_dl_ui()
 
+    def _consume_open_dl_intent(self, intent):
+        if intent is None:
+            return False
+        try:
+            act_s = str(intent.getAction() or "")
+            data_s = str(intent.getDataString() or "")
+            has_flag = bool(intent.getBooleanExtra("mytube_open_downloads_progress", False))
+            is_dl = (
+                act_s == "com.clipflowapps.clipflowsaver.ACTION_OPEN_DL_PROGRESS"
+                or data_s.startswith("mytube://open-downloads")
+                or has_flag
+            )
+            if not is_dl:
+                return False
+            ts = 0
+            try:
+                ts = int(intent.getLongExtra("mytube_open_dl_ts", 0) or 0)
+            except Exception:
+                ts = 0
+            try:
+                intent.removeExtra("mytube_open_downloads_progress")
+                intent.removeExtra("mytube_open_dl_ts")
+                if act_s == "com.clipflowapps.clipflowsaver.ACTION_OPEN_DL_PROGRESS":
+                    intent.setAction("")
+                if data_s.startswith("mytube://open-downloads"):
+                    intent.setData(None)
+            except Exception:
+                pass
+            if ts and ts == getattr(self, "_last_open_dl_ts", -1):
+                return True
+            if ts:
+                self._last_open_dl_ts = ts
+            self._open_dl_pop_pending = True
+            Clock.schedule_once(lambda *_: self._flush_open_dl_popup(), 0.22)
+            Clock.schedule_once(lambda *_: self._flush_open_dl_popup(), 0.75)
+            return True
+        except Exception:
+            return False
+
+    def _flush_open_dl_popup(self):
+        if not getattr(self, "_open_dl_pop_pending", False):
+            return
+        self._open_dl_pop_pending = False
+        self.show_live_downloads_popup()
+
+    def _get_dl_progress_snap(self):
+        snap = []
+        try:
+            with self._jobs_lock:
+                snap = [(jid, str(j.get("title") or "Downloading..."), str(j.get("status") or "Starting...")) for jid, j in self.active_jobs.items()]
+        except Exception:
+            snap = []
+        if not snap and ANDROID_READY:
+            try:
+                svc = autoclass("com.clipflowapps.clipflowsaver.DownloadKeepAliveService")
+                raw = str(svc.getActiveJobsJson() or "[]")
+                arr = json.loads(raw)
+                if isinstance(arr, list):
+                    for it in arr:
+                        if isinstance(it, dict):
+                            snap.append((int(it.get("id", 0)), str(it.get("title") or "Downloading..."), str(it.get("status") or "Downloading...")))
+            except Exception:
+                pass
+        return snap
+
+    def _tick_live_dl_popup(self, dt=0):
+        if not getattr(self, "_live_dl_popup_open", False):
+            ev = getattr(self, "_live_dl_pop_ev", None)
+            if ev is not None:
+                try: ev.cancel()
+                except Exception: pass
+                self._live_dl_pop_ev = None
+            return False
+        try:
+            snap = self._get_dl_progress_snap()
+            is_light = bool(getattr(self, "_applied_is_light", False))
+            ak = getattr(self, "_accent_key", "orange")
+            ac = _ACCENT_MAP.get(ak, _ACCENT_PRESETS[0])[2] if "_ACCENT_MAP" in globals() else (0.976, 0.451, 0.086, 1.0)
+            self._sync_live_dl_popup(snap, is_light, ac)
+        except Exception:
+            pass
+        return True
+
     def _sync_live_dl_popup(self, snap, is_light, acc_rgba):
         pop = getattr(self, "_live_dl_popup", None)
         if pop is None or not getattr(self, "_live_dl_popup_open", False):
@@ -8149,12 +8232,7 @@ class MyTubeApp(App):
         try:
             old_pop = getattr(self, "_live_dl_popup", None)
             if old_pop is not None and getattr(self, "_live_dl_popup_open", False):
-                with self._jobs_lock:
-                    snap0 = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
-                is_light0 = bool(getattr(self, "_applied_is_light", False))
-                ak0 = getattr(self, "_accent_key", "orange")
-                ac0 = _ACCENT_MAP.get(ak0, _ACCENT_PRESETS[0])[2] if "_ACCENT_MAP" in globals() else (0.976, 0.451, 0.086, 1.0)
-                self._sync_live_dl_popup(snap0, is_light0, ac0)
+                self._tick_live_dl_popup()
                 return
             root_p = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10), dp(10), dp(10)])
             empty_lbl = Label(
@@ -8166,7 +8244,7 @@ class MyTubeApp(App):
             root_p.add_widget(empty_lbl)
 
             sc = ScrollView(do_scroll_x=False, do_scroll_y=True, bar_width=dp(4))
-            list_box = BoxLayout(orientation="vertical", size_hint_y=None, height=0, spacing=dp(6))
+            list_box = BoxLayout(orientation="vertical", size_hint_y=None, height=0, spacing=dp(6), pos_hint={"top": 1})
             sc.add_widget(list_box)
             root_p.add_widget(sc)
 
@@ -8192,7 +8270,14 @@ class MyTubeApp(App):
             pop = Popup(title="Active Downloads (Live Progress)", content=root_p, size_hint=(0.94, 0.62), auto_dismiss=True)
             open_dl_btn.bind(on_release=lambda *_: (pop.dismiss(), self.open_downloads_library()))
             close_btn.bind(on_release=pop.dismiss)
-            pop.bind(on_dismiss=lambda *_: setattr(self, "_live_dl_popup_open", False))
+            def _on_pop_dismiss(*_):
+                self._live_dl_popup_open = False
+                ev = getattr(self, "_live_dl_pop_ev", None)
+                if ev is not None:
+                    try: ev.cancel()
+                    except Exception: pass
+                    self._live_dl_pop_ev = None
+            pop.bind(on_dismiss=_on_pop_dismiss)
 
             self._live_dl_popup = pop
             self._live_dl_popup_open = True
@@ -8201,15 +8286,21 @@ class MyTubeApp(App):
             self._live_dl_pop_empty = empty_lbl
             self._live_dl_pop_stop_btn = stop_all_btn
 
-            with self._jobs_lock:
-                snap = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
+            snap = self._get_dl_progress_snap()
             is_light = bool(getattr(self, "_applied_is_light", False))
             ak = getattr(self, "_accent_key", "orange")
             ac = _ACCENT_MAP.get(ak, _ACCENT_PRESETS[0])[2] if "_ACCENT_MAP" in globals() else (0.976, 0.451, 0.086, 1.0)
             self._sync_live_dl_popup(snap, is_light, ac)
             pop.open()
-        except Exception:
-            pass
+            old_ev = getattr(self, "_live_dl_pop_ev", None)
+            if old_ev is not None:
+                try: old_ev.cancel()
+                except Exception: pass
+            self._live_dl_pop_ev = Clock.schedule_interval(self._tick_live_dl_popup, 0.6)
+        except Exception as _dl_pop_err:
+            print("show_live_downloads_popup error:", _dl_pop_err)
+            try: show_toast(f"Download popup error: {_dl_pop_err}")
+            except Exception: pass
 
     def refresh_multi_dl_ui(self, fallback_msg=None):
         with self._jobs_lock: snap = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
@@ -8648,14 +8739,8 @@ class MyTubeApp(App):
             if _act is not None:
                 try: _it = _act.getIntent()
                 except Exception: _it = None
-        if _it is not None:
-            try:
-                if bool(_it.getBooleanExtra('mytube_open_downloads_progress', False)):
-                    try: _it.removeExtra('mytube_open_downloads_progress')
-                    except Exception: pass
-                    Clock.schedule_once(lambda *_: self.show_live_downloads_popup(), 0.28)
-                    return True
-            except Exception: pass
+        if self._consume_open_dl_intent(_it):
+            return True
         # 1) Check ShareBridge pending URL with nonce + 25s TTL
         if globals().get('BRIDGE_READY') and globals().get('ShareBridge') is not None:
             try:
@@ -8725,14 +8810,8 @@ class MyTubeApp(App):
         finally:
             self._clear_stale_share_intent(_it, clear_bridge=True)
     def on_new_intent(self, intent, *args, **kwargs):
-        if intent is not None:
-            try:
-                if bool(intent.getBooleanExtra('mytube_open_downloads_progress', False)):
-                    try: intent.removeExtra('mytube_open_downloads_progress')
-                    except Exception: pass
-                    Clock.schedule_once(lambda *_: self.show_live_downloads_popup(), 0.08)
-                    return
-            except Exception: pass
+        if self._consume_open_dl_intent(intent):
+            return
         if intent is not None:
             try:
                 _on_n = str(intent.getStringExtra('mytube_share_nonce') or '')
@@ -8784,7 +8863,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(25.2, _ov_watchdog)
+            _t = _ov_th.Timer(25.3, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
@@ -9086,6 +9165,13 @@ class MyTubeApp(App):
             self.status_lbl.text = f"EQ Error: {ex}"
 
     def on_resume(self):
+        if getattr(self, '_open_dl_pop_pending', False):
+            Clock.schedule_once(lambda *_: self._flush_open_dl_popup(), 0.15)
+        elif ANDROID_READY:
+            try:
+                if PythonActivity.mActivity:
+                    self._consume_open_dl_intent(PythonActivity.mActivity.getIntent())
+            except Exception: pass
         # REBIND_SHARE_V180
         try:
             if BRIDGE_READY and ShareBridge is not None and getattr(self, '_share_listener', None) is not None:
