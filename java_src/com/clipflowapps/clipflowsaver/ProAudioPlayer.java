@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "25.1";
+            String curVer = "25.2";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -3450,6 +3450,59 @@ public class ProAudioPlayer {
             }
         } catch (Throwable ignored) {}
         playAt((curIdx - 1 + queue.size()) % queue.size(), null);
+    }
+
+    public static void purgeLockedFile(final java.io.File target, final String origName) {
+        try {
+            final String absLow = target != null ? target.getAbsolutePath().toLowerCase(java.util.Locale.US) : "";
+            final String altLow = absLow.startsWith("/sdcard/")
+                ? ("/storage/emulated/0/" + absLow.substring(8))
+                : (absLow.startsWith("/storage/emulated/0/") ? ("/sdcard/" + absLow.substring(20)) : absLow);
+            final String nm = (origName != null && !origName.trim().isEmpty())
+                ? origName.trim()
+                : (target != null ? target.getName() : "");
+            final String nameLow = nm.toLowerCase(java.util.Locale.US);
+            MAIN.post(() -> {
+                try {
+                    ROUND_THUMB_CACHE.clear();
+                    THUMB_MEM_CACHE.clear();
+                    if (queue == null || queue.isEmpty()) return;
+                    int removedIdx = -1;
+                    boolean anyRemoved = false;
+                    for (int i = queue.size() - 1; i >= 0; i--) {
+                        java.io.File qf = queue.get(i);
+                        if (qf == null || isOnlineFile(qf)) continue;
+                        String qp = qf.getAbsolutePath().toLowerCase(java.util.Locale.US);
+                        String qn = qf.getName().toLowerCase(java.util.Locale.US);
+                        boolean match = (!absLow.isEmpty() && qp.equals(absLow))
+                            || (!altLow.isEmpty() && qp.equals(altLow))
+                            || (!nameLow.isEmpty() && qn.equals(nameLow));
+                        if (match) {
+                            queue.remove(i);
+                            removedIdx = i;
+                            anyRemoved = true;
+                        }
+                    }
+                    if (anyRemoved) {
+                        if (removedIdx >= 0) {
+                        if (removedIdx == curIdx) {
+                            if (queue.isEmpty()) {
+                                curIdx = 0;
+                                stopEngine();
+                            } else {
+                                int nextIdx = Math.min(curIdx, queue.size() - 1);
+                                curIdx = nextIdx;
+                                playAt(nextIdx, null);
+                            }
+                        } else if (removedIdx < curIdx) {
+                            curIdx = Math.max(0, curIdx - 1);
+                        }
+                    }
+                        try { notifyUi(); } catch (Throwable ignored) {}
+                    }
+                } catch (Throwable ignored) {}
+            });
+        } catch (Throwable ignored) {}
     }
 
     public static void stopEngine() {

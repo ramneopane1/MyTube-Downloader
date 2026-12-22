@@ -483,6 +483,157 @@ public class PrivateLockerActivity extends Activity {
         }
     }
 
+    private static void purgeDirMatches(android.content.Context ctx, java.io.File root, java.util.Set<String> targetNames, int depth) {
+        if (root == null || !root.exists() || !root.isDirectory() || depth > 4) return;
+        String rp = root.getAbsolutePath().toLowerCase(java.util.Locale.US);
+        if (rp.contains("/.locker") || rp.contains("/vault_secure") || rp.contains("/.recyclebin")) return;
+        java.io.File[] list = root.listFiles();
+        if (list == null) return;
+        for (java.io.File f : list) {
+            if (f == null) continue;
+            String fp = f.getAbsolutePath().toLowerCase(java.util.Locale.US);
+            if (fp.contains("/.locker/") || fp.contains("/vault_secure/")) continue;
+            if (f.isDirectory()) {
+                String dn = f.getName().toLowerCase(java.util.Locale.US);
+                if (".locker".equals(dn) || "vault_secure".equals(dn) || ".recyclebin".equals(dn)) continue;
+                purgeDirMatches(ctx, f, targetNames, depth + 1);
+            } else if (f.isFile()) {
+                String fn = f.getName().trim().toLowerCase(java.util.Locale.US);
+                boolean hit = targetNames.contains(fn);
+                if (!hit && fn.startsWith(".trashed-")) {
+                    for (String tn : targetNames) {
+                        if (fn.endsWith("-" + tn)) { hit = true; break; }
+                    }
+                }
+                if (hit) {
+                    try { deleteOriginalFileCompletely(ctx, f, null); } catch (Throwable ignored) {}
+                    try { MediaDeleteHelper.cleanStaleMediaStoreEntry(ctx, f); } catch (Throwable ignored) {}
+                }
+            }
+        }
+    }
+
+    public static void purgeAllOutsideTraces(android.content.Context ctx, java.io.File src, String origName, String origPath, long origSize) {
+        if (ctx == null) return;
+        try {
+            java.util.Set<String> targetNames = new java.util.HashSet<>();
+            if (origName != null && !origName.trim().isEmpty()) {
+                targetNames.add(origName.trim().toLowerCase(java.util.Locale.US));
+            }
+            if (src != null && src.getName() != null && !src.getName().trim().isEmpty()) {
+                targetNames.add(src.getName().trim().toLowerCase(java.util.Locale.US));
+            }
+            String normOrig = (origPath != null && !origPath.trim().isEmpty())
+                ? normalizeStoragePath(origPath.trim())
+                : (src != null ? normalizeStoragePath(src.getAbsolutePath()) : "");
+
+            if (src != null) {
+                String sp = src.getAbsolutePath().toLowerCase(java.util.Locale.US);
+                if (!sp.contains("/.locker/") && !sp.contains("/vault_secure/")) {
+                    try { deleteOriginalFileCompletely(ctx, src, null); } catch (Throwable ignored) {}
+                    try { MediaDeleteHelper.cleanStaleMediaStoreEntry(ctx, src); } catch (Throwable ignored) {}
+                }
+            }
+            if (origPath != null && !origPath.trim().isEmpty()) {
+                java.io.File opF = new java.io.File(origPath.trim());
+                String opl = opF.getAbsolutePath().toLowerCase(java.util.Locale.US);
+                if (!opl.contains("/.locker/") && !opl.contains("/vault_secure/")) {
+                    try { if (opF.exists()) deleteOriginalFileCompletely(ctx, opF, null); } catch (Throwable ignored) {}
+                    try { MediaDeleteHelper.cleanStaleMediaStoreEntry(ctx, opF); } catch (Throwable ignored) {}
+                }
+            }
+
+            try {
+                java.io.File dlBase = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "MyTube");
+                java.io.File binDir = new java.io.File(dlBase, ".RecycleBin");
+                android.content.SharedPreferences bsp = ctx.getSharedPreferences("mytube_recycle_bin_v1", android.content.Context.MODE_PRIVATE);
+                android.content.SharedPreferences.Editor bed = bsp.edit();
+                boolean binChanged = false;
+                java.io.File[] bFiles = binDir.listFiles();
+                if (bFiles != null) {
+                    for (java.io.File bf : bFiles) {
+                        if (bf == null || !bf.isFile() || ".nomedia".equals(bf.getName())) continue;
+                        String bName = bf.getName();
+                        String bLow = bName.toLowerCase(java.util.Locale.US);
+                        boolean matchBin = false;
+                        for (String tn : targetNames) {
+                            if (bLow.equals(tn) || bLow.endsWith("__" + tn)) { matchBin = true; break; }
+                        }
+                        String rawJ = bsp.getString(bName, null);
+                        if (!matchBin && rawJ != null) {
+                            try {
+                                org.json.JSONObject jo = new org.json.JSONObject(rawJ);
+                                String joName = jo.optString("origName", "").trim().toLowerCase(java.util.Locale.US);
+                                String joPath = jo.optString("origPath", "").trim();
+                                if (!joName.isEmpty() && targetNames.contains(joName)) matchBin = true;
+                                if (!joPath.isEmpty() && !normOrig.isEmpty() && normalizeStoragePath(joPath).equals(normOrig)) matchBin = true;
+                            } catch (Throwable ignored) {}
+                        }
+                        if (matchBin) {
+                            try { bf.delete(); } catch (Throwable ignored) {}
+                            bed.remove(bName);
+                            binChanged = true;
+                        }
+                    }
+                }
+                for (java.util.Map.Entry<String, ?> be : bsp.getAll().entrySet()) {
+                    if (!(be.getValue() instanceof String)) continue;
+                    try {
+                        org.json.JSONObject jo = new org.json.JSONObject((String) be.getValue());
+                        String joName = jo.optString("origName", "").trim().toLowerCase(java.util.Locale.US);
+                        String joPath = jo.optString("origPath", "").trim();
+                        if ((!joName.isEmpty() && targetNames.contains(joName))
+                            || (!joPath.isEmpty() && !normOrig.isEmpty() && normalizeStoragePath(joPath).equals(normOrig))) {
+                            bed.remove(be.getKey());
+                            binChanged = true;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                if (binChanged) bed.commit();
+            } catch (Throwable ignored) {}
+
+            if (!targetNames.isEmpty()) {
+                java.io.File[] roots = new java.io.File[]{
+                    new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "MyTube"),
+                    new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES), "MyTube"),
+                    new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES), "MyTube"),
+                    new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "MyTube")
+                };
+                for (java.io.File r : roots) purgeDirMatches(ctx, r, targetNames, 0);
+                if (src != null && src.getParentFile() != null) {
+                    java.io.File par = src.getParentFile();
+                    String pp = par.getAbsolutePath().toLowerCase(java.util.Locale.US);
+                    if (!pp.contains("/.locker") && !pp.contains("/vault_secure")) {
+                        java.io.File[] pList = par.listFiles();
+                        if (pList != null) {
+                            for (java.io.File pf : pList) {
+                                if (pf == null || !pf.isFile()) continue;
+                                String pfn = pf.getName().trim().toLowerCase(java.util.Locale.US);
+                                boolean hit = targetNames.contains(pfn);
+                                if (!hit && pfn.startsWith(".trashed-")) {
+                                    for (String tn : targetNames) {
+                                        if (pfn.endsWith("-" + tn)) { hit = true; break; }
+                                    }
+                                }
+                                if (hit) {
+                                    try { deleteOriginalFileCompletely(ctx, pf, null); } catch (Throwable ignored) {}
+                                    try { MediaDeleteHelper.cleanStaleMediaStoreEntry(ctx, pf); } catch (Throwable ignored) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            try { DownloadsLibraryActivity.clearLockedCaches(); } catch (Throwable ignored) {}
+            try { DeviceMediaLibrariesActivity.clearLockedCaches(); } catch (Throwable ignored) {}
+            try { DeviceAudioLibraryActivity.clearLockedCaches(); } catch (Throwable ignored) {}
+            try { ProAudioPlayer.purgeLockedFile(src, origName); } catch (Throwable ignored) {}
+            try { ProVideoPlayer.purgeLockedFile(ctx, src, origName); } catch (Throwable ignored) {}
+            try { MediaDeleteHelper.bumpChangeVersion(); } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {}
+    }
+
     public static boolean moveFileToLocker(Context ctx, File src, String origName, String origPath, String type, String mime) {
         if (ctx == null || src == null || !src.exists() || sMasterKey == null) return false;
         File dir = getLockerDir(ctx);
@@ -509,10 +660,11 @@ public class PrivateLockerActivity extends Activity {
             meta.put("mime", finalMime);
             meta.put("lockedAt", System.currentTimeMillis());
             ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE)
-                .edit().putString("item_" + vaultName, meta.toString()).apply();
+                .edit().putString("item_" + vaultName, meta.toString()).commit();
         } catch (Throwable ignored) {}
 
         deleteOriginalFileCompletely(ctx, src, null);
+        purgeAllOutsideTraces(ctx, src, safeName, origPath != null ? origPath : src.getAbsolutePath(), origSize);
         MediaDeleteHelper.bumpChangeVersion();
         return true;
     }

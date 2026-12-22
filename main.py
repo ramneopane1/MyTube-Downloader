@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v25.1_click_guard]
+            try:  # [v25.2_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -4287,7 +4287,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.1"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.2"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4311,7 +4311,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.1")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.2")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5772,7 +5772,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.1.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.2.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5848,7 +5848,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v25.1: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v25.2: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -7412,7 +7412,7 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v25.1"
+        self.title = "MyTube Downloader v25.2"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
         def _sync_home_scroll(*_):
@@ -7429,7 +7429,7 @@ class MyTubeApp(App):
         self._theme_pref_file = self._resolve_theme_pref_path()
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v25.1", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v25.2", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7920,7 +7920,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v25.1"
+                ver_s = "v25.2"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -8105,6 +8105,112 @@ class MyTubeApp(App):
                 pass
         self.refresh_multi_dl_ui()
 
+    def _sync_live_dl_popup(self, snap, is_light, acc_rgba):
+        pop = getattr(self, "_live_dl_popup", None)
+        if pop is None or not getattr(self, "_live_dl_popup_open", False):
+            return
+        box = getattr(self, "_live_dl_pop_box", None)
+        cmap = getattr(self, "_live_dl_pop_cards", None)
+        empty_lbl = getattr(self, "_live_dl_pop_empty", None)
+        stop_all_btn = getattr(self, "_live_dl_pop_stop_btn", None)
+        if box is None or cmap is None:
+            return
+        cnt = len(snap)
+        if empty_lbl is not None:
+            empty_lbl.height = 0 if cnt > 0 else dp(56)
+            empty_lbl.opacity = 0 if cnt > 0 else 1
+        if stop_all_btn is not None:
+            stop_all_btn.text = f"Stop All Downloads ({cnt})" if cnt > 1 else "Stop Download"
+            stop_all_btn.height = dp(42) if cnt > 0 else 0
+            stop_all_btn.opacity = 1 if cnt > 0 else 0
+            stop_all_btn.disabled = (cnt == 0)
+        active_ids = [jid for jid, _, _ in snap]
+        if list(cmap.keys()) != active_ids:
+            box.clear_widgets()
+            cmap.clear()
+            for jid, t, st in snap:
+                card = LiveDownloadCard(
+                    jid, t, st,
+                    is_light_ui=is_light,
+                    accent_rgba=acc_rgba,
+                    on_cancel=self.cancel_single_download,
+                    size_hint_y=None,
+                    height=dp(60),
+                )
+                cmap[jid] = card
+                box.add_widget(card)
+        else:
+            for jid, t, st in snap:
+                cmap[jid].update_state(t, st, is_light_ui=is_light, accent_rgba=acc_rgba)
+        n_sh = len(snap)
+        box.height = n_sh * dp(60) + max(0, n_sh - 1) * dp(6)
+
+    def show_live_downloads_popup(self):
+        try:
+            old_pop = getattr(self, "_live_dl_popup", None)
+            if old_pop is not None and getattr(self, "_live_dl_popup_open", False):
+                with self._jobs_lock:
+                    snap0 = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
+                is_light0 = bool(getattr(self, "_applied_is_light", False))
+                ak0 = getattr(self, "_accent_key", "orange")
+                ac0 = _ACCENT_MAP.get(ak0, _ACCENT_PRESETS[0])[2] if "_ACCENT_MAP" in globals() else (0.976, 0.451, 0.086, 1.0)
+                self._sync_live_dl_popup(snap0, is_light0, ac0)
+                return
+            root_p = BoxLayout(orientation="vertical", spacing=dp(8), padding=[dp(10), dp(10), dp(10), dp(10)])
+            empty_lbl = Label(
+                text="Abhi koi download chal nahi raha hai.",
+                size_hint_y=None, height=dp(56), font_size="14sp",
+                halign="center", valign="middle"
+            )
+            empty_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+            root_p.add_widget(empty_lbl)
+
+            sc = ScrollView(do_scroll_x=False, do_scroll_y=True, bar_width=dp(4))
+            list_box = BoxLayout(orientation="vertical", size_hint_y=None, height=0, spacing=dp(6))
+            sc.add_widget(list_box)
+            root_p.add_widget(sc)
+
+            stop_all_btn = Button(
+                text="Stop All Downloads", size_hint_y=None, height=0, opacity=0, disabled=True,
+                background_color=(0.78, 0.16, 0.16, 1), font_size="14sp", bold=True
+            )
+            def _stop_all(*_):
+                if hasattr(self, "cancel_all_downloads"):
+                    self.cancel_all_downloads()
+                elif hasattr(self, "stop_downloads"):
+                    self.stop_downloads()
+            stop_all_btn.bind(on_release=_stop_all)
+            root_p.add_widget(stop_all_btn)
+
+            btn_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
+            open_dl_btn = Button(text="My Downloads", background_color=(0.12, 0.42, 0.62, 1), font_size="14sp", bold=True)
+            close_btn = Button(text="Band Karo", background_color=(0.24, 0.28, 0.34, 1), font_size="14sp")
+            btn_row.add_widget(open_dl_btn)
+            btn_row.add_widget(close_btn)
+            root_p.add_widget(btn_row)
+
+            pop = Popup(title="Active Downloads (Live Progress)", content=root_p, size_hint=(0.94, 0.62), auto_dismiss=True)
+            open_dl_btn.bind(on_release=lambda *_: (pop.dismiss(), self.open_downloads_library()))
+            close_btn.bind(on_release=pop.dismiss)
+            pop.bind(on_dismiss=lambda *_: setattr(self, "_live_dl_popup_open", False))
+
+            self._live_dl_popup = pop
+            self._live_dl_popup_open = True
+            self._live_dl_pop_box = list_box
+            self._live_dl_pop_cards = {}
+            self._live_dl_pop_empty = empty_lbl
+            self._live_dl_pop_stop_btn = stop_all_btn
+
+            with self._jobs_lock:
+                snap = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
+            is_light = bool(getattr(self, "_applied_is_light", False))
+            ak = getattr(self, "_accent_key", "orange")
+            ac = _ACCENT_MAP.get(ak, _ACCENT_PRESETS[0])[2] if "_ACCENT_MAP" in globals() else (0.976, 0.451, 0.086, 1.0)
+            self._sync_live_dl_popup(snap, is_light, ac)
+            pop.open()
+        except Exception:
+            pass
+
     def refresh_multi_dl_ui(self, fallback_msg=None):
         with self._jobs_lock: snap = [(jid, j["title"], j["status"]) for jid, j in self.active_jobs.items()]
         cnt = len(snap)
@@ -8117,6 +8223,10 @@ class MyTubeApp(App):
             acc_rgba = _ACCENT_MAP.get(acc_key, _ACCENT_PRESETS[0])[2] if "_ACCENT_MAP" in globals() else (0.976, 0.451, 0.086, 1.0)
             box = getattr(self, "dl_cards_box", None)
             cmap = getattr(self, "_dl_card_widgets", None)
+            try:
+                self._sync_live_dl_popup(snap, is_light, acc_rgba)
+            except Exception:
+                pass
             if cnt > 0:
                 self.stop_btn.text = f"Stop All Downloads ({cnt})" if cnt > 1 else "Stop Download"
                 self.stop_btn.height = dp(44); self.stop_btn.opacity = 1; self.stop_btn.disabled = False
@@ -8538,6 +8648,14 @@ class MyTubeApp(App):
             if _act is not None:
                 try: _it = _act.getIntent()
                 except Exception: _it = None
+        if _it is not None:
+            try:
+                if bool(_it.getBooleanExtra('mytube_open_downloads_progress', False)):
+                    try: _it.removeExtra('mytube_open_downloads_progress')
+                    except Exception: pass
+                    Clock.schedule_once(lambda *_: self.show_live_downloads_popup(), 0.28)
+                    return True
+            except Exception: pass
         # 1) Check ShareBridge pending URL with nonce + 25s TTL
         if globals().get('BRIDGE_READY') and globals().get('ShareBridge') is not None:
             try:
@@ -8609,6 +8727,14 @@ class MyTubeApp(App):
     def on_new_intent(self, intent, *args, **kwargs):
         if intent is not None:
             try:
+                if bool(intent.getBooleanExtra('mytube_open_downloads_progress', False)):
+                    try: intent.removeExtra('mytube_open_downloads_progress')
+                    except Exception: pass
+                    Clock.schedule_once(lambda *_: self.show_live_downloads_popup(), 0.08)
+                    return
+            except Exception: pass
+        if intent is not None:
+            try:
                 _on_n = str(intent.getStringExtra('mytube_share_nonce') or '')
                 _on_t = int(intent.getLongExtra('mytube_share_ts', 0) or 0)
                 if _on_n and not _consume_share_nonce_v176(_on_n, _on_t):
@@ -8658,7 +8784,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(25.1, _ov_watchdog)
+            _t = _ov_th.Timer(25.2, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t

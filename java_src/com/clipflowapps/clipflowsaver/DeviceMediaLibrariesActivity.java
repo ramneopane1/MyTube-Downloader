@@ -39,6 +39,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private static final ExecutorService THUMB_POOL = Executors.newFixedThreadPool(3);
     private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<>(240);
     private static final LruCache<String, Bitmap> ROUND_CACHE = new LruCache<>(240);
+    public static void clearLockedCaches() { try { THUMB_CACHE.evictAll(); } catch (Throwable ignored) {} try { ROUND_CACHE.evictAll(); } catch (Throwable ignored) {} }
 
     private static class MediaItem {
         final int type;

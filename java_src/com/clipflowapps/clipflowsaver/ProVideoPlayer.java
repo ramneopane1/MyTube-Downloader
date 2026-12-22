@@ -63,6 +63,118 @@ public class ProVideoPlayer {
     public static final String PREF_SETTINGS = "mytube_vlc_settings_v1";
     public static final String KEY_LAST_PATH = "last_video_path";
     public static final String KEY_LAST_TITLE = "last_video_title";
+
+    private static boolean pvMatchesLocked(String raw, String absLow, String altLow, String nameLow) {
+        if (raw == null || raw.isEmpty()) return false;
+        String s = raw.toLowerCase(java.util.Locale.US);
+        if (!absLow.isEmpty() && s.contains(absLow)) return true;
+        if (!altLow.isEmpty() && s.contains(altLow)) return true;
+        if (!nameLow.isEmpty() && nameLow.length() >= 4 && s.contains(nameLow)) return true;
+        return false;
+    }
+
+    public static void purgeLockedFile(android.content.Context ctx, java.io.File target, String origName) {
+        if (ctx == null) return;
+        try {
+            String abs = target != null ? target.getAbsolutePath() : "";
+            String absLow = abs.toLowerCase(java.util.Locale.US);
+            String altLow = absLow.startsWith("/sdcard/")
+                ? ("/storage/emulated/0/" + absLow.substring(8))
+                : (absLow.startsWith("/storage/emulated/0/") ? ("/sdcard/" + absLow.substring(20)) : absLow);
+            String nm = (origName != null && !origName.trim().isEmpty())
+                ? origName.trim()
+                : (target != null ? target.getName() : "");
+            String nameLow = nm.toLowerCase(java.util.Locale.US);
+            if (absLow.isEmpty() && nameLow.isEmpty()) return;
+
+            String[] prefNames = new String[]{PREF_RESUME, PREF_BOOKMARKS, PREF_PLAYLISTS, PREF_SETTINGS};
+            for (String pn : prefNames) {
+                android.content.SharedPreferences sp = ctx.getSharedPreferences(pn, android.content.Context.MODE_PRIVATE);
+                java.util.Map<String, ?> all = sp.getAll();
+                if (all == null || all.isEmpty()) continue;
+                android.content.SharedPreferences.Editor ed = sp.edit();
+                boolean changed = false;
+                boolean clearLastPair = false;
+                for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+                    String k = e.getKey();
+                    if (k == null) continue;
+                    Object val = e.getValue();
+                    String vs = val instanceof String ? (String) val : "";
+                    if (KEY_LAST_PATH.equals(k) && pvMatchesLocked(vs, absLow, altLow, nameLow)) {
+                        clearLastPair = true;
+                        changed = true;
+                        continue;
+                    }
+                    if (KEY_LAST_TITLE.equals(k) && pvMatchesLocked(vs, absLow, altLow, nameLow)) {
+                        clearLastPair = true;
+                        changed = true;
+                        continue;
+                    }
+                    if (pvMatchesLocked(k, absLow, altLow, nameLow)) {
+                        ed.remove(k);
+                        changed = true;
+                        continue;
+                    }
+                    if (!vs.isEmpty() && pvMatchesLocked(vs, absLow, altLow, nameLow)) {
+                        String tr = vs.trim();
+                        if (tr.startsWith("[")) {
+                            try {
+                                org.json.JSONArray arr = new org.json.JSONArray(tr);
+                                org.json.JSONArray keep = new org.json.JSONArray();
+                                for (int i = 0; i < arr.length(); i++) {
+                                    Object item = arr.opt(i);
+                                    String is = item != null ? item.toString() : "";
+                                    if (!pvMatchesLocked(is, absLow, altLow, nameLow)) keep.put(item);
+                                }
+                                if (keep.length() != arr.length()) {
+                                    ed.putString(k, keep.toString());
+                                    changed = true;
+                                }
+                            } catch (Throwable ignored) {}
+                        } else if (tr.startsWith("{")) {
+                            try {
+                                org.json.JSONObject obj = new org.json.JSONObject(tr);
+                                java.util.List<String> dropKeys = new java.util.ArrayList<>();
+                                java.util.Iterator<String> it = obj.keys();
+                                boolean modifiedObj = false;
+                                while (it.hasNext()) {
+                                    String ok = it.next();
+                                    Object ov = obj.opt(ok);
+                                    if (ov instanceof org.json.JSONArray) {
+                                        org.json.JSONArray oa = (org.json.JSONArray) ov;
+                                        org.json.JSONArray keep = new org.json.JSONArray();
+                                        for (int i = 0; i < oa.length(); i++) {
+                                            Object item = oa.opt(i);
+                                            if (!pvMatchesLocked(item != null ? item.toString() : "", absLow, altLow, nameLow)) keep.put(item);
+                                        }
+                                        if (keep.length() != oa.length()) {
+                                            obj.put(ok, keep);
+                                            modifiedObj = true;
+                                        }
+                                    } else if (pvMatchesLocked(ok, absLow, altLow, nameLow) || pvMatchesLocked(ov != null ? ov.toString() : "", absLow, altLow, nameLow)) {
+                                        dropKeys.add(ok);
+                                    }
+                                }
+                                for (String dk : dropKeys) { obj.remove(dk); modifiedObj = true; }
+                                if (modifiedObj) {
+                                    ed.putString(k, obj.toString());
+                                    changed = true;
+                                }
+                            } catch (Throwable ignored) {}
+                        } else {
+                            ed.remove(k);
+                            changed = true;
+                        }
+                    }
+                }
+                if (clearLastPair) {
+                    ed.remove(KEY_LAST_PATH);
+                    ed.remove(KEY_LAST_TITLE);
+                }
+                if (changed) ed.commit();
+            }
+        } catch (Throwable ignored) {}
+    }
     private static final int VLC_ORANGE = 0xFFFF8800;
 
     private static final List<File> sQueueFiles = new ArrayList<>();

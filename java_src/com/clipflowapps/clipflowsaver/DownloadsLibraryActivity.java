@@ -116,6 +116,7 @@ public class DownloadsLibraryActivity extends Activity {
     private final List<MediaItem> allItems = new ArrayList<>();
     private final List<MediaItem> binItems = new ArrayList<>();
     private static final android.util.LruCache<String, Bitmap> DL_THUMB_CACHE = new android.util.LruCache<>(180);
+    public static void clearLockedCaches() { try { DL_THUMB_CACHE.evictAll(); } catch (Throwable ignored) {} }
     private final java.util.HashMap<String, LinearLayout> rowCardMap = new java.util.HashMap<>();
     private final java.util.HashMap<String, TextView> rowChkMap = new java.util.HashMap<>();
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(3);
@@ -653,6 +654,7 @@ public class DownloadsLibraryActivity extends Activity {
                     }
                 }
                 exitSelectionMode();
+                clearLockedCaches();
                 Toast.makeText(this, moved + " file(s) Private Locker mein lock ho gayi!", Toast.LENGTH_SHORT).show();
                 scanAndRender();
             });
@@ -788,9 +790,10 @@ public class DownloadsLibraryActivity extends Activity {
         allItems.clear();
         binItems.clear();
         java.util.Set<String> lockedKeys = PrivateLockerActivity.getLockedKeysSnapshot(this);
+        java.util.Set<String> lockedNames = PrivateLockerActivity.getLockedFileNamesSnapshot(this);
         File base = getBaseDir();
         if (base.exists() && base.isDirectory()) {
-            collectFiles(base, lockedKeys);
+            collectFiles(base, lockedKeys, lockedNames);
         }
         scanBinFiles();
         applyCurrentSort();
@@ -802,24 +805,51 @@ public class DownloadsLibraryActivity extends Activity {
         renderList();
     }
 
+    private static boolean isCorruptVideoStub(File f) {
+        if (f == null || !f.isFile() || f.length() >= 120L * 1024L) return false;
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(f.getAbsolutePath());
+            String ds = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            String ws = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String hs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            long dur = ds != null ? Long.parseLong(ds.trim()) : 0L;
+            int vw = ws != null ? Integer.parseInt(ws.trim()) : 0;
+            int vh = hs != null ? Integer.parseInt(hs.trim()) : 0;
+            return dur <= 0L && vw <= 0 && vh <= 0;
+        } catch (Throwable ignored) {
+            return true;
+        } finally {
+            try { mmr.release(); } catch (Throwable ignored) {}
+        }
+    }
+
     private void collectFiles(File dir, java.util.Set<String> lockedKeys) {
+        collectFiles(dir, lockedKeys, PrivateLockerActivity.getLockedFileNamesSnapshot(this));
+    }
+
+    private void collectFiles(File dir, java.util.Set<String> lockedKeys, java.util.Set<String> lockedNames) {
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
             if (f == null || f.getName().startsWith(".")) continue;
             if (f.isDirectory()) {
                 String dn = f.getName();
-                if (".RecycleBin".equalsIgnoreCase(dn) || ".locker".equalsIgnoreCase(dn)) continue;
-                collectFiles(f, lockedKeys);
+                if (".RecycleBin".equalsIgnoreCase(dn) || ".locker".equalsIgnoreCase(dn) || "vault_secure".equalsIgnoreCase(dn)) continue;
+                if (new File(f, ".nomedia").exists()) continue;
+                collectFiles(f, lockedKeys, lockedNames);
             } else if (f.isFile() && f.length() > 0) {
                 if (PrivateLockerActivity.matchesLockedKeys(lockedKeys, f, true)) {
                     try { f.delete(); } catch (Throwable ignored) {}
+                    try { MediaDeleteHelper.cleanStaleMediaStoreEntry(this, f); } catch (Throwable ignored) {}
                     continue;
                 }
+                if (PrivateLockerActivity.isFileHiddenByLocker(lockedKeys, lockedNames, f)) continue;
                 String low = f.getName().toLowerCase(Locale.US);
                 if (low.endsWith(".part") || low.endsWith(".tmp") || low.endsWith(".ytdl") || low.contains(".trashed") || low.contains(".pending")) continue;
                 String[] cls = classifyName(f.getName());
                 if (cls != null) {
+                    if (TAB_VIDEO.equals(cls[0]) && isCorruptVideoStub(f)) continue;
                     String fTag = f.getParentFile() != null ? f.getParentFile().getName() : "MyTube";
                     allItems.add(new MediaItem(f, cls[0], cls[1], f.getName(), f.getAbsolutePath(), fTag, f.lastModified()));
                 }
@@ -831,7 +861,10 @@ public class DownloadsLibraryActivity extends Activity {
         File bin = getBinDir();
         File[] list = bin.listFiles();
         if (list == null) return;
+        java.util.Set<String> lockedKeysBin = PrivateLockerActivity.getLockedKeysSnapshot(this);
+        java.util.Set<String> lockedNamesBin = PrivateLockerActivity.getLockedFileNamesSnapshot(this);
         SharedPreferences sp = getSharedPreferences(PREF_BIN, MODE_PRIVATE);
+        SharedPreferences.Editor binEd = null;
         for (File f : list) {
             if (f == null || !f.isFile() || f.getName().startsWith(".")) continue;
             String rawJson = sp.getString(f.getName(), null);
@@ -856,8 +889,19 @@ public class DownloadsLibraryActivity extends Activity {
                     delTs = o.optLong("deletedAt", delTs);
                 } catch (Throwable ignored) {}
             }
+            String dispLow = dispName != null ? dispName.trim().toLowerCase(Locale.US) : "";
+            File origFCheck = new File(origPath);
+            if ((!dispLow.isEmpty() && lockedNamesBin.contains(dispLow))
+                || PrivateLockerActivity.matchesLockedKeys(lockedKeysBin, origFCheck, true)
+                || PrivateLockerActivity.isFileHiddenByLocker(lockedKeysBin, lockedNamesBin, origFCheck)) {
+                try { f.delete(); } catch (Throwable ignored) {}
+                if (binEd == null) binEd = sp.edit();
+                binEd.remove(f.getName());
+                continue;
+            }
             binItems.add(new MediaItem(f, type, mime, dispName, origPath, "From " + fTag, delTs));
         }
+        if (binEd != null) { try { binEd.apply(); } catch (Throwable ignored) {} }
     }
 
     private void renderList() {

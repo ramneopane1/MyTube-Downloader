@@ -30,6 +30,7 @@ public class DeviceAudioLibraryActivity extends Activity {
     private static final ExecutorService SCAN_POOL = Executors.newSingleThreadExecutor();
     private static final ExecutorService ART_POOL = Executors.newFixedThreadPool(2);
     private static final LruCache<String, Bitmap> ART_CACHE = new LruCache<>(96);
+    public static void clearLockedCaches() { try { ART_CACHE.evictAll(); } catch (Throwable ignored) {} }
 
     private static class SongItem {
         final File file;
@@ -676,7 +677,9 @@ public class DeviceAudioLibraryActivity extends Activity {
         MAIN.removeCallbacks(miniTicker);
         MAIN.post(miniTicker);
         if (!allSongs.isEmpty()) {
-            allSongs.removeIf(s -> s.file == null || !s.file.exists());
+            final java.util.Set<String> lkKeysR = PrivateLockerActivity.getLockedKeysSnapshot(this);
+            final java.util.Set<String> lkNamesR = PrivateLockerActivity.getLockedFileNamesSnapshot(this);
+            allSongs.removeIf(s -> s.file == null || !s.file.exists() || PrivateLockerActivity.isFileHiddenByLocker(lkKeysR, lkNamesR, s.file));
             long ver = MediaDeleteHelper.getChangeVersion();
             if (ver != lastMediaSyncVer) {
                 lastMediaSyncVer = ver;
@@ -786,6 +789,7 @@ public class DeviceAudioLibraryActivity extends Activity {
 
         SCAN_POOL.submit(() -> {
             final java.util.Set<String> lockedKeys = PrivateLockerActivity.getLockedKeysSnapshot(this);
+            final java.util.Set<String> lockedNames = PrivateLockerActivity.getLockedFileNamesSnapshot(this);
             final LinkedHashMap<String, SongItem> found = new LinkedHashMap<>();
             // 1. Fast Android MediaStore query
             Cursor c = null;
@@ -858,10 +862,7 @@ public class DeviceAudioLibraryActivity extends Activity {
                 }
             }
 
-            found.values().removeIf(s -> isHiddenOrTrashedAudio(s.file));
-            if (!lockedKeys.isEmpty()) {
-                found.values().removeIf(s -> PrivateLockerActivity.matchesLockedKeys(lockedKeys, s.file, false));
-            }
+            found.values().removeIf(s -> isHiddenOrTrashedAudio(s.file) || PrivateLockerActivity.isFileHiddenByLocker(lockedKeys, lockedNames, s.file));
             LinkedHashMap<String, SongItem> deduped = new LinkedHashMap<>();
             HashSet<String> seenFp = new HashSet<>();
             for (Map.Entry<String, SongItem> en : found.entrySet()) {
@@ -1224,6 +1225,7 @@ public class DeviceAudioLibraryActivity extends Activity {
                             if (!removed.isEmpty()) allSongs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
                             exitSelectionMode();
                             rebuildFilteredData();
+                            clearLockedCaches();
                             Toast.makeText(this, moved + " song(s) Private Locker mein lock ho gaye!", Toast.LENGTH_SHORT).show();
                         });
                     } else if (w == 2 && sel.size() == 1) {
@@ -1336,7 +1338,7 @@ public class DeviceAudioLibraryActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_AUD_DEL) {
+        if (requestCode == REQ_AUD_DEL || requestCode == PrivateLockerActivity.REQ_DELETE_ORIG) {
             MediaDeleteHelper.bumpChangeVersion();
             scanDeviceAudio();
         }

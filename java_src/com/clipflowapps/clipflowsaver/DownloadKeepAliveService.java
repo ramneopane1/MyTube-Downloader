@@ -47,6 +47,7 @@ public class DownloadKeepAliveService extends Service {
         openIntent.setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity");
         openIntent.setAction(Intent.ACTION_MAIN);
         openIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        openIntent.putExtra("mytube_open_downloads_progress", true);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         return PendingIntent.getActivity(ctx, reqCode, openIntent, piFlags);
     }
