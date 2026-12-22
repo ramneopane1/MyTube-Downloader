@@ -557,6 +557,152 @@ public class YMusicDownloadSheet {
         return r;
     }
 
+    private static class BridgeJobState {
+        String jobKey = "";
+        int port = 0;
+        int nid = 0;
+        String title = "";
+        String fmt = "";
+        String stage = "Starting...";
+        String speed = "";
+        int pct = 0;
+        boolean paused = false;
+        boolean cancelled = false;
+        String chId = "mytube_ym_dl";
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, BridgeJobState> sBridgeJobs =
+        new java.util.concurrent.ConcurrentHashMap<String, BridgeJobState>();
+
+    public static int getActiveCount() {
+        return sBridgeJobs.size();
+    }
+
+    public static String getActiveJobsJson() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (BridgeJobState j : sBridgeJobs.values()) {
+                if (j == null || j.cancelled) continue;
+                JSONObject o = new JSONObject();
+                o.put("source", "ym");
+                o.put("id", j.jobKey);
+                o.put("port", j.port);
+                o.put("nid", j.nid);
+                o.put("title", j.title != null ? j.title : "YouTube Download");
+                o.put("pct", j.pct);
+                o.put("paused", j.paused);
+                String st = j.paused ? ("Paused · " + j.pct + "%") : (j.stage + (j.pct > 0 ? (" (" + j.pct + "%)") : ""));
+                if (!j.paused && j.speed != null && !j.speed.isEmpty()) {
+                    st = st + " · " + j.speed;
+                }
+                o.put("status", st);
+                arr.put(o);
+            }
+            return arr.toString();
+        } catch (Throwable ignored) {
+            return "[]";
+        }
+    }
+
+    private static android.app.PendingIntent buildDownloadingTabPi(Context ctx, int reqCode) {
+        int piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);
+        android.content.Intent it = new android.content.Intent();
+        it.setClassName(ctx.getPackageName(), "com.clipflowapps.clipflowsaver.DownloadsLibraryActivity");
+        it.setAction(DownloadKeepAliveService.ACTION_OPEN_DOWNLOADING_TAB);
+        it.setData(android.net.Uri.parse("mytube://downloading/ym_" + reqCode));
+        it.putExtra("open_tab", "downloading");
+        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return android.app.PendingIntent.getActivity(ctx, reqCode, it, piFlags);
+    }
+
+    public static void togglePauseBridgeJob(final Context ctx, final int port, final String jobKey, final int nid) {
+        if (ctx == null || jobKey == null || jobKey.isEmpty()) return;
+        final BridgeJobState st = sBridgeJobs.get(jobKey);
+        if (st != null) {
+            st.paused = !st.paused;
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            postActiveNotif(ctx, nm, st);
+        }
+        new Thread(() -> {
+            try {
+                if (port > 0) {
+                    String res = httpGet("http://127.0.0.1:" + port + "/dl_pause?job=" + URLEncoder.encode(jobKey, "UTF-8"), 6000);
+                    if (res != null && !res.isEmpty() && st != null) {
+                        JSONObject o = new JSONObject(res);
+                        st.paused = o.optBoolean("paused", st.paused);
+                        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                        postActiveNotif(ctx, nm, st);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }, "ym-dl-pause").start();
+    }
+
+    public static void cancelBridgeJob(final Context ctx, final int port, final String jobKey, final int nid) {
+        if (ctx == null) return;
+        if (jobKey != null && !jobKey.isEmpty()) {
+            BridgeJobState st = sBridgeJobs.remove(jobKey);
+            if (st != null) st.cancelled = true;
+        }
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && nid > 0) nm.cancel(nid);
+        } catch (Throwable ignored) {}
+        new Thread(() -> {
+            try {
+                if (port > 0 && jobKey != null && !jobKey.isEmpty()) {
+                    httpGet("http://127.0.0.1:" + port + "/dl_cancel?job=" + URLEncoder.encode(jobKey, "UTF-8"), 6000);
+                }
+            } catch (Throwable ignored) {}
+        }, "ym-dl-cancel").start();
+    }
+
+    private static void postActiveNotif(Context ctx, NotificationManager nm, BridgeJobState st) {
+        if (ctx == null || nm == null || st == null || st.cancelled) return;
+        try {
+            Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(ctx, st.chId)
+                : new Notification.Builder(ctx);
+            b.setSmallIcon(android.R.drawable.stat_sys_download);
+            String ttl = st.paused
+                ? ("Paused (" + Math.max(0, st.pct) + "%)")
+                : (st.stage + (st.pct > 0 ? (" (" + st.pct + "%)") : ""));
+            String sub = st.title;
+            if (!st.paused && st.speed != null && !st.speed.isEmpty()) {
+                sub = st.speed + " · " + st.title;
+            } else if (st.paused) {
+                sub = "Tap Resume to continue · " + st.title;
+            }
+            b.setContentTitle(ttl);
+            b.setContentText(sub);
+            b.setOnlyAlertOnce(true);
+            b.setOngoing(true);
+            b.setProgress(100, Math.max(0, Math.min(100, st.pct)), !st.paused && st.pct <= 0);
+            b.setContentIntent(buildDownloadingTabPi(ctx, st.nid));
+
+            int piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);
+            android.content.Intent pauseIt = new android.content.Intent(ctx, DownloadKeepAliveService.class);
+            pauseIt.setAction(DownloadKeepAliveService.ACTION_YM_PAUSE_RESUME);
+            pauseIt.setData(android.net.Uri.parse("mytube://ym-pause/" + st.jobKey));
+            pauseIt.putExtra("job_key", st.jobKey);
+            pauseIt.putExtra("port", st.port);
+            pauseIt.putExtra("nid", st.nid);
+            android.app.PendingIntent pausePi = android.app.PendingIntent.getService(ctx, st.nid + 10000, pauseIt, piFlags);
+
+            android.content.Intent cancelIt = new android.content.Intent(ctx, DownloadKeepAliveService.class);
+            cancelIt.setAction(DownloadKeepAliveService.ACTION_YM_CANCEL);
+            cancelIt.setData(android.net.Uri.parse("mytube://ym-cancel/" + st.jobKey));
+            cancelIt.putExtra("job_key", st.jobKey);
+            cancelIt.putExtra("port", st.port);
+            cancelIt.putExtra("nid", st.nid);
+            android.app.PendingIntent cancelPi = android.app.PendingIntent.getService(ctx, st.nid + 20000, cancelIt, piFlags);
+
+            b.addAction(0, st.paused ? "Resume" : "Pause", pausePi);
+            b.addAction(0, "Cancel", cancelPi);
+            nm.notify(st.nid, b.build());
+        } catch (Throwable ignored) {}
+    }
+
     private static void startBridgeDownload(final Context ctx, final int port, final String vid, final String mode, final String fmt, final String q, final String folder, final String name) {
         final int nid = NOTIF_SEQ.incrementAndGet();
         final String chId = "mytube_ym_dl";
@@ -565,11 +711,14 @@ public class YMusicDownloadSheet {
             NotificationChannel ch = new NotificationChannel(chId, "MyTube Downloads", NotificationManager.IMPORTANCE_LOW);
             nm.createNotificationChannel(ch);
         }
+        final String safeTitle = (name != null && !name.trim().isEmpty()) ? name.trim() : vid;
         MAIN.post(() -> Toast.makeText(ctx, "Downloading " + fmt.toUpperCase() + "...", Toast.LENGTH_SHORT).show());
 
         new Thread(() -> {
+            String jobKey = "";
+            BridgeJobState local = null;
             try {
-                String encName = URLEncoder.encode(name != null ? name : vid, "UTF-8");
+                String encName = URLEncoder.encode(safeTitle, "UTF-8");
                 String startUrl = "http://127.0.0.1:" + port + "/dl_start?id=" + vid
                     + "&mode=" + mode + "&fmt=" + fmt + "&q=" + q + "&folder=" + folder + "&name=" + encName;
                 JSONObject st = new JSONObject(httpGet(startUrl, 12000));
@@ -577,34 +726,59 @@ public class YMusicDownloadSheet {
                     postNotif(ctx, nm, chId, nid, "Download failed", st.optString("err", "error"), 0, false, true);
                     return;
                 }
-                String jobId = st.optString("job", "");
-                postNotif(ctx, nm, chId, nid, "Downloading " + fmt.toUpperCase() + "...", name, 5, true, false);
+                jobKey = st.optString("job", "");
+                local = new BridgeJobState();
+                local.jobKey = jobKey;
+                local.port = port;
+                local.nid = nid;
+                local.title = safeTitle;
+                local.fmt = fmt;
+                local.stage = "Downloading " + fmt.toUpperCase() + "...";
+                local.pct = 1;
+                local.chId = chId;
+                if (!jobKey.isEmpty()) sBridgeJobs.put(jobKey, local);
+                postActiveNotif(ctx, nm, local);
 
                 int pollErrs = 0;
-                for (int tries = 0; tries < 900; tries++) {
-                    Thread.sleep(700);
+                int activeTicks = 0;
+                while (activeTicks < 3600) {
+                    Thread.sleep(650);
+                    if (local.cancelled) return;
                     String js;
                     try {
-                        js = httpGet("http://127.0.0.1:" + port + "/dl_status?job=" + jobId, 8000);
+                        js = httpGet("http://127.0.0.1:" + port + "/dl_status?job=" + URLEncoder.encode(jobKey, "UTF-8"), 8000);
                         pollErrs = 0;
                     } catch (Throwable pe) {
-                        if (++pollErrs >= 6) throw pe;
+                        if (++pollErrs >= 8) throw pe;
                         continue;
                     }
+                    if (local.cancelled) return;
                     if (js == null || js.isEmpty()) continue;
                     JSONObject j = new JSONObject(js);
                     int pct = j.optInt("pct", 0);
                     String stage = j.optString("stage", "Downloading...");
+                    String speed = j.optString("speed", "");
+                    boolean paused = j.optBoolean("paused", false);
+                    boolean cancelled = j.optBoolean("cancelled", false);
                     boolean done = j.optBoolean("done", false);
                     String err = j.optString("err", "");
                     String file = j.optString("file", "");
+
+                    if (cancelled || "Cancelled".equalsIgnoreCase(err)) {
+                        sBridgeJobs.remove(jobKey);
+                        if (nm != null) nm.cancel(nid);
+                        return;
+                    }
+
                     if (done) {
+                        sBridgeJobs.remove(jobKey);
                         if (!err.isEmpty() || file.isEmpty()) {
                             postNotif(ctx, nm, chId, nid, "Download failed", err.isEmpty() ? "Unknown error" : err, 0, false, true);
                             MAIN.post(() -> Toast.makeText(ctx, "Download fail: " + err, Toast.LENGTH_LONG).show());
                         } else {
+                            try { MediaDeleteHelper.bumpChangeVersion(); } catch (Throwable ignored) {}
                             final String fTitle = "Saved " + fmt.toUpperCase();
-                            final String fName = name;
+                            final String fName = safeTitle;
                             final String fFile = file;
                             postNotif(ctx, nm, chId, nid, fTitle, fName, 100, false, false);
                             try {
@@ -619,11 +793,11 @@ public class YMusicDownloadSheet {
                                         view.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                                         android.content.Intent chooser = android.content.Intent.createChooser(view, "Open with");
                                         chooser.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                        int piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);
-                                        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(ctx, nid + 500, chooser, piFlags);
-                                        android.app.Notification.Builder nb = (android.os.Build.VERSION.SDK_INT >= 26)
-                                            ? new android.app.Notification.Builder(ctx, chId)
-                                            : new android.app.Notification.Builder(ctx);
+                                        int piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);
+                                        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(ctx, nid + 30000, chooser, piFlags);
+                                        Notification.Builder nb = (Build.VERSION.SDK_INT >= 26)
+                                            ? new Notification.Builder(ctx, chId)
+                                            : new Notification.Builder(ctx);
                                         nb.setContentTitle(fTitle)
                                           .setContentText(fName)
                                           .setSmallIcon(ctx.getApplicationInfo().icon)
@@ -639,12 +813,21 @@ public class YMusicDownloadSheet {
                         }
                         return;
                     } else {
-                        postNotif(ctx, nm, chId, nid, stage + " (" + pct + "%)", name, pct, pct <= 0, false);
+                        local.pct = pct;
+                        local.stage = stage;
+                        local.speed = speed;
+                        local.paused = paused;
+                        if (!paused) activeTicks++;
+                        postActiveNotif(ctx, nm, local);
                     }
                 }
-                postNotif(ctx, nm, chId, nid, "Download timeout", name, 0, false, true);
+                if (!jobKey.isEmpty()) sBridgeJobs.remove(jobKey);
+                postNotif(ctx, nm, chId, nid, "Download timeout", safeTitle, 0, false, true);
             } catch (Throwable t) {
-                postNotif(ctx, nm, chId, nid, "Download error", String.valueOf(t.getMessage()), 0, false, true);
+                if (!jobKey.isEmpty()) sBridgeJobs.remove(jobKey);
+                if (local == null || !local.cancelled) {
+                    postNotif(ctx, nm, chId, nid, "Download error", String.valueOf(t.getMessage()), 0, false, true);
+                }
             }
         }, "ym-dl-poll").start();
     }
@@ -660,11 +843,15 @@ public class YMusicDownloadSheet {
             b.setContentText(text);
             if (pct < 100 && !isErr) {
                 b.setOngoing(true);
+                b.setOnlyAlertOnce(true);
                 b.setProgress(100, Math.max(0, Math.min(100, pct)), indet);
-        b.setContentIntent(android.app.PendingIntent.getActivity(ctx, 9911, new android.content.Intent().setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity").setAction(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER).addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_NEW_TASK), android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0)));
+                b.setContentIntent(buildDownloadingTabPi(ctx, nid));
             } else {
                 b.setOngoing(false);
                 b.setAutoCancel(true);
+                if (pct >= 100 && !isErr) {
+                    b.setContentIntent(buildDownloadingTabPi(ctx, nid + 30000));
+                }
             }
             nm.notify(nid, b.build());
         } catch (Throwable ignored) {}

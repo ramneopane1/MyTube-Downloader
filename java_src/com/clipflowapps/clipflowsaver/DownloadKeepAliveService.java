@@ -19,6 +19,9 @@ public class DownloadKeepAliveService extends Service {
     public static final String ACTION_CANCEL_JOB = "com.clipflowapps.clipflowsaver.DL_CANCEL_JOB";
     public static final String ACTION_PAUSE_RESUME_JOB = "com.clipflowapps.clipflowsaver.ACTION_PAUSE_RESUME_JOB";
     public static final String ACTION_OPEN_DL_PROGRESS = "com.clipflowapps.clipflowsaver.ACTION_OPEN_DL_PROGRESS";
+    public static final String ACTION_OPEN_DOWNLOADING_TAB = "com.clipflowapps.clipflowsaver.ACTION_OPEN_DOWNLOADING_TAB";
+    public static final String ACTION_YM_PAUSE_RESUME = "com.clipflowapps.clipflowsaver.ACTION_YM_PAUSE_RESUME";
+    public static final String ACTION_YM_CANCEL = "com.clipflowapps.clipflowsaver.ACTION_YM_CANCEL";
     private static final java.util.concurrent.ConcurrentHashMap<Integer, String[]> sLastJobMeta = new java.util.concurrent.ConcurrentHashMap<Integer, String[]>();
     private static final String CHANNEL_ID = "mytube_dl_channel";
     private static final String DONE_CHANNEL_ID = "mytube_done_channel";
@@ -45,12 +48,11 @@ public class DownloadKeepAliveService extends Service {
     private static PendingIntent buildOpenAppPi(Context ctx, int reqCode) {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         Intent openIntent = new Intent();
-        openIntent.setClassName(ctx.getPackageName(), "org.kivy.android.PythonActivity");
-        openIntent.setAction(ACTION_OPEN_DL_PROGRESS);
-        openIntent.setData(Uri.parse("mytube://open-downloads/" + reqCode));
-        openIntent.putExtra("mytube_open_downloads_progress", true);
-        openIntent.putExtra("mytube_open_dl_ts", System.currentTimeMillis());
-        openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        openIntent.setClassName(ctx.getPackageName(), "com.clipflowapps.clipflowsaver.DownloadsLibraryActivity");
+        openIntent.setAction(ACTION_OPEN_DOWNLOADING_TAB);
+        openIntent.setData(Uri.parse("mytube://downloading/" + reqCode));
+        openIntent.putExtra("open_tab", "downloading");
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(ctx, reqCode, openIntent, piFlags);
     }
 
@@ -60,12 +62,21 @@ public class DownloadKeepAliveService extends Service {
             for (java.util.Map.Entry<Integer, String[]> e : sLastJobMeta.entrySet()) {
                 String[] m = e.getValue();
                 if (m == null || m.length < 3) continue;
+                int jid = e.getKey().intValue();
+                boolean paused = ShareBridge.isJobPaused(jid);
+                int pct = 0;
+                try { pct = Integer.parseInt(m[2]); } catch (Throwable ignored) {}
                 org.json.JSONObject o = new org.json.JSONObject();
-                o.put("id", e.getKey().intValue());
-                o.put("title", m[0] != null ? m[0] : "Downloading...");
-                String pct = (m[2] != null && !m[2].isEmpty() && !"-1".equals(m[2])) ? (m[2] + "%") : "";
-                String st = (m[1] != null && !m[1].isEmpty()) ? m[1] : "Downloading...";
-                if (!pct.isEmpty() && !st.contains("%")) st = pct + " · " + st;
+                o.put("source", "main");
+                o.put("id", String.valueOf(jid));
+                o.put("jobId", jid);
+                String titleStr = (m[0] != null && !m[0].isEmpty()) ? m[0] : "Downloading...";
+                String rawSub = (m[1] != null && !m[1].isEmpty()) ? m[1] : "";
+                o.put("title", rawSub.isEmpty() ? titleStr : rawSub);
+                o.put("pct", Math.max(0, pct));
+                o.put("paused", paused);
+                String st = paused ? ("Paused · " + Math.max(0, pct) + "%") : titleStr;
+                if (!paused && pct > 0 && !st.contains("%")) st = st + " (" + pct + "%)";
                 o.put("status", st);
                 arr.put(o);
             }
@@ -318,7 +329,7 @@ public class DownloadKeepAliveService extends Service {
         builder.addAction(0, isPaused ? "Resume" : "Pause", pausePi);
         builder.addAction(0, "Cancel", cancelPi);
             builder.setOnlyAlertOnce(true);
-        String _sig = String.valueOf(title) + "|" + String.valueOf(text) + "|" + progress;
+        String _sig = String.valueOf(title) + "|" + String.valueOf(text) + "|" + progress + "|" + isPaused;
         if (_sig.equals(sLastNotifSig.get(Integer.valueOf(jobId))) && sFgJobId != -1) return;
         sLastNotifSig.put(Integer.valueOf(jobId), _sig);
         Notification jNotif = builder.build();
@@ -452,6 +463,20 @@ public class DownloadKeepAliveService extends Service {
         if (ACTION_CANCEL_JOB.equals(action)) {
             int jid = intent.getIntExtra("job_id", -1);
             if (jid > 0) { ShareBridge.requestCancelJob(jid); cancelJobNotif(this, jid); }
+            return START_NOT_STICKY;
+        }
+        if (ACTION_YM_PAUSE_RESUME.equals(action)) {
+            String jk = intent.getStringExtra("job_key");
+            int pt = intent.getIntExtra("port", 0);
+            int nid = intent.getIntExtra("nid", 0);
+            YMusicDownloadSheet.togglePauseBridgeJob(this, pt, jk, nid);
+            return START_NOT_STICKY;
+        }
+        if (ACTION_YM_CANCEL.equals(action)) {
+            String jk = intent.getStringExtra("job_key");
+            int pt = intent.getIntExtra("port", 0);
+            int nid = intent.getIntExtra("nid", 0);
+            YMusicDownloadSheet.cancelBridgeJob(this, pt, jk, nid);
             return START_NOT_STICKY;
         }
         try {

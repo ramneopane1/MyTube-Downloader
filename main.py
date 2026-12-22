@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v25.3_click_guard]
+            try:  # [v25.5_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -4287,7 +4287,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.3"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="25.5"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4311,7 +4311,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.3")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "25.5")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5772,7 +5772,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.3.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "25.5.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -5848,7 +5848,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v25.3: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v25.5: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -6123,12 +6123,200 @@ def _start_ytm_socket_bridge():
                     except Exception:
                         pass
 
+                import concurrent.futures as _cf_v25
+                import ssl as _ssl_v25
+
+                def _make_tls_ctx_v25():
+                    try:
+                        import certifi
+                        return _ssl_v25.create_default_context(cafile=certifi.where())
+                    except Exception:
+                        return _ssl_v25.create_default_context()
+
+                def _fmt_speed_v25(bps):
+                    if not bps or bps <= 0:
+                        return ""
+                    if bps >= 1048576:
+                        return f"{bps / 1048576.0:.1f} MB/s"
+                    return f"{bps / 1024.0:.0f} KB/s"
+
+                def _check_ctrl():
+                    while st.get("paused"):
+                        if st.get("cancelled"):
+                            raise RuntimeError("Cancelled")
+                        time.sleep(0.25)
+                    if st.get("cancelled"):
+                        raise RuntimeError("Cancelled")
+
+                def _fast_range_dl_v25(stream_url, hdrs, out_path, on_prog, max_conns=12, chunk_bytes=4194304, timeout=20):
+                    if not stream_url or not str(stream_url).startswith(("https://", "http://")):
+                        return False
+                    ctx = _make_tls_ctx_v25()
+                    base_h = {}
+                    for k, v in dict(hdrs or {}).items():
+                        if k and v and k.lower() not in ("range", "host", "content-length"):
+                            base_h[k] = str(v)
+                    base_h.setdefault("User-Agent", _WEB_UA)
+                    base_h.setdefault("Accept-Encoding", "identity")
+                    base_h.setdefault("Connection", "keep-alive")
+
+                    total = 0
+                    supports_range = False
+                    try:
+                        ph = dict(base_h)
+                        ph["Range"] = "bytes=0-0"
+                        req = urllib.request.Request(stream_url, headers=ph)
+                        with urllib.request.urlopen(req, timeout=min(10, timeout), context=ctx) as pr:
+                            code = int(getattr(pr, "status", 200) or 200)
+                            cr = str(pr.headers.get("Content-Range") or "")
+                            if code == 206 and "/" in cr:
+                                ts = cr.rsplit("/", 1)[-1].strip()
+                                if ts.isdigit():
+                                    total = int(ts)
+                                    supports_range = total > 0
+                    except Exception:
+                        return False
+
+                    if not supports_range or total < 524288:
+                        return False
+
+                    try:
+                        with open(out_path, "wb") as pf:
+                            pf.truncate(total)
+                    except Exception:
+                        return False
+
+                    c_sz = 2097152 if total <= 26214400 else max(1048576, int(chunk_bytes))
+                    chunks = []
+                    pos = 0
+                    while pos < total:
+                        end = min(total - 1, pos + c_sz - 1)
+                        chunks.append((pos, end))
+                        pos = end + 1
+
+                    eff_conns = min(16, max_conns + 4) if total >= 52428800 else max_conns
+                    workers = max(2, min(int(eff_conns), len(chunks)))
+                    q_lock = threading.Lock()
+                    q_idx = [0]
+                    done_lock = threading.Lock()
+                    got_total = [0]
+                    abort_ev = threading.Event()
+                    t0 = time.monotonic()
+                    last_emit = [0.0]
+                    win_hist = [(t0, 0)]
+
+                    def _emit_now(force=False):
+                        now = time.monotonic()
+                        if not force and (now - last_emit[0]) < 0.35:
+                            return
+                        last_emit[0] = now
+                        with done_lock:
+                            g = got_total[0]
+                            win_hist.append((now, g))
+                            while len(win_hist) > 2 and (now - win_hist[0][0]) > 2.5:
+                                win_hist.pop(0)
+                            dt = max(0.2, now - win_hist[0][0])
+                            spd = max(0.0, (g - win_hist[0][1]) / dt)
+                        if on_prog:
+                            try:
+                                on_prog(g, total, spd)
+                            except Exception:
+                                pass
+
+                    def _worker():
+                        while not abort_ev.is_set():
+                            try:
+                                _check_ctrl()
+                            except Exception:
+                                abort_ev.set()
+                                raise
+                            with q_lock:
+                                if q_idx[0] >= len(chunks):
+                                    return True
+                                s_b, e_b = chunks[q_idx[0]]
+                                q_idx[0] += 1
+                            exp_len = e_b - s_b + 1
+                            ok_chunk = False
+                            for attempt in range(5):
+                                if abort_ev.is_set():
+                                    return False
+                                chunk_got = 0
+                                try:
+                                    _check_ctrl()
+                                    ch_h = dict(base_h)
+                                    ch_h["Range"] = f"bytes={s_b}-{e_b}"
+                                    req_c = urllib.request.Request(stream_url, headers=ch_h)
+                                    with urllib.request.urlopen(req_c, timeout=timeout, context=ctx) as rc:
+                                        st_c = int(getattr(rc, "status", 200) or 200)
+                                        if st_c != 206 and not (st_c == 200 and s_b == 0):
+                                            raise RuntimeError(f"HTTP {st_c}")
+                                        with open(out_path, "r+b") as fout:
+                                            fout.seek(s_b)
+                                            while chunk_got < exp_len:
+                                                if abort_ev.is_set():
+                                                    return False
+                                                _check_ctrl()
+                                                need = min(262144, exp_len - chunk_got)
+                                                buf = rc.read(need)
+                                                if not buf:
+                                                    break
+                                                fout.write(buf)
+                                                n_b = len(buf)
+                                                chunk_got += n_b
+                                                with done_lock:
+                                                    got_total[0] += n_b
+                                                _emit_now(False)
+                                    if chunk_got == exp_len:
+                                        ok_chunk = True
+                                        break
+                                    else:
+                                        with done_lock:
+                                            got_total[0] -= chunk_got
+                                except Exception as ex:
+                                    if chunk_got > 0:
+                                        with done_lock:
+                                            got_total[0] -= chunk_got
+                                    if str(ex) == "Cancelled":
+                                        abort_ev.set()
+                                        raise
+                                    if attempt == 4:
+                                        abort_ev.set()
+                                        return False
+                                    time.sleep(0.25 * (attempt + 1))
+                            if not ok_chunk:
+                                abort_ev.set()
+                                return False
+                        return False
+
+                    try:
+                        with _cf_v25.ThreadPoolExecutor(max_workers=workers) as ex:
+                            futs = [ex.submit(_worker) for _ in range(workers)]
+                            results = [f.result() for f in futs]
+                        if all(results) and not abort_ev.is_set() and os.path.exists(out_path) and os.path.getsize(out_path) == total:
+                            _emit_now(True)
+                            return True
+                    except Exception as ex_all:
+                        abort_ev.set()
+                        if str(ex_all) == "Cancelled":
+                            raise
+                    _check_ctrl()
+                    try:
+                        if os.path.exists(out_path):
+                            os.remove(out_path)
+                    except Exception:
+                        pass
+                    return False
+
                 dl_max_pct = 50 if (mode == "audio" and fmt == "mp3") else (76 if mode == "video" else 95)
 
                 def _phook(d):
+                    _check_ctrl()
                     if d.get("status") == "downloading":
                         tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                         dlb = d.get("downloaded_bytes") or 0
+                        spd = d.get("speed") or 0
+                        if spd > 0:
+                            st["speed"] = _fmt_speed_v25(spd)
                         if tot > 0:
                             st["pct"] = min(dl_max_pct, max(1, int(dlb * dl_max_pct / tot)))
 
@@ -6142,8 +6330,8 @@ def _start_ytm_socket_bridge():
                     "noplaylist": True,
                     "retries": 5,
                     "fragment_retries": 5,
-                    "concurrent_fragment_downloads": 4,
-                    "http_chunk_size": 10485760, "buffersize": 65536,
+                    "concurrent_fragment_downloads": 12,
+                    "http_chunk_size": 10485760, "buffersize": 1048576,
                     "logger": SilentLogger(),
                     "progress_hooks": [_phook],
                     "socket_timeout": 20,
@@ -6209,8 +6397,8 @@ def _start_ytm_socket_bridge():
                                     "logger": SilentLogger(),
                                     "socket_timeout": 20,
                                     "retries": 5,
-                                    "concurrent_fragment_downloads": 4,
-                                    "http_chunk_size": 10485760, "buffersize": 65536,
+                                    "concurrent_fragment_downloads": 12,
+                                    "http_chunk_size": 10485760, "buffersize": 1048576,
                                     "progress_hooks": [_phook],
                                     "format": "140/bestaudio[ext=m4a]/bestaudio/best",
                                     "outtmpl": os.path.join(tmp_dir, "src.%(ext)s"),
@@ -6288,6 +6476,7 @@ def _start_ytm_socket_bridge():
 
                         if not converted:
                             def _on_single(sec_v):
+                                _check_ctrl()
                                 if dur_sec > 0:
                                     st["pct"] = 51 + min(47, int(sec_v * 47.0 / dur_sec))
                             ok, err = _run_ff_prog(
@@ -6315,24 +6504,81 @@ def _start_ytm_socket_bridge():
                         st.update({"pct": 100, "file": dest, "done": True})
                         return
 
-                    st["stage"] = f"Downloading {h_lim}p video..."
-                    ov = dict(base_opts, format=f"bestvideo[height<={h_lim}][vcodec^=avc1]/bestvideo[height<={h_lim}][ext=mp4]/bestvideo[height<={h_lim}]", outtmpl=os.path.join(tmp_dir, "v.%(ext)s"))
-                    try:
-                        with yt_dlp.YoutubeDL(ov) as ydl:
-                            ydl.download([yt_url])
-                    except Exception as e:
-                        raise RuntimeError(f"download fail: {e}")
-                    v_f = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("v.")][0]
+                    st["stage"] = f"Turbo Downloading {h_lim}p..."
+                    v_fmt = f"bestvideo[height<={h_lim}][vcodec^=avc1]/bestvideo[height<={h_lim}][ext=mp4]/bestvideo[height<={h_lim}]"
+                    a_fmt = "140/bestaudio[ext=m4a]/bestaudio"
+                    v_f = None
+                    a_f = None
 
-                    st["stage"] = "Downloading audio track..."
-                    st["pct"] = 84
-                    oa = dict(base_opts, progress_hooks=[], format="140/bestaudio[ext=m4a]/bestaudio", outtmpl=os.path.join(tmp_dir, "a.%(ext)s"))
+                    _prog_lock = threading.Lock()
+                    _va_got = [0, 0]
+                    _va_tot = [0, 0]
+                    _va_spd = [0.0, 0.0]
+
+                    def _upd_va(idx_s, g, t, spd):
+                        with _prog_lock:
+                            _va_got[idx_s] = g
+                            _va_tot[idx_s] = t
+                            _va_spd[idx_s] = spd
+                            gt = _va_got[0] + _va_got[1]
+                            tt = _va_tot[0] + _va_tot[1]
+                            if tt > 0:
+                                st["pct"] = min(92, max(1, int(gt * 92 / tt)))
+                            sp_sum = _va_spd[0] + _va_spd[1]
+                            if sp_sum > 0:
+                                st["speed"] = _fmt_speed_v25(sp_sum)
+
                     try:
-                        with yt_dlp.YoutubeDL(oa) as ydl:
-                            ydl.download([yt_url])
-                    except Exception as e:
-                        raise RuntimeError(f"download fail: {e}")
-                    a_f = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("a.")][0]
+                        _meta_opts = dict(base_opts, progress_hooks=[], format=f"{v_fmt}+{a_fmt}")
+                        with yt_dlp.YoutubeDL(_meta_opts) as ydl_m:
+                            _info_m = ydl_m.extract_info(yt_url, download=False) or {}
+                        _rfs = _info_m.get("requested_formats") or []
+                        if len(_rfs) >= 2:
+                            _rf_v, _rf_a = _rfs[0], _rfs[1]
+                            _u_v, _h_v = _rf_v.get("url"), (_rf_v.get("http_headers") or _info_m.get("http_headers") or {})
+                            _u_a, _h_a = _rf_a.get("url"), (_rf_a.get("http_headers") or _info_m.get("http_headers") or {})
+                            _ext_v = _rf_v.get("ext") or "mp4"
+                            _ext_a = _rf_a.get("ext") or "m4a"
+                            _dst_v = os.path.join(tmp_dir, f"v.{_ext_v}")
+                            _dst_a = os.path.join(tmp_dir, f"a.{_ext_a}")
+                            if _u_v and _u_a:
+                                with _cf_v25.ThreadPoolExecutor(max_workers=2) as _ex_va:
+                                    _fv = _ex_va.submit(_fast_range_dl_v25, _u_v, _h_v, _dst_v, lambda g, t, s: _upd_va(0, g, t, s), 12)
+                                    _fa = _ex_va.submit(_fast_range_dl_v25, _u_a, _h_a, _dst_a, lambda g, t, s: _upd_va(1, g, t, s), 6)
+                                    _ok_v = _fv.result()
+                                    _ok_a = _fa.result()
+                                if _ok_v and os.path.exists(_dst_v):
+                                    v_f = _dst_v
+                                if _ok_a and os.path.exists(_dst_a):
+                                    a_f = _dst_a
+                    except Exception as _ex_fast:
+                        if str(_ex_fast) == "Cancelled":
+                            raise
+
+                    if not v_f or not a_f:
+                        _check_ctrl()
+                        def _dl_v_fb():
+                            if v_f:
+                                return v_f
+                            ov = dict(base_opts, format=v_fmt, outtmpl=os.path.join(tmp_dir, "v.%(ext)s"))
+                            with yt_dlp.YoutubeDL(ov) as ydl:
+                                ydl.download([yt_url])
+                            return [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("v.") and not f.endswith(".part")][0]
+                        def _dl_a_fb():
+                            if a_f:
+                                return a_f
+                            oa = dict(base_opts, progress_hooks=[lambda d: _check_ctrl()], format=a_fmt, outtmpl=os.path.join(tmp_dir, "a.%(ext)s"))
+                            with yt_dlp.YoutubeDL(oa) as ydl:
+                                ydl.download([yt_url])
+                            return [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("a.") and not f.endswith(".part")][0]
+                        try:
+                            with _cf_v25.ThreadPoolExecutor(max_workers=2) as _ex_fb:
+                                _fv_fb = _ex_fb.submit(_dl_v_fb)
+                                _fa_fb = _ex_fb.submit(_dl_a_fb)
+                                v_f = _fv_fb.result()
+                                a_f = _fa_fb.result()
+                        except Exception as e:
+                            raise RuntimeError(f"download fail: {e}")
 
                     if ff_fn is None:
                         raise RuntimeError("FFmpeg unavailable")
@@ -7141,7 +7387,7 @@ def _start_ytm_socket_bridge():
                     _done_j = [k for k, v in _YTM_DL_JOBS.items() if v.get("done")]
                     if len(_done_j) > 40:
                         for k in _done_j[:-40]: _YTM_DL_JOBS.pop(k, None)
-                    _YTM_DL_JOBS[jid] = {"pct": 0, "stage": "Starting...", "done": False, "err": "", "file": ""}
+                    _YTM_DL_JOBS[jid] = {"pct": 0, "stage": "Starting...", "speed": "", "paused": False, "cancelled": False, "done": False, "err": "", "file": ""}
                     threading.Thread(target=_run_dl_job, args=(jid, vid, mode, fmt, q, folder, name), daemon=True).start()
                     return _reply_json(conn, 200, {"ok": True, "job": jid})
 
@@ -7151,6 +7397,25 @@ def _start_ytm_socket_bridge():
                     if not st:
                         return _reply_json(conn, 404, {"ok": False, "err": "unknown_job"})
                     return _reply_json(conn, 200, st)
+
+                elif parsed.path == "/dl_pause":
+                    jid = (qs.get("job", [""])[0] or "").strip()
+                    st_j = _YTM_DL_JOBS.get(jid)
+                    if not st_j:
+                        return _reply_json(conn, 404, {"ok": False, "err": "unknown_job"})
+                    st_j["paused"] = not bool(st_j.get("paused", False))
+                    return _reply_json(conn, 200, {"ok": True, "paused": bool(st_j["paused"])})
+
+                elif parsed.path == "/dl_cancel":
+                    jid = (qs.get("job", [""])[0] or "").strip()
+                    st_j = _YTM_DL_JOBS.get(jid)
+                    if not st_j:
+                        return _reply_json(conn, 404, {"ok": False, "err": "unknown_job"})
+                    st_j["cancelled"] = True
+                    st_j["paused"] = False
+                    st_j["err"] = "Cancelled"
+                    st_j["done"] = True
+                    return _reply_json(conn, 200, {"ok": True, "cancelled": True})
 
                 elif parsed.path == "/cache":
                     vid = (qs.get("id", [""])[0] or "").strip()
@@ -7412,7 +7677,7 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v25.3"
+        self.title = "MyTube Downloader v25.5"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
         def _sync_home_scroll(*_):
@@ -7429,7 +7694,7 @@ class MyTubeApp(App):
         self._theme_pref_file = self._resolve_theme_pref_path()
         self._theme_mode = self._load_theme_mode()
         header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v25.3", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._header_title_lbl = Label(text="MyTube Downloader v25.5", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
@@ -7547,6 +7812,11 @@ class MyTubeApp(App):
         # [EQ_BTN_HIDDEN] studio_row.add_widget(self.eq_sound_btn)
 
         root.add_widget(studio_row)
+        dl_hub_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(44))
+        self.downloading_btn = Button(text='Downloading', font_size='13.5sp', bold=True)
+        self.downloading_btn.bind(on_release=lambda *_: self.open_downloading_tab())
+        dl_hub_row.add_widget(self.downloading_btn)
+        root.add_widget(dl_hub_row)
         self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="15sp", bold=True)
         self.reopen_btn.bind(on_release=lambda *_: self.reopen_last_popup())
         root.add_widget(self.reopen_btn)
@@ -7920,7 +8190,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v25.3"
+                ver_s = "v25.5"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -8000,6 +8270,7 @@ class MyTubeApp(App):
                 self._ym_style_btn(getattr(self, "studio_btn", None), card_bg, card_bd, sub_tx, h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "locker_btn", None), card_bg, card_bd, card_tx, h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "security_btn", None), (0.91, 0.98, 0.95, 1), (0.16, 0.58, 0.42, 0.55), (0.08, 0.40, 0.28, 1), h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "downloading_btn", None), orange_soft, orange_bd, orange_tx, h_dp=44, radius_dp=13, f_sp=13.5)
 
                 self._ym_style_btn(getattr(self, "reopen_btn", None), orange_soft, orange_bd, orange_tx, h_dp=None, radius_dp=12, f_sp=13)
                 self._ym_style_btn(getattr(self, "play_btn", None), orange_soft, orange_bd, orange_tx, h_dp=None, radius_dp=12, f_sp=13)
@@ -8047,6 +8318,7 @@ class MyTubeApp(App):
                 self._ym_style_btn(getattr(self, "studio_btn", None), card_bg, card_bd, (0.88, 0.88, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "locker_btn", None), card_bg, card_bd, (0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=13, f_sp=13)
                 self._ym_style_btn(getattr(self, "security_btn", None), (0.10, 0.19, 0.16, 1), (0.18, 0.50, 0.38, 0.70), (0.78, 0.97, 0.88, 1), h_dp=45, radius_dp=13, f_sp=13)
+                self._ym_style_btn(getattr(self, "downloading_btn", None), acc_soft_d, orange_bd, acc_rgba, h_dp=44, radius_dp=13, f_sp=13.5)
 
                 self._ym_style_btn(getattr(self, "reopen_btn", None), (0.16, 0.14, 0.12, 1), orange_bd, orange_bg, h_dp=None, radius_dp=12, f_sp=13)
                 self._ym_style_btn(getattr(self, "play_btn", None), (0.16, 0.14, 0.12, 1), orange_bd, orange_bg, h_dp=None, radius_dp=12, f_sp=13)
@@ -8319,6 +8591,10 @@ class MyTubeApp(App):
             except Exception:
                 pass
             if cnt > 0:
+                try:
+                    if getattr(self, "downloading_btn", None) is not None:
+                        self.downloading_btn.text = f"Downloading ({cnt})"
+                except Exception: pass
                 self.stop_btn.text = f"Stop All Downloads ({cnt})" if cnt > 1 else "Stop Download"
                 self.stop_btn.height = dp(44); self.stop_btn.opacity = 1; self.stop_btn.disabled = False
                 shown = snap[:3]
@@ -8353,6 +8629,10 @@ class MyTubeApp(App):
                     self.status_lbl.opacity = 0
                     self.status_lbl.text = ""
             else:
+                try:
+                    if getattr(self, "downloading_btn", None) is not None:
+                        self.downloading_btn.text = "Downloading"
+                except Exception: pass
                 self.stop_btn.height = 0; self.stop_btn.opacity = 0; self.stop_btn.disabled = True
                 if box is not None:
                     box.clear_widgets()
@@ -8863,7 +9143,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(25.3, _ov_watchdog)
+            _t = _ov_th.Timer(25.5, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
@@ -9278,6 +9558,18 @@ class MyTubeApp(App):
             act.startActivity(Intent(act, LibAct))
         except Exception as e:
             try: show_toast(f"Downloads open error: {e}")
+            except Exception: pass
+
+    def open_downloading_tab(self):
+        try:
+            Intent = autoclass('android.content.Intent')
+            LibAct = autoclass('com.clipflowapps.clipflowsaver.DownloadsLibraryActivity')
+            act = autoclass('org.kivy.android.PythonActivity').mActivity
+            it = Intent(act, LibAct)
+            it.putExtra("open_tab", "downloading")
+            act.startActivity(it)
+        except Exception as e:
+            try: show_toast(f"Downloading open error: {e}")
             except Exception: pass
 
     def _read_clipboard_url(self):
@@ -10158,7 +10450,7 @@ class MyTubeApp(App):
                     _got = 0
                     while True:
                         check_cancelled()
-                        _ch = _resp.read(65536)
+                        _ch = _resp.read(262144)
                         if not _ch: break
                         _fp.write(_ch); _got += len(_ch)
                         _now = time.monotonic()
@@ -10208,19 +10500,20 @@ class MyTubeApp(App):
                 return
             ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]
 
-            def emit_progress(stage_label, dl, total):
+            def emit_progress(stage_label, dl, total, spd=0):
                 now = time.monotonic()
-                if now - last_notify_t[0] < 0.8: return
+                if now - last_notify_t[0] < 0.5: return
                 last_notify_t[0] = now
-                if total > 0: pct = min(99, int(dl * 100 / total)); set_job_stage(f"{pct}%", f"{stage_label} {pct}%", pct)
-                else: mb = dl / (1024.0 * 1024.0); set_job_stage(f"{mb:.1f} MB", f"{stage_label} ({mb:.1f} MB)", -1)
+                sp_s = f" · {spd / 1048576.0:.1f} MB/s" if spd >= 1048576 else (f" · {spd / 1024.0:.0f} KB/s" if spd > 0 else "")
+                if total > 0: pct = min(99, int(dl * 100 / total)); set_job_stage(f"{pct}%{sp_s}", f"{stage_label} {pct}%{sp_s}", pct)
+                else: mb = dl / (1024.0 * 1024.0); set_job_stage(f"{mb:.1f} MB{sp_s}", f"{stage_label} ({mb:.1f} MB){sp_s}", -1)
 
             def make_hook(stage_label):
                 def hook(d):
                     check_cancelled()
                     check_cancelled()
                     if d["status"] == "downloading":
-                        emit_progress(stage_label, d.get("downloaded_bytes") or 0, d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+                        emit_progress(stage_label, d.get("downloaded_bytes") or 0, d.get("total_bytes") or d.get("total_bytes_estimate") or 0, d.get("speed") or 0)
                 return hook
 
             common_opts = {
@@ -10232,9 +10525,9 @@ class MyTubeApp(App):
                 "socket_timeout": 20,
                 "retries": 5,
                 "fragment_retries": 5,
-                "concurrent_fragment_downloads": 4,
+                "concurrent_fragment_downloads": 12,
                 "http_chunk_size": 10485760,
-                "buffersize": 65536,
+                "buffersize": 1048576,
                 "logger": SilentLogger(),
             }
             if custom_headers:

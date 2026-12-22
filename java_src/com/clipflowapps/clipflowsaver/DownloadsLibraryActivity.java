@@ -51,6 +51,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class DownloadsLibraryActivity extends Activity {
+    public static final String TAB_DOWNLOADING = "downloading";
     private static final String TAB_ALL = "all";
     private static final String TAB_VIDEO = "video";
     private static final String TAB_AUDIO = "audio";
@@ -109,10 +110,14 @@ public class DownloadsLibraryActivity extends Activity {
     private TextView titleTv;
     private TextView infoTxt;
     private LinearLayout tabsRow;
+    private android.widget.HorizontalScrollView tabsScroll;
+    private LinearLayout activeDlContainer;
+    private int lastActiveDlCount = -1;
+    private boolean liveDlTickerOn = false;
     private LinearLayout binBar;
     private LinearLayout listLayout;
     private Button binToggleBtn;
-    private Button btnAll, btnVid, btnAud, btnPho, btnPdf;
+    private Button btnDownloading, btnAll, btnVid, btnAud, btnPho, btnPdf;
     private final List<MediaItem> allItems = new ArrayList<>();
     private final List<MediaItem> binItems = new ArrayList<>();
     private static final android.util.LruCache<String, Bitmap> DL_THUMB_CACHE = new android.util.LruCache<>(180);
@@ -331,21 +336,26 @@ public class DownloadsLibraryActivity extends Activity {
         storageCard.addView(barWrap, bwLp);
         root.addView(storageCard, stLp);
 
+        tabsScroll = new android.widget.HorizontalScrollView(this);
+        tabsScroll.setHorizontalScrollBarEnabled(false);
         tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
 
+        btnDownloading = makeTabBtn("Downloading", TAB_DOWNLOADING);
         btnAll = makeTabBtn("All", TAB_ALL);
         btnVid = makeTabBtn("Video", TAB_VIDEO);
         btnAud = makeTabBtn("MP3", TAB_AUDIO);
         btnPho = makeTabBtn("Photo", TAB_PHOTO);
         btnPdf = makeTabBtn("PDF", TAB_PDF);
 
-        addTab(tabsRow, btnAll, false);
+        addTab(tabsRow, btnDownloading, false);
+        addTab(tabsRow, btnAll, true);
         addTab(tabsRow, btnVid, true);
         addTab(tabsRow, btnAud, true);
         addTab(tabsRow, btnPho, true);
         addTab(tabsRow, btnPdf, true);
-        root.addView(tabsRow);
+        tabsScroll.addView(tabsRow, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(tabsScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
 
         binBar = new LinearLayout(this);
         binBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -403,6 +413,7 @@ public class DownloadsLibraryActivity extends Activity {
         updateModeUi();
         scanAndRender();
     
+        handleOpenTabIntent(getIntent());
         handleDirectAudioIntentV96(getIntent(), true);
     }
 
@@ -410,6 +421,13 @@ public class DownloadsLibraryActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (listLayout != null) scanAndRender();
+        if (TAB_DOWNLOADING.equals(currentTab) && !inBinMode) startLiveDlTicker();
+    }
+
+    @Override
+    protected void onPause() {
+        stopLiveDlTicker();
+        super.onPause();
     }
 
     @Override
@@ -714,14 +732,17 @@ public class DownloadsLibraryActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopLiveDlTicker();
         try { thumbPool.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
     }
 
     private void updateModeUi() {
-        titleTv.setText(inBinMode ? "Recycle Bin" : "My Downloads");
-        tabsRow.setVisibility(inBinMode ? View.GONE : View.VISIBLE);
+        titleTv.setText(inBinMode ? "Recycle Bin" : (TAB_DOWNLOADING.equals(currentTab) ? "Downloading" : "My Downloads"));
+        View tv = (tabsScroll != null) ? tabsScroll : tabsRow;
+        if (tv != null) tv.setVisibility(inBinMode ? View.GONE : View.VISIBLE);
         binBar.setVisibility(inBinMode ? View.VISIBLE : View.GONE);
+        if (inBinMode || !TAB_DOWNLOADING.equals(currentTab)) stopLiveDlTicker();
     }
 
     private void addTab(LinearLayout row, Button b, boolean leftMargin) {
@@ -737,8 +758,11 @@ public class DownloadsLibraryActivity extends Activity {
         b.setOnClickListener(v -> {
             if (selectionMode) exitSelectionMode();
             currentTab = tabKey;
+            updateModeUi();
             updateTabColors();
             renderList();
+            if (TAB_DOWNLOADING.equals(tabKey) && !inBinMode) startLiveDlTicker();
+            else stopLiveDlTicker();
         });
         return b;
     }
@@ -765,6 +789,7 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private void updateTabColors() {
+        if (btnDownloading != null) setBtnColor(btnDownloading, TAB_DOWNLOADING.equals(currentTab) ? ThemeSyncManager.getAccentHex(this) : "#1C2331");
         setBtnColor(btnAll, TAB_ALL.equals(currentTab) ? "#1976D2" : "#1C2331");
         setBtnColor(btnVid, TAB_VIDEO.equals(currentTab) ? "#1976D2" : "#1C2331");
         setBtnColor(btnAud, TAB_AUDIO.equals(currentTab) ? "#2E7D32" : "#1C2331");
@@ -904,6 +929,235 @@ public class DownloadsLibraryActivity extends Activity {
         if (binEd != null) { try { binEd.apply(); } catch (Throwable ignored) {} }
     }
 
+    private static class SlimDlProgressBar extends View {
+        private float frac = 0f;
+        private final android.graphics.Paint pTrack = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint pFill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rTmp = new android.graphics.RectF();
+        private final float d;
+
+        SlimDlProgressBar(android.content.Context ctx, int fillCol) {
+            super(ctx);
+            d = ctx.getResources().getDisplayMetrics().density;
+            boolean light = ThemeSyncManager.isLight(ctx);
+            pTrack.setColor(light ? Color.parseColor("#DCE3EE") : Color.parseColor("#253045"));
+            pFill.setColor(fillCol);
+        }
+
+        void setPercent(int pct) {
+            frac = Math.max(0.03f, Math.min(1f, pct / 100f));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float barH = Math.min(h, 5.5f * d);
+            float top = (h - barH) * 0.5f;
+            float rad = barH * 0.5f;
+            rTmp.set(0f, top, w, top + barH);
+            c.drawRoundRect(rTmp, rad, rad, pTrack);
+            float fw = Math.max(barH, w * frac);
+            rTmp.set(0f, top, Math.min(w, fw), top + barH);
+            c.drawRoundRect(rTmp, rad, rad, pFill);
+        }
+    }
+
+    private final Runnable liveDlTickerRunnable = new Runnable() {
+        @Override public void run() {
+            if (!liveDlTickerOn || isFinishing() || inBinMode || !TAB_DOWNLOADING.equals(currentTab)) {
+                liveDlTickerOn = false;
+                return;
+            }
+            refreshActiveDlContainer();
+            mainHandler.postDelayed(this, 700L);
+        }
+    };
+
+    private void startLiveDlTicker() {
+        if (liveDlTickerOn) return;
+        liveDlTickerOn = true;
+        mainHandler.removeCallbacks(liveDlTickerRunnable);
+        mainHandler.postDelayed(liveDlTickerRunnable, 700L);
+    }
+
+    private void stopLiveDlTicker() {
+        liveDlTickerOn = false;
+        mainHandler.removeCallbacks(liveDlTickerRunnable);
+    }
+
+    private void handleOpenTabIntent(Intent it) {
+        if (it == null) return;
+        try {
+            String tab = it.getStringExtra("open_tab");
+            String act = it.getAction();
+            String dataS = it.getDataString();
+            boolean wantDl = "downloading".equalsIgnoreCase(tab)
+                || DownloadKeepAliveService.ACTION_OPEN_DOWNLOADING_TAB.equals(act)
+                || (dataS != null && dataS.startsWith("mytube://downloading"));
+            if (wantDl) {
+                it.removeExtra("open_tab");
+                inBinMode = false;
+                if (selectionMode) exitSelectionMode();
+                currentTab = TAB_DOWNLOADING;
+                updateModeUi();
+                updateTabColors();
+                if (listLayout != null) scanAndRender();
+                startLiveDlTicker();
+                if (tabsScroll != null) tabsScroll.post(() -> tabsScroll.fullScroll(View.FOCUS_LEFT));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void refreshActiveDlContainer() {
+        if (activeDlContainer == null || isFinishing()) return;
+        java.util.List<JSONObject> activeList = new ArrayList<>();
+        try {
+            JSONArray a1 = new JSONArray(YMusicDownloadSheet.getActiveJobsJson());
+            for (int i = 0; i < a1.length(); i++) {
+                JSONObject o = a1.optJSONObject(i);
+                if (o != null) activeList.add(o);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            JSONArray a2 = new JSONArray(DownloadKeepAliveService.getActiveJobsJson());
+            for (int i = 0; i < a2.length(); i++) {
+                JSONObject o = a2.optJSONObject(i);
+                if (o != null) activeList.add(o);
+            }
+        } catch (Throwable ignored) {}
+
+        int curCnt = activeList.size();
+        if (lastActiveDlCount > 0 && curCnt < lastActiveDlCount) {
+            lastActiveDlCount = curCnt;
+            scanAndRender();
+            return;
+        }
+        lastActiveDlCount = curCnt;
+
+        activeDlContainer.removeAllViews();
+        final int cardCol = ThemeSyncManager.cardColor(this);
+        final int borderCol = ThemeSyncManager.cardBorderColor(this);
+        final int priCol = ThemeSyncManager.textPrimary(this);
+        final int secCol = ThemeSyncManager.textSecondary(this);
+        final int accCol = ThemeSyncManager.getAccentColor(this);
+        final String accHex = ThemeSyncManager.getAccentHex(this);
+
+        if (activeList.isEmpty()) {
+            LinearLayout emptyCard = new LinearLayout(this);
+            emptyCard.setOrientation(LinearLayout.VERTICAL);
+            emptyCard.setPadding(dp(14), dp(14), dp(14), dp(14));
+            GradientDrawable ebg = new GradientDrawable();
+            ebg.setColor(cardCol);
+            ebg.setCornerRadius(dp(12));
+            ebg.setStroke(dp(1), borderCol);
+            emptyCard.setBackground(ebg);
+            TextView etv = new TextView(this);
+            etv.setText("Abhi koi download chalu nahi hai — neeche aapki saari downloaded files hain.");
+            etv.setTextColor(secCol);
+            etv.setTextSize(12.5f);
+            etv.setGravity(Gravity.CENTER);
+            emptyCard.addView(etv);
+            activeDlContainer.addView(emptyCard);
+            return;
+        }
+
+        for (final JSONObject jo : activeList) {
+            final String src = jo.optString("source", "ym");
+            final String key = jo.optString("id", "");
+            final int port = jo.optInt("port", 0);
+            final int nid = jo.optInt("nid", 0);
+            final int jobIdInt = jo.optInt("jobId", 0);
+            final String title = jo.optString("title", "Downloading...");
+            final String status = jo.optString("status", "Downloading...");
+            final int pct = Math.max(0, Math.min(100, jo.optInt("pct", 0)));
+            final boolean paused = jo.optBoolean("paused", false);
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setColor(cardCol);
+            cbg.setCornerRadius(dp(12));
+            cbg.setStroke(dp(1), paused ? borderCol : accCol);
+            card.setBackground(cbg);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText(title);
+            tvTitle.setTextColor(priCol);
+            tvTitle.setTextSize(13f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvTitle.setMaxLines(1);
+            tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+            top.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvPct = new TextView(this);
+            tvPct.setText(paused ? "PAUSED" : (pct + "%"));
+            tvPct.setTextColor(paused ? secCol : accCol);
+            tvPct.setTextSize(11.5f);
+            tvPct.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvPct.setPadding(dp(8), 0, 0, 0);
+            top.addView(tvPct);
+            card.addView(top);
+
+            SlimDlProgressBar bar = new SlimDlProgressBar(this, paused ? Color.parseColor("#64748B") : accCol);
+            bar.setPercent(pct);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+            blp.setMargins(0, dp(6), 0, dp(5));
+            card.addView(bar, blp);
+
+            LinearLayout bot = new LinearLayout(this);
+            bot.setOrientation(LinearLayout.HORIZONTAL);
+            bot.setGravity(Gravity.CENTER_VERTICAL);
+            TextView tvSt = new TextView(this);
+            tvSt.setText(status);
+            tvSt.setTextColor(secCol);
+            tvSt.setTextSize(11f);
+            tvSt.setMaxLines(1);
+            tvSt.setEllipsize(TextUtils.TruncateAt.END);
+            bot.addView(tvSt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button bPause = makeBtn(paused ? "Resume" : "Pause", paused ? "#2E7D32" : accHex);
+            bPause.setTextSize(11f);
+            bPause.setPadding(dp(10), 0, dp(10), 0);
+            bPause.setOnClickListener(v -> {
+                if ("ym".equals(src)) {
+                    YMusicDownloadSheet.togglePauseBridgeJob(this, port, key, nid);
+                } else if (jobIdInt > 0) {
+                    ShareBridge.togglePauseJob(jobIdInt);
+                }
+                mainHandler.postDelayed(this::refreshActiveDlContainer, 150L);
+            });
+            bot.addView(bPause, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
+
+            Button bCancel = makeBtn("Cancel", "#C62828");
+            bCancel.setTextSize(11f);
+            bCancel.setPadding(dp(10), 0, dp(10), 0);
+            bCancel.setOnClickListener(v -> {
+                if ("ym".equals(src)) {
+                    YMusicDownloadSheet.cancelBridgeJob(this, port, key, nid);
+                } else if (jobIdInt > 0) {
+                    ShareBridge.requestCancelJob(jobIdInt);
+                    DownloadKeepAliveService.cancelJobNotif(this, jobIdInt);
+                }
+                mainHandler.postDelayed(this::refreshActiveDlContainer, 150L);
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+            clp.setMargins(dp(6), 0, 0, 0);
+            bot.addView(bCancel, clp);
+            card.addView(bot);
+
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.setMargins(0, 0, 0, dp(7));
+            activeDlContainer.addView(card, cardLp);
+        }
+    }
+
     private void renderList() {
         listLayout.removeAllViews();
         rowCardMap.clear();
@@ -932,9 +1186,33 @@ public class DownloadsLibraryActivity extends Activity {
             return;
         }
 
+        if (TAB_DOWNLOADING.equals(currentTab)) {
+            TextView hAct = new TextView(this);
+            hAct.setText("ACTIVE DOWNLOADS");
+            hAct.setTextColor(ThemeSyncManager.getAccentColor(this));
+            hAct.setTextSize(11f);
+            hAct.setTypeface(null, android.graphics.Typeface.BOLD);
+            hAct.setPadding(dp(2), dp(2), 0, dp(6));
+            listLayout.addView(hAct);
+
+            activeDlContainer = new LinearLayout(this);
+            activeDlContainer.setOrientation(LinearLayout.VERTICAL);
+            listLayout.addView(activeDlContainer);
+            refreshActiveDlContainer();
+
+            TextView hDone = new TextView(this);
+            hDone.setText("DOWNLOADED FILES (" + allItems.size() + ")");
+            hDone.setTextColor(ThemeSyncManager.textSecondary(this));
+            hDone.setTextSize(11f);
+            hDone.setTypeface(null, android.graphics.Typeface.BOLD);
+            hDone.setPadding(dp(2), dp(12), 0, dp(6));
+            listLayout.addView(hDone);
+        } else {
+            activeDlContainer = null;
+        }
         List<MediaItem> filtered = new ArrayList<>();
         for (MediaItem it : allItems) {
-            if (TAB_ALL.equals(currentTab) || currentTab.equals(it.type)) {
+            if (TAB_ALL.equals(currentTab) || TAB_DOWNLOADING.equals(currentTab) || currentTab.equals(it.type)) {
                 filtered.add(it);
             }
         }
@@ -954,7 +1232,7 @@ public class DownloadsLibraryActivity extends Activity {
 
         if (filtered.isEmpty()) {
             if (selectionMode) exitSelectionMode();
-            infoTxt.setText("Is category mein abhi koi downloaded file nahi hai.");
+            infoTxt.setText(TAB_DOWNLOADING.equals(currentTab) ? "Live downloads upar aur saved files neeche dikhti hain." : "Is category mein abhi koi downloaded file nahi hai.");
             TextView empty = new TextView(this);
             empty.setText("Download/MyTube mein files aate hi yahan dikhengi.");
             empty.setTextColor(Color.parseColor("#78909C"));
@@ -1533,6 +1811,7 @@ public class DownloadsLibraryActivity extends Activity {
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        handleOpenTabIntent(intent);
         handleDirectAudioIntentV96(intent, false);
     }
 
