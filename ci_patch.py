@@ -212,13 +212,24 @@ def _xml_escape_str(s):
     )
 
 
-def ensure_strings_xml():
+def _write_white_png_512(dst_path):
+    import struct, zlib
+    w = h = 512
+    def _chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    row = b"\x00" + (b"\xff\xff\xff" * w)
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(row * h, level=9)) + _chunk(b"IEND", b"")
+    with open(dst_path, "wb") as f:
+        f.write(png)
+
+
+def ensure_strings_xml(allow_create=False):
     title, ver, presplash_col = _read_spec_app_meta()
     esc_title = _xml_escape_str(title)
     esc_ver = _xml_escape_str(ver)
     esc_col = _xml_escape_str(presplash_col)
 
-    # 1) Fix strings.tmpl.xml if p4a template lacks app_name
     for tmpl in sorted(set(glob.glob(".buildozer/android/platform/**/strings.tmpl.xml", recursive=True))):
         try:
             raw = open(tmpl, encoding="utf-8", errors="ignore").read()
@@ -229,19 +240,17 @@ def ensure_strings_xml():
         except Exception as e:
             print(f"[PATCH] Skipped strings template {tmpl}: {e}", flush=True)
 
-    # 2) Ensure every Gradle dist has valid src/main/res/values/strings.xml with app_name
     dists = sorted(set(glob.glob(".buildozer/android/platform/build-*/dists/*")))
     for dist in dists:
         if not os.path.isdir(dist):
             continue
         res_vals = os.path.join(dist, "src", "main", "res", "values")
-        os.makedirs(res_vals, exist_ok=True)
         sp_path = os.path.join(res_vals, "strings.xml")
+        if not os.path.isfile(sp_path) and not allow_create:
+            continue
+        os.makedirs(res_vals, exist_ok=True)
         try:
-            if os.path.isfile(sp_path):
-                raw = open(sp_path, encoding="utf-8", errors="ignore").read()
-            else:
-                raw = ""
+            raw = open(sp_path, encoding="utf-8", errors="ignore").read() if os.path.isfile(sp_path) else ""
             if "</resources>" not in raw:
                 new_xml = (
                     '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -285,31 +294,54 @@ def ensure_styles_and_adaptive_icons():
         res_vals = os.path.join(res_root, "values")
         os.makedirs(res_vals, exist_ok=True)
 
-        # 1) Guarantee style/KivySupportCutout exists in values/styles.xml
         st_path = os.path.join(res_vals, "styles.xml")
+        sp_path = os.path.join(res_vals, "strings.xml")
         try:
+            other_has_cutout = False
+            for _vf in sorted(glob.glob(os.path.join(res_vals, "*.xml"))):
+                if os.path.abspath(_vf) == os.path.abspath(st_path):
+                    continue
+                _vr = open(_vf, encoding="utf-8", errors="ignore").read()
+                if 'name="KivySupportCutout"' in _vr:
+                    other_has_cutout = True
+                    break
+
             raw_st = open(st_path, encoding="utf-8", errors="ignore").read() if os.path.isfile(st_path) else ""
-            if "KivySupportCutout" not in raw_st:
-                if "</resources>" in raw_st:
-                    upd_st = raw_st.replace(
-                        "</resources>",
-                        '    <style name="KivySupportCutout" parent="@android:style/Theme.NoTitleBar">\n    </style>\n</resources>',
-                        1,
+            if other_has_cutout or not os.path.isfile(sp_path):
+                if os.path.isfile(st_path) and 'name="KivySupportCutout"' in raw_st:
+                    cleaned_st = re.sub(
+                        r'(?s)[ \t]*<style\b[^>]*name="KivySupportCutout"[^>]*>.*?</style>\s*',
+                        "",
+                        raw_st,
                     )
-                else:
-                    upd_st = (
-                        '<?xml version="1.0" encoding="utf-8"?>\n'
-                        '<resources>\n'
-                        '    <style name="KivySupportCutout" parent="@android:style/Theme.NoTitleBar">\n'
-                        '    </style>\n'
-                        '</resources>\n'
-                    )
-                open(st_path, "w", encoding="utf-8").write(upd_st)
-                print(f"[PATCH] Ensured style/KivySupportCutout in {st_path}", flush=True)
+                    body_check = re.sub(r'(?s)<\?xml[^>]*\?>|<!--.*?-->|</?resources[^>]*>|\s+', "", cleaned_st)
+                    if not body_check:
+                        os.remove(st_path)
+                        print(f"[PATCH] Removed duplicate styles.xml (KivySupportCutout already in strings.xml): {st_path}", flush=True)
+                    else:
+                        open(st_path, "w", encoding="utf-8").write(cleaned_st)
+                        print(f"[PATCH] Stripped duplicate KivySupportCutout from {st_path}", flush=True)
+            else:
+                if 'name="KivySupportCutout"' not in raw_st:
+                    if "</resources>" in raw_st:
+                        upd_st = raw_st.replace(
+                            "</resources>",
+                            '    <style name="KivySupportCutout" parent="@android:style/Theme.NoTitleBar">\n    </style>\n</resources>',
+                            1,
+                        )
+                    else:
+                        upd_st = (
+                            '<?xml version="1.0" encoding="utf-8"?>\n'
+                            '<resources>\n'
+                            '    <style name="KivySupportCutout" parent="@android:style/Theme.NoTitleBar">\n'
+                            '    </style>\n'
+                            '</resources>\n'
+                        )
+                    open(st_path, "w", encoding="utf-8").write(upd_st)
+                    print(f"[PATCH] Ensured style/KivySupportCutout in {st_path}", flush=True)
         except Exception as e:
             print(f"[PATCH] Skipped styles.xml {st_path}: {e}", flush=True)
 
-        # 2) Install custom colorful icon across ALL mipmap/drawable legacy slots + Adaptive Icon XML
         if os.path.isfile(icon_src):
             try:
                 mm_base = os.path.join(res_root, "mipmap")
@@ -327,26 +359,29 @@ def ensure_styles_and_adaptive_icons():
                         if low in ("icon.png", "ic_launcher.png", "ic_launcher_round.png"):
                             shutil.copy2(icon_src, os.path.join(sub_root, fn))
 
-                if os.path.isfile(fg_src) and os.path.isfile(bg_src):
-                    dr_nodpi = os.path.join(res_root, "drawable-nodpi")
-                    os.makedirs(dr_nodpi, exist_ok=True)
-                    shutil.copy2(fg_src, os.path.join(dr_nodpi, "mytube_icon_fg.png"))
-                    shutil.copy2(bg_src, os.path.join(dr_nodpi, "mytube_icon_bg.png"))
+                dr_nodpi = os.path.join(res_root, "drawable-nodpi")
+                os.makedirs(dr_nodpi, exist_ok=True)
+                shutil.copy2(fg_src, os.path.join(dr_nodpi, "mytube_icon_fg.png"))
+                bg_dst = os.path.join(dr_nodpi, "mytube_icon_bg.png")
+                if bg_src and os.path.isfile(bg_src):
+                    shutil.copy2(bg_src, bg_dst)
+                else:
+                    _write_white_png_512(bg_dst)
 
-                    mm_v26 = os.path.join(res_root, "mipmap-anydpi-v26")
-                    os.makedirs(mm_v26, exist_ok=True)
-                    bad_png = os.path.join(mm_v26, "icon.png")
-                    if os.path.exists(bad_png):
-                        os.remove(bad_png)
-                    ad_xml = (
-                        '<?xml version="1.0" encoding="utf-8"?>\n'
-                        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
-                        '    <background android:drawable="@drawable/mytube_icon_bg" />\n'
-                        '    <foreground android:drawable="@drawable/mytube_icon_fg" />\n'
-                        '</adaptive-icon>\n'
-                    )
-                    open(os.path.join(mm_v26, "icon.xml"), "w", encoding="utf-8").write(ad_xml)
-                    print(f"[PATCH] Installed Android adaptive icon XML in {mm_v26}/icon.xml", flush=True)
+                mm_v26 = os.path.join(res_root, "mipmap-anydpi-v26")
+                os.makedirs(mm_v26, exist_ok=True)
+                bad_png = os.path.join(mm_v26, "icon.png")
+                if os.path.exists(bad_png):
+                    os.remove(bad_png)
+                ad_xml = (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                    '    <background android:drawable="@drawable/mytube_icon_bg" />\n'
+                    '    <foreground android:drawable="@drawable/mytube_icon_fg" />\n'
+                    '</adaptive-icon>\n'
+                )
+                open(os.path.join(mm_v26, "icon.xml"), "w", encoding="utf-8").write(ad_xml)
+                print(f"[PATCH] Installed Android adaptive icon XML in {mm_v26}/icon.xml", flush=True)
             except Exception as e:
                 print(f"[PATCH] Skipped adaptive icon install in {dist}: {e}", flush=True)
 
@@ -594,7 +629,7 @@ def _try_direct_gradle_with_stacktrace():
     if not gws:
         return False
     dist_dir = os.path.dirname(gws[0])
-    ensure_strings_xml()
+    ensure_strings_xml(allow_create=True)
     ensure_styles_and_adaptive_icons()
     patch_android_manifests()
     patch_gradle_for_vlc()
