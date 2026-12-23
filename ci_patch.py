@@ -271,6 +271,86 @@ def ensure_strings_xml():
             print(f"[PATCH] Skipped strings.xml {sp_path}: {e}", flush=True)
 
 
+def ensure_styles_and_adaptive_icons():
+    import shutil
+    dists = sorted(set(glob.glob(".buildozer/android/platform/build-*/dists/*")))
+    icon_src = "assets/icon.png"
+    fg_src = "assets/icon_fg.png" if os.path.isfile("assets/icon_fg.png") else icon_src
+    bg_src = "assets/icon_bg.png" if os.path.isfile("assets/icon_bg.png") else ""
+
+    for dist in dists:
+        if not os.path.isdir(dist):
+            continue
+        res_root = os.path.join(dist, "src", "main", "res")
+        res_vals = os.path.join(res_root, "values")
+        os.makedirs(res_vals, exist_ok=True)
+
+        # 1) Guarantee style/KivySupportCutout exists in values/styles.xml
+        st_path = os.path.join(res_vals, "styles.xml")
+        try:
+            raw_st = open(st_path, encoding="utf-8", errors="ignore").read() if os.path.isfile(st_path) else ""
+            if "KivySupportCutout" not in raw_st:
+                if "</resources>" in raw_st:
+                    upd_st = raw_st.replace(
+                        "</resources>",
+                        '    <style name="KivySupportCutout" parent="@android:style/Theme.NoTitleBar">\n    </style>\n</resources>',
+                        1,
+                    )
+                else:
+                    upd_st = (
+                        '<?xml version="1.0" encoding="utf-8"?>\n'
+                        '<resources>\n'
+                        '    <style name="KivySupportCutout" parent="@android:style/Theme.NoTitleBar">\n'
+                        '    </style>\n'
+                        '</resources>\n'
+                    )
+                open(st_path, "w", encoding="utf-8").write(upd_st)
+                print(f"[PATCH] Ensured style/KivySupportCutout in {st_path}", flush=True)
+        except Exception as e:
+            print(f"[PATCH] Skipped styles.xml {st_path}: {e}", flush=True)
+
+        # 2) Install custom colorful icon across ALL mipmap/drawable legacy slots + Adaptive Icon XML
+        if os.path.isfile(icon_src):
+            try:
+                mm_base = os.path.join(res_root, "mipmap")
+                os.makedirs(mm_base, exist_ok=True)
+                shutil.copy2(icon_src, os.path.join(mm_base, "icon.png"))
+
+                for sub_root, _, sub_files in os.walk(res_root):
+                    bn_dir = os.path.basename(sub_root)
+                    if not (bn_dir.startswith("mipmap") or bn_dir.startswith("drawable")):
+                        continue
+                    if "anydpi" in bn_dir:
+                        continue
+                    for fn in sub_files:
+                        low = fn.lower()
+                        if low in ("icon.png", "ic_launcher.png", "ic_launcher_round.png"):
+                            shutil.copy2(icon_src, os.path.join(sub_root, fn))
+
+                if os.path.isfile(fg_src) and os.path.isfile(bg_src):
+                    dr_nodpi = os.path.join(res_root, "drawable-nodpi")
+                    os.makedirs(dr_nodpi, exist_ok=True)
+                    shutil.copy2(fg_src, os.path.join(dr_nodpi, "mytube_icon_fg.png"))
+                    shutil.copy2(bg_src, os.path.join(dr_nodpi, "mytube_icon_bg.png"))
+
+                    mm_v26 = os.path.join(res_root, "mipmap-anydpi-v26")
+                    os.makedirs(mm_v26, exist_ok=True)
+                    bad_png = os.path.join(mm_v26, "icon.png")
+                    if os.path.exists(bad_png):
+                        os.remove(bad_png)
+                    ad_xml = (
+                        '<?xml version="1.0" encoding="utf-8"?>\n'
+                        '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                        '    <background android:drawable="@drawable/mytube_icon_bg" />\n'
+                        '    <foreground android:drawable="@drawable/mytube_icon_fg" />\n'
+                        '</adaptive-icon>\n'
+                    )
+                    open(os.path.join(mm_v26, "icon.xml"), "w", encoding="utf-8").write(ad_xml)
+                    print(f"[PATCH] Installed Android adaptive icon XML in {mm_v26}/icon.xml", flush=True)
+            except Exception as e:
+                print(f"[PATCH] Skipped adaptive icon install in {dist}: {e}", flush=True)
+
+
 def patch_android_manifests():
     targets = set(glob.glob(".buildozer/android/platform/**/AndroidManifest.tmpl.xml", recursive=True))
     targets.update(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest.xml"))
@@ -298,6 +378,8 @@ def patch_android_manifests():
                 if 'android:allowBackup=' not in new_txt:
                     new_txt = new_txt.replace("<application ", '<application android:allowBackup="false" ', 1)
                 new_txt = re.sub(r'android:debuggable="true"', 'android:debuggable="false"', new_txt)
+                if mf.endswith('AndroidManifest.xml') and os.path.isfile(os.path.join(os.path.dirname(mf), 'res', 'mipmap-anydpi-v26', 'icon.xml')):
+                    new_txt = re.sub(r'android:icon="@[^"]+"', 'android:icon="@mipmap/icon"', new_txt, count=1)
                 _m_ic = re.search(r'android:icon="(@[^"{}]+)"', new_txt)
                 if _m_ic and 'android:roundIcon=' not in new_txt:
                     new_txt = new_txt.replace(f'android:icon="{_m_ic.group(1)}"', f'android:icon="{_m_ic.group(1)}" android:roundIcon="{_m_ic.group(1)}"', 1)
@@ -513,6 +595,7 @@ def _try_direct_gradle_with_stacktrace():
         return False
     dist_dir = os.path.dirname(gws[0])
     ensure_strings_xml()
+    ensure_styles_and_adaptive_icons()
     patch_android_manifests()
     patch_gradle_for_vlc()
     _tune_gradle_memory()
@@ -564,6 +647,7 @@ def main():
     install_req_sanitizer()
     ensure_libcxx_shared()
     ensure_strings_xml()
+    ensure_styles_and_adaptive_icons()
     patch_android_manifests()
     patch_gradle_for_vlc()
     cmd = ["buildozer", "-v", "android", "debug"]
@@ -573,6 +657,7 @@ def main():
         install_req_sanitizer()
         ensure_libcxx_shared()
         ensure_strings_xml()
+        ensure_styles_and_adaptive_icons()
         patch_android_manifests()
         patch_gradle_for_vlc()
         _tune_gradle_memory()
@@ -588,6 +673,7 @@ def main():
             print("[PATCH] Custom components missing in manifest after cold build - patching & repackaging...", flush=True)
             ensure_libcxx_shared()
             ensure_strings_xml()
+            ensure_styles_and_adaptive_icons()
             patch_android_manifests()
             patch_gradle_for_vlc()
             continue
@@ -596,6 +682,7 @@ def main():
         install_req_sanitizer()
         ensure_libcxx_shared()
         ensure_strings_xml()
+        ensure_styles_and_adaptive_icons()
         patch_android_manifests()
         patch_gradle_for_vlc()
     raise SystemExit(1)
