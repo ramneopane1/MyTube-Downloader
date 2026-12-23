@@ -179,6 +179,98 @@ def ensure_java17():
     else:
         print("[PATCH] WARNING: Java 17 not found!", flush=True)
 
+def _read_spec_app_meta():
+    title = "MyTube Downloader"
+    ver = "25.0"
+    presplash_col = "#FFFFFF"
+    try:
+        if os.path.exists("buildozer.spec"):
+            for ln in open("buildozer.spec", encoding="utf-8", errors="ignore"):
+                s = ln.strip()
+                if s.startswith("#") or "=" not in s:
+                    continue
+                k, v = [p.strip() for p in s.split("=", 1)]
+                if k == "title" and v:
+                    title = v
+                elif k == "version" and v:
+                    ver = v
+                elif k == "android.presplash_color" and v:
+                    presplash_col = v
+    except Exception:
+        pass
+    return title, ver, presplash_col
+
+
+def _xml_escape_str(s):
+    return (
+        str(s or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "\\'")
+    )
+
+
+def ensure_strings_xml():
+    title, ver, presplash_col = _read_spec_app_meta()
+    esc_title = _xml_escape_str(title)
+    esc_ver = _xml_escape_str(ver)
+    esc_col = _xml_escape_str(presplash_col)
+
+    # 1) Fix strings.tmpl.xml if p4a template lacks app_name
+    for tmpl in sorted(set(glob.glob(".buildozer/android/platform/**/strings.tmpl.xml", recursive=True))):
+        try:
+            raw = open(tmpl, encoding="utf-8", errors="ignore").read()
+            if "</resources>" in raw and 'name="app_name"' not in raw:
+                upd = raw.replace("</resources>", f'    <string name="app_name">{esc_title}</string>\n</resources>', 1)
+                open(tmpl, "w", encoding="utf-8").write(upd)
+                print(f"[PATCH] Added app_name to template {tmpl}", flush=True)
+        except Exception as e:
+            print(f"[PATCH] Skipped strings template {tmpl}: {e}", flush=True)
+
+    # 2) Ensure every Gradle dist has valid src/main/res/values/strings.xml with app_name
+    dists = sorted(set(glob.glob(".buildozer/android/platform/build-*/dists/*")))
+    for dist in dists:
+        if not os.path.isdir(dist):
+            continue
+        res_vals = os.path.join(dist, "src", "main", "res", "values")
+        os.makedirs(res_vals, exist_ok=True)
+        sp_path = os.path.join(res_vals, "strings.xml")
+        try:
+            if os.path.isfile(sp_path):
+                raw = open(sp_path, encoding="utf-8", errors="ignore").read()
+            else:
+                raw = ""
+            if "</resources>" not in raw:
+                new_xml = (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<resources>\n'
+                    f'    <string name="app_name">{esc_title}</string>\n'
+                    f'    <string name="private_version">{esc_ver}</string>\n'
+                    f'    <string name="presplash_color">{esc_col}</string>\n'
+                    '    <string name="urlScheme">kivy</string>\n'
+                    '</resources>\n'
+                )
+                open(sp_path, "w", encoding="utf-8").write(new_xml)
+                print(f"[PATCH] Created missing strings.xml with app_name in {sp_path}", flush=True)
+            else:
+                upd = raw
+                additions = []
+                if 'name="app_name"' not in upd:
+                    additions.append(f'    <string name="app_name">{esc_title}</string>')
+                if 'name="presplash_color"' not in upd:
+                    additions.append(f'    <string name="presplash_color">{esc_col}</string>')
+                if 'name="urlScheme"' not in upd:
+                    additions.append('    <string name="urlScheme">kivy</string>')
+                if additions:
+                    upd = upd.replace("</resources>", "\n".join(additions) + "\n</resources>", 1)
+                    open(sp_path, "w", encoding="utf-8").write(upd)
+                    print(f"[PATCH] Repaired strings.xml ({len(additions)} entry/entries) in {sp_path}", flush=True)
+        except Exception as e:
+            print(f"[PATCH] Skipped strings.xml {sp_path}: {e}", flush=True)
+
+
 def patch_android_manifests():
     targets = set(glob.glob(".buildozer/android/platform/**/AndroidManifest.tmpl.xml", recursive=True))
     targets.update(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest.xml"))
@@ -206,6 +298,9 @@ def patch_android_manifests():
                 if 'android:allowBackup=' not in new_txt:
                     new_txt = new_txt.replace("<application ", '<application android:allowBackup="false" ', 1)
                 new_txt = re.sub(r'android:debuggable="true"', 'android:debuggable="false"', new_txt)
+                _m_ic = re.search(r'android:icon="(@[^"{}]+)"', new_txt)
+                if _m_ic and 'android:roundIcon=' not in new_txt:
+                    new_txt = new_txt.replace(f'android:icon="{_m_ic.group(1)}"', f'android:icon="{_m_ic.group(1)}" android:roundIcon="{_m_ic.group(1)}"', 1)
                 for _p in ("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK", "android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT"):
                     if _p not in new_txt:
                         new_txt = new_txt.replace("<application", f'    <uses-permission android:name="{_p}" />\n    <application', 1)
@@ -417,6 +512,9 @@ def _try_direct_gradle_with_stacktrace():
     if not gws:
         return False
     dist_dir = os.path.dirname(gws[0])
+    ensure_strings_xml()
+    patch_android_manifests()
+    patch_gradle_for_vlc()
     _tune_gradle_memory()
     print(f"[PATCH] Running direct Gradle recovery with --stacktrace in {dist_dir}...", flush=True)
     dk = os.path.expanduser("~/.android/debug.keystore")
@@ -465,6 +563,7 @@ def main():
     repair_venvs()
     install_req_sanitizer()
     ensure_libcxx_shared()
+    ensure_strings_xml()
     patch_android_manifests()
     patch_gradle_for_vlc()
     cmd = ["buildozer", "-v", "android", "debug"]
@@ -473,6 +572,7 @@ def main():
         ensure_java17()
         install_req_sanitizer()
         ensure_libcxx_shared()
+        ensure_strings_xml()
         patch_android_manifests()
         patch_gradle_for_vlc()
         _tune_gradle_memory()
@@ -487,6 +587,7 @@ def main():
                 return
             print("[PATCH] Custom components missing in manifest after cold build - patching & repackaging...", flush=True)
             ensure_libcxx_shared()
+            ensure_strings_xml()
             patch_android_manifests()
             patch_gradle_for_vlc()
             continue
@@ -494,6 +595,7 @@ def main():
         repair_venvs()
         install_req_sanitizer()
         ensure_libcxx_shared()
+        ensure_strings_xml()
         patch_android_manifests()
         patch_gradle_for_vlc()
     raise SystemExit(1)
