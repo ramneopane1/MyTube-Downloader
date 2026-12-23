@@ -398,6 +398,45 @@ def ensure_styles_and_adaptive_icons():
                 print(f"[PATCH] Skipped adaptive icon install in {dist}: {e}", flush=True)
 
 
+def patch_sdl_activity_npe():
+    targets = set(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/java/org/libsdl/app/SDLActivity.java"))
+    targets.update(glob.glob(".buildozer/android/platform/build-*/build/bootstrap_builds/*/src/main/java/org/libsdl/app/SDLActivity.java"))
+    patched = 0
+    for sf in sorted(targets):
+        try:
+            src = open(sf, encoding="utf-8", errors="ignore").read()
+            new_src = src
+            if "mSurface != null && mSurface.mIsSurfaceReady" not in new_src:
+                new_src = re.sub(
+                    r"(?<!mSurface != null && )\bmSurface\.mIsSurfaceReady\b",
+                    "(mSurface != null && mSurface.mIsSurfaceReady)",
+                    new_src,
+                )
+            new_src = re.sub(
+                r"(?m)^([ \t]*)mSurface\.(handlePause|handleResume|enableSensor)\(([^;\n]*)\);",
+                r"\1if (mSurface != null) mSurface.\2(\3);",
+                new_src,
+            )
+            if new_src != src:
+                open(sf, "w", encoding="utf-8").write(new_src)
+                print(f"[PATCH] Added null-surface NPE guard in {sf}", flush=True)
+                patched += 1
+        except Exception as e:
+            print(f"[PATCH] Skipped SDLActivity {sf}: {e}", flush=True)
+    return patched
+
+
+def sdl_activity_has_npe_guard():
+    sfs = sorted(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/java/org/libsdl/app/SDLActivity.java"))
+    if not sfs:
+        return True
+    for sf in sfs:
+        src = open(sf, encoding="utf-8", errors="ignore").read()
+        if "mSurface != null && mSurface.mIsSurfaceReady" in src:
+            return True
+    return False
+
+
 def patch_android_manifests():
     targets = set(glob.glob(".buildozer/android/platform/**/AndroidManifest.tmpl.xml", recursive=True))
     targets.update(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/AndroidManifest.xml"))
@@ -643,6 +682,7 @@ def _try_direct_gradle_with_stacktrace():
     dist_dir = os.path.dirname(gws[0])
     ensure_strings_xml(allow_create=True)
     ensure_styles_and_adaptive_icons()
+    patch_sdl_activity_npe()
     patch_android_manifests()
     patch_gradle_for_vlc()
     _tune_gradle_memory()
@@ -695,6 +735,7 @@ def main():
     ensure_libcxx_shared()
     ensure_strings_xml()
     ensure_styles_and_adaptive_icons()
+    patch_sdl_activity_npe()
     patch_android_manifests()
     patch_gradle_for_vlc()
     cmd = ["buildozer", "-v", "android", "debug"]
@@ -705,22 +746,24 @@ def main():
         ensure_libcxx_shared()
         ensure_strings_xml()
         ensure_styles_and_adaptive_icons()
+        patch_sdl_activity_npe()
         patch_android_manifests()
         patch_gradle_for_vlc()
         _tune_gradle_memory()
         res = subprocess.run(cmd, env=os.environ.copy())
         if res.returncode != 0 and _try_direct_gradle_with_stacktrace():
-            if manifest_has_components() and apk_has_libcxx():
+            if manifest_has_components() and apk_has_libcxx() and sdl_activity_has_npe_guard():
                 print("[PATCH] Recovered APK via direct Gradle build!", flush=True)
                 return
         if res.returncode == 0:
-            if manifest_has_components() and apk_has_libcxx():
+            if manifest_has_components() and apk_has_libcxx() and sdl_activity_has_npe_guard():
                 print("[PATCH] Buildozer SUCCEEDED with all custom components!", flush=True)
                 return
             print("[PATCH] Custom components missing in manifest after cold build - patching & repackaging...", flush=True)
             ensure_libcxx_shared()
             ensure_strings_xml()
             ensure_styles_and_adaptive_icons()
+            patch_sdl_activity_npe()
             patch_android_manifests()
             patch_gradle_for_vlc()
             continue
@@ -730,6 +773,7 @@ def main():
         ensure_libcxx_shared()
         ensure_strings_xml()
         ensure_styles_and_adaptive_icons()
+        patch_sdl_activity_npe()
         patch_android_manifests()
         patch_gradle_for_vlc()
     raise SystemExit(1)
