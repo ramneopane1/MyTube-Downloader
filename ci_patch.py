@@ -356,7 +356,7 @@ def ensure_styles_and_adaptive_icons():
                         continue
                     for fn in sub_files:
                         low = fn.lower()
-                        if low in ("icon.png", "ic_launcher.png", "ic_launcher_round.png"):
+                        if low in ("icon.png", "ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
                             shutil.copy2(icon_src, os.path.join(sub_root, fn))
 
                 dr_nodpi = os.path.join(res_root, "drawable-nodpi")
@@ -368,6 +368,18 @@ def ensure_styles_and_adaptive_icons():
                 else:
                     _write_white_png_512(bg_dst)
 
+                dr_v26 = os.path.join(res_root, "drawable-v26")
+                os.makedirs(dr_v26, exist_ok=True)
+                inset_xml = (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<inset xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                    '    android:drawable="@drawable/mytube_icon_fg"\n'
+                    '    android:insetLeft="19dp"\n'
+                    '    android:insetRight="19dp"\n'
+                    '    android:insetTop="19dp"\n'
+                    '    android:insetBottom="19dp" />\n'
+                )
+                open(os.path.join(dr_v26, "mytube_icon_fg_inset.xml"), "w", encoding="utf-8").write(inset_xml)
                 mm_v26 = os.path.join(res_root, "mipmap-anydpi-v26")
                 os.makedirs(mm_v26, exist_ok=True)
                 bad_png = os.path.join(mm_v26, "icon.png")
@@ -377,7 +389,7 @@ def ensure_styles_and_adaptive_icons():
                     '<?xml version="1.0" encoding="utf-8"?>\n'
                     '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
                     '    <background android:drawable="@drawable/mytube_icon_bg" />\n'
-                    '    <foreground android:drawable="@drawable/mytube_icon_fg" />\n'
+                    '    <foreground android:drawable="@drawable/mytube_icon_fg_inset" />\n'
                     '</adaptive-icon>\n'
                 )
                 open(os.path.join(mm_v26, "icon.xml"), "w", encoding="utf-8").write(ad_xml)
@@ -414,7 +426,7 @@ def patch_android_manifests():
                     new_txt = new_txt.replace("<application ", '<application android:allowBackup="false" ', 1)
                 new_txt = re.sub(r'android:debuggable="true"', 'android:debuggable="false"', new_txt)
                 if mf.endswith('AndroidManifest.xml') and os.path.isfile(os.path.join(os.path.dirname(mf), 'res', 'mipmap-anydpi-v26', 'icon.xml')):
-                    new_txt = re.sub(r'android:icon="@[^"]+"', 'android:icon="@mipmap/icon"', new_txt, count=1)
+                    new_txt = re.sub(r'android:icon="@[^"]+"', 'android:icon="@mipmap/icon"', new_txt)
                 _m_ic = re.search(r'android:icon="(@[^"{}]+)"', new_txt)
                 if _m_ic and 'android:roundIcon=' not in new_txt:
                     new_txt = new_txt.replace(f'android:icon="{_m_ic.group(1)}"', f'android:icon="{_m_ic.group(1)}" android:roundIcon="{_m_ic.group(1)}"', 1)
