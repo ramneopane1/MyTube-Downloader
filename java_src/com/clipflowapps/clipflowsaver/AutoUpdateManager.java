@@ -170,10 +170,10 @@ public class AutoUpdateManager {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
-                return "26.1";
+                return "26.2";
             }
         } catch (Throwable ignored) {}
-        return "26.1";
+        return "26.2";
     }
 
     private static List<Integer> parseNums(String s) {

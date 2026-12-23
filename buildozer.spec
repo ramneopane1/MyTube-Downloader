@@ -9,7 +9,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
 source.exclude_dirs = scripts,__pycache__,.github,.git,bin,tests,venv
 source.exclude_patterns = ci_patch.py,track_build.py,PROJECT_MAP.txt,GEMINI.md,README.md,*.pyc,*.bak,*.log
-version = 26.1
+version = 26.2
 requirements = python3,kivy,yt-dlp,certifi,urllib3,charset-normalizer==2.1.1,pyjnius
 orientation = portrait
 fullscreen = 0

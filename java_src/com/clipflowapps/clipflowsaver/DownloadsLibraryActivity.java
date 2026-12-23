@@ -341,6 +341,8 @@ public class DownloadsLibraryActivity extends Activity {
         tabsScroll.setHorizontalScrollBarEnabled(false);
         tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabsRow.setBaselineAligned(false);
+        tabsRow.setGravity(Gravity.CENTER_VERTICAL);
 
         btnDownloading = makeTabBtn("Downloading", TAB_DOWNLOADING);
         btnAll = makeTabBtn("All", TAB_ALL);
@@ -356,7 +358,7 @@ public class DownloadsLibraryActivity extends Activity {
         addTab(tabsRow, btnPho, true);
         addTab(tabsRow, btnPdf, true);
         tabsScroll.addView(tabsRow, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(tabsScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+        root.addView(tabsScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
 
         binBar = new LinearLayout(this);
         binBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -747,8 +749,17 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private void addTab(LinearLayout row, Button b, boolean leftMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-        if (leftMargin) lp.setMargins(dp(5), 0, 0, 0);
+        b.setSingleLine(true);
+        b.setMaxLines(1);
+        b.setEllipsize(null);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(14), 0, dp(14), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        if (leftMargin) lp.setMargins(dp(6), 0, 0, 0);
         row.addView(b, lp);
     }
 

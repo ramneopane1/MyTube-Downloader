@@ -737,6 +737,7 @@ public class YMusicDownloadSheet {
                 local.pct = 1;
                 local.chId = chId;
                 if (!jobKey.isEmpty()) sBridgeJobs.put(jobKey, local);
+            DownloadKeepAliveService.acquireTransferLocks(ctx);
                 postActiveNotif(ctx, nm, local);
 
                 int pollErrs = 0;

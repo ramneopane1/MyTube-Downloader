@@ -162,6 +162,8 @@ jobs:
                       open(bg_path, "w", encoding="utf-8").write(bg_patched)
                       rebuilt = True
           for root, _, files in os.walk(".buildozer"):
+              if "/build/" in root.replace("\\", "/"):
+                  continue
               for fn in files:
                   if fn in ("AndroidManifest.xml", "AndroidManifest.tmpl.xml"):
                       p = os.path.join(root, fn)
@@ -176,7 +178,19 @@ jobs:
               if rebuilt:
                   for gw in glob.glob(".buildozer/android/platform/build-*/dists/*/gradlew"):
                       dist_dir = os.path.dirname(gw)
-                      subprocess.run(["bash", "./gradlew", "assembleDebug", "-x", "lintVitalDebug"], cwd=dist_dir, check=True)
+                      for _stale in (
+                          os.path.join(dist_dir, "build/intermediates/incremental/packageDebug"),
+                          os.path.join(dist_dir, "build/outputs/apk/debug"),
+                      ):
+                          shutil.rmtree(_stale, ignore_errors=True)
+                      _dk = os.path.expanduser("~/.android/debug.keystore")
+                      if os.path.exists(_dk):
+                          try: os.remove(_dk)
+                          except Exception: pass
+                      _r1 = subprocess.run(["bash", "./gradlew", "assembleDebug", "--no-daemon", "--stacktrace", "-x", "lintVitalDebug"], cwd=dist_dir)
+                      if _r1.returncode != 0:
+                          print("[ENFORCE] Incremental packageDebug failed; retrying with clean assembleDebug...", flush=True)
+                          subprocess.run(["bash", "./gradlew", "clean", "assembleDebug", "--no-daemon", "--stacktrace", "-x", "lintVitalDebug"], cwd=dist_dir, check=True)
                       built = glob.glob(os.path.join(dist_dir, "build/outputs/apk/debug/*.apk"))
                       if built:
                           for dst in glob.glob("bin/*.apk"):
@@ -207,7 +221,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v26.1.apk"
+          OUT_APK="bin/MyTube_v26.2.apk"
           "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
             "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
@@ -225,7 +239,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v26.1"
+          TAG="v26.2"
           REL_APK="bin/MyTube_${TAG}.apk"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true

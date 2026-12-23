@@ -34,6 +34,62 @@ public class DownloadKeepAliveService extends Service {
     private static final java.util.Map<Integer, String> sLastNotifSig = new java.util.concurrent.ConcurrentHashMap<>();
     private static final int JOB_NOTIF_BASE = 1000;
 
+    private static final Object LOCK_SYNC = new Object();
+    private static android.os.PowerManager.WakeLock sWakeLock = null;
+    private static android.net.wifi.WifiManager.WifiLock sWifiLock = null;
+
+    public static void acquireTransferLocks(Context ctx) {
+        if (ctx == null) return;
+        Context app = ctx.getApplicationContext();
+        if (app == null) app = ctx;
+        synchronized (LOCK_SYNC) {
+            try {
+                if (sWakeLock == null) {
+                    android.os.PowerManager pm = (android.os.PowerManager) app.getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) {
+                        sWakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "MyTube:DownloadWakeLock");
+                        sWakeLock.setReferenceCounted(false);
+                    }
+                }
+                if (sWakeLock != null && !sWakeLock.isHeld()) {
+                    sWakeLock.acquire(4L * 60L * 60L * 1000L);
+                }
+            } catch (Throwable ignored) {}
+            try {
+                if (sWifiLock == null) {
+                    android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) app.getSystemService(Context.WIFI_SERVICE);
+                    if (wm != null) {
+                        int mode = (Build.VERSION.SDK_INT >= 29)
+                            ? android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                            : android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                        sWifiLock = wm.createWifiLock(mode, "MyTube:DownloadWifiLock");
+                        sWifiLock.setReferenceCounted(false);
+                    }
+                }
+                if (sWifiLock != null && !sWifiLock.isHeld()) {
+                    sWifiLock.acquire();
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void releaseTransferLocks(boolean force) {
+        synchronized (LOCK_SYNC) {
+            if (!force) {
+                int activeMain = sLastJobMeta.size();
+                int activeYm = 0;
+                try { activeYm = YMusicDownloadSheet.getActiveCount(); } catch (Throwable ignored) {}
+                if (activeMain > 0 || activeYm > 0) return;
+            }
+            try {
+                if (sWifiLock != null && sWifiLock.isHeld()) sWifiLock.release();
+            } catch (Throwable ignored) {}
+            try {
+                if (sWakeLock != null && sWakeLock.isHeld()) sWakeLock.release();
+            } catch (Throwable ignored) {}
+        }
+    }
+
     @Override public IBinder onBind(Intent intent) { return null; }
 
     private static void ensureChannels(Context ctx, NotificationManager nm) {
@@ -304,6 +360,7 @@ public class DownloadKeepAliveService extends Service {
 
     public static void notifyJobProgress(Context ctx, int jobId, String title, String text, int progress) {
         if (ctx == null) return;
+        acquireTransferLocks(ctx);
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
@@ -355,6 +412,7 @@ public class DownloadKeepAliveService extends Service {
             sLastNotifSig.remove(Integer.valueOf(jobId));
         if (sFgJobId == jobId) sFgJobId = -1;
         if (nm != null) nm.cancel(JOB_NOTIF_BASE + jobId);
+        releaseTransferLocks(false);
         } catch (Exception ignored) {}
     }
 
@@ -489,6 +547,7 @@ public class DownloadKeepAliveService extends Service {
     @Override public void onDestroy() {
         sLastJobNotifId = 0; sLastJobNotif = null; try { if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true); } catch (Exception ignored) {}
         sInstance = null; sFgJobId = -1; sFgStarted = false; sLastNotifSig.clear();
+        releaseTransferLocks(true);
         super.onDestroy();
     }
 
@@ -496,6 +555,7 @@ public class DownloadKeepAliveService extends Service {
     public void onCreate() {
         super.onCreate();
         ensureForegroundSafe();
+        acquireTransferLocks(this);
     }
 
     private void ensureForegroundSafe() {
