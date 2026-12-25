@@ -229,7 +229,6 @@ public class ThemeSyncManager {
                 }
             }
         }
-        if (!isGroup) v.setTag(TAG_THEMED_STATE, Integer.valueOf(stateSig));
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
@@ -438,6 +437,7 @@ public class ThemeSyncManager {
             }
         }
 
+        if (!isGroup) v.setTag(TAG_THEMED_STATE, Integer.valueOf(stateSig));
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
