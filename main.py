@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v26.8_click_guard]
+            try:  # [v26.9_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -625,14 +625,7 @@ class AccentPaletteBar(_ThemeWidgetBase):
 
 
 # --- MYTUBE_FLAGSHIP_UI_V266_START ---
-try:
-    from kivy.uix.button import Button as _FlagshipBtnBase
-except Exception:
-    _FlagshipBtnBase = _ThemeWidgetBase
-
 class FlagshipTileCard(_FlagshipBtnBase):
-    # Material 3 native-v2 style Explore Tools tile card (subclasses Kivy Button for 1-tap & 3-finger safety)
-
     def __init__(self, card_title="", card_sub="", icon_kind="download", badge_rgb=(0.98, 0.45, 0.09), **kwargs):
         self._card_title = str(card_title or kwargs.get("text") or "")
         self._card_sub = str(card_sub or "")
@@ -645,6 +638,7 @@ class FlagshipTileCard(_FlagshipBtnBase):
         self._title_col = (0.95, 0.96, 0.99, 1.0)
         self._sub_col = (0.58, 0.64, 0.72, 1.0)
         self._ui_ready = False
+        self._tx = None
 
         kwargs.setdefault("text", self._card_title)
         kwargs["background_normal"] = ""
@@ -677,7 +671,7 @@ class FlagshipTileCard(_FlagshipBtnBase):
         self.add_widget(self._title_lbl)
         self.add_widget(self._sub_lbl)
         self._ui_ready = True
-        self.bind(pos=self._redraw_card, size=self._redraw_card, state=self._redraw_card)
+        self.bind(pos=self._sync_pos_only, size=self._redraw_card, state=self._redraw_card)
         self._redraw_card()
 
     def on_color(self, inst, val):
@@ -759,72 +753,95 @@ class FlagshipTileCard(_FlagshipBtnBase):
             Line(points=[cx - r * 0.32, cy + r * 0.06, cx, cy - r * 0.26, cx + r * 0.32, cy + r * 0.06], width=dp(1.75), cap="round")
             Line(points=[cx - r * 0.55, cy - r * 0.52, cx + r * 0.55, cy - r * 0.52], width=dp(1.75), cap="round")
 
+    def _sync_pos_only(self, *_):
+        if not getattr(self, "_ui_ready", False):
+            return
+        try:
+            if self._tx is not None:
+                self._tx.xy = (float(self.x), float(self.y))
+            pad_x = dp(13)
+            pad_y = dp(11)
+            self._title_lbl.pos = (float(self.x) + pad_x, float(self.y) + pad_y + dp(17))
+            self._sub_lbl.pos = (float(self.x) + pad_x, float(self.y) + pad_y)
+        except Exception:
+            pass
+
     def _redraw_card(self, *_):
         if not getattr(self, "_ui_ready", False) or self.width < 20 or self.height < 20:
             return
         try:
-            from kivy.graphics import Color, RoundedRectangle, Line
+            from kivy.graphics import Color, RoundedRectangle, Line, PushMatrix, PopMatrix, Translate
             self.canvas.before.clear()
             pad_x = dp(13)
             pad_y = dp(11)
             rad = dp(16)
+            w = float(self.width)
+            h = float(self.height)
             bg = self._card_bg_down if self.state == "down" else self._card_bg
             brgb = self._badge_rgb
             badge_bg_a = 0.14 if self._is_light_ui else 0.18
             badge_sz = dp(34)
-            bx = float(self.x) + pad_x
-            by = float(self.top) - pad_y - badge_sz
+            bx = pad_x
+            by = h - pad_y - badge_sz
 
             with self.canvas.before:
+                PushMatrix()
+                self._tx = Translate(float(self.x), float(self.y))
                 Color(*bg)
-                RoundedRectangle(pos=self.pos, size=self.size, radius=[rad])
+                RoundedRectangle(pos=(0, 0), size=(w, h), radius=[rad])
                 Color(*self._card_border)
-                Line(rounded_rectangle=(self.x, self.y, max(1, self.width), max(1, self.height), rad), width=dp(1.05))
+                Line(rounded_rectangle=(0, 0, max(1.0, w), max(1.0, h), rad), width=dp(1.05))
                 Color(brgb[0], brgb[1], brgb[2], badge_bg_a)
                 RoundedRectangle(pos=(bx, by), size=(badge_sz, badge_sz), radius=[dp(10)])
                 self._draw_vector_icon(bx + badge_sz * 0.5, by + badge_sz * 0.5, badge_sz * 0.34, brgb)
+                PopMatrix()
 
-            inner_w = max(dp(40), float(self.width) - pad_x * 2.0)
-            self._title_lbl.pos = (float(self.x) + pad_x, float(self.y) + pad_y + dp(17))
+            inner_w = max(dp(40), w - pad_x * 2.0)
             self._title_lbl.size = (inner_w, dp(20))
             self._title_lbl.text_size = self._title_lbl.size
-
-            self._sub_lbl.pos = (float(self.x) + pad_x, float(self.y) + pad_y)
             self._sub_lbl.size = (inner_w, dp(16))
             self._sub_lbl.text_size = self._sub_lbl.size
+            self._sync_pos_only()
         except Exception:
             pass
 
 
 class FlagshipHeroBadge(_ThemeWidgetBase):
-    # Tinted lightning badge inside Quick Download hero card
     def __init__(self, accent_rgba=(0.976, 0.451, 0.086, 1.0), is_light_ui=False, **kwargs):
         super().__init__(**kwargs)
         self._accent = accent_rgba
         self._is_light = bool(is_light_ui)
-        self.bind(pos=self._redraw, size=self._redraw)
+        self._tx = None
+        self.bind(pos=self._sync_pos, size=self._redraw)
 
     def set_style(self, accent_rgba, is_light_ui=False):
         self._accent = accent_rgba
         self._is_light = bool(is_light_ui)
         self._redraw()
 
+    def _sync_pos(self, *_):
+        if self._tx is not None:
+            self._tx.xy = (float(self.x), float(self.y))
+
     def _redraw(self, *_):
         if self.width < 12 or self.height < 12:
             return
         try:
-            from kivy.graphics import Color, RoundedRectangle, Triangle
+            from kivy.graphics import Color, RoundedRectangle, Triangle, PushMatrix, PopMatrix, Translate
             self.canvas.clear()
             r, g, b = self._accent[0], self._accent[1], self._accent[2]
-            cx = float(self.x) + float(self.width) * 0.5
-            cy = float(self.y) + float(self.height) * 0.5
-            sz = min(float(self.width), float(self.height)) * 0.32
+            w, h = float(self.width), float(self.height)
+            cx, cy = w * 0.5, h * 0.5
+            sz = min(w, h) * 0.32
             with self.canvas:
+                PushMatrix()
+                self._tx = Translate(float(self.x), float(self.y))
                 Color(r, g, b, 0.14 if self._is_light else 0.20)
-                RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(11)])
+                RoundedRectangle(pos=(0, 0), size=(w, h), radius=[dp(11)])
                 Color(r, g, b, 1.0)
                 Triangle(points=[cx + sz * 0.15, cy + sz * 0.95, cx - sz * 0.65, cy - sz * 0.05, cx + sz * 0.08, cy - sz * 0.05])
                 Triangle(points=[cx - sz * 0.15, cy - sz * 0.95, cx + sz * 0.65, cy + sz * 0.05, cx - sz * 0.08, cy + sz * 0.05])
+                PopMatrix()
         except Exception:
             pass
 # --- MYTUBE_FLAGSHIP_UI_V266_END ---
@@ -4815,7 +4832,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="26.8"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="26.9"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4839,7 +4856,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "26.8")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "26.9")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -6300,7 +6317,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "26.8.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "26.9.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -6376,7 +6393,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v26.8: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v26.9: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -8065,8 +8082,8 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v26.8"
-        outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
+        self.title = "MyTube Downloader v26.9"
+        outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
             mh = float(getattr(root, "minimum_height", 0) or 0)
@@ -8088,7 +8105,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v26.8", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v26.9", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8248,7 +8265,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v26.8", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v26.9", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -8410,7 +8427,12 @@ class MyTubeApp(App):
                     sp.edit().putInt('ytm_bridge_port', int(port)).commit()
                 except Exception:
                     pass
+            _now_t = time.time()
+            if _now_t - float(getattr(self, '_last_yt_hub_ts', 0.0)) < 0.65:
+                return
+            self._last_yt_hub_ts = _now_t
             it = Intent(act, HubCls)
+            it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
             it.putExtra('ytm_bridge_port', int(port))
             act.startActivity(it)
         except Exception as e:
@@ -8707,7 +8729,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v26.8"
+                ver_s = "v26.9"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -9660,7 +9682,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(26.8, _ov_watchdog)
+            _t = _ov_th.Timer(26.9, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t

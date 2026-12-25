@@ -28,6 +28,9 @@ public class ThemeSyncManager {
     public static final String KEY_MODE = "mode";
     public static final String KEY_ACCENT = "accent";
     private static final int TAG_STROKE_ADDED = 0x5A17E101;
+    private static final int TAG_THEMED_STATE = 0x5A17E102;
+    private static final int COL_OBSIDIAN_BG = 0xFF0D1017;
+    private static final int COL_OBSIDIAN_CARD = 0xFF161B26;
 
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
@@ -226,6 +229,7 @@ public class ThemeSyncManager {
                 }
             }
         }
+        if (!isGroup) v.setTag(TAG_THEMED_STATE, Integer.valueOf(stateSig));
         if (v instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) v;
             for (int i = 0; i < vg.getChildCount(); i++) {
@@ -291,8 +295,8 @@ public class ThemeSyncManager {
         }
         if (!isLight(ctx)) {
             /* FLAGSHIP_DARK_OBSIDIAN_V266 */
-            if (rgb == 0x10141C || rgb == 0x111318 || rgb == 0x141414 || rgb == 0x0F1218) return Color.parseColor("#0D1017");
-            if (rgb == 0x1A1E26 || rgb == 0x1C2331 || rgb == 0x161A22 || rgb == 0x1E2430) return Color.parseColor("#161B26");
+            if (rgb == 0x10141C || rgb == 0x111318 || rgb == 0x141414 || rgb == 0x0F1218) return COL_OBSIDIAN_BG;
+            if (rgb == 0x1A1E26 || rgb == 0x1C2331 || rgb == 0x161A22 || rgb == 0x1E2430) return COL_OBSIDIAN_CARD;
             return color;
         }
         if (rgb == 0x000000) return color;
@@ -320,10 +324,15 @@ public class ThemeSyncManager {
         syncSystemBars(act);
         applyUniversalTree(root, act);
         try {
+            final long[] lastPassMs = new long[]{0L};
             root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override
                 public boolean onPreDraw() {
-                    applyUniversalTree(root, act);
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now - lastPassMs[0] >= 250L) {
+                        lastPassMs[0] = now;
+                        applyUniversalTree(root, act);
+                    }
                     return true;
                 }
             });
@@ -349,6 +358,10 @@ public class ThemeSyncManager {
         if (v == null || v.getVisibility() == View.GONE) return;
         if (v instanceof ImageView || v instanceof VideoView) return;
 
+        final int stateSig = (light ? 1 : 0) ^ (acc << 1);
+        boolean isGroup = (v instanceof ViewGroup);
+        boolean alreadyStyled = (!isGroup) && Integer.valueOf(stateSig).equals(v.getTag(TAG_THEMED_STATE));
+        if (alreadyStyled) return;
         boolean nowMediaBox = inMediaBox || isMediaThumbnailBox(v);
         boolean hasColoredOwnBg = false;
         boolean hasLightOwnBg = false;
