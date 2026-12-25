@@ -2,6 +2,8 @@ package com.clipflowapps.clipflowsaver;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.MutableContextWrapper;
+import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -333,6 +335,86 @@ public class YouTubeBetaController {
     private volatile String currentTitle = "YouTube Video";
     private volatile String currentAuthor = "YouTube";
 
+    // === PRO WARM WEBVIEW POOL (Zero-Latency Instant Open + Zero Activity Leak) ===
+    private static volatile WebView sWarmWebView = null;
+    private static volatile MutableContextWrapper sWarmCtx = null;
+    private static volatile boolean sWarmLoaded = false;
+
+    public static void prewarm(final Context ctx) {
+        if (ctx == null || sWarmWebView != null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (sWarmWebView != null) return;
+            try {
+                MutableContextWrapper mcw = new MutableContextWrapper(appCtx);
+                WebView wv = new WebView(mcw);
+                wv.setBackgroundColor(Color.WHITE);
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setDatabaseEnabled(true);
+                ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+                ws.setMediaPlaybackRequiresUserGesture(false);
+                ws.setUseWideViewPort(true);
+                ws.setLoadWithOverviewMode(true);
+                ws.setUserAgentString(MOBILE_UA);
+                if (Build.VERSION.SDK_INT >= 21) {
+                    ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+                }
+                if (Build.VERSION.SDK_INT >= 26) {
+                    try { wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); } catch (Throwable ignored) {}
+                }
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(wv, true);
+                wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                        if (Build.VERSION.SDK_INT >= 21 && request != null && request.getUrl() != null) {
+                            String u = request.getUrl().toString().toLowerCase();
+                            for (String pat : AD_BLOCK_PATTERNS) {
+                                if (u.contains(pat)) {
+                                    return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream("".getBytes(StandardCharsets.UTF_8)));
+                                }
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        sWarmLoaded = true;
+                        try { view.evaluateJavascript(INJECT_JS, null); } catch (Throwable ignored) {}
+                    }
+                });
+                sWarmCtx = mcw;
+                sWarmWebView = wv;
+                wv.loadUrl("https://m.youtube.com");
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private WebView acquireOrCreateWebView() {
+        WebView wv = sWarmWebView;
+        if (wv != null && sWarmCtx != null) {
+            try {
+                sWarmCtx.setBaseContext(act);
+                if (wv.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) wv.getParent()).removeView(wv);
+                }
+                wv.onResume();
+                wv.resumeTimers();
+                return wv;
+            } catch (Throwable ignored) {}
+        }
+        MutableContextWrapper mcw = new MutableContextWrapper(act);
+        WebView fresh = new WebView(mcw);
+        sWarmCtx = mcw;
+        sWarmWebView = fresh;
+        sWarmLoaded = false;
+        return fresh;
+    }
+    // === END PRO WARM WEBVIEW POOL ===
+
     public YouTubeBetaController(Activity act, int bridgePort) {
         this.act = act;
         this.bridgePort = bridgePort;
@@ -505,7 +587,7 @@ public class YouTubeBetaController {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        webView = new WebView(act);
+        webView = acquireOrCreateWebView();
         webView.setBackgroundColor(Color.WHITE);
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -646,6 +728,7 @@ public class YouTubeBetaController {
             progressBar.setProgressTintList(ColorStateList.valueOf(0xFFFF0000));
             progressBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x22000000));
         }
+        progressBar.setVisibility(sWarmLoaded ? View.GONE : View.VISIBLE);
         mainContainer.addView(progressBar, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(2), Gravity.TOP
         ));
@@ -703,7 +786,14 @@ public class YouTubeBetaController {
         ));
 
         act.setContentView(root);
-        webView.loadUrl("https://m.youtube.com/");
+        /* SKIP_WARM_RELOAD_V268 */
+        String _curU = webView.getUrl();
+        if (!sWarmLoaded || _curU == null || !_curU.contains("youtube.com")) {
+            webView.loadUrl("https://m.youtube.com");
+        } else {
+            if (progressBar != null) progressBar.setVisibility(View.GONE);
+            try { webView.evaluateJavascript(INJECT_JS, null); } catch (Throwable ignored) {}
+        }
     }
 
     private void exitFullscreen() {
@@ -759,7 +849,15 @@ public class YouTubeBetaController {
                     }
                 } catch (Throwable ignored) {}
                 webView.removeAllViews();
-                webView.destroy();
+                /* PARK_WARM_WEBVIEW_V268 */
+                pauseWebViewVideo();
+                webView.onPause();
+                if (webView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) webView.getParent()).removeView(webView);
+                }
+                if (sWarmCtx != null) sWarmCtx.setBaseContext(act.getApplicationContext());
+                sWarmWebView = webView;
+                sWarmLoaded = (webView.getUrl() != null && webView.getUrl().contains("youtube.com"));
                 webView = null;
             }
         } catch (Throwable ignored) {}

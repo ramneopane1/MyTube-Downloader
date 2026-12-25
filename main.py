@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v26.7_click_guard]
+            try:  # [v26.8_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -4815,7 +4815,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="26.7"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="26.8"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4839,7 +4839,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "26.7")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "26.8")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -6300,7 +6300,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "26.7.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "26.8.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -6376,7 +6376,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v26.7: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v26.8: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -8065,7 +8065,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v26.7"
+        self.title = "MyTube Downloader v26.8"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8088,7 +8088,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v26.7", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v26.8", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8248,7 +8248,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v26.7", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v26.8", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -8284,6 +8284,14 @@ class MyTubeApp(App):
             _ThWin.bind(focus=lambda _w, val: Clock.schedule_once(lambda *_: self._refresh_system_theme_if_needed(True), 0.05) if val else None)
         except Exception:
             pass
+        def _prewarm_yt_beta_webview(*_):
+            try:
+                if ANDROID_READY and PythonActivity.mActivity is not None:
+                    from jnius import autoclass as _pw_ac
+                    _pw_ac('com.clipflowapps.clipflowsaver.YouTubeBetaController').prewarm(PythonActivity.mActivity)
+            except Exception:
+                pass
+        Clock.schedule_once(_prewarm_yt_beta_webview, 1.5)
         return outer_scroll
 
 
@@ -8378,14 +8386,18 @@ class MyTubeApp(App):
 
     def open_ymusic_online_hub(self, yt_beta=False):
         try:
-            _bp = _start_ytm_socket_bridge()
-            if _bp:
-                from jnius import autoclass as _h_ac
-                _h_ac('com.clipflowapps.clipflowsaver.ProAudioPlayer').setYtmBridgePort(None, int(_bp))
-        except Exception:
-            pass
-        try:
-            port = _start_ytm_socket_bridge()
+            port = int(_YTM_SOCK_PORT or 0)
+            if not port:
+                if yt_beta:
+                    threading.Thread(target=_start_ytm_socket_bridge, daemon=True).start()
+                else:
+                    port = int(_start_ytm_socket_bridge() or 0)
+            if port:
+                try:
+                    from jnius import autoclass as _h_ac
+                    _h_ac('com.clipflowapps.clipflowsaver.ProAudioPlayer').setYtmBridgePort(None, int(port))
+                except Exception:
+                    pass
             from jnius import autoclass
             PythonActivity = autoclass('org.kivy.android.PythonActivity')
             Intent = autoclass('android.content.Intent')
@@ -8695,7 +8707,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v26.7"
+                ver_s = "v26.8"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -9648,7 +9660,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(26.7, _ov_watchdog)
+            _t = _ov_th.Timer(26.8, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
