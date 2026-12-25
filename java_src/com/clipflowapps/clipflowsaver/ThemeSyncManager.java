@@ -116,31 +116,31 @@ public class ThemeSyncManager {
     }
 
     public static int bgColor(Context ctx) {
-        return isLight(ctx) ? Color.parseColor("#F5F6FA") : Color.parseColor("#10141C");
+        return isLight(ctx) ? Color.parseColor("#F6F8FC") : Color.parseColor("#0D1017");
     }
 
     public static int headerColor(Context ctx) {
-        return isLight(ctx) ? Color.parseColor("#FFFFFF") : Color.parseColor("#1A1E26");
+        return isLight(ctx) ? Color.parseColor("#FFFFFF") : Color.parseColor("#121722");
     }
 
     public static int cardColor(Context ctx) {
-        return isLight(ctx) ? Color.parseColor("#FFFFFF") : Color.parseColor("#1C2331");
+        return isLight(ctx) ? Color.parseColor("#FFFFFF") : Color.parseColor("#161B26");
     }
 
     public static int cardBorderColor(Context ctx) {
-        return isLight(ctx) ? Color.parseColor("#DCE2EC") : Color.parseColor("#2D3444");
+        return isLight(ctx) ? Color.parseColor("#E2E8F0") : Color.parseColor("#262E3F");
     }
 
     public static int inputBgColor(Context ctx) {
-        return isLight(ctx) ? Color.parseColor("#FFFFFF") : Color.parseColor("#171E2B");
+        return isLight(ctx) ? Color.parseColor("#FFFFFF") : Color.parseColor("#111622");
     }
 
     public static int textPrimary(Context ctx) {
-        return isLight(ctx) ? Color.parseColor("#141821") : Color.WHITE;
+        return isLight(ctx) ? Color.parseColor("#0F172A") : Color.parseColor("#F3F6FC");
     }
 
     public static int textSecondary(Context ctx) {
-        return isLight(ctx) ? Color.parseColor("#556274") : Color.parseColor("#9FB0C3");
+        return isLight(ctx) ? Color.parseColor("#64748B") : Color.parseColor("#94A3B8");
     }
 
     public static String mapSurfaceHex(Context ctx, String hex) {
@@ -150,7 +150,7 @@ public class ThemeSyncManager {
             return getAccentHex(ctx);
         }
         if (!isLight(ctx)) return hex;
-        if ("#111318".equals(u) || "#10141C".equals(u) || "#141414".equals(u)) return "#F5F6FA";
+        if ("#111318".equals(u) || "#10141C".equals(u) || "#141414".equals(u)) return "#F6F8FC";
         if ("#1A1E26".equals(u) || "#1C2331".equals(u) || "#161A22".equals(u) || "#1E2430".equals(u)) return "#FFFFFF";
         if ("#1E1A16".equals(u) || "#261D15".equals(u) || "#2E2216".equals(u)) return String.format("#%06X", (0xFFFFFF & getAccentSoftBg(ctx)));
         if ("#232938".equals(u) || "#252B3B".equals(u) || "#202634".equals(u)) return "#EEF2F7";
@@ -164,7 +164,7 @@ public class ThemeSyncManager {
             return getAccentHex(ctx);
         }
         if (!isLight(ctx)) return hex;
-        if ("#2D3444".equals(u) || "#323A4C".equals(u) || "#3B4252".equals(u)) return "#DCE2EC";
+        if ("#2D3444".equals(u) || "#323A4C".equals(u) || "#3B4252".equals(u)) return "#E2E8F0";
         return hex;
     }
 
@@ -289,7 +289,12 @@ public class ThemeSyncManager {
         if (isOrangeAccentRgb(rgb)) {
             return getAccentColor(ctx);
         }
-        if (!isLight(ctx)) return color;
+        if (!isLight(ctx)) {
+            /* FLAGSHIP_DARK_OBSIDIAN_V266 */
+            if (rgb == 0x10141C || rgb == 0x111318 || rgb == 0x141414 || rgb == 0x0F1218) return Color.parseColor("#0D1017");
+            if (rgb == 0x1A1E26 || rgb == 0x1C2331 || rgb == 0x161A22 || rgb == 0x1E2430) return Color.parseColor("#161B26");
+            return color;
+        }
         if (rgb == 0x000000) return color;
         int r = (rgb >> 16) & 0xFF;
         int g = (rgb >> 8) & 0xFF;
@@ -329,7 +334,7 @@ public class ThemeSyncManager {
         if (root == null || ctx == null) return;
         boolean light = isLight(ctx);
         String accKey = getAccentKey(ctx);
-        if (!light && "orange".equals(accKey)) return;
+        /* FLAGSHIP_DARK_OBSIDIAN_V266: always sync obsidian dark surfaces too */
         int pri = textPrimary(ctx);
         int sec = textSecondary(ctx);
         int acc = getAccentColor(ctx);

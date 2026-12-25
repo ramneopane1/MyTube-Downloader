@@ -185,7 +185,7 @@ if OVERLAY_READY:
         def __init__(self, cb): super().__init__(); self.cb = cb
         @java_method("(Landroid/view/View;)V")
         def onClick(self, view):
-            try:  # [v26.5_click_guard]
+            try:  # [v26.6_click_guard]
                 try: self.cb()
                 except Exception: pass
 
@@ -622,6 +622,206 @@ class AccentPaletteBar(_ThemeWidgetBase):
                         Line(circle=(cx, cy, dr + dp(2.3)), width=dp(1.45))
         except Exception:
             pass
+
+
+# --- MYTUBE_FLAGSHIP_UI_V266_START ---
+class FlagshipTileCard(Button):
+    # Material 3 native-v2 style Explore Tools tile card (subclasses Kivy Button for 1-tap & 3-finger safety)
+
+    def __init__(self, card_title="", card_sub="", icon_kind="download", badge_rgb=(0.98, 0.45, 0.09), **kwargs):
+        self._card_title = str(card_title or kwargs.get("text") or "")
+        self._card_sub = str(card_sub or "")
+        self._icon_kind = str(icon_kind or "download")
+        self._badge_rgb = tuple(badge_rgb)
+        self._is_light_ui = False
+        self._card_bg = (0.086, 0.106, 0.149, 1.0)
+        self._card_bg_down = (0.125, 0.155, 0.215, 1.0)
+        self._card_border = (0.149, 0.180, 0.247, 1.0)
+        self._title_col = (0.95, 0.96, 0.99, 1.0)
+        self._sub_col = (0.58, 0.64, 0.72, 1.0)
+        self._ui_ready = False
+
+        kwargs.setdefault("text", self._card_title)
+        kwargs["background_normal"] = ""
+        kwargs["background_down"] = ""
+        kwargs["background_disabled_normal"] = ""
+        kwargs["background_color"] = (0, 0, 0, 0)
+        kwargs["color"] = (0, 0, 0, 0)
+        super().__init__(**kwargs)
+
+        self._title_lbl = Label(
+            text=self._card_title,
+            bold=True,
+            font_size="14sp",
+            halign="left",
+            valign="middle",
+            shorten=True,
+            shorten_from="right",
+            color=self._title_col,
+        )
+        self._sub_lbl = Label(
+            text=self._card_sub,
+            font_size="11.2sp",
+            halign="left",
+            valign="middle",
+            shorten=True,
+            shorten_from="right",
+            color=self._sub_col,
+        )
+        self.add_widget(self._title_lbl)
+        self.add_widget(self._sub_lbl)
+        self._ui_ready = True
+        self.bind(pos=self._redraw_card, size=self._redraw_card, state=self._redraw_card)
+        self._redraw_card()
+
+    def on_color(self, inst, val):
+        if getattr(self, "_ui_ready", False):
+            try:
+                if len(val) >= 4 and val[3] > 0.001:
+                    self.color = (0, 0, 0, 0)
+            except Exception:
+                pass
+
+    def on_text(self, inst, val):
+        if getattr(self, "_ui_ready", False) and hasattr(self, "_title_lbl"):
+            s = str(val or "").strip()
+            if s:
+                self._card_title = s
+                self._title_lbl.text = s
+
+    def set_subtitle(self, sub_txt):
+        self._card_sub = str(sub_txt or "")
+        if hasattr(self, "_sub_lbl"):
+            self._sub_lbl.text = self._card_sub
+
+    def apply_card_theme(self, is_light_ui=False, accent_rgba=None):
+        self._is_light_ui = bool(is_light_ui)
+        if self._is_light_ui:
+            self._card_bg = (1.0, 1.0, 1.0, 1.0)
+            self._card_bg_down = (0.94, 0.96, 0.99, 1.0)
+            self._card_border = (0.87, 0.90, 0.94, 1.0)
+            self._title_col = (0.06, 0.09, 0.16, 1.0)
+            self._sub_col = (0.39, 0.45, 0.55, 1.0)
+        else:
+            self._card_bg = (0.086, 0.106, 0.149, 1.0)
+            self._card_bg_down = (0.125, 0.155, 0.215, 1.0)
+            self._card_border = (0.149, 0.180, 0.247, 1.0)
+            self._title_col = (0.95, 0.96, 0.99, 1.0)
+            self._sub_col = (0.58, 0.64, 0.72, 1.0)
+        if self._icon_kind == "queue" and accent_rgba is not None:
+            self._badge_rgb = (accent_rgba[0], accent_rgba[1], accent_rgba[2])
+        self.color = (0, 0, 0, 0)
+        self._title_lbl.color = self._title_col
+        self._sub_lbl.color = self._sub_col
+        self._redraw_card()
+
+    def _draw_vector_icon(self, cx, cy, r, rgb):
+        from kivy.graphics import Color, Line, Ellipse, RoundedRectangle, Triangle
+        Color(rgb[0], rgb[1], rgb[2], 1.0)
+        k = self._icon_kind
+        if k == "music":
+            Ellipse(pos=(cx - r * 0.62, cy - r * 0.62), size=(r * 0.56, r * 0.44))
+            Line(points=[cx - r * 0.12, cy - r * 0.40, cx - r * 0.12, cy + r * 0.62, cx + r * 0.58, cy + r * 0.44], width=dp(1.75))
+        elif k == "youtube":
+            Line(circle=(cx, cy, r * 0.72), width=dp(1.5))
+            Triangle(points=[cx - r * 0.24, cy - r * 0.34, cx - r * 0.24, cy + r * 0.34, cx + r * 0.38, cy])
+        elif k == "browser":
+            Line(circle=(cx, cy, r * 0.70), width=dp(1.45))
+            Line(ellipse=(cx - r * 0.34, cy - r * 0.70, r * 0.68, r * 1.40), width=dp(1.2))
+            Line(points=[cx - r * 0.68, cy, cx + r * 0.68, cy], width=dp(1.2))
+        elif k == "downloads":
+            RoundedRectangle(pos=(cx - r * 0.66, cy - r * 0.52), size=(r * 1.32, r * 0.90), radius=[dp(3)])
+            RoundedRectangle(pos=(cx - r * 0.66, cy + r * 0.22), size=(r * 0.62, r * 0.34), radius=[dp(2.5)])
+        elif k == "library":
+            Line(rounded_rectangle=(cx - r * 0.65, cy - r * 0.50, r * 1.30, r * 1.00, dp(3)), width=dp(1.5))
+            Triangle(points=[cx - r * 0.20, cy - r * 0.26, cx - r * 0.20, cy + r * 0.26, cx + r * 0.30, cy])
+        elif k == "studio":
+            for dx, h1, h2 in ((-0.45, -0.55, 0.55), (0.0, -0.30, 0.65), (0.45, -0.55, 0.25)):
+                Line(points=[cx + r * dx, cy + r * h1, cx + r * dx, cy + r * h2], width=dp(1.9), cap="round")
+        elif k == "whatsapp":
+            Line(circle=(cx, cy, r * 0.68), width=dp(1.5))
+            Line(points=[cx, cy + r * 0.32, cx, cy - r * 0.28], width=dp(1.6), cap="round")
+            Line(points=[cx - r * 0.26, cy - r * 0.04, cx, cy - r * 0.30, cx + r * 0.26, cy - r * 0.04], width=dp(1.6), cap="round")
+        elif k == "locker":
+            Line(circle=(cx, cy + r * 0.22, r * 0.34, -90, 90), width=dp(1.6))
+            RoundedRectangle(pos=(cx - r * 0.52, cy - r * 0.58), size=(r * 1.04, r * 0.80), radius=[dp(3.5)])
+        elif k == "security":
+            Line(points=[cx, cy + r * 0.72, cx + r * 0.60, cy + r * 0.42, cx + r * 0.50, cy - r * 0.25, cx, cy - r * 0.72, cx - r * 0.50, cy - r * 0.25, cx - r * 0.60, cy + r * 0.42, cx, cy + r * 0.72], width=dp(1.55))
+            Line(points=[cx - r * 0.22, cy - r * 0.02, cx - r * 0.04, cy - r * 0.22, cx + r * 0.28, cy + r * 0.20], width=dp(1.6), cap="round")
+        else:
+            Line(points=[cx, cy + r * 0.55, cx, cy - r * 0.22], width=dp(1.75), cap="round")
+            Line(points=[cx - r * 0.32, cy + r * 0.06, cx, cy - r * 0.26, cx + r * 0.32, cy + r * 0.06], width=dp(1.75), cap="round")
+            Line(points=[cx - r * 0.55, cy - r * 0.52, cx + r * 0.55, cy - r * 0.52], width=dp(1.75), cap="round")
+
+    def _redraw_card(self, *_):
+        if not getattr(self, "_ui_ready", False) or self.width < 20 or self.height < 20:
+            return
+        try:
+            from kivy.graphics import Color, RoundedRectangle, Line
+            self.canvas.before.clear()
+            pad_x = dp(13)
+            pad_y = dp(11)
+            rad = dp(16)
+            bg = self._card_bg_down if self.state == "down" else self._card_bg
+            brgb = self._badge_rgb
+            badge_bg_a = 0.14 if self._is_light_ui else 0.18
+            badge_sz = dp(34)
+            bx = float(self.x) + pad_x
+            by = float(self.top) - pad_y - badge_sz
+
+            with self.canvas.before:
+                Color(*bg)
+                RoundedRectangle(pos=self.pos, size=self.size, radius=[rad])
+                Color(*self._card_border)
+                Line(rounded_rectangle=(self.x, self.y, max(1, self.width), max(1, self.height), rad), width=dp(1.05))
+                Color(brgb[0], brgb[1], brgb[2], badge_bg_a)
+                RoundedRectangle(pos=(bx, by), size=(badge_sz, badge_sz), radius=[dp(10)])
+                self._draw_vector_icon(bx + badge_sz * 0.5, by + badge_sz * 0.5, badge_sz * 0.34, brgb)
+
+            inner_w = max(dp(40), float(self.width) - pad_x * 2.0)
+            self._title_lbl.pos = (float(self.x) + pad_x, float(self.y) + pad_y + dp(17))
+            self._title_lbl.size = (inner_w, dp(20))
+            self._title_lbl.text_size = self._title_lbl.size
+
+            self._sub_lbl.pos = (float(self.x) + pad_x, float(self.y) + pad_y)
+            self._sub_lbl.size = (inner_w, dp(16))
+            self._sub_lbl.text_size = self._sub_lbl.size
+        except Exception:
+            pass
+
+
+class FlagshipHeroBadge(_ThemeWidgetBase):
+    # Tinted lightning badge inside Quick Download hero card
+    def __init__(self, accent_rgba=(0.976, 0.451, 0.086, 1.0), is_light_ui=False, **kwargs):
+        super().__init__(**kwargs)
+        self._accent = accent_rgba
+        self._is_light = bool(is_light_ui)
+        self.bind(pos=self._redraw, size=self._redraw)
+
+    def set_style(self, accent_rgba, is_light_ui=False):
+        self._accent = accent_rgba
+        self._is_light = bool(is_light_ui)
+        self._redraw()
+
+    def _redraw(self, *_):
+        if self.width < 12 or self.height < 12:
+            return
+        try:
+            from kivy.graphics import Color, RoundedRectangle, Triangle
+            self.canvas.clear()
+            r, g, b = self._accent[0], self._accent[1], self._accent[2]
+            cx = float(self.x) + float(self.width) * 0.5
+            cy = float(self.y) + float(self.height) * 0.5
+            sz = min(float(self.width), float(self.height)) * 0.32
+            with self.canvas:
+                Color(r, g, b, 0.14 if self._is_light else 0.20)
+                RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(11)])
+                Color(r, g, b, 1.0)
+                Triangle(points=[cx + sz * 0.15, cy + sz * 0.95, cx - sz * 0.65, cy - sz * 0.05, cx + sz * 0.08, cy - sz * 0.05])
+                Triangle(points=[cx - sz * 0.15, cy - sz * 0.95, cx + sz * 0.65, cy + sz * 0.05, cx - sz * 0.08, cy + sz * 0.05])
+        except Exception:
+            pass
+# --- MYTUBE_FLAGSHIP_UI_V266_END ---
 
 
 class LiveDownloadCard(_ThemeWidgetBase):
@@ -4609,7 +4809,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="26.5"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="26.6"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4633,7 +4833,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "26.5")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "26.6")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -6094,7 +6294,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "26.5.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "26.6.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -6170,7 +6370,7 @@ def _start_ytm_socket_bridge():
                 if data and now < exp:
                     return data, ""
 
-            it_res = None  # v26.5: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
+            it_res = None  # v26.6: skip IOS short-circuit so Video & /proxy get seek-safe android_sdkless
             if it_res:
                 _YTM_FMT_CACHE[vid] = (it_res, now + 1800)
                 a_obj = it_res.get("audio") or {}
@@ -7858,9 +8058,10 @@ class MyTubeApp(App):
         self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
-        self.title = "MyTube Downloader v26.5"
+        # --- MYTUBE_HOME_BUILD_V266_START ---
+        self.title = "MyTube Downloader v26.6"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(24), scroll_timeout=220, bar_width=dp(3), scroll_type=["bars", "content"])
-        root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(16)], spacing=dp(6.5))
+        root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
             mh = float(getattr(root, "minimum_height", 0) or 0)
             sh = float(getattr(outer_scroll, "height", 0) or 0)
@@ -7874,147 +8075,109 @@ class MyTubeApp(App):
         outer_scroll.add_widget(root)
         self._theme_pref_file = self._resolve_theme_pref_path()
         self._theme_mode = self._load_theme_mode()
-        header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(42), spacing=dp(8))
-        self._header_title_lbl = Label(text="MyTube Downloader v26.5", size_hint_y=None, height=dp(42), font_size="22sp", bold=True)
+        self._accent_key = self._load_accent_key()
+
+        # 1) Flagship Header (MyTube + subtitle on left, 3-way Theme Capsule on right)
+        header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8))
+        title_col = BoxLayout(orientation="vertical", spacing=dp(1))
+        self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
+        self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v26.6", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        title_col.add_widget(self._header_title_lbl)
+        title_col.add_widget(self._header_sub_lbl)
         self.theme_switch = ThemeCapsuleSwitch(
             initial_mode=self._theme_mode,
             on_change=self._on_theme_mode_selected,
             size_hint=(None, None),
-            size=(dp(114), dp(36)),
+            size=(dp(112), dp(36)),
             pos_hint={"center_y": 0.5},
         )
-        header_row.add_widget(self._header_title_lbl)
+        header_row.add_widget(title_col)
         header_row.add_widget(self.theme_switch)
         root.add_widget(header_row)
-        self._accent_key = self._load_accent_key()
-        accent_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(26), spacing=dp(6))
-        self._accent_lbl = Label(text="Accent", size_hint_x=None, width=dp(58), font_size="12sp", halign="left", valign="middle")
+
+        # Compact Accent Palette Bar
+        self._accent_card = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(34), padding=[dp(12), dp(4), dp(10), dp(4)], spacing=dp(6))
+        self._accent_lbl = Label(text="Accent Color", size_hint_x=None, width=dp(90), font_size="12sp", bold=True, halign="left", valign="middle")
         self._accent_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         self.accent_bar = AccentPaletteBar(initial_accent=self._accent_key, on_change=self._on_accent_selected, size_hint=(1, 1))
-        accent_row.add_widget(self._accent_lbl)
-        accent_row.add_widget(self.accent_bar)
-        root.add_widget(accent_row)
+        self._accent_card.add_widget(self._accent_lbl)
+        self._accent_card.add_widget(self.accent_bar)
+        root.add_widget(self._accent_card)
 
-        self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="14sp", bold=True)
+        self.overlay_btn = Button(text="Floating Popup Chalu Karo (Tap Here)", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.82, 0.45, 0.08, 1), font_size="13.5sp", bold=True)
         self.overlay_btn.bind(on_release=lambda *_: open_overlay_permission_settings())
         root.add_widget(self.overlay_btn)
 
-        self.url_input = TextInput(hint_text="Link paste karo...", multiline=True, size_hint_y=None, height=dp(64), font_size="15sp", padding=[dp(12), dp(10)])
-        self.url_input.bind(text=lambda _, v: self.on_url_text_change(v))
-        root.add_widget(self.url_input)
+        # 2) Quick Download Hero Card (matches native-v2 Material 3 flagship layout)
+        self._hero_card = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(14), dp(14), dp(14), dp(14)], spacing=dp(10))
+        self._hero_card.bind(minimum_height=self._hero_card.setter("height"))
 
-        btn_row = BoxLayout(orientation="horizontal", spacing=dp(10), size_hint_y=None, height=dp(44))
-        paste_btn = Button(text="Paste Link", background_color=(0.25, 0.25, 0.3, 1), font_size="15sp")
+        hero_hdr = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(38), spacing=dp(10))
+        self._hero_badge = FlagshipHeroBadge(size_hint=(None, None), size=(dp(36), dp(36)), pos_hint={"center_y": 0.5})
+        hero_txt = BoxLayout(orientation="vertical", spacing=dp(1))
+        self._hero_title_lbl = Label(text="Quick Download", size_hint_y=None, height=dp(21), font_size="15.5sp", bold=True, halign="left", valign="middle")
+        self._hero_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self._hero_sub_lbl = Label(text="Videos, Playlists, Reels & Music HD", size_hint_y=None, height=dp(16), font_size="11.5sp", halign="left", valign="middle")
+        self._hero_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        hero_txt.add_widget(self._hero_title_lbl)
+        hero_txt.add_widget(self._hero_sub_lbl)
+        hero_hdr.add_widget(self._hero_badge)
+        hero_hdr.add_widget(hero_txt)
+        self._hero_card.add_widget(hero_hdr)
+
+        self._url_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(58), padding=[dp(4), dp(2), dp(4), dp(2)])
+        self.url_input = TextInput(hint_text="Paste YouTube, Reels, TeraBox or Playlist link...", multiline=True, size_hint=(1, 1), font_size="14.5sp", padding=[dp(10), dp(10)])
+        self.url_input.bind(text=lambda _, v: self.on_url_text_change(v))
+        self._url_wrap.add_widget(self.url_input)
+        self._hero_card.add_widget(self._url_wrap)
+
+        btn_row = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(38))
+        paste_btn = Button(text="Paste Link", font_size="13.5sp", bold=True)
         paste_btn.bind(on_release=lambda *_: self.safe_paste_link())
-        clear_btn = Button(text="Clear", background_color=(0.55, 0.2, 0.2, 1), font_size="15sp")
+        clear_btn = Button(text="Clear", font_size="13.5sp", bold=True)
         clear_btn.bind(on_release=lambda *_: self.clear_link())
-        btn_row.add_widget(paste_btn); btn_row.add_widget(clear_btn)
-        root.add_widget(btn_row)
+        btn_row.add_widget(paste_btn)
+        btn_row.add_widget(clear_btn)
+        self._hero_card.add_widget(btn_row)
 
         self.clip_banner = BoxLayout(orientation='horizontal', spacing=dp(6), size_hint_y=None, height=0, opacity=0)
         self.clip_banner.disabled = True
         self.clip_lbl = Label(text='', halign='left', valign='middle', font_size='12sp', color=(0.75, 0.96, 0.88, 1))
         self.clip_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-        self.clip_go_btn = Button(text='Dekho', size_hint_x=None, width=dp(74), background_color=(0.08, 0.55, 0.42, 1), font_size='12sp')
+        self.clip_go_btn = Button(text='Dekho', size_hint_x=None, width=dp(74), background_color=(0.08, 0.55, 0.42, 1), font_size='12sp', bold=True)
         self.clip_go_btn.bind(on_release=lambda *_: self.use_clipboard_banner())
-        self.clip_x_btn = Button(text='X', size_hint_x=None, width=dp(36), background_color=(0.35, 0.22, 0.22, 1), font_size='12sp')
+        self.clip_x_btn = Button(text='X', size_hint_x=None, width=dp(36), background_color=(0.35, 0.22, 0.22, 1), font_size='12sp', bold=True)
         self.clip_x_btn.bind(on_release=lambda *_: self.dismiss_clipboard_banner())
         self.clip_banner.add_widget(self.clip_lbl)
         self.clip_banner.add_widget(self.clip_go_btn)
         self.clip_banner.add_widget(self.clip_x_btn)
-        root.add_widget(self.clip_banner)
-        self.fetch_btn = Button(text="Qualities Dekho", size_hint_y=None, height=dp(52), background_color=(0.1, 0.55, 0.9, 1), font_size="17sp", bold=True)
+        self._hero_card.add_widget(self.clip_banner)
+
+        self.fetch_btn = Button(text="Fetch Formats", size_hint_y=None, height=dp(48), font_size="15.5sp", bold=True)
         self.fetch_btn.bind(on_release=lambda *_: self.start_fetch_in_app())
-        root.add_widget(self.fetch_btn)
-        self.ym_online_btn = Button(text='YT Music  •  Trending & Mixes', size_hint_y=None, height=dp(45))
-        self.ym_online_btn.bind(on_release=lambda *_: self.open_ymusic_online_hub())
-        root.add_widget(self.ym_online_btn)
-        self.yt_beta_btn = Button(text='YouTube', size_hint_y=None, height=dp(45))
-        self.yt_beta_btn.bind(on_release=lambda *_: self.open_youtube_beta_hub())
-        try:
-            self._ym_paint_box(self.yt_beta_btn, (0.16, 0.08, 0.08, 1), (0.85, 0.22, 0.22, 0.85), 12)
-        except Exception:
-            pass
-        root.add_widget(self.yt_beta_btn)
+        self._hero_card.add_widget(self.fetch_btn)
+        root.add_widget(self._hero_card)
 
-        self.wa_btn = Button(text="WhatsApp Status", size_hint_y=None, height=dp(44), background_color=(0.05, 0.45, 0.25, 1)); self.wa_btn.bind(on_release=lambda *a: self.open_whatsapp_status())
-        self.browser_btn = Button(text="Google Browser", size_hint_y=None, height=dp(50), background_color=(0.45, 0.22, 0.72, 1), font_size="16sp", bold=True)
-        self.browser_btn.bind(on_release=lambda *_: open_sniffer_browser())
-        root.add_widget(self.browser_btn)
-        root.add_widget(self.wa_btn)
+        # Dynamic Active Download Cards + Mini-Player + Quick Action Buttons
+        self.dl_cards_box = BoxLayout(orientation="vertical", size_hint_y=None, height=0, opacity=0, spacing=dp(6))
+        self._dl_card_widgets = {}
+        root.add_widget(self.dl_cards_box)
 
-        tools_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
-        self.downloads_btn = Button(text='My Downloads', background_color=(0.12, 0.42, 0.62, 1), font_size='14sp')
-        self.downloads_btn.bind(on_release=lambda *_: self.open_downloads_library())
-        self.update_btn = Button(text='Check Update', background_color=(0.24, 0.30, 0.40, 1), font_size='14sp')
-        self.update_btn.bind(on_release=lambda *_: self.check_app_update())
-        self.audio_lib_btn = Button(text='Audio Library', background_color=(0.15, 0.125, 0.105, 1))
-        self.audio_lib_btn.bind(on_release=lambda *_: self.open_device_audio_library())
-        # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB_BTN]
-        self.media_lib_btn = Button(text='Media Library', bold=True, font_size=dp(12.5), color=(0.99, 0.56, 0.22, 1), background_normal='', background_down='', background_color=(0, 0, 0, 0))
-        try:
-            self._ym_paint_box(self.media_lib_btn, (0.15, 0.11, 0.08, 1), (0.88, 0.45, 0.16, 0.65), 14)
-        except Exception:
-            self.media_lib_btn.background_color = (0.15, 0.125, 0.10, 1)
-        self.media_lib_btn.bind(on_release=lambda *_: self.open_media_library_popup())
-        tools_row.add_widget(self.media_lib_btn)
-        tools_row.add_widget(self.downloads_btn)
-        tools_row.add_widget(self.update_btn)
-        root.add_widget(tools_row)
-        media_libs_row = BoxLayout(orientation='horizontal', spacing=dp(8), size_hint_y=None, height=dp(44))
-        self.video_lib_btn = Button(text='Video Lib', background_color=(0.125, 0.125, 0.125, 1))
-        self.video_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('video'))
-        self.image_lib_btn = Button(text='Image Lib', background_color=(0.125, 0.125, 0.125, 1))
-        self.image_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('image'))
-        self.pdf_lib_btn = Button(text='PDF Lib', background_color=(0.125, 0.125, 0.125, 1))
-        self.pdf_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('pdf'))
-        # [MEDIA_LIB_MERGED] media_libs_row.add_widget(self.video_lib_btn)
-        # [MEDIA_LIB_MERGED] media_libs_row.add_widget(self.image_lib_btn)
-        # [MEDIA_LIB_MERGED] media_libs_row.add_widget(self.pdf_lib_btn)
-        # [MEDIA_LIB_ROW_MERGED] root.add_widget(media_libs_row)
-        self._ml_audio_btn = self.audio_lib_btn
-        self._ml_video_btn = self.video_lib_btn
-        self._ml_image_btn = self.image_lib_btn
-        self._ml_pdf_btn = self.pdf_lib_btn
-        studio_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(46))
-        self.studio_btn = Button(text='Media Tools', background_color=(0.38, 0.22, 0.58, 1), font_size='14sp')
-        self.studio_btn.bind(on_release=lambda *_: self.open_studio_tools())
-        self.locker_btn = Button(text='Private Locker', background_color=(0.50, 0.24, 0.18, 1), font_size='14sp')
-        self.locker_btn.bind(on_release=lambda *_: self.open_private_locker())
-        studio_row.add_widget(self.studio_btn)
-        studio_row.add_widget(self.locker_btn)
-        self.studio_btn.font_size = '13sp'
-        self.locker_btn.font_size = '13sp'
-        self.security_btn = Button(text='Security', background_color=(0.14, 0.44, 0.34, 1), font_size='13sp')
-        self.security_btn.bind(on_release=lambda *_: self.open_security_settings())
-        studio_row.add_widget(self.security_btn)
-        self.eq_sound_btn = Button(text='EQ & Sound', background_color=(0.82, 0.36, 0.08, 1), color=(1, 1, 1, 1), bold=True)
-        self.eq_sound_btn.bind(on_release=lambda *_: self._open_eq_sound_popup())
-        # [EQ_BTN_HIDDEN] studio_row.add_widget(self.eq_sound_btn)
-
-        root.add_widget(studio_row)
-        dl_hub_row = BoxLayout(orientation='horizontal', spacing=dp(10), size_hint_y=None, height=dp(44))
-        self.downloading_btn = Button(text='Downloading', font_size='13.5sp', bold=True)
-        self.downloading_btn.bind(on_release=lambda *_: self.open_downloading_tab())
-        dl_hub_row.add_widget(self.downloading_btn)
-        root.add_widget(dl_hub_row)
-        self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="15sp", bold=True)
+        self.reopen_btn = Button(text="Pichhli Qualities Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.15, 0.5, 0.4, 1), font_size="14.5sp", bold=True)
         self.reopen_btn.bind(on_release=lambda *_: self.reopen_last_popup())
         root.add_widget(self.reopen_btn)
 
-        self.play_btn = Button(text="Play / Media Player Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.1, 0.68, 0.32, 1), font_size="16sp", bold=True)
+        self.play_btn = Button(text="Play / Media Player Kholo", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.1, 0.68, 0.32, 1), font_size="15sp", bold=True)
         self.play_btn.bind(on_release=lambda *_: open_downloaded_media(self.last_saved_uri, self.last_saved_mime))
         root.add_widget(self.play_btn)
 
-        self.stop_btn = Button(text="Stop All Downloads", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.85, 0.15, 0.15, 1), font_size="16sp", bold=True)
+        self.stop_btn = Button(text="Stop All Downloads", size_hint_y=None, height=0, opacity=0, disabled=True, background_color=(0.85, 0.15, 0.15, 1), font_size="15sp", bold=True)
         self.stop_btn.bind(on_release=lambda *_: self.cancel_playlist_queue())
         self.stop_btn.bind(on_release=lambda *_: self.stop_all_downloads())
         root.add_widget(self.stop_btn)
 
-        self.status_lbl = Label(text="", size_hint_y=None, height=0, opacity=0, font_size="12.5sp", halign="center", valign="middle")
-        self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
-
-        # === Persistent Floating Mini-Player Bar (v17.8) ===
         self.mini_player_box = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, opacity=0, padding=[dp(10), dp(4), dp(8), dp(4)], spacing=dp(8))
         self.mini_title_lbl = Label(text="Now Playing", halign="left", valign="middle", shorten=True, shorten_from="right", color=(1, 0.92, 0.80, 1), font_size="13sp", bold=True)
         self.mini_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", (s[0], s[1])))
@@ -8027,12 +8190,87 @@ class MyTubeApp(App):
         self.mini_player_box.add_widget(self.mini_next_btn)
         root.add_widget(self.mini_player_box)
 
-        self.dl_cards_box = BoxLayout(orientation="vertical", size_hint_y=None, height=0, opacity=0, spacing=dp(6))
-        self._dl_card_widgets = {}
-        root.add_widget(self.dl_cards_box)
+        # 3) Explore Tools — Flagship 2-Column Material 3 Card Grid
+        self._explore_hdr_lbl = Label(text="Explore Tools", size_hint_y=None, height=dp(24), font_size="16sp", bold=True, halign="left", valign="middle")
+        self._explore_hdr_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        root.add_widget(self._explore_hdr_lbl)
+
+        from kivy.uix.gridlayout import GridLayout as _FlagshipGrid
+        tools_grid = _FlagshipGrid(cols=2, spacing=dp(11), size_hint_y=None, row_default_height=dp(96), row_force_default=True)
+        tools_grid.bind(minimum_height=tools_grid.setter("height"))
+
+        self.ym_online_btn = FlagshipTileCard("YT Music", "Official Charts & Radio", "music", (0.94, 0.27, 0.27))
+        self.ym_online_btn.bind(on_release=lambda *_: self.open_ymusic_online_hub())
+
+        self.yt_beta_btn = FlagshipTileCard("YouTube Hub", "Ad-Free & BG Play", "youtube", (0.98, 0.45, 0.09))
+        self.yt_beta_btn.bind(on_release=lambda *_: self.open_youtube_beta_hub())
+
+        self.browser_btn = FlagshipTileCard("Browser Sniffer", "TeraBox, Reels & Web HD", "browser", (0.26, 0.52, 0.96))
+        self.browser_btn.bind(on_release=lambda *_: open_sniffer_browser())
+
+        self.downloads_btn = FlagshipTileCard("My Downloads", "Library & Saved Files", "downloads", (0.06, 0.73, 0.51))
+        self.downloads_btn.bind(on_release=lambda *_: self.open_downloads_library())
+
+        # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB_BTN]
+        self.media_lib_btn = FlagshipTileCard("Media Library", "Audio, Video, Photo & PDF", "library", (0.55, 0.36, 0.96))
+        self.media_lib_btn.bind(on_release=lambda *_: self.open_media_library_popup())
+
+        self.studio_btn = FlagshipTileCard("Studio Tools", "Trim, FX, Visualizer & Mix", "studio", (0.96, 0.62, 0.04))
+        self.studio_btn.bind(on_release=lambda *_: self.open_studio_tools())
+
+        self.wa_btn = FlagshipTileCard("WhatsApp Status", "Save Photos & Videos", "whatsapp", (0.13, 0.77, 0.37))
+        self.wa_btn.bind(on_release=lambda *a: self.open_whatsapp_status())
+
+        self.locker_btn = FlagshipTileCard("Private Locker", "AES-256 Encrypted Vault", "locker", (0.92, 0.70, 0.03))
+        self.locker_btn.bind(on_release=lambda *_: self.open_private_locker())
+
+        self.security_btn = FlagshipTileCard("Security Lock", "Fingerprint, PIN & Pattern", "security", (0.08, 0.72, 0.65))
+        self.security_btn.bind(on_release=lambda *_: self.open_security_settings())
+
+        self.downloading_btn = FlagshipTileCard("Downloading", "Live Active Queue", "queue", (0.02, 0.71, 0.83))
+        self.downloading_btn.bind(on_release=lambda *_: self.open_downloading_tab())
+
+        self._flagship_tiles = [
+            self.ym_online_btn, self.yt_beta_btn,
+            self.browser_btn, self.downloads_btn,
+            self.media_lib_btn, self.studio_btn,
+            self.wa_btn, self.locker_btn,
+            self.security_btn, self.downloading_btn,
+        ]
+        for _tile in self._flagship_tiles:
+            tools_grid.add_widget(_tile)
+        root.add_widget(tools_grid)
+
+        # 4) Compact Check Update utility button at bottom
+        self.update_btn = Button(text="Check for Updates · v26.6", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn.bind(on_release=lambda *_: self.check_app_update())
+        root.add_widget(self.update_btn)
+
+        # Retained hidden/reference buttons for Media Library popup & legacy guards
+        self.audio_lib_btn = Button(text='Audio Library')
+        self.audio_lib_btn.bind(on_release=lambda *_: self.open_device_audio_library())
+        self.video_lib_btn = Button(text='Video Lib')
+        self.video_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('video'))
+        self.image_lib_btn = Button(text='Image Lib')
+        self.image_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('image'))
+        self.pdf_lib_btn = Button(text='PDF Lib')
+        self.pdf_lib_btn.bind(on_release=lambda *_: self.open_device_media_library('pdf'))
+        # [MEDIA_LIB_MERGED]
+        # [MEDIA_LIB_ROW_MERGED]
+        self._ml_audio_btn = self.audio_lib_btn
+        self._ml_video_btn = self.video_lib_btn
+        self._ml_image_btn = self.image_lib_btn
+        self._ml_pdf_btn = self.pdf_lib_btn
+        self.eq_sound_btn = Button(text='EQ & Sound')
+        self.eq_sound_btn.bind(on_release=lambda *_: self._open_eq_sound_popup())
+        # [EQ_BTN_HIDDEN]
+
+        self.status_lbl = Label(text="", size_hint_y=None, height=0, opacity=0, font_size="12.5sp", halign="center", valign="middle")
+        self.status_lbl.bind(size=self.status_lbl.setter("text_size"))
         root.add_widget(self.status_lbl)
-        root.add_widget(BoxLayout())
-        self._apply_ymusic_home_theme(root, paste_btn, clear_btn)
+        root.add_widget(BoxLayout(size_hint_y=None, height=dp(8)))
+        # --- MYTUBE_HOME_BUILD_V266_END ---
+        self._apply_ymusic_home_theme(root, paste_btn, clear_btn); self._apply_flagship_v266_theme(root, paste_btn, clear_btn)
         Clock.schedule_interval(self._sync_mini_player, 1.5)
         self._live_sys_theme_watcher = Clock.schedule_interval(lambda *_: self._refresh_system_theme_if_needed(False), 0.6)
         try:
@@ -8189,8 +8427,88 @@ class MyTubeApp(App):
         except Exception:
             pass
 
+    # --- MYTUBE_FLAGSHIP_THEME_HOOK_START ---
+    def _apply_flagship_v266_theme(self, root, paste_btn, clear_btn):
+        try:
+            from kivy.core.window import Window as _FW
+            is_light = self._resolve_is_light_theme()
+            acc_key = getattr(self, "_accent_key", "orange")
+            acc = _ACCENT_MAP.get(acc_key, (0.976, 0.451, 0.086, 1.0))
+            if isinstance(acc, dict):
+                acc = acc.get("rgba") or (0.976, 0.451, 0.086, 1.0)
+            elif isinstance(acc, (list, tuple)) and len(acc) == 3 and isinstance(acc[2], (list, tuple)):
+                acc = acc[2]
+            if not (isinstance(acc, (list, tuple)) and len(acc) >= 3 and isinstance(acc[0], (int, float))):
+                acc = (0.976, 0.451, 0.086, 1.0)
+            acc4 = (float(acc[0]), float(acc[1]), float(acc[2]), 1.0)
+
+            bg_page = (0.965, 0.973, 0.988, 1.0) if is_light else (0.051, 0.063, 0.090, 1.0)
+            card_bg = (1.0, 1.0, 1.0, 1.0) if is_light else (0.086, 0.106, 0.149, 1.0)
+            card_brd = (0.87, 0.90, 0.94, 1.0) if is_light else (0.149, 0.180, 0.247, 1.0)
+            inp_bg = (0.955, 0.965, 0.985, 1.0) if is_light else (0.067, 0.086, 0.133, 1.0)
+            pill_bg = (0.93, 0.95, 0.98, 1.0) if is_light else (0.125, 0.153, 0.212, 1.0)
+            pri_txt = (0.06, 0.09, 0.16, 1.0) if is_light else (0.95, 0.96, 0.99, 1.0)
+            sec_txt = (0.39, 0.45, 0.55, 1.0) if is_light else (0.58, 0.64, 0.72, 1.0)
+
+            _FW.clearcolor = bg_page
+            if root is not None:
+                self._ym_paint_box(root, bg_page, None, 0)
+            if getattr(self, "_header_title_lbl", None) is not None:
+                self._header_title_lbl.color = pri_txt
+            if getattr(self, "_header_sub_lbl", None) is not None:
+                self._header_sub_lbl.color = sec_txt
+            if getattr(self, "_explore_hdr_lbl", None) is not None:
+                self._explore_hdr_lbl.color = pri_txt
+            if getattr(self, "_accent_lbl", None) is not None:
+                self._accent_lbl.color = sec_txt
+            if getattr(self, "_accent_card", None) is not None:
+                self._ym_paint_box(self._accent_card, card_bg, card_brd, 12)
+            if getattr(self, "_hero_card", None) is not None:
+                self._ym_paint_box(self._hero_card, card_bg, card_brd, 18)
+            if getattr(self, "_hero_badge", None) is not None:
+                self._hero_badge.set_style(acc4, is_light)
+            if getattr(self, "_hero_title_lbl", None) is not None:
+                self._hero_title_lbl.color = pri_txt
+            if getattr(self, "_hero_sub_lbl", None) is not None:
+                self._hero_sub_lbl.color = sec_txt
+            if getattr(self, "_url_wrap", None) is not None:
+                self._ym_paint_box(self._url_wrap, inp_bg, card_brd, 13)
+            if getattr(self, "url_input", None) is not None:
+                self.url_input.background_normal = ""
+                self.url_input.background_active = ""
+                self.url_input.background_color = (0, 0, 0, 0)
+                self.url_input.foreground_color = pri_txt
+                self.url_input.hint_text_color = sec_txt
+                self.url_input.cursor_color = acc4
+
+            self._ym_style_btn(paste_btn, pill_bg, card_brd, pri_txt, h_dp=38, radius_dp=11, f_sp=13.0)
+            self._ym_style_btn(clear_btn, (0.24, 0.11, 0.12, 1.0) if not is_light else (0.99, 0.91, 0.91, 1.0),
+                               (0.55, 0.22, 0.24, 0.65) if not is_light else (0.94, 0.72, 0.72, 1.0),
+                               (0.98, 0.62, 0.62, 1.0) if not is_light else (0.78, 0.16, 0.18, 1.0),
+                               h_dp=38, radius_dp=11, f_sp=13.0)
+            self._ym_style_btn(self.fetch_btn, acc4, None, (1.0, 1.0, 1.0, 1.0), h_dp=48, radius_dp=14, f_sp=15.5)
+            self._ym_style_btn(self.update_btn, card_bg, card_brd, pri_txt, h_dp=44, radius_dp=14, f_sp=13.5)
+
+            for _t in getattr(self, "_flagship_tiles", ()):
+                _t.apply_card_theme(is_light_ui=is_light, accent_rgba=acc4)
+
+            if getattr(self, "mini_player_box", None) is not None:
+                self._ym_paint_box(self.mini_player_box, card_bg, (acc4[0], acc4[1], acc4[2], 0.55), 14)
+            if getattr(self, "mini_title_lbl", None) is not None:
+                self.mini_title_lbl.color = pri_txt
+            if getattr(self, "mini_play_btn", None) is not None:
+                self._ym_style_btn(self.mini_play_btn, acc4, None, (1, 1, 1, 1), h_dp=None, radius_dp=10, f_sp=12.0)
+            if getattr(self, "mini_next_btn", None) is not None:
+                self._ym_style_btn(self.mini_next_btn, pill_bg, card_brd, pri_txt, h_dp=None, radius_dp=10, f_sp=12.0)
+        except Exception:
+            pass
+    # --- MYTUBE_FLAGSHIP_THEME_HOOK_END ---
+
     def _ym_style_btn(self, btn, bg_rgba, border_rgba=None, txt_rgba=(0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=12, f_sp=13.5):
         if btn is None:
+            return
+        if isinstance(btn, FlagshipTileCard):
+            btn.apply_card_theme(is_light_ui=self._resolve_is_light_theme())
             return
         try:
             from kivy.metrics import dp, sp
@@ -8299,7 +8617,7 @@ class MyTubeApp(App):
         self._accent_key = new_accent
         self._save_theme_mode(getattr(self, "_theme_mode", "system"), new_accent)
         if getattr(self, "_theme_root", None) is not None:
-            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
         try:
             names = {"orange": "Sunset Orange", "blue": "Google Blue", "green": "Emerald Green", "purple": "Royal Purple", "crimson": "Crimson Red"}
             show_toast(f"Accent: {names.get(new_accent, new_accent)}")
@@ -8320,7 +8638,7 @@ class MyTubeApp(App):
         self._theme_mode = new_mode
         self._save_theme_mode(new_mode)
         if getattr(self, "_theme_root", None) is not None:
-            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
         try:
             lbl = {"dark": "Dark Mode", "system": "System Mode", "light": "Light Mode"}[new_mode]
             show_toast(f"Theme: {lbl}")
@@ -8336,7 +8654,7 @@ class MyTubeApp(App):
             cur_light = self._resolve_is_light_theme("system")
             if cur_light != getattr(self, "_applied_is_light", None):
                 if getattr(self, "_theme_root", None) is not None:
-                    self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+                    self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
                     try:
                         from kivy.core.window import Window
                         Window.canvas.ask_update()
@@ -8371,7 +8689,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v26.5"
+                ver_s = "v26.6"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -9324,7 +9642,7 @@ class MyTubeApp(App):
                     self._clear_stale_share_intent(None, clear_bridge=True)
                     try: self._orig_dismiss_native_overlay()
                     except Exception: pass
-            _t = _ov_th.Timer(26.5, _ov_watchdog)
+            _t = _ov_th.Timer(26.6, _ov_watchdog)
             _t.daemon = True
             _t.start()
             self._ov_timeout_ev = _t
