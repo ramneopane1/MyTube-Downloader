@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "27.2";
+            String curVer = "27.3";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -1672,11 +1672,99 @@ public class ProAudioPlayer {
     private static void showFullscreenVideoDialog(final Activity act) {
         if (act == null || mp == null) return;
         final Dialog fs = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        FrameLayout rootF = new FrameLayout(act);
-        rootF.setBackgroundColor(Color.BLACK);
-
         final TextureView fsTv = new TextureView(act);
+        final TextView fsZoomTv = new TextView(act);
+        fsZoomTv.setTextColor(Color.WHITE);
+        fsZoomTv.setTextSize(13f);
+        fsZoomTv.setTypeface(null, Typeface.BOLD);
+        fsZoomTv.setPadding(dp(act, 14), dp(act, 6), dp(act, 14), dp(act, 6));
+        GradientDrawable fzBg = new GradientDrawable();
+        fzBg.setColor(0xCC121212);
+        fzBg.setCornerRadius(dp(act, 18));
+        fsZoomTv.setBackground(fzBg);
+        fsZoomTv.setVisibility(View.GONE);
+
+        final float[] zCur = {1.0f};
+        final float[] zStable = {1.0f};
+        final boolean[] zPinch = {false};
+        final Runnable hideZ = () -> fsZoomTv.setVisibility(View.GONE);
+        final android.view.ScaleGestureDetector tvScaleDet = new android.view.ScaleGestureDetector(
+            act,
+            new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                private float calcFill() {
+                    int w = fsTv.getWidth(), h = fsTv.getHeight();
+                    if (w <= 0 || h <= 0) return 1.25f;
+                    float scr = (float) Math.max(w, h) / (float) Math.min(w, h);
+                    float fill = scr / (16f / 9f);
+                    return Math.max(1.15f, Math.min(1.65f, fill));
+                }
+                private void applyScale(float s, boolean anim, String lbl, boolean autoHide) {
+                    fsTv.setPivotX(fsTv.getWidth() / 2f);
+                    fsTv.setPivotY(fsTv.getHeight() / 2f);
+                    if (anim) {
+                        fsTv.animate().scaleX(s).scaleY(s).setDuration(150L).start();
+                    } else {
+                        fsTv.animate().cancel();
+                        fsTv.setScaleX(s);
+                        fsTv.setScaleY(s);
+                    }
+                    fsZoomTv.setText(lbl);
+                    fsZoomTv.setVisibility(View.VISIBLE);
+                    fsZoomTv.bringToFront();
+                    MAIN.removeCallbacks(hideZ);
+                    if (autoHide) MAIN.postDelayed(hideZ, 1200L);
+                }
+                @Override
+                public boolean onScaleBegin(android.view.ScaleGestureDetector d) {
+                    zPinch[0] = true;
+                    return true;
+                }
+                @Override
+                public boolean onScale(android.view.ScaleGestureDetector d) {
+                    float f = d.getScaleFactor();
+                    if (Float.isNaN(f) || Float.isInfinite(f) || f <= 0f) return false;
+                    zCur[0] = Math.max(0.85f, Math.min(4.0f, zCur[0] * f));
+                    float fill = calcFill();
+                    String lbl = zCur[0] <= 1.03f ? "Original (Fit)" : (Math.abs(zCur[0] - fill) <= 0.08f ? "Zoomed to fill" : String.format(java.util.Locale.US, "%.1fx Zoom", zCur[0]));
+                    applyScale(Math.max(1.0f, zCur[0]), false, lbl, false);
+                    return true;
+                }
+                @Override
+                public void onScaleEnd(android.view.ScaleGestureDetector d) {
+                    float fill = calcFill();
+                    boolean zOut = zCur[0] < zStable[0] - 0.03f;
+                    boolean zIn = zCur[0] > zStable[0] + 0.03f;
+                    if (zCur[0] <= 1.06f) zCur[0] = 1.0f;
+                    else if (zIn && zStable[0] <= 1.05f && zCur[0] <= fill + 0.18f) zCur[0] = fill;
+                    else if (zOut && zCur[0] <= fill - 0.04f) zCur[0] = 1.0f;
+                    else if (Math.abs(zCur[0] - fill) <= 0.12f) zCur[0] = fill;
+                    zStable[0] = zCur[0];
+                    String lbl = zCur[0] <= 1.015f ? "Original (Fit to screen)" : (Math.abs(zCur[0] - fill) <= 0.04f ? "Zoomed to fill" : String.format(java.util.Locale.US, "%.1fx Zoom", zCur[0]));
+                    applyScale(zCur[0], true, lbl, true);
+                }
+            }
+        );
+
+        FrameLayout rootF = new FrameLayout(act) {
+            @Override
+            public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+                int a = ev.getActionMasked();
+                if (ev.getPointerCount() >= 2 || zPinch[0]) {
+                    tvScaleDet.onTouchEvent(ev);
+                    if (zPinch[0]) {
+                        if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) zPinch[0] = false;
+                        return true;
+                    }
+                }
+                if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) zPinch[0] = false;
+                return super.dispatchTouchEvent(ev);
+            }
+        };
+        rootF.setBackgroundColor(Color.BLACK);
         rootF.addView(fsTv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        FrameLayout.LayoutParams fzLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        fzLp.topMargin = dp(act, 24);
+        rootF.addView(fsZoomTv, fzLp);
 
         TextView btnExit = new TextView(act);
         btnExit.setText("\u2715  Exit Fullscreen");

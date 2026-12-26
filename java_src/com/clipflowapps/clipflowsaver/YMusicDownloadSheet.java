@@ -149,7 +149,7 @@ public class YMusicDownloadSheet {
         final long[] m4aSize = {0L};
         final long[] mp3Size = {0L};
         final List<VideoItem> videoItems = new ArrayList<>();
-        String[] defQuals = {"1080", "720", "480", "360", "240"};
+        String[] defQuals = {"2160", "1440", "1080", "720", "480", "360"};
         for (String q : defQuals) {
             VideoItem vi = new VideoItem();
             vi.key = q;
@@ -369,9 +369,10 @@ public class YMusicDownloadSheet {
                     }));
                 }
                 String szTxt = fmtBytes(activeSize);
-                tvQualVal.setText(videoQual[0] + "p" + (szTxt.isEmpty() ? "" : (" · " + szTxt)) + "  >");
+                String qDisp = "4320".equals(videoQual[0]) ? "8K 4320p" : ("2160".equals(videoQual[0]) ? "4K 2160p" : ("1440".equals(videoQual[0]) ? "2K 1440p" : (videoQual[0] + "p")));
+                tvQualVal.setText(qDisp + (szTxt.isEmpty() ? "" : (" · " + szTxt)) + "  >");
                 tvSaveVal.setText("Video  >");
-                btnDownload.setText("Download MP4 (" + videoQual[0] + "p)" + (szTxt.isEmpty() ? "" : (" · " + szTxt)));
+                btnDownload.setText("Download MP4 (" + qDisp + ")" + (szTxt.isEmpty() ? "" : (" · " + szTxt)));
             }
         };
 
@@ -467,7 +468,8 @@ public class YMusicDownloadSheet {
                         VideoItem vi = new VideoItem();
                         vi.key = vo.optString("key", "720");
                         vi.label = vo.optString("label", vi.key + "p") + " MP4";
-                        vi.sub = vo.optBoolean("progressive", false) ? "MP4 · Direct stream (instant)" : "H.264 + AAC · Fast remux";
+                        String vcTag = vo.optString("vcodec", "H.264");
+                        vi.sub = vo.optBoolean("progressive", false) ? "MP4 · Direct stream (instant)" : (vcTag + " + AAC · Fast remux");
                         vi.size = vo.optLong("size", 0L);
                         parsedV.add(vi);
                     }

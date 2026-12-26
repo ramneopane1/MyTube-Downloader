@@ -330,6 +330,13 @@ public class YouTubeBetaController {
 
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
+    private float fsZoomScale = 1.0f;
+    private float fsLastStableZoom = 1.0f;
+    private boolean fsPinching = false;
+    private TextView fsZoomBadge;
+    private final Runnable hideZoomBadgeTask = () -> {
+        if (fsZoomBadge != null) fsZoomBadge.setVisibility(View.GONE);
+    };
 
     private volatile String currentVid = "";
     private volatile String currentTitle = "YouTube Video";
@@ -698,10 +705,29 @@ public class YouTubeBetaController {
                 }
                 customView = view;
                 customViewCallback = callback;
+                fsZoomScale = 1.0f;
+                fsLastStableZoom = 1.0f;
+                fsPinching = false;
                 fullscreenContainer.removeAllViews();
                 fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
                 ));
+                fsZoomBadge = new TextView(act);
+                fsZoomBadge.setTextColor(Color.WHITE);
+                fsZoomBadge.setTextSize(13f);
+                fsZoomBadge.setTypeface(null, Typeface.BOLD);
+                fsZoomBadge.setPadding(dp(14), dp(6), dp(14), dp(6));
+                GradientDrawable zbg = new GradientDrawable();
+                zbg.setColor(0xCC121212);
+                zbg.setCornerRadius(dp(18));
+                fsZoomBadge.setBackground(zbg);
+                fsZoomBadge.setVisibility(View.GONE);
+                FrameLayout.LayoutParams zlp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.CENTER_HORIZONTAL
+                );
+                zlp.topMargin = dp(24);
+                fullscreenContainer.addView(fsZoomBadge, zlp);
                 fullscreenContainer.setVisibility(View.VISIBLE);
                 mainContainer.setVisibility(View.GONE);
                 try {
@@ -782,7 +808,82 @@ public class YouTubeBetaController {
         pillLp.bottomMargin = dp(66);
         mainContainer.addView(actionPill, pillLp);
 
-        fullscreenContainer = new FrameLayout(act);
+        final android.view.ScaleGestureDetector fsScaleDetector = new android.view.ScaleGestureDetector(
+            act,
+            new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScaleBegin(android.view.ScaleGestureDetector detector) {
+                    fsPinching = true;
+                    return true;
+                }
+                @Override
+                public boolean onScale(android.view.ScaleGestureDetector detector) {
+                    float factor = detector.getScaleFactor();
+                    if (Float.isNaN(factor) || Float.isInfinite(factor) || factor <= 0f) return false;
+                    fsZoomScale = Math.max(0.85f, Math.min(4.0f, fsZoomScale * factor));
+                    float fill = computeFsFillScale();
+                    applyWebVideoZoom(fsZoomScale, fill, false);
+                    String lbl;
+                    if (fsZoomScale <= 1.03f) lbl = "Original (Fit)";
+                    else if (Math.abs(fsZoomScale - fill) <= 0.08f) lbl = "Zoomed to fill";
+                    else lbl = String.format(java.util.Locale.US, "%.1fx Zoom", fsZoomScale);
+                    showZoomBadge(lbl, false);
+                    return true;
+                }
+                @Override
+                public void onScaleEnd(android.view.ScaleGestureDetector detector) {
+                    float fill = computeFsFillScale();
+                    boolean zoomedOut = fsZoomScale < fsLastStableZoom - 0.03f;
+                    boolean zoomedIn = fsZoomScale > fsLastStableZoom + 0.03f;
+                    if (fsZoomScale <= 1.06f) {
+                        fsZoomScale = 1.0f;
+                    } else if (zoomedIn && fsLastStableZoom <= 1.05f && fsZoomScale <= fill + 0.18f) {
+                        fsZoomScale = fill;
+                    } else if (zoomedOut && fsZoomScale <= fill - 0.04f) {
+                        fsZoomScale = 1.0f;
+                    } else if (Math.abs(fsZoomScale - fill) <= 0.12f) {
+                        fsZoomScale = fill;
+                    }
+                    fsLastStableZoom = fsZoomScale;
+                    applyWebVideoZoom(fsZoomScale, fill, true);
+                    String lbl;
+                    if (fsZoomScale <= 1.015f) lbl = "Original (Fit to screen)";
+                    else if (Math.abs(fsZoomScale - fill) <= 0.04f) lbl = "Zoomed to fill";
+                    else lbl = String.format(java.util.Locale.US, "%.1fx Zoom", fsZoomScale);
+                    showZoomBadge(lbl, true);
+                }
+            }
+        );
+
+        fullscreenContainer = new FrameLayout(act) {
+            private boolean sentCancel = false;
+            @Override
+            public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+                int action = ev.getActionMasked();
+                if (ev.getPointerCount() >= 2 || fsPinching) {
+                    fsScaleDetector.onTouchEvent(ev);
+                    if (fsPinching) {
+                        if (!sentCancel) {
+                            sentCancel = true;
+                            android.view.MotionEvent cancelEv = android.view.MotionEvent.obtain(ev);
+                            cancelEv.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                            super.dispatchTouchEvent(cancelEv);
+                            cancelEv.recycle();
+                        }
+                        if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                            fsPinching = false;
+                            sentCancel = false;
+                        }
+                        return true;
+                    }
+                }
+                if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    fsPinching = false;
+                    sentCancel = false;
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+        };
         fullscreenContainer.setBackgroundColor(Color.BLACK);
         fullscreenContainer.setVisibility(View.GONE);
         root.addView(fullscreenContainer, new FrameLayout.LayoutParams(
@@ -793,8 +894,70 @@ public class YouTubeBetaController {
         webView.loadUrl("https://m.youtube.com");
     }
 
+    private float computeFsFillScale() {
+        try {
+            int w = fullscreenContainer != null ? fullscreenContainer.getWidth() : 0;
+            int h = fullscreenContainer != null ? fullscreenContainer.getHeight() : 0;
+            if (w <= 0 || h <= 0) return 1.25f;
+            float scr = (float) Math.max(w, h) / (float) Math.min(w, h);
+            float fill = scr / (16f / 9f);
+            if (fill < 1.12f) fill = 1.22f;
+            if (fill > 1.65f) fill = 1.65f;
+            return fill;
+        } catch (Throwable ignored) {
+            return 1.25f;
+        }
+    }
+
+    private void showZoomBadge(String txt, boolean autoHide) {
+        if (fsZoomBadge == null) return;
+        fsZoomBadge.setText(txt);
+        fsZoomBadge.setVisibility(View.VISIBLE);
+        fsZoomBadge.bringToFront();
+        mainHandler.removeCallbacks(hideZoomBadgeTask);
+        if (autoHide) mainHandler.postDelayed(hideZoomBadgeTask, 1200L);
+    }
+
+    private void applyWebVideoZoom(final float scale, final float fillScale, final boolean animate) {
+        if (webView == null) return;
+        final String js = "(function(){"
+            + "var s=" + String.format(java.util.Locale.US, "%.3f", scale) + ";"
+            + "var f=" + String.format(java.util.Locale.US, "%.3f", fillScale) + ";"
+            + "var vs=document.querySelectorAll('video');"
+            + "var v=null;for(var i=0;i<vs.length;i++){if(vs[i].readyState>0||!vs[i].paused){v=vs[i];break;}}"
+            + "if(!v&&vs.length)v=vs[0];if(!v)return;"
+            + "var p=v.parentElement;if(p){p.style.setProperty('overflow','hidden','important');}"
+            + "var mp=document.querySelector('#movie_player,.html5-video-player');if(mp){mp.style.setProperty('overflow','hidden','important');}"
+            + "var cur=window.__mtZoomApplied||1.0;"
+            + "var r=v.getBoundingClientRect();"
+            + "var sw=window.innerWidth||screen.width||1;"
+            + "var sh=window.innerHeight||screen.height||1;"
+            + "var bw=r.width/cur,bh=r.height/cur;"
+            + "var realFill=(bw>40&&bh>40)?Math.max(sw/bw,sh/bh):f;"
+            + "if(realFill<1.05||realFill>2.5)realFill=f;"
+            + "var target=s;"
+            + "if(s<=1.015){target=1.0;}"
+            + "else if(Math.abs(s-f)<=0.04){target=realFill;}"
+            + "else if(s>f){target=realFill*(s/f);}"
+            + "window.__mtZoomApplied=target;"
+            + "v.style.setProperty('transition','" + (animate ? "transform 0.16s ease-out" : "none") + "','important');"
+            + "v.style.setProperty('transform-origin','center center','important');"
+            + "if(target<=1.01){v.style.setProperty('transform','none','important');}"
+            + "else{v.style.setProperty('transform','scale('+target.toFixed(3)+')','important');}"
+            + "})();";
+        try {
+            if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);
+            else webView.loadUrl("javascript:" + js);
+        } catch (Throwable ignored) {}
+    }
+
     private void exitFullscreen() {
         if (customView == null) return;
+        mainHandler.removeCallbacks(hideZoomBadgeTask);
+        fsZoomScale = 1.0f;
+        fsLastStableZoom = 1.0f;
+        fsPinching = false;
+        applyWebVideoZoom(1.0f, 1.25f, false);
         fullscreenContainer.removeAllViews();
         fullscreenContainer.setVisibility(View.GONE);
         mainContainer.setVisibility(View.VISIBLE);

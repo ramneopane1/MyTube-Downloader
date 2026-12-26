@@ -4837,7 +4837,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.2"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.3"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4861,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.2")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.3")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -6224,7 +6224,8 @@ def _start_ytm_socket_bridge():
                 if not vc or vc == "none":
                     continue
                 h = int(f.get("height") or 0)
-                if h < 144 or h > 2160:
+                w = int(f.get("width") or 0)
+                if h < 144 or max(w, h) > 8200:
                     continue
                 fps = int(round(float(f.get("fps") or 30)))
                 tbr = float(f.get("tbr") or f.get("vbr") or (float(f.get("bitrate") or 0) / 1000.0) or 0)
@@ -6233,14 +6234,37 @@ def _start_ytm_socket_bridge():
                 is_avc = ("avc1" in vc) or ("h264" in vc)
                 is_vp9 = ("vp9" in vc) or ("vp09" in vc)
                 is_av1 = ("av01" in vc)
-                tier = 1440 if h >= 1300 else (1080 if h >= 950 else (720 if h >= 650 else (480 if h >= 420 else (360 if h >= 300 else 240))))
-                codec_score = (6200 if tier <= 1080 else 4200) if is_avc else (4800 if is_vp9 else (1000 if is_av1 else 2500))
+                if w > 0:
+                    _ls, _ss = max(w, h), min(w, h)
+                    if _ls >= 6000:
+                        tier = 4320
+                    elif _ls >= 3200:
+                        tier = 2160
+                    elif _ls >= 2200:
+                        tier = 1440
+                    elif _ls >= 1700:
+                        tier = 1080
+                    elif _ls >= 1150:
+                        tier = 720
+                    elif _ls >= 750 or _ss >= 420:
+                        tier = 480
+                    elif _ls >= 560 or _ss >= 300:
+                        tier = 360
+                    else:
+                        tier = 240
+                else:
+                    tier = 4320 if h >= 3800 else (2160 if h >= 2000 else (1440 if h >= 1300 else (1080 if h >= 950 else (720 if h >= 650 else (480 if h >= 420 else (360 if h >= 300 else 240))))))
+                codec_score = (6200 if tier <= 1080 else 4200) if is_avc else (5000 if is_vp9 else (3600 if is_av1 else 2500))
                 score = codec_score + (1200 if (is_prog and tier <= 360) else 0) + (fps * 3) + (tbr / 100.0)
+                vcodec_tag = "H.264" if is_avc else ("VP9" if is_vp9 else ("AV1" if is_av1 else "Video"))
+                fps_sfx = "60" if (tier >= 720 and fps >= 48) else ""
+                lbl_prefix = "8K " if tier == 4320 else ("4K " if tier == 2160 else ("2K " if tier == 1440 else ""))
                 cand_v = {
                     "key": str(tier),
                     "height": tier,
                     "fps": fps,
-                    "label": f"{tier}p60" if (tier >= 720 and fps >= 48) else f"{tier}p",
+                    "label": f"{lbl_prefix}{tier}p{fps_sfx}",
+                    "vcodec": vcodec_tag,
                     "progressive": is_prog,
                     "video_url": u,
                     "audio_url": "" if is_prog else m4a_url,
@@ -6937,7 +6961,75 @@ def _start_ytm_socket_bridge():
                 else:
                     h_lim = int(q) if str(q).isdigit() else 720
                     dest = os.path.join(out_dir, f"{safe}_{h_lim}p.mp4")
-                    if h_lim <= 360:
+                    if h_lim >= 1440:
+                        q_tag = "8K_4320p" if h_lim >= 4320 else ("4K_2160p" if h_lim >= 2160 else f"{h_lim}p")
+                        dest = os.path.join(out_dir, f"{safe}_{q_tag}.mp4")
+                        st["stage"] = f"Turbo Downloading {q_tag}..."
+                        _hi_done = False
+                        _hi_v = os.path.join(tmp_dir, "hi_v.bin")
+                        _hi_a = os.path.join(tmp_dir, "hi_a.bin")
+                        try:
+                            _fdata, _ = _extract_formats_info(vid, force=False)
+                            _fvids = (_fdata or {}).get("videos") or []
+                            _picked = next((x for x in _fvids if int(x.get("height") or 0) == h_lim), None)
+                            if _picked is None:
+                                _picked = next((x for x in _fvids if int(x.get("height") or 0) <= h_lim), _fvids[0] if _fvids else None)
+                            if _picked and _picked.get("video_url"):
+                                _vu = _picked["video_url"]
+                                _vh = dict(_picked.get("headers") or {})
+                                _au = _picked.get("audio_url") or ((_fdata or {}).get("audio") or {}).get("m4a_url") or ""
+                                _ah = dict(_vh)
+                                def _v_prog(g, t, spd):
+                                    if spd > 0:
+                                        st["speed"] = _fmt_speed_v25(spd)
+                                    if t > 0:
+                                        st["pct"] = min(68, max(1, int(g * 68 / t)))
+                                _fast_range_dl_v25(_vu, _vh, _hi_v, _v_prog, max_conns=16, timeout=25)
+                                if os.path.exists(_hi_v) and os.path.getsize(_hi_v) > 65536:
+                                    if _au:
+                                        st["stage"] = f"Downloading {q_tag} audio..."
+                                        def _a_prog(g, t, spd):
+                                            if spd > 0:
+                                                st["speed"] = _fmt_speed_v25(spd)
+                                            if t > 0:
+                                                st["pct"] = 68 + min(14, int(g * 14 / t))
+                                        _fast_range_dl_v25(_au, _ah, _hi_a, _a_prog, max_conns=8, timeout=20)
+                                    _hi_done = os.path.exists(_hi_v) and (not _au or (os.path.exists(_hi_a) and os.path.getsize(_hi_a) > 4096))
+                        except Exception:
+                            _hi_done = False
+                        if _hi_done:
+                            if os.path.exists(_hi_a) and os.path.getsize(_hi_a) > 4096 and ff_fn is not None:
+                                st["stage"] = f"Merging {q_tag} MP4..."
+                                st["pct"] = 85
+                                _ok_m, _ = ff_fn(["-y", "-i", _hi_v, "-i", _hi_a, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", dest])
+                                if not _ok_m or not os.path.exists(dest) or os.path.getsize(dest) < 65536:
+                                    _ok_m, _ = ff_fn(["-y", "-i", _hi_v, "-i", _hi_a, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", dest])
+                                if not _ok_m or not os.path.exists(dest) or os.path.getsize(dest) < 65536:
+                                    dest = os.path.join(out_dir, f"{safe}_{q_tag}.mkv")
+                                    _ok_m, _ = ff_fn(["-y", "-i", _hi_v, "-i", _hi_a, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", dest])
+                                if not _ok_m or not os.path.exists(dest) or os.path.getsize(dest) < 65536:
+                                    raise RuntimeError(f"{q_tag} merge failed")
+                            else:
+                                shutil.move(_hi_v, dest)
+                            _scan_ytm_media(dest)
+                            st.update({"pct": 100, "file": dest, "done": True})
+                            return
+                        st["stage"] = f"Downloading {q_tag} (yt-dlp)..."
+                        _fmt_hi = f"bestvideo[height<={h_lim}]+bestaudio[ext=m4a]/bestvideo[height<={h_lim}]+bestaudio/best"
+                        _o_hi = dict(base_opts, format=_fmt_hi, outtmpl=os.path.join(tmp_dir, "hi_yt.%(ext)s"), merge_output_format="mp4")
+                        with yt_dlp.YoutubeDL(_o_hi) as _ydl_hi:
+                            _ydl_hi.download([yt_url])
+                        _hi_outs = [os.path.join(tmp_dir, fn) for fn in os.listdir(tmp_dir) if fn.startswith("hi_yt.") and not fn.endswith(".part")]
+                        if not _hi_outs:
+                            raise RuntimeError(f"{q_tag} download empty")
+                        _hi_src = max(_hi_outs, key=lambda p: os.path.getsize(p))
+                        if not _hi_src.lower().endswith(".mp4"):
+                            dest = os.path.join(out_dir, f"{safe}_{q_tag}{os.path.splitext(_hi_src)[1]}")
+                        shutil.move(_hi_src, dest)
+                        _scan_ytm_media(dest)
+                        st.update({"pct": 100, "file": dest, "done": True})
+                        return
+                    elif h_lim <= 360:
                         st["stage"] = f"Turbo Downloading {h_lim}p MP4..."
                         fmt_360 = f"best[height<={h_lim}][ext=mp4]/18/best[height<={h_lim}]" if h_lim < 360 else "18/best[height<=360][ext=mp4]/best[height<=360]"
                         o = dict(base_opts, format=fmt_360, outtmpl=os.path.join(tmp_dir, "vid.%(ext)s"))
@@ -8133,7 +8225,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v27.2"
+        self.title = "MyTube Downloader v27.3"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8156,7 +8248,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.2", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.3", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8316,7 +8408,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v27.2", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v27.3", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -8781,7 +8873,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.2"
+                ver_s = "v27.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
