@@ -1361,7 +1361,7 @@ public class DownloadsLibraryActivity extends Activity {
 
         TextView nameTv = new TextView(this);
         nameTv.setText(it.name);
-        nameTv.setTextColor(Color.WHITE);
+        nameTv.setTextColor(ThemeSyncManager.textPrimary(this));
         nameTv.setTextSize(13);
         nameTv.setMaxLines(2);
         nameTv.setEllipsize(TextUtils.TruncateAt.END);

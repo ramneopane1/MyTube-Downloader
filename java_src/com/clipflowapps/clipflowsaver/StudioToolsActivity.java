@@ -1474,6 +1474,7 @@ public class StudioToolsActivity extends Activity {
                         ContentValues done = new ContentValues();
                         done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                         getContentResolver().update(uri, done, null, null);
+                        try { MediaDeleteHelper.bumpChangeVersion(); } catch (Throwable ignored) {}
                         return "Download/MyTube/" + subFolder + "/" + outName;
                     }
                 }
@@ -1497,6 +1498,7 @@ public class StudioToolsActivity extends Activity {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
             MediaScannerConnection.scanFile(this, new String[]{dst.getAbsolutePath()}, new String[]{mime}, null);
+            try { MediaDeleteHelper.bumpChangeVersion(); } catch (Throwable ignored) {}
             return "Download/MyTube/" + subFolder + "/" + dst.getName();
         } catch (Throwable t) {
             return null;
@@ -5327,7 +5329,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
 
             List<String> args = new ArrayList<>();
             Collections.addAll(args, "-i", vidSrc.getAbsolutePath());
-            if (loopBgm && bgmOffsetSec == 0) Collections.addAll(args, "-stream_loop", "-1");
+            if (loopBgm) Collections.addAll(args, "-stream_loop", "-1");
             if (bgmOffsetSec > 0) Collections.addAll(args, "-ss", String.valueOf(bgmOffsetSec));
             Collections.addAll(args, "-i", bgmSrc.getAbsolutePath(),
                 "-filter_complex", fcMain,

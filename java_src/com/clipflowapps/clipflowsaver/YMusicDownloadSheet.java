@@ -717,6 +717,7 @@ public class YMusicDownloadSheet {
         new Thread(() -> {
             String jobKey = "";
             BridgeJobState local = null;
+            boolean locksAcquired = false;
             try {
                 String encName = URLEncoder.encode(safeTitle, "UTF-8");
                 String startUrl = "http://127.0.0.1:" + port + "/dl_start?id=" + vid
@@ -737,7 +738,8 @@ public class YMusicDownloadSheet {
                 local.pct = 1;
                 local.chId = chId;
                 if (!jobKey.isEmpty()) sBridgeJobs.put(jobKey, local);
-            DownloadKeepAliveService.acquireTransferLocks(ctx);
+                DownloadKeepAliveService.acquireTransferLocks(ctx);
+                locksAcquired = true;
                 postActiveNotif(ctx, nm, local);
 
                 int pollErrs = 0;
@@ -828,6 +830,11 @@ public class YMusicDownloadSheet {
                 if (!jobKey.isEmpty()) sBridgeJobs.remove(jobKey);
                 if (local == null || !local.cancelled) {
                     postNotif(ctx, nm, chId, nid, "Download error", String.valueOf(t.getMessage()), 0, false, true);
+                }
+            } finally {
+                if (!jobKey.isEmpty()) sBridgeJobs.remove(jobKey);
+                if (locksAcquired) {
+                    try { DownloadKeepAliveService.releaseTransferLocks(false); } catch (Throwable ignored) {}
                 }
             }
         }, "ym-dl-poll").start();

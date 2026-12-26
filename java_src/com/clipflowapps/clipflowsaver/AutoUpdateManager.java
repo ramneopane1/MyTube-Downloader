@@ -170,10 +170,10 @@ public class AutoUpdateManager {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) {
-                return "27.0";
+                return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "27.0";
+        return "27.1";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -271,7 +271,6 @@ public class AutoUpdateManager {
                 redirConn.disconnect();
 
                 if (loc != null && loc.contains("/releases/tag/")) {
-                try { String _fn = fetchReleaseNotesForTag(loc.substring(loc.lastIndexOf("/") + 1).trim()); if (!_fn.isEmpty()) body = _fn; } catch (Throwable ignored) {}
                     int idx = loc.indexOf("/releases/tag/");
                     String t = loc.substring(idx + "/releases/tag/".length()).trim();
                     int q = t.indexOf('?');
@@ -282,6 +281,12 @@ public class AutoUpdateManager {
                     if (!t.isEmpty()) {
                         tag = t;
                         apkUrl = ALLOWED_PREFIX + "releases/download/" + tag + "/MyTube_" + tag + ".apk";
+                        if (isNewer(tag, getInstalledVersion(appCtx))) {
+                            try {
+                                String _fn = fetchReleaseNotesForTag(tag);
+                                if (!_fn.isEmpty()) body = _fn;
+                            } catch (Throwable ignored) {}
+                        }
                     }
                 } else if (lastHttpCode == 200 || (loc != null && loc.endsWith("/releases"))) {
                     if (manual) postToast(appCtx, "Aap latest version v" + getInstalledVersion(appCtx) + " par hain!");

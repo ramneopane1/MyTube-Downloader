@@ -4465,8 +4465,8 @@ def extract_url_from_intent(intent, mActivity=None):
                     if t is not None: texts.append(str(t.toString()))
                     elif mActivity is not None:
                         ct = item.coerceToText(mActivity)
-                        ct = _clean_clip_v89(ct)
-                        if ct is not None: texts.append(str(ct.toString()))
+                        ct = _clean_clip_v89(ct.toString() if hasattr(ct, "toString") else ct)
+                        if ct: texts.append(str(ct))
     except Exception: pass
     try:
         ds = intent.getDataString()
@@ -4837,7 +4837,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.0"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.1"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4861,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.0")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.1")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -6322,7 +6322,7 @@ def _start_ytm_socket_bridge():
                     "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 ),
                 (
-                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "27.0.2.22D82", "hl": "en", "gl": "IN"},
+                    {"clientName": "IOS", "clientVersion": "20.10.4", "deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "21.1.2.22D82", "hl": "en", "gl": "IN"},
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                 ),
                 (
@@ -6385,6 +6385,15 @@ def _start_ytm_socket_bridge():
         _YTM_INFLIGHT_GUARD = _ytm_th.Lock()
         def _extract_formats_info(vid, force=False):
             with _YTM_INFLIGHT_GUARD:
+                if len(_YTM_INFLIGHT_LOCKS) > 120:
+                    for _ok in [k for k, lk in list(_YTM_INFLIGHT_LOCKS.items()) if k != vid and not lk.locked()][:60]:
+                        _YTM_INFLIGHT_LOCKS.pop(_ok, None)
+                if len(_YTM_FMT_CACHE) > 60:
+                    for _ok in list(_YTM_FMT_CACHE.keys())[:25]:
+                        _YTM_FMT_CACHE.pop(_ok, None)
+                if len(_YTM_URL_CACHE) > 80:
+                    for _ok in list(_YTM_URL_CACHE.keys())[:30]:
+                        _YTM_URL_CACHE.pop(_ok, None)
                 _lk = _YTM_INFLIGHT_LOCKS.get(vid)
                 if _lk is None:
                     _lk = _ytm_th.Lock()
@@ -6561,6 +6570,14 @@ def _start_ytm_socket_bridge():
                                 if val.isdigit():
                                     try:
                                         on_sec(int(val) / 1000000.0)
+                                    except RuntimeError as _ce:
+                                        if "cancel" in str(_ce).lower():
+                                            try:
+                                                proc.kill()
+                                                proc.wait(timeout=2)
+                                            except Exception:
+                                                pass
+                                            raise
                                     except Exception:
                                         pass
                     proc.wait()
@@ -6572,6 +6589,10 @@ def _start_ytm_socket_bridge():
                 except Exception:
                     pass
                 return (proc.returncode == 0), err_txt
+            except RuntimeError as _ce2:
+                if "cancel" in str(_ce2).lower():
+                    raise
+                return False, str(_ce2)[:120]
             except Exception as ex:
                 return False, str(ex)[:120]
 
@@ -6646,6 +6667,19 @@ def _start_ytm_socket_bridge():
                 safe = _safe_fname(name, vid)
                 _raw_ff = globals().get("run_ffmpeg_cmd")
                 ff_fn = (lambda args: _raw_ff(args, lambda: False, os.path.join(tmp_dir, "ff.log"))) if _raw_ff is not None else None
+
+                def _scan_ytm_media(dest_p):
+                    try:
+                        if ANDROID_READY and PythonActivity.mActivity is not None and dest_p and os.path.exists(dest_p):
+                            autoclass("android.media.MediaScannerConnection").scanFile(
+                                PythonActivity.mActivity.getApplicationContext(), [dest_p], None, None
+                            )
+                            try:
+                                autoclass("com.clipflowapps.clipflowsaver.MediaDeleteHelper").bumpChangeVersion()
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
 
                 def _embed_cover_art(dest_p):
                     if ff_fn is None or not os.path.exists(dest_p):
@@ -6757,6 +6791,7 @@ def _start_ytm_socket_bridge():
                             if not ok or not os.path.exists(dest):
                                 shutil.move(src, dest)
                         _embed_cover_art(dest)
+                        _scan_ytm_media(dest)
                         st.update({"pct": 100, "file": dest, "done": True})
                         return
 
@@ -6778,6 +6813,7 @@ def _start_ytm_socket_bridge():
                                 shutil.move(src, dest)
                         else:
                             shutil.move(src, dest)
+                        _scan_ytm_media(dest)
                         st.update({"pct": 100, "file": dest, "done": True})
                         return
 
@@ -6831,7 +6867,7 @@ def _start_ytm_socket_bridge():
                             except Exception as e2:
                                 raise RuntimeError(f"extract_info fail: {e1} | fb: {e2}")
                         dur_sec = float((dl_info or {}).get("duration") or 0)
-                        _srcs = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("src.")]
+                        _srcs = [os.path.join(tmp_dir, f) for f in os.listdir(tmp_dir) if f.startswith("src.") and not f.endswith(".part")]
                         if not _srcs: raise RuntimeError("src empty")
                         src = _srcs[0]
                         dest = os.path.join(out_dir, f"{safe}_{br}k.mp3")
@@ -6894,6 +6930,7 @@ def _start_ytm_socket_bridge():
                                 raise RuntimeError(f"MP3 fail: {err}")
 
                         _embed_cover_art(dest)
+                        _scan_ytm_media(dest)
                         st.update({"pct": 100, "file": dest, "done": True})
                         return
 
@@ -7890,7 +7927,16 @@ def _start_ytm_socket_bridge():
                     try:
                         resp = _open_up(best_u, best_h)
                     except Exception:
-                        best_u, best_h, _ = _resolve_stream_info(vid, force=True)
+                        best_u, best_h = "", {}
+                        if lang_req:
+                            _pdata2, _ = _extract_formats_info(vid, force=True)
+                            for _at2 in ((_pdata2 or {}).get("audio_tracks") or []):
+                                if str(_at2.get("lang") or "").lower() == lang_req.lower() or str(_at2.get("code") or "").lower() == lang_req.lower():
+                                    best_u = _at2.get("url") or ""
+                                    best_h = _at2.get("headers") or {}
+                                    break
+                        if not best_u:
+                            best_u, best_h, _ = _resolve_stream_info(vid, force=True)
                         if not best_u:
                             return _reply_empty(conn, 502)
                         try:
@@ -8022,12 +8068,13 @@ class MyTubeApp(App):
 
     def clear_session_ui(self):
         try:
+            try:
+                if getattr(self, "last_url", "") and getattr(self, "last_thumb", ""):
+                    getattr(self, "_url_thumbs", {}).__setitem__(self.last_url, self.last_thumb)
+            except Exception: pass
             self.last_url = ''
             self.last_title = ''
             self.last_thumb = ''
-            try:
-                if getattr(self, "last_url", "") and self.last_thumb: getattr(self, "_url_thumbs", {}).__setitem__(self.last_url, self.last_thumb)
-            except Exception: pass
             self.last_items = []
             self.last_client = None
             self.last_meta = {}
@@ -8083,11 +8130,10 @@ class MyTubeApp(App):
             pass
         self._clip_detect_popup = None
         self._url_thumbs = {}
-        self._dismissed_clip_url = ''
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v27.0"
+        self.title = "MyTube Downloader v27.1"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8110,7 +8156,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.0", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.1", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8270,7 +8316,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v27.0", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v27.1", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -8735,7 +8781,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.0"
+                ver_s = "v27.1"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -9070,10 +9116,12 @@ class MyTubeApp(App):
                 background_color=(0.78, 0.16, 0.16, 1), font_size="14sp", bold=True
             )
             def _stop_all(*_):
-                if hasattr(self, "cancel_all_downloads"):
+                if hasattr(self, "cancel_playlist_queue"):
+                    self.cancel_playlist_queue()
+                if hasattr(self, "stop_all_downloads"):
+                    self.stop_all_downloads()
+                elif hasattr(self, "cancel_all_downloads"):
                     self.cancel_all_downloads()
-                elif hasattr(self, "stop_downloads"):
-                    self.stop_downloads()
             stop_all_btn.bind(on_release=_stop_all)
             root_p.add_widget(stop_all_btn)
 
@@ -9327,7 +9375,7 @@ class MyTubeApp(App):
         # /* STOP_LOADING_FG_V78 */
         if not is_loading:
             try:
-                if self.active_download_count() == 0: self.stop_fg_download()
+                if self.active_download_count() == 0: stop_fg_download_service()
             except Exception:
                 pass
         if title_text != "Qualities load ho rahi hain..." and getattr(self, "_overlay_aborted", False):
@@ -9439,7 +9487,7 @@ class MyTubeApp(App):
                     except Exception: pass
             except Exception as e:
                 try:
-                    if self.active_download_count() == 0: self.stop_fg_download()
+                    if self.active_download_count() == 0: stop_fg_download_service()
                 except Exception:
                     pass
                 show_toast(f"Popup Error: {str(e)[:60]}")
@@ -10521,6 +10569,13 @@ class MyTubeApp(App):
             except Exception:
                 pass
             pl_jid = 900
+            def _pl_ui_start(*_):
+                if getattr(self, "stop_btn", None) is not None:
+                    self.stop_btn.text = f"Stop Playlist ({total})"
+                    self.stop_btn.height = dp(44); self.stop_btn.opacity = 1; self.stop_btn.disabled = False
+                self.set_status(f"Playlist 1/{total} shuru ho rahi hai...")
+            Clock.schedule_once(_pl_ui_start, 0)
+            update_fg_download_notification(f"MyTube Playlist (0/{total})", "Starting playlist...", progress=0, show_stop=True)
 
             for idx, item in enumerate(entries, 1):
                 if self._playlist_cancel.is_set():
@@ -10530,9 +10585,11 @@ class MyTubeApp(App):
                 th = item.get("thumb") or extract_yt_thumb_fallback(u)
                 safe_t = re.sub(r'[\\/:*?"<>|\n\r]+', "_", title).strip()[:60] or f"Track_{idx}"
                 msg = f"Playlist {idx}/{total}: {safe_t[:28]}"
-                Clock.schedule_once(lambda _dt, m=msg: setattr(self.status_lbl, "text", m) if getattr(self, "status_lbl", None) else None, 0)
+                Clock.schedule_once(lambda _dt, m=msg: self.set_status(m), 0)
+                pct_pl = int((idx - 1) * 100 / max(1, total))
+                update_fg_download_notification(f"Playlist ({idx}/{total})", safe_t[:36], progress=pct_pl, show_stop=True)
                 if svc_cls and act:
-                    try: svc_cls.notifyJobProgress(act, pl_jid, f"Playlist ({idx}/{total})", safe_t[:36], int((idx - 1) * 100 / max(1, total)))
+                    try: svc_cls.notifyJobProgress(act, pl_jid, f"Playlist ({idx}/{total})", safe_t[:36], pct_pl)
                     except Exception: pass
 
                 saved_paths = []
@@ -10576,8 +10633,11 @@ class MyTubeApp(App):
             if svc_cls and act:
                 try: svc_cls.cancelJobNotif(act, pl_jid)
                 except Exception: pass
+            if self.active_download_count() == 0:
+                stop_fg_download_service()
             final_msg = f"Playlist complete: {done}/{total} saved!" if not self._playlist_cancel.is_set() else f"Playlist ruk gayi ({done}/{total} saved)"
-            Clock.schedule_once(lambda _dt, m=final_msg: setattr(self.status_lbl, "text", m) if getattr(self, "status_lbl", None) else None, 0)
+            self.refresh_multi_dl_ui()
+            Clock.schedule_once(lambda _dt, m=final_msg: self.set_status(m), 0.1)
             try: show_toast(final_msg)
             except Exception: pass
 
@@ -10928,11 +10988,13 @@ class MyTubeApp(App):
                     _bhdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"}
                     if custom_headers: _bhdrs.update(custom_headers)
                     _breq = urllib.request.Request(_burl, headers=_bhdrs)
-                    _bdir = os.path.join("/sdcard/Download/MyTube", "MP3" if _bext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _bext in ("jpg", "jpeg", "png", "webp", "gif") else "Videos"))
+                    check_cancelled()
+                    _bdir = os.path.join("/sdcard/Download/MyTube", "MP3" if _bext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _bext in ("jpg", "jpeg", "png", "webp", "gif") else "Video"))
                     os.makedirs(_bdir, exist_ok=True)
                     _bpath = os.path.join(_bdir, f"{base_name[:35]}_{_ts_b}_{_bi}.{_bext}")
                     with urlopen_media_safe(_breq, timeout=20) as _br, open(_bpath, "wb") as _bf:
                         while True:
+                            check_cancelled()
                             _ch = _br.read(65536)
                             if not _ch: break
                             _bf.write(_ch)
@@ -10941,10 +11003,13 @@ class MyTubeApp(App):
                 with ThreadPoolExecutor(max_workers=4) as _ex_b:
                     _futs_b = [_ex_b.submit(_dl_one_b, _bi, _bext, _burl) for _bi, (_bext, _burl) in enumerate(_bitems, 1)]
                     for _fb in as_completed(_futs_b):
+                        check_cancelled()
                         _done_b += 1
                         try:
                             _bp = _fb.result()
                             if _bp: _saved_paths.append(_bp)
+                        except DownloadCancelled:
+                            raise
                         except Exception:
                             pass
                         if _done_b < _tot_b:
@@ -10980,7 +11045,7 @@ class MyTubeApp(App):
                 _hdrs = {"User-Agent": "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36"}
                 if custom_headers: _hdrs.update(custom_headers)
                 _req = urllib.request.Request(_furl, headers=_hdrs)
-                _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else ("MP3" if _fext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _fext in ("jpg", "jpeg", "png", "webp", "gif") else ("Files" if _fext in ("zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "tar", "gz", "bin") else "Videos"))))
+                _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else ("MP3" if _fext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _fext in ("jpg", "jpeg", "png", "webp", "gif") else ("Files" if _fext in ("zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "tar", "gz", "bin") else "Video"))))
                 os.makedirs(_out_dir, exist_ok=True)
                 _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
                 _out_path = os.path.join(_out_dir, _fname)

@@ -2826,6 +2826,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         root.addView(bot);
 
         final int[] pageIdx = {0};
+        final Bitmap[] currentPdfBmp = {null};
         final Runnable renderPdfPage = () -> {
             PdfRenderer.Page pg = null;
             try {
@@ -2837,7 +2838,12 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 Canvas cv = new Canvas(bmp);
                 cv.drawColor(Color.WHITE);
                 pg.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                Bitmap prevBmp = currentPdfBmp[0];
+                currentPdfBmp[0] = bmp;
                 ivPage.setImageBitmap(bmp);
+                if (prevBmp != null && prevBmp != bmp && !prevBmp.isRecycled()) {
+                    try { prevBmp.recycle(); } catch (Throwable ignored) {}
+                }
                 tvPage.setText("Page " + (pageIdx[0] + 1) + " / " + totalPages);
                 bZoom.setText(zoomed[0] ? "Fit 1.0x" : "Zoom 1.7x");
             } catch (Throwable ignored) {
@@ -2859,6 +2865,11 @@ public class DeviceMediaLibrariesActivity extends Activity {
         });
 
         dlg.setOnDismissListener(d -> {
+            try { ivPage.setImageDrawable(null); } catch (Throwable ignored) {}
+            if (currentPdfBmp[0] != null && !currentPdfBmp[0].isRecycled()) {
+                try { currentPdfBmp[0].recycle(); } catch (Throwable ignored) {}
+                currentPdfBmp[0] = null;
+            }
             try { renderer.close(); } catch (Throwable ignored) {}
             try { pfd.close(); } catch (Throwable ignored) {}
         });

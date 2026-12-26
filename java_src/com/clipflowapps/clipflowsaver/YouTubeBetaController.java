@@ -806,7 +806,11 @@ public class YouTubeBetaController {
         try {
             act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             if (Build.VERSION.SDK_INT >= 23) {
-                act.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                int sbCol = act.getWindow().getStatusBarColor();
+                int lum = (Color.red(sbCol) * 299 + Color.green(sbCol) * 587 + Color.blue(sbCol) * 114) / 1000;
+                act.getWindow().getDecorView().setSystemUiVisibility(
+                    lum >= 160 ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : View.SYSTEM_UI_FLAG_VISIBLE
+                );
             } else {
                 act.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
             }
@@ -818,8 +822,7 @@ public class YouTubeBetaController {
             exitFullscreen();
             return;
         }
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (smartWebViewGoBack()) {
             return;
         }
         act.finish();

@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "27.0";
+            String curVer = "27.1";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -1574,18 +1574,13 @@ public class ProAudioPlayer {
         final Dialog d = createBottomSheetShell(act, "Playback Speed", "Video aur Audio dono par apply hoga", body);
         final float[] speeds = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
         for (final float sp : speeds) {
-            boolean sel = Math.abs(sCurSpeedVal - sp) < 0.02f;
+            boolean sel = Math.abs(speedVal - sp) < 0.02f;
             String lbl = (Math.abs(sp - 1.0f) < 0.02f) ? "Normal (1.0x)" : (sp + "x");
             addSheetItemRow(act, body, sel ? "✓" : "1x", lbl, sel ? "Active" : "", sel, v -> {
                 d.dismiss();
+                speedVal = sp;
                 sCurSpeedVal = sp;
-                try {
-                    if (mp != null && Build.VERSION.SDK_INT >= 23) {
-                        android.media.PlaybackParams pp = mp.getPlaybackParams();
-                        pp.setSpeed(sp);
-                        mp.setPlaybackParams(pp);
-                    }
-                } catch (Throwable ignored) {}
+                applySpeedPitch();
                 Toast.makeText(act, "Speed: " + lbl, Toast.LENGTH_SHORT).show();
             });
         }
@@ -1597,7 +1592,7 @@ public class ProAudioPlayer {
         LinearLayout body = new LinearLayout(act);
         String modeLabel = "Audio-only".equals(activeVideoQuality) ? "Audio-only Mode" : ("Video Mode • " + activeVideoQuality);
         final Dialog d = createBottomSheetShell(act, (curTitle != null && !curTitle.isEmpty()) ? curTitle : "Playback Settings", modeLabel, body);
-        String spLabel = Math.abs(sCurSpeedVal - 1.0f) < 0.02f ? "Normal" : (sCurSpeedVal + "x");
+        String spLabel = Math.abs(speedVal - 1.0f) < 0.02f ? "Normal" : (speedVal + "x");
         boolean isAud = "Audio-only".equals(activeVideoQuality);
 
         addSheetItemRow(act, body, "HD", "Quality", activeVideoQuality + "  >", false, v -> {
@@ -3143,6 +3138,7 @@ public class ProAudioPlayer {
     }
 
     private static void applySpeedPitch() {
+        sCurSpeedVal = speedVal;
         if (mp == null || !prepared || Build.VERSION.SDK_INT < 23) return;
         try {
             if (Math.abs(speedVal - 1.0f) < 0.01f && Math.abs(pitchVal - 1.0f) < 0.01f) {
@@ -3467,7 +3463,8 @@ public class ProAudioPlayer {
                     ROUND_THUMB_CACHE.clear();
                     THUMB_MEM_CACHE.clear();
                     if (queue == null || queue.isEmpty()) return;
-                    int removedIdx = -1;
+                    boolean curRemoved = false;
+                    int removedBeforeCur = 0;
                     boolean anyRemoved = false;
                     for (int i = queue.size() - 1; i >= 0; i--) {
                         java.io.File qf = queue.get(i);
@@ -3479,13 +3476,14 @@ public class ProAudioPlayer {
                             || (!nameLow.isEmpty() && qn.equals(nameLow));
                         if (match) {
                             queue.remove(i);
-                            removedIdx = i;
+                            if (i == curIdx) curRemoved = true;
+                            else if (i < curIdx) removedBeforeCur++;
                             anyRemoved = true;
                         }
                     }
                     if (anyRemoved) {
-                        if (removedIdx >= 0) {
-                        if (removedIdx == curIdx) {
+                        curIdx = Math.max(0, curIdx - removedBeforeCur);
+                        if (curRemoved) {
                             if (queue.isEmpty()) {
                                 curIdx = 0;
                                 stopEngine();
@@ -3494,10 +3492,9 @@ public class ProAudioPlayer {
                                 curIdx = nextIdx;
                                 playAt(nextIdx, null);
                             }
-                        } else if (removedIdx < curIdx) {
-                            curIdx = Math.max(0, curIdx - 1);
+                        } else if (!queue.isEmpty() && curIdx >= queue.size()) {
+                            curIdx = queue.size() - 1;
                         }
-                    }
                         try { notifyUi(); } catch (Throwable ignored) {}
                     }
                 } catch (Throwable ignored) {}

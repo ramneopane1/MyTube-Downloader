@@ -1440,6 +1440,16 @@ public class PrivateLockerActivity extends Activity {
                     if (dpth != null && !dpth.isEmpty()) resolvedPath = dpth;
                 }
             } catch (Throwable ignored) {}
+            if (resolvedPath == null || resolvedPath.isEmpty()) {
+                try {
+                    if ("com.android.externalstorage.documents".equals(uri.getAuthority())) {
+                        String docId = DocumentsContract.getDocumentId(uri);
+                        if (docId != null && docId.startsWith("primary:")) {
+                            resolvedPath = new File(Environment.getExternalStorageDirectory(), docId.substring(8)).getAbsolutePath();
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
             final String fName = dispName;
             final String fRealPath = resolvedPath;
             final long fOrigSz = origSz;
@@ -1472,6 +1482,7 @@ public class PrivateLockerActivity extends Activity {
                             .edit().putString("item_" + vaultName, meta.toString()).apply();
                     } catch (Throwable ignored) {}
                     deleteOriginalFileCompletely(this, origRestore.exists() ? origRestore : null, uri);
+                    purgeAllOutsideTraces(this, origRestore, fName, origRestore.getAbsolutePath(), fOrigSz > 0 ? fOrigSz : dst.length());
                     MediaDeleteHelper.bumpChangeVersion();
                     mainHandler.post(() -> {
                         if (isFinishing()) return;

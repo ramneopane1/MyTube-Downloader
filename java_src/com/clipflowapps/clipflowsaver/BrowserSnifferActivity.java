@@ -363,7 +363,7 @@ public class BrowserSnifferActivity extends Activity {
                 webView.clearFormData();
             }
         } catch (Exception ignored) {}
-        try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().clear().apply(); } catch (Exception ignored) {}
+        try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_LAST_URL).apply(); } catch (Exception ignored) {}
         try { clearSniffed(); } catch (Exception ignored) {}
         try { blockedAdsCount.set(0); } catch (Exception ignored) {}
         currentPageUrl = "https://www.google.com";
