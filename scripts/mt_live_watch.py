@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+import atexit, json, pathlib, re, signal, subprocess, sys, time, urllib.request
+
+ROOT = pathlib.Path.home() / "MyTube-Downloader"
+TICK_SEC = 7
+_wake_locked = False
+
+
+def _wake_lock():
+    global _wake_locked
+    if _wake_locked:
+        return
+    try:
+        subprocess.run(["termux-wake-lock"], capture_output=True, timeout=5)
+        _wake_locked = True
+        print("[WAKE-LOCK] ON (session chalne tak phone sleep nahi hoga)", flush=True)
+    except Exception:
+        pass
+
+
+def _wake_unlock():
+    global _wake_locked
+    if not _wake_locked:
+        return
+    _wake_locked = False
+    try:
+        subprocess.run(["termux-wake-unlock"], capture_output=True, timeout=5)
+        print("[WAKE-LOCK] OFF (session pura — wake-lock apne aap hat gaya)", flush=True)
+    except Exception:
+        pass
+
+
+atexit.register(_wake_unlock)
+
+
+def _handle_sig(signum, frame):
+    print("\n[STOP] Live tracker roka gaya.", flush=True)
+    _wake_unlock()
+    sys.exit(0)
+
+
+signal.signal(signal.SIGINT, _handle_sig)
+signal.signal(signal.SIGTERM, _handle_sig)
+
+
+def _api_get(repo, path):
+    url = f"https://api.github.com/repos/{repo}/{path}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "MyTube-Termux-LiveWatch",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode("utf-8", "ignore"))
+
+
+def _get_repo_and_sha():
+    raw = subprocess.check_output(
+        ["git", "remote", "get-url", "origin"], cwd=str(ROOT), text=True
+    ).strip()
+    m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", raw)
+    repo = m.group(1) if m else "ramneopane1/MyTube-Downloader"
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=str(ROOT), text=True
+    ).strip()
+    return repo, sha
+
+
+def _get_active_step(repo, run_id):
+    try:
+        jobs = _api_get(repo, f"actions/runs/{run_id}/jobs").get("jobs") or []
+        if not jobs:
+            return ""
+        steps = jobs[0].get("steps") or []
+        for s in steps:
+            if s.get("status") == "in_progress":
+                return s.get("name") or ""
+        for s in reversed(steps):
+            if s.get("conclusion") == "failure":
+                return f"FAILED @ {s.get('name', '')}"
+        if steps:
+            return steps[-1].get("name") or ""
+    except Exception:
+        pass
+    return ""
+
+
+def watch_build(target_sha=None):
+    repo, head_sha = _get_repo_and_sha()
+    sha_want = (target_sha or head_sha or "").strip()
+    _wake_lock()
+    print(f"=== MyTube Live Status ({sha_want[:7]}) | Update har {TICK_SEC}s ===", flush=True)
+
+    run_id = None
+    tick = 0
+    try:
+        while True:
+            time.sleep(TICK_SEC)
+            tick += TICK_SEC
+            try:
+                if run_id is None:
+                    runs = _api_get(repo, "actions/runs?per_page=5").get("workflow_runs") or []
+                    matched = next(
+                        (r for r in runs if sha_want and str(r.get("head_sha") or "").startswith(sha_want[:7])),
+                        None,
+                    )
+                    if matched is None:
+                        print(f"[{tick:3d}s] waiting | Build start hone ka intezar...", flush=True)
+                        continue
+                    run_id = matched["id"]
+                    cur = matched
+                else:
+                    cur = _api_get(repo, f"actions/runs/{run_id}")
+
+                st = cur.get("status") or "unknown"
+                con = cur.get("conclusion") or "running"
+                step_txt = _get_active_step(repo, run_id) if st != "queued" else "Queue mein hai..."
+                extra = f" | {step_txt}" if step_txt else ""
+                print(f"[{tick:3d}s] {st} | {con}{extra}", flush=True)
+
+                if st == "completed":
+                    if con == "success":
+                        print(f"\n[SUCCESS] Build {tick}s mein complete! Ab MyTube khol kar in-app popup se update kar lo.", flush=True)
+                        return 0
+                    print(f"\n[FAILED] Build fail ({con}) | Run ID: {run_id}", flush=True)
+                    print(f"Logs dekhne ke liye: gh run view {run_id} --log-failed", flush=True)
+                    return 1
+            except Exception as ex:
+                print(f"[{tick:3d}s] retry | Network check ({ex})", flush=True)
+    finally:
+        _wake_unlock()
+
+
+if __name__ == "__main__":
+    sys.exit(watch_build(sys.argv[1] if len(sys.argv) > 1 else None))
