@@ -173,7 +173,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "27.1";
+        return "27.2";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -506,6 +506,21 @@ public class AutoUpdateManager {
         updBtn.setBackground(gd);
         box.addView(updBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(targetAct, 44)));
 
+        final Button laterBtn = new Button(targetAct);
+        laterBtn.setText("Baad Mein Update Karein");
+        laterBtn.setTextColor(secCol);
+        laterBtn.setAllCaps(false);
+        laterBtn.setTextSize(13f);
+        laterBtn.setTypeface(null, android.graphics.Typeface.BOLD);
+        GradientDrawable lgd = new GradientDrawable();
+        lgd.setColor(Color.TRANSPARENT);
+        lgd.setCornerRadius(dp(targetAct, 12));
+        lgd.setStroke(dp(targetAct, 1), secCol);
+        laterBtn.setBackground(lgd);
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(targetAct, 40));
+        lblp.topMargin = dp(targetAct, 8);
+        box.addView(laterBtn, lblp);
+
         final AlertDialog dlg = new AlertDialog.Builder(targetAct)
             .setView(box)
             .setCancelable(false)
@@ -531,6 +546,10 @@ public class AutoUpdateManager {
         };
         dlg.setOnDismissListener(d -> {
             if (sShimmerTask != null) MAIN.removeCallbacks(sShimmerTask);
+        });
+
+        laterBtn.setOnClickListener(v -> {
+            try { dlg.dismiss(); } catch (Throwable ignored) {}
         });
 
         updBtn.setOnClickListener(v -> {
