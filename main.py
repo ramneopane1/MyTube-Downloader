@@ -4837,7 +4837,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.3"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.4"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4861,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.3")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.4")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -8116,6 +8116,414 @@ def _start_ytm_socket_bridge():
         return 0
 
 
+
+# --- MYTUBE_IOS_PHONE_THEME_V274_START ---
+def _open_phone_themes_app_v274():
+    if not ANDROID_READY:
+        try:
+            show_toast("Phone Themes app Android par khulega")
+        except Exception:
+            pass
+        return False
+    try:
+        from jnius import autoclass
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Intent = autoclass("android.content.Intent")
+        Settings = autoclass("android.provider.Settings")
+        act = PythonActivity.mActivity
+        if act is None:
+            return False
+        pm = act.getPackageManager()
+        oem_theme_pkgs = [
+            "com.android.thememanager",
+            "com.samsung.android.themestore",
+            "com.heytap.themestore",
+            "com.nearme.themespace",
+            "com.oppo.thememanager",
+            "com.oneplus.skin",
+            "com.bbk.theme",
+            "com.huawei.android.thememanager",
+            "com.hihonor.android.thememanager",
+            "com.transsion.theme",
+            "com.nothing.customization",
+            "com.google.android.apps.wallpaper",
+        ]
+        for pkg in oem_theme_pkgs:
+            try:
+                it = pm.getLaunchIntentForPackage(pkg)
+                if it is not None:
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    act.startActivity(it)
+                    try:
+                        show_toast("Phone Themes khul gaya — theme set karke wapas aayein!")
+                    except Exception:
+                        pass
+                    return True
+            except Exception:
+                continue
+        try:
+            it_wp = Intent(Intent.ACTION_SET_WALLPAPER)
+            it_wp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            act.startActivity(Intent.createChooser(it_wp, "Phone Theme / Wallpaper Chunein"))
+            return True
+        except Exception:
+            pass
+        try:
+            it_st = Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            it_st.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            act.startActivity(it_st)
+            return True
+        except Exception:
+            pass
+    except Exception as _ex:
+        try:
+            show_toast(f"Themes open error: {_ex}")
+        except Exception:
+            pass
+    return False
+
+
+def _read_phone_dynamic_theme_v274(is_light):
+    def _argb_to_rgba(col_int):
+        r = ((col_int >> 16) & 0xFF) / 255.0
+        g = ((col_int >> 8) & 0xFF) / 255.0
+        b = (col_int & 0xFF) / 255.0
+        return (r, g, b, 1.0)
+
+    def _ensure_vibrant(rgba, light_ui):
+        r, g, b, _ = rgba
+        lum = 0.299 * r + 0.587 * g + 0.114 * b
+        mx, mn = max(r, g, b), min(r, g, b)
+        sat = (mx - mn) / max(mx, 0.001)
+        if sat < 0.12:
+            return (0.0, 0.478, 1.0, 1.0) if light_ui else (0.039, 0.518, 1.0, 1.0)
+        if light_ui and lum > 0.68:
+            f = 0.58 / max(lum, 0.01)
+            return (min(1.0, r * f), min(1.0, g * f), min(1.0, b * f), 1.0)
+        if (not light_ui) and lum < 0.34:
+            return (min(1.0, r + 0.26), min(1.0, g + 0.26), min(1.0, b + 0.26), 1.0)
+        return (r, g, b, 1.0)
+
+    if ANDROID_READY:
+        try:
+            from jnius import autoclass
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            act = PythonActivity.mActivity
+            if act is not None:
+                res = act.getResources()
+                if BuildVersion.SDK_INT >= 31:
+                    c_names = (
+                        ["system_accent1_600", "system_accent1_500", "system_accent1_400"]
+                        if is_light
+                        else ["system_accent1_300", "system_accent1_200", "system_accent1_400"]
+                    )
+                    for cname in c_names:
+                        try:
+                            cid = res.getIdentifier(cname, "color", "android")
+                            if cid != 0:
+                                ci = res.getColor(cid, act.getTheme())
+                                acc = _ensure_vibrant(_argb_to_rgba(ci), is_light)
+                                hex_s = "#%02X%02X%02X" % (int(acc[0] * 255), int(acc[1] * 255), int(acc[2] * 255))
+                                return {"ok": True, "source": "Phone Theme", "rgba": acc, "hex": hex_s}
+                        except Exception:
+                            continue
+                if BuildVersion.SDK_INT >= 27:
+                    try:
+                        WM = autoclass("android.app.WallpaperManager")
+                        wm = WM.getInstance(act)
+                        wc = wm.getWallpaperColors(1)
+                        if wc is not None:
+                            pc = wc.getPrimaryColor()
+                            if pc is not None:
+                                ci = pc.toArgb()
+                                acc = _ensure_vibrant(_argb_to_rgba(ci), is_light)
+                                hex_s = "#%02X%02X%02X" % (int(acc[0] * 255), int(acc[1] * 255), int(acc[2] * 255))
+                                return {"ok": True, "source": "Wallpaper", "rgba": acc, "hex": hex_s}
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    fb = (0.0, 0.478, 1.0, 1.0) if is_light else (0.039, 0.518, 1.0, 1.0)
+    return {"ok": False, "source": "System", "rgba": fb, "hex": "#007AFF"}
+
+
+from kivy.uix.behaviors import ButtonBehavior as _IosBtnBehav
+from kivy.uix.floatlayout import FloatLayout as _IosFloatLayout
+
+
+class IosStyleBar(_IosFloatLayout):
+    def __init__(self, initial_style="ios", on_style=None, on_open_themes=None, **kwargs):
+        super().__init__(**kwargs)
+        self._style = initial_style if initial_style in ("ios", "phone", "classic") else "ios"
+        self._on_style = on_style
+        self._on_open_themes = on_open_themes
+        self._is_light = True
+        self._acc_rgba = (0.0, 0.478, 1.0, 1.0)
+        self._items = [
+            ("ios", "iOS UI"),
+            ("phone", "Phone Sync"),
+            ("classic", "Classic"),
+            ("open_themes", "Themes App"),
+        ]
+        self._lbls = []
+        for _k, _t in self._items:
+            lb = Label(text=_t, font_size="11.5sp", bold=True, halign="center", valign="middle")
+            lb.bind(size=lambda w, s: setattr(w, "text_size", s))
+            self._lbls.append(lb)
+            self.add_widget(lb)
+        self._redraw_trig = Clock.create_trigger(self._redraw, -1)
+        self.bind(pos=self._redraw_trig, size=self._redraw_trig)
+
+    def set_state(self, style_key, is_light_ui=True, acc_rgba=None):
+        if style_key in ("ios", "phone", "classic"):
+            self._style = style_key
+        self._is_light = bool(is_light_ui)
+        if acc_rgba is not None:
+            self._acc_rgba = acc_rgba
+        self._redraw_trig()
+
+    def _redraw(self, *_):
+        from kivy.graphics import Color, RoundedRectangle, Line
+        from kivy.metrics import dp
+        x, y = self.pos
+        w, h = self.size
+        if w <= 2 or h <= 2:
+            return
+        n = len(self._items)
+        pad = dp(3)
+        seg_w = (w - pad * 2) / float(n)
+        is_l = self._is_light
+        r, g, b, _ = self._acc_rgba
+
+        self.canvas.before.clear()
+        with self.canvas.before:
+            Color(*((0.890, 0.890, 0.914, 1) if is_l else (0.110, 0.110, 0.118, 1)))
+            RoundedRectangle(pos=(x, y), size=(w, h), radius=[dp(13)])
+            if not is_l:
+                Color(1, 1, 1, 0.08)
+                Line(rounded_rectangle=(x + 0.5, y + 0.5, w - 1, h - 1, dp(13)), width=1.0)
+
+            for idx, (key, _) in enumerate(self._items):
+                sx = x + pad + idx * seg_w
+                sy = y + pad
+                sw = seg_w - dp(1.5)
+                sh = h - pad * 2
+                if key == self._style:
+                    if is_l:
+                        Color(0, 0, 0, 0.07)
+                        RoundedRectangle(pos=(sx, sy - dp(1)), size=(sw, sh), radius=[dp(10)])
+                        Color(1, 1, 1, 1)
+                    else:
+                        Color(0.227, 0.227, 0.243, 1)
+                    RoundedRectangle(pos=(sx, sy), size=(sw, sh), radius=[dp(10)])
+                elif key == "open_themes":
+                    Color(r, g, b, 0.14 if is_l else 0.24)
+                    RoundedRectangle(pos=(sx + dp(1), sy), size=(sw - dp(1), sh), radius=[dp(10)])
+
+        for idx, ((key, _), lb) in enumerate(zip(self._items, self._lbls)):
+            sx = x + pad + idx * seg_w
+            lb.pos = (sx, y)
+            lb.size = (seg_w, h)
+            if key == self._style:
+                lb.color = (0.04, 0.04, 0.06, 1) if is_l else (1, 1, 1, 1)
+            elif key == "open_themes":
+                lb.color = (r * 0.82, g * 0.82, b * 0.82, 1) if is_l else (min(1.0, r + 0.24), min(1.0, g + 0.24), min(1.0, b + 0.24), 1)
+            else:
+                lb.color = (0.38, 0.38, 0.42, 1) if is_l else (0.64, 0.64, 0.68, 1)
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            n = len(self._items)
+            idx = int((touch.x - self.x) / max(1.0, self.width / float(n)))
+            idx = max(0, min(n - 1, idx))
+            key = self._items[idx][0]
+            if key == "open_themes":
+                if self._on_open_themes:
+                    self._on_open_themes()
+            else:
+                self._style = key
+                self._redraw_trig()
+                if self._on_style:
+                    self._on_style(key)
+            return True
+        return super().on_touch_down(touch)
+
+
+class IosTileCard(_IosBtnBehav, _IosFloatLayout):
+    def __init__(self, title, subtitle, icon_kind, rgb, **kwargs):
+        super().__init__(**kwargs)
+        self._title_txt = title
+        self._sub_txt = subtitle
+        self._icon_kind = icon_kind
+        self._rgb = rgb
+        self._is_light = True
+        self._ui_style = "ios"
+        self._pressed = False
+        self._phone_tint = None
+
+        self._title_lbl = Label(
+            text=title, font_size="14.2sp", bold=True,
+            halign="left", valign="middle", shorten=True, shorten_from="right"
+        )
+        self._title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self._sub_lbl = Label(
+            text=subtitle, font_size="11.2sp",
+            halign="left", valign="middle", shorten=True, shorten_from="right"
+        )
+        self._sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self._chev_lbl = Label(
+            text=">", font_size="13.5sp", bold=True, halign="right", valign="middle"
+        )
+        self._chev_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self.add_widget(self._title_lbl)
+        self.add_widget(self._sub_lbl)
+        self.add_widget(self._chev_lbl)
+        self._redraw_trig = Clock.create_trigger(self._redraw, -1)
+        self.bind(pos=self._redraw_trig, size=self._redraw_trig)
+
+    def apply_theme(self, *args, **kwargs):
+        pass
+
+    def apply_ios_theme(self, is_light=True, ui_style="ios", phone_tint=None):
+        self._is_light = bool(is_light)
+        self._ui_style = ui_style if ui_style in ("ios", "phone", "classic") else "ios"
+        self._phone_tint = phone_tint
+        self._redraw_trig()
+
+    def on_press(self):
+        self._pressed = True
+        self._redraw_trig()
+
+    def on_release(self):
+        self._pressed = False
+        self._redraw_trig()
+
+    def _draw_vector_icon(self, cx, cy, s, col):
+        from kivy.graphics import Color, Line, Ellipse, RoundedRectangle, Triangle
+        from kivy.metrics import dp
+        k = self._icon_kind
+        Color(*col)
+        lw = dp(1.9)
+        if k == "music":
+            Ellipse(pos=(cx - s * 0.42, cy - s * 0.46), size=(s * 0.36, s * 0.28))
+            Ellipse(pos=(cx + s * 0.08, cy - s * 0.36), size=(s * 0.36, s * 0.28))
+            Line(points=[cx - s * 0.09, cy - s * 0.32, cx - s * 0.09, cy + s * 0.36, cx + s * 0.41, cy + s * 0.46, cx + s * 0.41, cy - s * 0.22], width=lw)
+        elif k == "youtube":
+            Triangle(points=[cx - s * 0.22, cy - s * 0.32, cx - s * 0.22, cy + s * 0.32, cx + s * 0.36, cy])
+        elif k == "browser":
+            r = s * 0.44
+            Line(circle=(cx, cy, r), width=lw * 0.9)
+            Line(ellipse=(cx - r * 0.48, cy - r, r * 0.96, r * 2.0), width=lw * 0.78)
+            Line(points=[cx - r, cy, cx + r, cy], width=lw * 0.78)
+        elif k == "downloads":
+            RoundedRectangle(pos=(cx - s * 0.44, cy - s * 0.34), size=(s * 0.88, s * 0.56), radius=[dp(3)])
+            RoundedRectangle(pos=(cx - s * 0.44, cy + s * 0.14), size=(s * 0.42, s * 0.22), radius=[dp(2.5)])
+        elif k == "library":
+            RoundedRectangle(pos=(cx - s * 0.44, cy - s * 0.34), size=(s * 0.88, s * 0.64), radius=[dp(4)])
+            if self._ui_style != "classic":
+                Color(self._rgb[0], self._rgb[1], self._rgb[2], 1.0)
+            else:
+                Color(1, 1, 1, 1)
+            Triangle(points=[cx - s * 0.12, cy - s * 0.16, cx - s * 0.12, cy + s * 0.16, cx + s * 0.20, cy])
+        elif k == "studio":
+            bars = [(-0.34, 0.36), (-0.11, 0.74), (0.12, 0.52), (0.35, 0.84)]
+            bw = s * 0.15
+            for bx, bh in bars:
+                RoundedRectangle(pos=(cx + s * bx - bw * 0.5, cy - s * bh * 0.5), size=(bw, s * bh), radius=[dp(2)])
+        elif k == "whatsapp":
+            r = s * 0.42
+            Line(circle=(cx, cy, r), width=lw * 0.95)
+            Line(points=[cx, cy + s * 0.22, cx, cy - s * 0.20], width=lw * 0.95)
+            Line(points=[cx - s * 0.18, cy - s * 0.04, cx, cy - s * 0.22, cx + s * 0.18, cy - s * 0.04], width=lw * 0.95)
+        elif k == "locker":
+            Line(circle=(cx, cy + s * 0.16, s * 0.22, -90, 90), width=lw * 1.05)
+            RoundedRectangle(pos=(cx - s * 0.36, cy - s * 0.40), size=(s * 0.72, s * 0.56), radius=[dp(4)])
+        elif k == "security":
+            Line(points=[cx, cy + s * 0.44, cx + s * 0.36, cy + s * 0.24, cx + s * 0.30, cy - s * 0.18, cx, cy - s * 0.44, cx - s * 0.30, cy - s * 0.18, cx - s * 0.36, cy + s * 0.24, cx, cy + s * 0.44], width=lw * 0.95)
+            Line(points=[cx - s * 0.15, cy - s * 0.02, cx - s * 0.03, cy - s * 0.14, cx + s * 0.18, cy + s * 0.12], width=lw * 0.95)
+        else:
+            Line(points=[cx, cy + s * 0.36, cx, cy - s * 0.12], width=lw)
+            Line(points=[cx - s * 0.22, cy + s * 0.06, cx, cy - s * 0.16, cx + s * 0.22, cy + s * 0.06], width=lw)
+            Line(points=[cx - s * 0.34, cy - s * 0.34, cx + s * 0.34, cy - s * 0.34], width=lw)
+
+    def _redraw(self, *_):
+        from kivy.graphics import Color, RoundedRectangle, Line
+        from kivy.metrics import dp
+        x, y = self.pos
+        w, h = self.size
+        if w <= 2 or h <= 2:
+            return
+        is_l = self._is_light
+        st = self._ui_style
+        r, g, b = self._rgb
+        rad = dp(22) if st != "classic" else dp(16)
+
+        if st == "phone" and self._phone_tint is not None:
+            pr, pg, pb, _ = self._phone_tint
+            if is_l:
+                card_bg = (min(1.0, 0.962 + pr * 0.038), min(1.0, 0.962 + pg * 0.038), min(1.0, 0.962 + pb * 0.038), 1.0)
+                card_bd = (pr, pg, pb, 0.20)
+            else:
+                card_bg = (0.090 + pr * 0.060, 0.090 + pg * 0.060, 0.100 + pb * 0.060, 1.0)
+                card_bd = (pr, pg, pb, 0.28)
+        elif st == "ios":
+            card_bg = (1.0, 1.0, 1.0, 1.0) if is_l else (0.110, 0.110, 0.118, 1.0)
+            card_bd = (0.0, 0.0, 0.0, 0.055) if is_l else (1.0, 1.0, 1.0, 0.095)
+        else:
+            card_bg = (1.0, 1.0, 1.0, 1.0) if is_l else (0.125, 0.125, 0.130, 1.0)
+            card_bd = (0.85, 0.87, 0.91, 1.0) if is_l else (0.22, 0.22, 0.24, 1.0)
+
+        self.canvas.before.clear()
+        with self.canvas.before:
+            if is_l and st != "classic":
+                Color(0.0, 0.0, 0.0, 0.038)
+                RoundedRectangle(pos=(x, y - dp(2.5)), size=(w, h), radius=[rad])
+                Color(0.0, 0.0, 0.0, 0.025)
+                RoundedRectangle(pos=(x, y - dp(1.0)), size=(w, h), radius=[rad])
+            Color(*card_bg)
+            RoundedRectangle(pos=(x, y), size=(w, h), radius=[rad])
+            Color(*card_bd)
+            Line(rounded_rectangle=(x + 0.5, y + 0.5, w - 1, h - 1, rad), width=dp(0.9))
+
+            pad_x = dp(13)
+            pad_top = dp(12)
+            isz = dp(38) if st != "classic" else dp(34)
+            ix = x + pad_x
+            iy = y + h - pad_top - isz
+            irad = dp(11) if st != "classic" else dp(10)
+
+            if st != "classic":
+                Color(r, g, b, 0.20 if is_l else 0.26)
+                RoundedRectangle(pos=(ix + dp(1), iy - dp(2)), size=(isz - dp(2), isz), radius=[irad])
+                Color(r, g, b, 1.0)
+                RoundedRectangle(pos=(ix, iy), size=(isz, isz), radius=[irad])
+                Color(1.0, 1.0, 1.0, 0.20)
+                RoundedRectangle(pos=(ix + dp(1.5), iy + isz * 0.52), size=(isz - dp(3), isz * 0.45), radius=[irad, irad, dp(4), dp(4)])
+                self._draw_vector_icon(ix + isz * 0.5, iy + isz * 0.5, isz * 0.56, (1.0, 1.0, 1.0, 1.0))
+            else:
+                Color(r, g, b, 0.14 if is_l else 0.22)
+                RoundedRectangle(pos=(ix, iy), size=(isz, isz), radius=[irad])
+                self._draw_vector_icon(ix + isz * 0.5, iy + isz * 0.5, isz * 0.54, (r, g, b, 1.0))
+
+            if self._pressed:
+                Color(0, 0, 0, 0.06) if is_l else Color(1, 1, 1, 0.08)
+                RoundedRectangle(pos=(x, y), size=(w, h), radius=[rad])
+
+        self._title_lbl.pos = (x + dp(13), y + dp(27))
+        self._title_lbl.size = (w - dp(26), dp(22))
+        self._title_lbl.color = (0.04, 0.04, 0.06, 1.0) if is_l else (0.98, 0.98, 1.0, 1.0)
+
+        self._sub_lbl.pos = (x + dp(13), y + dp(10))
+        self._sub_lbl.size = (w - dp(26), dp(17))
+        self._sub_lbl.color = (0.48, 0.48, 0.52, 1.0) if is_l else (0.58, 0.58, 0.63, 1.0)
+
+        self._chev_lbl.pos = (x + w - dp(28), y + h - dp(36))
+        self._chev_lbl.size = (dp(16), dp(22))
+        self._chev_lbl.opacity = 1.0 if st != "classic" else 0.0
+        self._chev_lbl.color = (0.76, 0.76, 0.80, 1.0) if is_l else (0.34, 0.34, 0.38, 1.0)
+# --- MYTUBE_IOS_PHONE_THEME_V274_END ---
+
 class MyTubeApp(App):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -8225,7 +8633,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v27.3"
+        self.title = "MyTube Downloader v27.4"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8248,7 +8656,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.3", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.4", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8262,6 +8670,17 @@ class MyTubeApp(App):
         header_row.add_widget(title_col)
         header_row.add_widget(self.theme_switch)
         root.add_widget(header_row)
+
+        # iOS / Phone Theme Sync Style Bar
+        self._ui_style = self._load_ui_style_v274()
+        self._style_bar = IosStyleBar(
+            initial_style=self._ui_style,
+            on_style=self._on_ui_style_selected_v274,
+            on_open_themes=self._on_open_phone_themes_v274,
+            size_hint_y=None,
+            height=dp(36),
+        )
+        root.add_widget(self._style_bar)
 
         # Compact Accent Palette Bar
         self._accent_card = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(34), padding=[dp(12), dp(4), dp(10), dp(4)], spacing=dp(6))
@@ -8362,38 +8781,39 @@ class MyTubeApp(App):
         root.add_widget(self._explore_hdr_lbl)
 
         from kivy.uix.gridlayout import GridLayout as _FlagshipGrid
-        tools_grid = _FlagshipGrid(cols=2, spacing=dp(11), size_hint_y=None, row_default_height=dp(96), row_force_default=True)
+        tools_grid = _FlagshipGrid(cols=2, spacing=dp(12), size_hint_y=None, row_default_height=dp(104), row_force_default=True)
         tools_grid.bind(minimum_height=tools_grid.setter("height"))
+        self._tools_grid = tools_grid
 
-        self.ym_online_btn = FlagshipTileCard("YT Music", "Official Charts & Radio", "music", (0.94, 0.27, 0.27))
+        self.ym_online_btn = IosTileCard("YT Music", "Official Charts & Radio", "music", (1.0, 0.176, 0.333))
         self.ym_online_btn.bind(on_release=lambda *_: self.open_ymusic_online_hub())
 
-        self.yt_beta_btn = FlagshipTileCard("YouTube Hub", "Ad-Free & BG Play", "youtube", (0.98, 0.45, 0.09))
+        self.yt_beta_btn = IosTileCard("YouTube Hub", "Ad-Free & BG Play", "youtube", (1.0, 0.231, 0.188))
         self.yt_beta_btn.bind(on_release=lambda *_: self.open_youtube_beta_hub())
 
-        self.browser_btn = FlagshipTileCard("Browser Sniffer", "TeraBox, Reels & Web HD", "browser", (0.26, 0.52, 0.96))
+        self.browser_btn = IosTileCard("Browser Sniffer", "TeraBox, Reels & Web HD", "browser", (0.0, 0.478, 1.0))
         self.browser_btn.bind(on_release=lambda *_: open_sniffer_browser())
 
-        self.downloads_btn = FlagshipTileCard("My Downloads", "Library & Saved Files", "downloads", (0.06, 0.73, 0.51))
+        self.downloads_btn = IosTileCard("My Downloads", "Library & Saved Files", "downloads", (0.204, 0.780, 0.349))
         self.downloads_btn.bind(on_release=lambda *_: self.open_downloads_library())
 
         # [MYTUBE_HOOK:PY_MEDIA_LIBRARY_HUB_BTN]
-        self.media_lib_btn = FlagshipTileCard("Media Library", "Audio, Video, Photo & PDF", "library", (0.55, 0.36, 0.96))
+        self.media_lib_btn = IosTileCard("Media Library", "Audio, Video, Photo & PDF", "library", (0.345, 0.337, 0.839))
         self.media_lib_btn.bind(on_release=lambda *_: self.open_media_library_popup())
 
-        self.studio_btn = FlagshipTileCard("Studio Tools", "Trim, FX, Visualizer & Mix", "studio", (0.96, 0.62, 0.04))
+        self.studio_btn = IosTileCard("Studio Tools", "Trim, FX, Visualizer & Mix", "studio", (1.0, 0.584, 0.0))
         self.studio_btn.bind(on_release=lambda *_: self.open_studio_tools())
 
-        self.wa_btn = FlagshipTileCard("WhatsApp Status", "Save Photos & Videos", "whatsapp", (0.13, 0.77, 0.37))
+        self.wa_btn = IosTileCard("WhatsApp Status", "Save Photos & Videos", "whatsapp", (0.188, 0.820, 0.345))
         self.wa_btn.bind(on_release=lambda *a: self.open_whatsapp_status())
 
-        self.locker_btn = FlagshipTileCard("Private Locker", "AES-256 Encrypted Vault", "locker", (0.92, 0.70, 0.03))
+        self.locker_btn = IosTileCard("Private Locker", "AES-256 Encrypted Vault", "locker", (0.902, 0.659, 0.0))
         self.locker_btn.bind(on_release=lambda *_: self.open_private_locker())
 
-        self.security_btn = FlagshipTileCard("Security Lock", "Fingerprint, PIN & Pattern", "security", (0.08, 0.72, 0.65))
+        self.security_btn = IosTileCard("Security Lock", "Fingerprint, PIN & Pattern", "security", (0.0, 0.780, 0.745))
         self.security_btn.bind(on_release=lambda *_: self.open_security_settings())
 
-        self.downloading_btn = FlagshipTileCard("Downloading", "Live Active Queue", "queue", (0.02, 0.71, 0.83))
+        self.downloading_btn = IosTileCard("Downloading", "Live Active Queue", "queue", (0.196, 0.678, 0.902))
         self.downloading_btn.bind(on_release=lambda *_: self.open_downloading_tab())
 
         self._flagship_tiles = [
@@ -8408,7 +8828,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v27.3", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v27.4", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -8436,7 +8856,7 @@ class MyTubeApp(App):
         root.add_widget(self.status_lbl)
         root.add_widget(BoxLayout(size_hint_y=None, height=dp(8)))
         # --- MYTUBE_HOME_BUILD_V266_END ---
-        self._apply_ymusic_home_theme(root, paste_btn, clear_btn); self._apply_flagship_v266_theme(root, paste_btn, clear_btn)
+        self._apply_ymusic_home_theme(root, paste_btn, clear_btn); self._apply_flagship_v266_theme(root, paste_btn, clear_btn); self._apply_ios_phone_theme_v274(root, paste_btn, clear_btn)
         Clock.schedule_interval(self._sync_mini_player, 1.5)
         self._live_sys_theme_watcher = Clock.schedule_interval(lambda *_: self._refresh_system_theme_if_needed(False), 0.6)
         try:
@@ -8795,13 +9215,275 @@ class MyTubeApp(App):
                 pass
         _sync_java_theme_prefs(m, acc)
 
+    def _ui_style_pref_path_v274(self):
+        base = getattr(self, "_theme_pref_file", "") or ""
+        if base:
+            return os.path.join(os.path.dirname(base), "mytube_ui_style_v274.json")
+        return os.path.join(os.path.expanduser("~"), "mytube_ui_style_v274.json")
+
+    def _load_ui_style_v274(self):
+        try:
+            p = self._ui_style_pref_path_v274()
+            if os.path.isfile(p):
+                d = json.loads(open(p, "r", encoding="utf-8").read())
+                st = str(d.get("ui_style") or "ios").lower()
+                if st in ("ios", "phone", "classic"):
+                    return st
+        except Exception:
+            pass
+        return "ios"
+
+    def _save_ui_style_v274(self, st):
+        try:
+            p = self._ui_style_pref_path_v274()
+            parent = os.path.dirname(p)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fp:
+                fp.write(json.dumps({"ui_style": st}))
+        except Exception:
+            pass
+
+    def _on_ui_style_selected_v274(self, new_style):
+        if new_style not in ("ios", "phone", "classic"):
+            new_style = "ios"
+        self._ui_style = new_style
+        self._save_ui_style_v274(new_style)
+        if getattr(self, "_theme_root", None) is not None:
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+        try:
+            lbls = {"ios": "iOS Glass Theme Active", "phone": "Phone Theme Auto-Sync Active", "classic": "Classic Material Theme"}
+            show_toast(lbls.get(new_style, new_style))
+        except Exception:
+            pass
+
+    def _on_open_phone_themes_v274(self):
+        self._ui_style = "phone"
+        self._save_ui_style_v274("phone")
+        if getattr(self, "_theme_root", None) is not None:
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+        _open_phone_themes_app_v274()
+
+    def _ios_paint_box_v274(self, w, bg_rgba, bd_rgba=None, rad_dp=20, shadow_light=False, gloss=False):
+        if w is None:
+            return
+        from kivy.graphics import Color, RoundedRectangle, Line
+        from kivy.metrics import dp
+        w._ios_box_cfg = (bg_rgba, bd_rgba, rad_dp, shadow_light, gloss)
+        if not hasattr(w, "_ios_box_trig"):
+            def _draw(*_):
+                if getattr(self, "_ui_style", "ios") == "classic":
+                    return
+                cfg = getattr(w, "_ios_box_cfg", None)
+                if not cfg:
+                    return
+                bg, bd, rad_v, sh_l, gl = cfg
+                x, y = w.pos
+                ww, hh = w.size
+                if ww <= 2 or hh <= 2:
+                    return
+                r = dp(rad_v)
+                w.canvas.before.clear()
+                with w.canvas.before:
+                    if sh_l:
+                        Color(0, 0, 0, 0.040)
+                        RoundedRectangle(pos=(x, y - dp(3)), size=(ww, hh), radius=[r])
+                        Color(0, 0, 0, 0.025)
+                        RoundedRectangle(pos=(x, y - dp(1.2)), size=(ww, hh), radius=[r])
+                    Color(*bg)
+                    RoundedRectangle(pos=(x, y), size=(ww, hh), radius=[r])
+                    if gl:
+                        Color(1, 1, 1, 0.16)
+                        RoundedRectangle(pos=(x + dp(2), y + hh * 0.52), size=(ww - dp(4), hh * 0.44), radius=[r, r, dp(6), dp(6)])
+                    if bd is not None:
+                        Color(*bd)
+                        Line(rounded_rectangle=(x + 0.5, y + 0.5, ww - 1, hh - 1, r), width=dp(0.95))
+            w._ios_box_trig = Clock.create_trigger(_draw, -1)
+            w.bind(pos=w._ios_box_trig, size=w._ios_box_trig)
+        w._ios_box_trig()
+
+    def _ios_style_btn_v274(self, btn, bg_rgba, bd_rgba, tx_rgba, h_dp=None, rad_dp=16, f_sp=None, shadow_light=False, gloss=False):
+        if btn is None:
+            return
+        from kivy.metrics import dp, sp
+        btn.background_normal = ""
+        btn.background_down = ""
+        btn.background_disabled_normal = ""
+        btn.background_color = (0, 0, 0, 0)
+        btn.color = tx_rgba
+        btn.bold = True
+        if h_dp is not None:
+            btn.size_hint_y = None
+            btn.height = dp(h_dp)
+        if f_sp is not None:
+            btn.font_size = sp(f_sp)
+        self._ios_paint_box_v274(btn, bg_rgba, bd_rgba, rad_dp=rad_dp, shadow_light=shadow_light, gloss=gloss)
+
+    def _apply_ios_phone_theme_v274(self, root, paste_btn, clear_btn):
+        try:
+            from kivy.core.window import Window
+            from kivy.metrics import dp, sp
+
+            style = getattr(self, "_ui_style", "ios")
+            mode = getattr(self, "_theme_mode", "system")
+            is_light = self._resolve_is_light_theme(mode)
+            acc_key = getattr(self, "_accent_key", "orange")
+            _, acc_hex, acc_rgba, acc_tx_l, acc_soft_l, acc_soft_d = _ACCENT_MAP.get(acc_key, _ACCENT_PRESETS[0])
+
+            ios_acc_map = {
+                "orange": (1.0, 0.420, 0.0, 1.0),
+                "blue": (0.0, 0.478, 1.0, 1.0),
+                "green": (0.204, 0.780, 0.349, 1.0),
+                "purple": (0.686, 0.322, 0.871, 1.0),
+                "crimson": (1.0, 0.231, 0.188, 1.0),
+            }
+            phone_tint = None
+            phone_src = ""
+            if style == "phone":
+                dyn = _read_phone_dynamic_theme_v274(is_light)
+                acc_rgba = dyn["rgba"]
+                acc_hex = dyn["hex"]
+                phone_tint = acc_rgba
+                phone_src = dyn.get("source", "Phone Theme")
+                self._applied_phone_hex = acc_hex
+            elif style == "ios":
+                acc_rgba = ios_acc_map.get(acc_key, (0.0, 0.478, 1.0, 1.0))
+
+            r, g, b, _ = acc_rgba
+
+            sbar = getattr(self, "_style_bar", None)
+            if sbar is not None:
+                sbar.set_state(style, is_light_ui=is_light, acc_rgba=acc_rgba)
+
+            tgrid = getattr(self, "_tools_grid", None)
+            if tgrid is not None:
+                tgrid.row_default_height = dp(104 if style != "classic" else 96)
+                tgrid.spacing = dp(12 if style != "classic" else 11)
+            for _t in getattr(self, "_flagship_tiles", []):
+                if hasattr(_t, "apply_ios_theme"):
+                    _t.apply_ios_theme(is_light=is_light, ui_style=style, phone_tint=phone_tint)
+
+            if style == "classic":
+                return
+
+            if style == "phone" and phone_tint is not None:
+                win_bg = (
+                    (0.942 + r * 0.036, 0.942 + g * 0.036, 0.952 + b * 0.036, 1.0)
+                    if is_light
+                    else (0.020 + r * 0.045, 0.020 + g * 0.045, 0.028 + b * 0.045, 1.0)
+                )
+                card_bg = (
+                    (min(1.0, 0.972 + r * 0.028), min(1.0, 0.972 + g * 0.028), min(1.0, 0.972 + b * 0.028), 1.0)
+                    if is_light
+                    else (0.095 + r * 0.055, 0.095 + g * 0.055, 0.105 + b * 0.055, 1.0)
+                )
+                card_bd = (r, g, b, 0.18 if is_light else 0.28)
+            else:
+                win_bg = (0.949, 0.949, 0.969, 1.0) if is_light else (0.0, 0.0, 0.0, 1.0)
+                card_bg = (1.0, 1.0, 1.0, 1.0) if is_light else (0.110, 0.110, 0.118, 1.0)
+                card_bd = (0.0, 0.0, 0.0, 0.055) if is_light else (1.0, 1.0, 1.0, 0.095)
+
+            Window.clearcolor = win_bg
+            root.padding = [dp(15), dp(14), dp(15), dp(18)]
+            root.spacing = dp(10)
+
+            ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
+            if not ver_s.startswith("v"):
+                ver_s = "v27.4"
+
+            hdr_lbl = getattr(self, "_header_title_lbl", None)
+            if hdr_lbl is not None:
+                hdr_lbl.markup = False
+                hdr_lbl.text = "MyTube"
+                hdr_lbl.font_size = sp(27)
+                hdr_lbl.bold = True
+                hdr_lbl.color = (0.0, 0.0, 0.0, 1.0) if is_light else (1.0, 1.0, 1.0, 1.0)
+                hdr_lbl.height = dp(32)
+            sub_lbl = getattr(self, "_header_sub_lbl", None)
+            if sub_lbl is not None:
+                tag_txt = f"{phone_src} Sync" if style == "phone" else "iOS Studio"
+                sub_lbl.text = f"{tag_txt} · {ver_s}"
+                sub_lbl.color = (0.52, 0.52, 0.56, 1.0) if is_light else (0.56, 0.56, 0.60, 1.0)
+
+            sw = getattr(self, "theme_switch", None)
+            if sw is not None:
+                sw._accent_rgba = acc_rgba
+                sw.set_mode(mode, is_light_ui=is_light, animate=False)
+
+            acard = getattr(self, "_accent_card", None)
+            if acard is not None:
+                self._ios_paint_box_v274(acard, card_bg, card_bd, rad_dp=15, shadow_light=is_light)
+            albl = getattr(self, "_accent_lbl", None)
+            if albl is not None:
+                albl.text = "Phone Color" if style == "phone" else "Accent"
+                albl.color = (0.36, 0.36, 0.40, 1.0) if is_light else (0.64, 0.64, 0.68, 1.0)
+
+            hcard = getattr(self, "_hero_card", None)
+            if hcard is not None:
+                hcard.padding = [dp(16), dp(15), dp(16), dp(16)]
+                hcard.spacing = dp(11)
+                self._ios_paint_box_v274(hcard, card_bg, card_bd, rad_dp=24, shadow_light=is_light)
+            ht = getattr(self, "_hero_title_lbl", None)
+            if ht is not None:
+                ht.font_size = sp(16.5)
+                ht.color = (0.02, 0.02, 0.04, 1.0) if is_light else (0.98, 0.98, 1.0, 1.0)
+            hs = getattr(self, "_hero_sub_lbl", None)
+            if hs is not None:
+                hs.color = (0.52, 0.52, 0.56, 1.0) if is_light else (0.58, 0.58, 0.63, 1.0)
+
+            uwrap = getattr(self, "_url_wrap", None)
+            u_bg = (0.945, 0.945, 0.962, 1.0) if is_light else (0.173, 0.173, 0.180, 1.0)
+            if uwrap is not None:
+                self._ios_paint_box_v274(uwrap, u_bg, (r, g, b, 0.18) if style == "phone" else None, rad_dp=15)
+            uin = getattr(self, "url_input", None)
+            if uin is not None:
+                uin.background_normal = ""
+                uin.background_active = ""
+                uin.background_color = (0, 0, 0, 0)
+                uin.foreground_color = (0.04, 0.04, 0.06, 1.0) if is_light else (0.98, 0.98, 1.0, 1.0)
+                uin.hint_text_color = (0.55, 0.55, 0.59, 1.0) if is_light else (0.54, 0.54, 0.58, 1.0)
+                uin.cursor_color = acc_rgba
+                uin.padding = [dp(12), dp(11), dp(12), dp(10)]
+
+            paste_bg = (r, g, b, 0.13 if is_light else 0.22)
+            paste_tx = (r * 0.85, g * 0.85, b * 0.85, 1.0) if is_light else (min(1.0, r + 0.26), min(1.0, g + 0.26), min(1.0, b + 0.26), 1.0)
+            self._ios_style_btn_v274(paste_btn, paste_bg, None, paste_tx, h_dp=40, rad_dp=14, f_sp=13.5)
+
+            clr_bg = (1.0, 0.231, 0.188, 0.12 if is_light else 0.20)
+            clr_tx = (0.92, 0.18, 0.14, 1.0) if is_light else (1.0, 0.42, 0.38, 1.0)
+            self._ios_style_btn_v274(clear_btn, clr_bg, None, clr_tx, h_dp=40, rad_dp=14, f_sp=13.5)
+
+            self._ios_style_btn_v274(
+                getattr(self, "fetch_btn", None),
+                acc_rgba, None, (1.0, 1.0, 1.0, 1.0),
+                h_dp=50, rad_dp=17, f_sp=15.5, shadow_light=is_light, gloss=True
+            )
+
+            ehdr = getattr(self, "_explore_hdr_lbl", None)
+            if ehdr is not None:
+                ehdr.font_size = sp(18)
+                ehdr.color = (0.0, 0.0, 0.0, 1.0) if is_light else (1.0, 1.0, 1.0, 1.0)
+
+            upd_tx = (r * 0.88, g * 0.88, b * 0.88, 1.0) if is_light else (min(1.0, r + 0.24), min(1.0, g + 0.24), min(1.0, b + 0.24), 1.0)
+            self._ios_style_btn_v274(
+                getattr(self, "update_btn", None),
+                card_bg, card_bd, upd_tx,
+                h_dp=48, rad_dp=16, f_sp=14, shadow_light=is_light
+            )
+        except Exception:
+            pass
+
     def _on_accent_selected(self, new_accent):
         if new_accent not in _ACCENT_MAP:
             new_accent = "orange"
         self._accent_key = new_accent
         self._save_theme_mode(getattr(self, "_theme_mode", "system"), new_accent)
         if getattr(self, "_theme_root", None) is not None:
-            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
         try:
             names = {"orange": "Sunset Orange", "blue": "Google Blue", "green": "Emerald Green", "purple": "Royal Purple", "crimson": "Crimson Red"}
             show_toast(f"Accent: {names.get(new_accent, new_accent)}")
@@ -8822,7 +9504,7 @@ class MyTubeApp(App):
         self._theme_mode = new_mode
         self._save_theme_mode(new_mode)
         if getattr(self, "_theme_root", None) is not None:
-            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+            self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
         try:
             lbl = {"dark": "Dark Mode", "system": "System Mode", "light": "Light Mode"}[new_mode]
             show_toast(f"Theme: {lbl}")
@@ -8831,19 +9513,25 @@ class MyTubeApp(App):
 
     def _refresh_system_theme_if_needed(self, force=False):
         try:
-            if getattr(self, "_theme_mode", "system") != "system":
-                return
             if (not force) and getattr(self, "_app_in_bg", False):
                 return
-            cur_light = self._resolve_is_light_theme("system")
-            if cur_light != getattr(self, "_applied_is_light", None):
-                if getattr(self, "_theme_root", None) is not None:
-                    self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
-                    try:
-                        from kivy.core.window import Window
-                        Window.canvas.ask_update()
-                    except Exception:
-                        pass
+            mode = getattr(self, "_theme_mode", "system")
+            style = getattr(self, "_ui_style", "ios")
+            cur_light = self._resolve_is_light_theme(mode)
+            need_upd = (mode == "system" and cur_light != getattr(self, "_applied_is_light", None))
+            if (not need_upd) and style == "phone" and force:
+                dyn = _read_phone_dynamic_theme_v274(cur_light)
+                if dyn.get("hex") != getattr(self, "_applied_phone_hex", None):
+                    need_upd = True
+            if need_upd and getattr(self, "_theme_root", None) is not None:
+                self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+                self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+                self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
+                try:
+                    from kivy.core.window import Window
+                    Window.canvas.ask_update()
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -8873,7 +9561,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.3"
+                ver_s = "v27.4"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
