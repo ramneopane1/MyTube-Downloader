@@ -87,6 +87,11 @@ def _get_active_step(repo, run_id):
     return ""
 
 
+def _fmt_elapsed(sec):
+    m, s = divmod(int(sec), 60)
+    return f"{m}m {s:02d}s" if m > 0 else f"{s}s"
+
+
 def watch_build(target_sha=None):
     repo, head_sha = _get_repo_and_sha()
     sha_want = (target_sha or head_sha or "").strip()
@@ -107,7 +112,7 @@ def watch_build(target_sha=None):
                         None,
                     )
                     if matched is None:
-                        print(f"[{tick:3d}s] waiting | Build start hone ka intezar...", flush=True)
+                        print(f"[{_fmt_elapsed(tick):>6s}] waiting | Build start hone ka intezar...", flush=True)
                         continue
                     run_id = matched["id"]
                     cur = matched
@@ -118,17 +123,17 @@ def watch_build(target_sha=None):
                 con = cur.get("conclusion") or "running"
                 step_txt = _get_active_step(repo, run_id) if st != "queued" else "Queue mein hai..."
                 extra = f" | {step_txt}" if step_txt else ""
-                print(f"[{tick:3d}s] {st} | {con}{extra}", flush=True)
+                print(f"[{_fmt_elapsed(tick):>6s}] {st} | {con}{extra}", flush=True)
 
                 if st == "completed":
                     if con == "success":
-                        print(f"\n[SUCCESS] Build {tick}s mein complete! Ab MyTube khol kar in-app popup se update kar lo.", flush=True)
+                        print(f"\n[SUCCESS] Build {_fmt_elapsed(tick)} mein complete! Ab MyTube khol kar in-app popup se update kar lo.", flush=True)
                         return 0
                     print(f"\n[FAILED] Build fail ({con}) | Run ID: {run_id}", flush=True)
                     print(f"Logs dekhne ke liye: gh run view {run_id} --log-failed", flush=True)
                     return 1
             except Exception as ex:
-                print(f"[{tick:3d}s] retry | Network check ({ex})", flush=True)
+                print(f"[{_fmt_elapsed(tick):>6s}] retry | Network check ({ex})", flush=True)
     finally:
         _wake_unlock()
 

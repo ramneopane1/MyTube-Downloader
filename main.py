@@ -4837,7 +4837,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.5"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.6"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4861,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.5")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.6")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -8249,10 +8249,10 @@ def _read_phone_dynamic_theme_v274(is_light):
 
 
 from kivy.uix.behaviors import ButtonBehavior as _IosBtnBehav
-from kivy.uix.floatlayout import FloatLayout as _IosFloatLayout
+from kivy.uix.widget import Widget as _IosWidgetBase
 
 
-class IosStyleBar(_IosFloatLayout):
+class IosStyleBar(_IosWidgetBase):
     def __init__(self, initial_style="ios", on_style=None, on_open_themes=None, **kwargs):
         super().__init__(**kwargs)
         self._style = initial_style if initial_style in ("ios", "phone", "classic") else "ios"
@@ -8268,7 +8268,7 @@ class IosStyleBar(_IosFloatLayout):
         ]
         self._lbls = []
         for _k, _t in self._items:
-            lb = Label(text=_t, font_size="11.5sp", bold=True, halign="center", valign="middle")
+            lb = Label(text=_t, size_hint=(None, None), font_size="11.5sp", bold=True, halign="center", valign="middle")
             lb.bind(size=lambda w, s: setattr(w, "text_size", s))
             self._lbls.append(lb)
             self.add_widget(lb)
@@ -8350,7 +8350,7 @@ class IosStyleBar(_IosFloatLayout):
         return super().on_touch_down(touch)
 
 
-class IosTileCard(_IosBtnBehav, _IosFloatLayout):
+class IosTileCard(_IosBtnBehav, _IosWidgetBase):
     def __init__(self, title, subtitle, icon_kind, rgb, **kwargs):
         super().__init__(**kwargs)
         self._title_txt = title
@@ -8363,17 +8363,17 @@ class IosTileCard(_IosBtnBehav, _IosFloatLayout):
         self._phone_tint = None
 
         self._title_lbl = Label(
-            text=title, font_size="14.2sp", bold=True,
+            text=title, size_hint=(None, None), font_size="14.2sp", bold=True,
             halign="left", valign="middle", shorten=True, shorten_from="right"
         )
         self._title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         self._sub_lbl = Label(
-            text=subtitle, font_size="11.2sp",
+            text=subtitle, size_hint=(None, None), font_size="11.2sp",
             halign="left", valign="middle", shorten=True, shorten_from="right"
         )
         self._sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         self._chev_lbl = Label(
-            text=">", font_size="13.5sp", bold=True, halign="right", valign="middle"
+            text=">", size_hint=(None, None), font_size="13.5sp", bold=True, halign="right", valign="middle"
         )
         self._chev_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         self.add_widget(self._title_lbl)
@@ -8633,7 +8633,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v27.5"
+        self.title = "MyTube Downloader v27.6"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8656,7 +8656,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.5", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.6", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8828,7 +8828,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v27.5", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v27.6", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9111,6 +9111,8 @@ class MyTubeApp(App):
     def _ym_style_btn(self, btn, bg_rgba, border_rgba=None, txt_rgba=(0.95, 0.95, 0.95, 1), h_dp=45, radius_dp=12, f_sp=13.5):
         if btn is None:
             return
+        if isinstance(btn, IosTileCard):
+            return
         if isinstance(btn, FlagshipTileCard):
             btn.apply_card_theme(is_light_ui=self._resolve_is_light_theme())
             return
@@ -9363,9 +9365,13 @@ class MyTubeApp(App):
             if tgrid is not None:
                 tgrid.row_default_height = dp(104 if style != "classic" else 96)
                 tgrid.spacing = dp(12 if style != "classic" else 11)
+            _tile_h = dp(104 if style != "classic" else 96)
             for _t in getattr(self, "_flagship_tiles", []):
+                _t.size_hint_y = None
+                _t.height = _tile_h
                 if hasattr(_t, "apply_ios_theme"):
                     _t.apply_ios_theme(is_light=is_light, ui_style=style, phone_tint=phone_tint)
+                    Clock.schedule_once(_t._redraw_trig, 0)
 
             if style == "classic":
                 return
@@ -9393,7 +9399,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.5"
+                ver_s = "v27.6"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9561,7 +9567,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.5"
+                ver_s = "v27.6"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
