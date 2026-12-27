@@ -751,23 +751,23 @@ public class YouTubeBetaController {
         startInAppPipInternal(vidNow, titleNow, authorNow, Math.max(0, posMs));
     }
 
-    private void minimizeCurrentVideoToPip() {
+        private void minimizeCurrentVideoToPip() {
         if (currentVid == null || currentVid.length() != 11 || customView != null) return;
         if (pipCard == null) initInAppPipOverlay();
         if (pipCard == null) return;
-
         final String vidNow = currentVid;
         final String titleNow = currentTitle.isEmpty() ? "YouTube Video" : currentTitle;
         final String authorNow = currentAuthor.isEmpty() ? "YouTube" : currentAuthor;
         final int fallbackMs = Math.max(0, currentVideoPosMs);
         final boolean[] started = {false};
-
         if (webView != null && Build.VERSION.SDK_INT >= 19) {
             final String js = "(function(){try{"
-                + "var vs=document.querySelectorAll('video'),v=null;"
-                + "for(var i=0;i<vs.length;i++){if(vs[i].readyState>0||!vs[i].paused){v=vs[i];break;}}"
-                + "if(!v&&vs.length)v=vs[0];"
-                + "var ms=v?Math.floor((v.currentTime||0)*1000):-1;"
+                + "var mpv=document.querySelector('#movie_player video,.html5-video-player video,video.html5-main-video');"
+                + "var vs=document.querySelectorAll('video'),best=null,bestT=-1;"
+                + "if(mpv&&(mpv.currentTime||0)>0){best=mpv;bestT=mpv.currentTime;}"
+                + "for(var i=0;i<vs.length;i++){var t=vs[i].currentTime||0;if(t>bestT){bestT=t;best=vs[i];}}"
+                + "if(!best)best=mpv||(vs.length?vs[0]:null);"
+                + "var ms=(best&&bestT>=0)?Math.floor(bestT*1000):-1;"
                 + "for(var j=0;j<vs.length;j++){try{vs[j].pause();}catch(e){}}"
                 + "return String(ms);"
                 + "}catch(e){return '-1';}})();";
@@ -777,17 +777,36 @@ public class YouTubeBetaController {
                     try {
                         if (val != null) {
                             int v = Integer.parseInt(val.replace("\"", "").trim());
-                            if (v >= 0) parsed = v;
+                            if (v > 500 || (v >= 0 && fallbackMs <= 500)) parsed = v;
                         }
                     } catch (Throwable ignored) {}
                     finishLaunchPipAt(vidNow, titleNow, authorNow, parsed, started);
                 });
-                mainHandler.postDelayed(() -> finishLaunchPipAt(vidNow, titleNow, authorNow, fallbackMs, started), 180L);
+                mainHandler.postDelayed(() -> finishLaunchPipAt(vidNow, titleNow, authorNow, fallbackMs, started), 200L);
                 return;
             } catch (Throwable ignored) {}
         }
         pauseWebViewVideo();
         finishLaunchPipAt(vidNow, titleNow, authorNow, fallbackMs, started);
+    }
+
+    private boolean goBackToNonWatchNoRefresh() {
+        if (webView == null || !webView.canGoBack()) return false;
+        try {
+            android.webkit.WebBackForwardList list = webView.copyBackForwardList();
+            if (list == null) return false;
+            int idx = list.getCurrentIndex();
+            for (int t = idx - 1; t >= 0; t--) {
+                android.webkit.WebHistoryItem it = list.getItemAtIndex(t);
+                String u = (it != null) ? it.getUrl() : "";
+                if (u == null || u.isEmpty() || u.equals("about:blank")) continue;
+                if (!u.contains("/watch") && !u.contains("/live/")) {
+                    int steps = t - idx;
+                    if (webView.canGoBackOrForward(steps)) { webView.goBackOrForward(steps); return true; }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     private void startInAppPipInternal(final String vid, final String title, final String author, final int startPosMs) {
@@ -809,22 +828,11 @@ public class YouTubeBetaController {
         currentVideoPlaying = false;
 
         if (webView != null) {
-            clearHistoryOnNextHome = true;
-            try {
-                final String killWatchJs = "(function(){try{"
-                    + "var vs=document.querySelectorAll('video');"
-                    + "for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;}catch(e){}}"
-                    + "var hl=document.querySelector('a#home-icon,ytm-home-logo a,ytm-mobile-topbar-renderer a[href=\"/\"],ytm-pivot-bar-item-renderer a[href=\"/\"]');"
-                    + "if(hl){hl.click();return 'clicked';}"
-                    + "}catch(e){}return 'none';})();";
-                if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(killWatchJs, null);
-            } catch (Throwable ignored) {}
-            final int _chkGen = myGen;
-            mainHandler.postDelayed(() -> {
-                if (pipActive && _chkGen == pipSessionGen && webView != null && isWatchUrl()) {
-                    try { webView.stopLoading(); webView.loadUrl("https://m.youtube.com"); } catch (Throwable ignored) {}
-                }
-            }, 380L);
+            pauseWebViewVideo();
+            if (!goBackToNonWatchNoRefresh()) {
+                clearHistoryOnNextHome = true;
+                try { webView.loadUrl("https://m.youtube.com"); } catch (Throwable ignored) {}
+            }
         }
         if (actionPill != null) actionPill.setVisibility(View.GONE);
 
@@ -922,66 +930,51 @@ public class YouTubeBetaController {
         }, "mt-pip-stream").start();
     }
 
+        private static void seekMediaPlayerExact(android.media.MediaPlayer p, int targetMs) {
+        if (p == null || targetMs <= 400) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) p.seekTo(targetMs, android.media.MediaPlayer.SEEK_CLOSEST);
+            else p.seekTo(targetMs);
+        } catch (Throwable ignored) { try { p.seekTo(targetMs); } catch (Throwable ignored2) {} }
+    }
+
     private void startPipMediaPlayers(final int myGen, final String vUrl, final String aUrl, final java.util.Map<String, String> hdrs, final int startPosMs) {
         try {
             releasePipPlayers();
             final android.media.MediaPlayer mpV = new android.media.MediaPlayer();
             pipMp = mpV;
             if (Build.VERSION.SDK_INT >= 21) {
-                mpV.setAudioAttributes(new android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .build());
-            } else {
-                mpV.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
-            }
+                mpV.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build());
+            } else { mpV.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC); }
             if (pipSurface != null) mpV.setSurface(pipSurface);
             else if (pipTexture != null && pipTexture.isAvailable()) {
                 pipSurface = new android.view.Surface(pipTexture.getSurfaceTexture());
                 mpV.setSurface(pipSurface);
             }
-
-            final boolean hasSeparateAudio = (aUrl != null && !aUrl.isEmpty());
-            if (hasSeparateAudio) {
+            if (aUrl != null && !aUrl.isEmpty()) {
                 try {
                     final android.media.MediaPlayer mpA = new android.media.MediaPlayer();
                     pipAudioMp = mpA;
                     if (Build.VERSION.SDK_INT >= 21) {
-                        mpA.setAudioAttributes(new android.media.AudioAttributes.Builder()
-                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build());
-                    } else {
-                        mpA.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
-                    }
+                        mpA.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                    } else { mpA.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC); }
                     mpA.setDataSource(act, Uri.parse(aUrl), hdrs);
                     mpA.setOnPreparedListener(pa -> {
                         if (!pipActive || myGen != pipSessionGen) return;
                         try {
-                            int target = (pipMp != null && pipPrepared) ? Math.max(0, pipMp.getCurrentPosition()) : startPosMs;
-                            if (target > 500) pa.seekTo(target);
+                            int target = Math.max((pipMp != null && pipPrepared) ? Math.max(0, pipMp.getCurrentPosition()) : 0, startPosMs);
+                            if (target > 500) seekMediaPlayerExact(pa, target);
                             if (pipPlaying && pipPrepared) pa.start();
                         } catch (Throwable ignored) {}
                     });
                     mpA.prepareAsync();
                 } catch (Throwable ignored) {}
             }
-
-            mpV.setOnVideoSizeChangedListener((mp, vw, vh) -> {
-                if (vw > 0 && vh > 0) {
-                    pipVideoW = vw;
-                    pipVideoH = vh;
-                    applyPipTextureCenterCrop();
-                }
-            });
+            mpV.setOnVideoSizeChangedListener((mp, vw, vh) -> { if (vw > 0 && vh > 0) { pipVideoW = vw; pipVideoH = vh; applyPipTextureCenterCrop(); } });
             mpV.setOnInfoListener((mp, what, extra) -> {
                 if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (pipSpinner != null) pipSpinner.setVisibility(View.GONE);
-                    if (pipThumbIv != null) {
-                        pipThumbIv.animate().alpha(0f).setDuration(140L).withEndAction(() -> {
-                            if (pipThumbIv != null) pipThumbIv.setVisibility(View.GONE);
-                        }).start();
-                    }
+                    if (pipThumbIv != null) pipThumbIv.animate().alpha(0f).setDuration(140L).withEndAction(() -> { if (pipThumbIv != null) pipThumbIv.setVisibility(View.GONE); }).start();
                 }
                 return false;
             });
@@ -989,18 +982,25 @@ public class YouTubeBetaController {
                 if (!pipActive || myGen != pipSessionGen || mp != pipMp) return;
                 pipPrepared = true;
                 pipDurMs = Math.max(0, mp.getDuration());
-                int target = (pipDurMs > 2000) ? Math.min(startPosMs, pipDurMs - 1000) : startPosMs;
-                if (target > 500) {
-                    try { mp.seekTo(target); } catch (Throwable ignored) {}
-                }
+                final int target = (pipDurMs > 2000) ? Math.min(startPosMs, pipDurMs - 1000) : startPosMs;
+                if (target > 500) seekMediaPlayerExact(mp, target);
                 ProAudioPlayer.pauseIfPlayingExternal();
                 mp.start();
-                if (pipAudioMp != null) {
-                    try {
-                        if (target > 500) pipAudioMp.seekTo(target);
-                        pipAudioMp.start();
-                    } catch (Throwable ignored) {}
-                }
+                if (target > 500) {
+                    try { if (Math.abs(mp.getCurrentPosition() - target) > 1500) seekMediaPlayerExact(mp, target); } catch (Throwable ignored) {}
+                    if (pipAudioMp != null) { try { seekMediaPlayerExact(pipAudioMp, target); pipAudioMp.start(); } catch (Throwable ignored) {} }
+                    final Runnable vSeek = () -> {
+                        if (!pipActive || myGen != pipSessionGen || pipMp != mp || !pipPrepared) return;
+                        try {
+                            if (Math.abs(mp.getCurrentPosition() - target) > 2500) {
+                                seekMediaPlayerExact(mp, target);
+                                if (pipAudioMp != null) seekMediaPlayerExact(pipAudioMp, target);
+                            }
+                        } catch (Throwable ignored) {}
+                    };
+                    mainHandler.postDelayed(vSeek, 320L);
+                    mainHandler.postDelayed(vSeek, 850L);
+                } else if (pipAudioMp != null) { try { pipAudioMp.start(); } catch (Throwable ignored) {} }
                 if (pipSpinner != null) pipSpinner.setVisibility(View.GONE);
                 pipPlaying = true;
                 updatePipPlayPauseIcon();
@@ -1008,28 +1008,19 @@ public class YouTubeBetaController {
                 mainHandler.post(pipProgTicker);
                 mainHandler.postDelayed(() -> {
                     if (pipActive && myGen == pipSessionGen && pipThumbIv != null && pipThumbIv.getVisibility() == View.VISIBLE) {
-                        pipThumbIv.animate().alpha(0f).setDuration(180L).withEndAction(() -> {
-                            if (pipThumbIv != null) pipThumbIv.setVisibility(View.GONE);
-                        }).start();
+                        pipThumbIv.animate().alpha(0f).setDuration(180L).withEndAction(() -> { if (pipThumbIv != null) pipThumbIv.setVisibility(View.GONE); }).start();
                     }
-                }, 420L);
+                }, 480L);
             });
             mpV.setOnErrorListener((mp, what, extra) -> {
                 if (!pipActive || myGen != pipSessionGen) return true;
                 if (!pipRetriedStream && pipVid != null && pipVid.length() == 11) {
                     pipRetriedStream = true;
-                    int retryPos = Math.max(startPosMs, pipLastKnownPosMs);
-                    fetchAndStartPipStream(myGen, pipVid, retryPos, true);
-                } else if (pipSpinner != null) {
-                    pipSpinner.setVisibility(View.GONE);
-                }
+                    fetchAndStartPipStream(myGen, pipVid, Math.max(startPosMs, pipLastKnownPosMs), true);
+                } else if (pipSpinner != null) pipSpinner.setVisibility(View.GONE);
                 return true;
             });
-            mpV.setOnCompletionListener(mp -> {
-                if (!pipActive || myGen != pipSessionGen) return;
-                pipPlaying = false;
-                updatePipPlayPauseIcon();
-            });
+            mpV.setOnCompletionListener(mp -> { if (pipActive && myGen == pipSessionGen) { pipPlaying = false; updatePipPlayPauseIcon(); } });
             mpV.setDataSource(act, Uri.parse(vUrl), hdrs);
             mpV.prepareAsync();
         } catch (Throwable ignored) {}
@@ -1330,9 +1321,8 @@ public class YouTubeBetaController {
         final String js = "(function(){"
             + "if(window.__mtPlayHooked)return;window.__mtPlayHooked=true;"
             + "function report(){try{"
-            + "var vs=document.querySelectorAll('video'),v=null;"
-            + "for(var i=0;i<vs.length;i++){if(vs[i].readyState>0||!vs[i].paused){v=vs[i];break;}}"
-            + "if(!v&&vs.length)v=vs[0];"
+            + "var v=document.querySelector('#movie_player video,.html5-video-player video,video.html5-main-video');"
+            + "if(!v){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){if(!vs[i].paused||vs[i].currentTime>0){v=vs[i];break;}}if(!v&&vs.length)v=vs[0];}"
             + "if(v&&window.MyTubeBeta&&window.MyTubeBeta.onVideoPlayState){"
             + "var pl=(!v.paused&&!v.ended&&v.readyState>=2);"
             + "var ms=Math.floor((v.currentTime||0)*1000);"
@@ -1853,78 +1843,54 @@ public class YouTubeBetaController {
         mainContainer.addView(actionPill, pillLp);
         initInAppPipOverlay();
 
-        final android.view.ScaleGestureDetector fsScaleDetector = new android.view.ScaleGestureDetector(
-            act,
-            new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                @Override
-                public boolean onScaleBegin(android.view.ScaleGestureDetector detector) {
-                    fsPinching = true;
-                    return true;
-                }
-                @Override
-                public boolean onScale(android.view.ScaleGestureDetector detector) {
-                    float factor = detector.getScaleFactor();
-                    if (Float.isNaN(factor) || Float.isInfinite(factor) || factor <= 0f) return false;
-                    fsZoomScale = Math.max(0.85f, Math.min(4.0f, fsZoomScale * factor));
-                    float fill = computeFsFillScale();
-                    applyWebVideoZoom(fsZoomScale, fill, false);
-                    String lbl;
-                    if (fsZoomScale <= 1.03f) lbl = "Original (Fit)";
-                    else if (Math.abs(fsZoomScale - fill) <= 0.08f) lbl = "Zoomed to fill";
-                    else lbl = String.format(java.util.Locale.US, "%.1fx Zoom", fsZoomScale);
-                    showZoomBadge(lbl, false);
-                    return true;
-                }
-                @Override
-                public void onScaleEnd(android.view.ScaleGestureDetector detector) {
-                    float fill = computeFsFillScale();
-                    boolean zoomedOut = fsZoomScale < fsLastStableZoom - 0.03f;
-                    boolean zoomedIn = fsZoomScale > fsLastStableZoom + 0.03f;
-                    if (fsZoomScale <= 1.06f) {
-                        fsZoomScale = 1.0f;
-                    } else if (zoomedIn && fsLastStableZoom <= 1.05f && fsZoomScale <= fill + 0.18f) {
-                        fsZoomScale = fill;
-                    } else if (zoomedOut && fsZoomScale <= fill - 0.04f) {
-                        fsZoomScale = 1.0f;
-                    } else if (Math.abs(fsZoomScale - fill) <= 0.12f) {
-                        fsZoomScale = fill;
-                    }
-                    fsLastStableZoom = fsZoomScale;
-                    applyWebVideoZoom(fsZoomScale, fill, true);
-                    String lbl;
-                    if (fsZoomScale <= 1.015f) lbl = "Original (Fit to screen)";
-                    else if (Math.abs(fsZoomScale - fill) <= 0.04f) lbl = "Zoomed to fill";
-                    else lbl = String.format(java.util.Locale.US, "%.1fx Zoom", fsZoomScale);
-                    showZoomBadge(lbl, true);
-                }
-            }
-        );
-
         fullscreenContainer = new FrameLayout(act) {
-            private boolean sentCancel = false;
+            private boolean sentCancel = false, pinchActive = false, pinchMoved = false;
+            private float pinchStartSpan = 1f, pinchStartZoom = 1f;
+            private final float pinchDeadzonePx = dp(12);
+            private float calcSpan(android.view.MotionEvent ev) { return (float) Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1)); }
+
             @Override
             public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
-                int action = ev.getActionMasked();
-                if (ev.getPointerCount() >= 2 || fsPinching) {
-                    fsScaleDetector.onTouchEvent(ev);
-                    if (fsPinching) {
+                if (ev == null) return false;
+                int action = ev.getActionMasked(), cnt = ev.getPointerCount();
+                if (cnt >= 2) {
+                    if (!pinchActive) {
+                        pinchActive = true; fsPinching = true; pinchMoved = false;
+                        pinchStartSpan = Math.max(dp(20), calcSpan(ev)); pinchStartZoom = fsZoomScale;
                         if (!sentCancel) {
                             sentCancel = true;
-                            android.view.MotionEvent cancelEv = android.view.MotionEvent.obtain(ev);
-                            cancelEv.setAction(android.view.MotionEvent.ACTION_CANCEL);
-                            super.dispatchTouchEvent(cancelEv);
-                            cancelEv.recycle();
+                            android.view.MotionEvent cEv = android.view.MotionEvent.obtain(ev);
+                            cEv.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                            super.dispatchTouchEvent(cEv); cEv.recycle();
                         }
-                        if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                            fsPinching = false;
-                            sentCancel = false;
+                    } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                        float curSpan = calcSpan(ev);
+                        if (!pinchMoved && Math.abs(curSpan - pinchStartSpan) >= pinchDeadzonePx) pinchMoved = true;
+                        if (pinchMoved) {
+                            fsZoomScale = Math.max(0.92f, Math.min(3.5f, pinchStartZoom * (curSpan / Math.max(1f, pinchStartSpan))));
+                            float fill = computeFsFillScale();
+                            applyWebVideoZoom(fsZoomScale, fill, false);
+                            showZoomBadge(fsZoomScale <= 1.03f ? "Original (Fit)" : (Math.abs(fsZoomScale - fill) <= 0.08f ? "Zoomed to fill" : String.format(java.util.Locale.US, "%.1fx Zoom", fsZoomScale)), false);
                         }
-                        return true;
                     }
+                    if (action == android.view.MotionEvent.ACTION_POINTER_UP && cnt == 2 && pinchMoved) {
+                        float fill = computeFsFillScale();
+                        boolean zIn = fsZoomScale > pinchStartZoom + 0.06f, zOut = fsZoomScale < pinchStartZoom - 0.06f;
+                        if (fsZoomScale <= 1.07f) fsZoomScale = 1.0f;
+                        else if (zIn && pinchStartZoom <= 1.05f && fsZoomScale <= fill + 0.20f) fsZoomScale = fill;
+                        else if (zOut && fsZoomScale <= fill - 0.06f) fsZoomScale = 1.0f;
+                        else if (Math.abs(fsZoomScale - fill) <= 0.10f) fsZoomScale = fill;
+                        fsLastStableZoom = fsZoomScale;
+                        applyWebVideoZoom(fsZoomScale, fill, true);
+                        showZoomBadge(fsZoomScale <= 1.015f ? "Original (Fit to screen)" : (Math.abs(fsZoomScale - fill) <= 0.04f ? "Zoomed to fill" : String.format(java.util.Locale.US, "%.1fx Zoom", fsZoomScale)), true);
+                    }
+                    return true;
                 }
-                if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
-                    fsPinching = false;
-                    sentCancel = false;
+                if (pinchActive) {
+                    if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                        pinchActive = false; fsPinching = false; sentCancel = false; pinchMoved = false;
+                    }
+                    return true;
                 }
                 return super.dispatchTouchEvent(ev);
             }
@@ -1998,41 +1964,53 @@ public class YouTubeBetaController {
         } catch (Throwable ignored) {}
     }
 
-    private void exitFullscreen() {
+        private void exitFullscreen() {
         if (customView == null) return;
         mainHandler.removeCallbacks(hideZoomBadgeTask);
-        fsZoomScale = 1.0f;
-        fsLastStableZoom = 1.0f;
-        fsPinching = false;
+        fsZoomScale = 1.0f; fsLastStableZoom = 1.0f; fsPinching = false;
         applyWebVideoZoom(1.0f, 1.25f, false);
         fullscreenContainer.removeAllViews();
         fullscreenContainer.setVisibility(View.GONE);
-        mainContainer.setVisibility(View.VISIBLE);
         customView = null;
-        try {
-            if (customViewCallback != null) customViewCallback.onCustomViewHidden();
-        } catch (Throwable ignored) {}
+        try { if (customViewCallback != null) customViewCallback.onCustomViewHidden(); } catch (Throwable ignored) {}
         customViewCallback = null;
         try {
+            act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             if (act.getWindow() != null) {
                 act.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                if (Build.VERSION.SDK_INT >= 28) {
+                if (Build.VERSION.SDK_INT >= 23) {
+                    int sbCol = act.getWindow().getStatusBarColor();
+                    int lum = (Color.red(sbCol) * 299 + Color.green(sbCol) * 587 + Color.blue(sbCol) * 114) / 1000;
+                    act.getWindow().getDecorView().setSystemUiVisibility(lum >= 160 ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : View.SYSTEM_UI_FLAG_VISIBLE);
+                } else { act.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE); }
+            }
+        } catch (Throwable ignored) {}
+        mainContainer.setVisibility(View.VISIBLE);
+        final Runnable reflow = () -> {
+            try {
+                if (act == null || act.isFinishing() || customView != null) return;
+                if (root != null) { root.setPadding(0, 0, 0, 0); root.requestLayout(); }
+                if (mainContainer != null) { mainContainer.setPadding(0, 0, 0, 0); mainContainer.requestLayout(); }
+                if (pullContainer != null) { pullContainer.setPadding(0, 0, 0, 0); pullContainer.requestLayout(); }
+                if (act.getWindow() != null && act.getWindow().getDecorView() != null && Build.VERSION.SDK_INT >= 20) act.getWindow().getDecorView().requestApplyInsets();
+                if (webView != null) {
+                    webView.setScrollX(0); webView.requestLayout();
+                    if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript("(function(){try{window.scrollTo(0,window.scrollY||0);document.documentElement.scrollLeft=0;if(document.body)document.body.scrollLeft=0;}catch(e){}})();", null);
+                }
+            } catch (Throwable ignored) {}
+        };
+        mainHandler.post(reflow);
+        mainHandler.postDelayed(() -> {
+            try {
+                if (customView == null && act != null && !act.isFinishing() && act.getWindow() != null && Build.VERSION.SDK_INT >= 28) {
                     android.view.WindowManager.LayoutParams wlp = act.getWindow().getAttributes();
                     wlp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
                     act.getWindow().setAttributes(wlp);
                 }
-            }
-            act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-            if (Build.VERSION.SDK_INT >= 23) {
-                int sbCol = act.getWindow().getStatusBarColor();
-                int lum = (Color.red(sbCol) * 299 + Color.green(sbCol) * 587 + Color.blue(sbCol) * 114) / 1000;
-                act.getWindow().getDecorView().setSystemUiVisibility(
-                    lum >= 160 ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : View.SYSTEM_UI_FLAG_VISIBLE
-                );
-            } else {
-                act.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-            }
-        } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {}
+            reflow.run();
+        }, 280L);
+        mainHandler.postDelayed(reflow, 580L);
     }
 
     public void onBackPressed() {
