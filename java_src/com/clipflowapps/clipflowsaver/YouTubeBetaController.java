@@ -519,6 +519,18 @@ public class YouTubeBetaController {
         public void onVideoPlayState(final boolean playing, final int posMs) {
             currentVideoPlaying = playing;
             if (posMs >= 0) currentVideoPosMs = posMs;
+            if (playing && ProAudioPlayer.isActuallyPlaying()) {
+                final String vidNow = currentVid;
+                mainHandler.post(() -> {
+                    int syncedMs = (vidNow != null && vidNow.length() == 11)
+                        ? ProAudioPlayer.pauseIfSameOnlineVid(vidNow)
+                        : -1;
+                    ProAudioPlayer.pauseIfPlayingExternal();
+                    if (syncedMs > 1000 && Math.abs(syncedMs - posMs) > 2500) {
+                        seekAndPlayWebViewVideo(syncedMs);
+                    }
+                });
+            }
         }
     }
 
@@ -555,6 +567,7 @@ public class YouTubeBetaController {
             + "}catch(e){}}"
             + "setInterval(report,450);"
             + "document.addEventListener('play',report,true);"
+            + "document.addEventListener('playing',report,true);"
             + "document.addEventListener('pause',report,true);"
             + "report();"
             + "})();";
@@ -574,6 +587,23 @@ public class YouTubeBetaController {
         } catch (Throwable ignored) {}
     }
 
+        private void startBgAudioAtPos(final String vidNow, final String titleNow, final String authorNow, final int exactPosMs, final boolean[] launched) {
+        if (launched[0]) return;
+        launched[0] = true;
+        currentVideoPlaying = false;
+        if (exactPosMs >= 0) currentVideoPosMs = exactPosMs;
+        int p = getSafeBridgePort();
+        if (p > 0) ProAudioPlayer.setYtmBridgePort(act, p);
+        ProAudioPlayer.playOnlineFromYouTube(
+            act,
+            vidNow,
+            titleNow,
+            authorNow,
+            Math.max(0, exactPosMs),
+            (retVid, retPosMs) -> mainHandler.post(() -> returnFromBgAudioToYouTube(retVid, retPosMs))
+        );
+    }
+
     private void launchNativeBgAudio() {
         if (currentVid.length() != 11) {
             Toast.makeText(act, "Pehle koi YouTube video kholein", Toast.LENGTH_SHORT).show();
@@ -581,20 +611,82 @@ public class YouTubeBetaController {
         }
         manualBgLaunched = true;
         autoBgHandedOff = false;
-        pauseWebViewVideo();
-        int p = getSafeBridgePort();
-        if (p > 0) ProAudioPlayer.setYtmBridgePort(act, p);
-        ArrayList<String> ids = new ArrayList<>();
-        ArrayList<String> titles = new ArrayList<>();
-        ArrayList<String> artists = new ArrayList<>();
-        ids.add(currentVid);
-        titles.add(currentTitle.isEmpty() ? "YouTube Audio" : currentTitle);
-        artists.add(currentAuthor.isEmpty() ? "YouTube" : currentAuthor);
-        try {
-            ProAudioPlayer.playOnlineList(act, ids, titles, artists, 0);
-        } catch (Throwable t) {
-            Toast.makeText(act, "Player error: " + t.getMessage(), Toast.LENGTH_SHORT).show();
+        final String vidNow = currentVid;
+        final String titleNow = currentTitle.isEmpty() ? "YouTube Audio" : currentTitle;
+        final String authorNow = currentAuthor.isEmpty() ? "YouTube" : currentAuthor;
+        final int fallbackPosMs = Math.max(0, currentVideoPosMs);
+        final boolean[] launched = {false};
+
+        if (webView != null && Build.VERSION.SDK_INT >= 19) {
+            final String js = "(function(){try{"
+                + "var vs=document.querySelectorAll('video'),v=null;"
+                + "for(var i=0;i<vs.length;i++){if(vs[i].readyState>0||!vs[i].paused){v=vs[i];break;}}"
+                + "if(!v&&vs.length)v=vs[0];"
+                + "var ms=v?Math.floor((v.currentTime||0)*1000):-1;"
+                + "for(var j=0;j<vs.length;j++){try{vs[j].pause();}catch(e){}}"
+                + "return String(ms);"
+                + "}catch(e){return '-1';}})();";
+            try {
+                webView.evaluateJavascript(js, (val) -> {
+                    int parsed = fallbackPosMs;
+                    try {
+                        if (val != null) {
+                            String clean = val.replace("\"", "").trim();
+                            int v = Integer.parseInt(clean);
+                            if (v >= 0) parsed = v;
+                        }
+                    } catch (Throwable ignored) {}
+                    startBgAudioAtPos(vidNow, titleNow, authorNow, parsed, launched);
+                });
+                mainHandler.postDelayed(() -> startBgAudioAtPos(vidNow, titleNow, authorNow, fallbackPosMs, launched), 220L);
+                return;
+            } catch (Throwable ignored) {}
         }
+        pauseWebViewVideo();
+        startBgAudioAtPos(vidNow, titleNow, authorNow, fallbackPosMs, launched);
+    }
+
+    private void returnFromBgAudioToYouTube(final String retVid, final int retPosMs) {
+        manualBgLaunched = false;
+        autoBgHandedOff = false;
+        autoBgVid = "";
+        ProAudioPlayer.pauseIfPlayingExternal();
+        if (webView == null) return;
+        try { webView.onResume(); } catch (Throwable ignored) {}
+        final int safeMs = Math.max(0, retPosMs);
+        final int safeSec = safeMs / 1000;
+        if (retVid != null && retVid.length() == 11 && !retVid.equals(currentVid)) {
+            currentVid = retVid;
+            currentVideoPosMs = safeMs;
+            String url = "https://m.youtube.com/watch?v=" + retVid + (safeSec > 1 ? ("&t=" + safeSec + "s") : "");
+            webView.loadUrl(url);
+            return;
+        }
+        seekAndPlayWebViewVideo(safeMs);
+    }
+
+    private void seekAndPlayWebViewVideo(final int targetMs) {
+        if (webView == null) return;
+        final double sec = Math.max(0, targetMs) / 1000.0;
+        final String secStr = String.format(java.util.Locale.US, "%.2f", sec);
+        final Runnable doSeek = () -> {
+            if (webView == null) return;
+            ProAudioPlayer.pauseIfPlayingExternal();
+            final String js = "(function(){try{"
+                + "var vs=document.querySelectorAll('video'),v=null;"
+                + "for(var i=0;i<vs.length;i++){if(vs[i].readyState>0){v=vs[i];break;}}"
+                + "if(!v&&vs.length)v=vs[0];if(!v)return;"
+                + "var tgt=" + secStr + ";"
+                + "if(tgt>0.5&&Math.abs((v.currentTime||0)-tgt)>1.8){try{v.currentTime=tgt;}catch(e){}}"
+                + "var p=v.play();if(p&&p.catch)p.catch(function(){});"
+                + "}catch(e){}})();";
+            try {
+                if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);
+                else webView.loadUrl("javascript:" + js);
+            } catch (Throwable ignored) {}
+        };
+        mainHandler.postDelayed(doSeek, 120L);
+        mainHandler.postDelayed(doSeek, 480L);
     }
 
     private void launchNativeDownload() {
@@ -1056,8 +1148,13 @@ public class YouTubeBetaController {
     }
 
     public void onResume() {
+        final boolean wasManualBg = manualBgLaunched;
         manualBgLaunched = false;
         try { if (webView != null) webView.onResume(); } catch (Throwable ignored) {}
+        if (wasManualBg && ProAudioPlayer.isActuallyPlaying()) {
+            pauseWebViewVideo();
+            mainHandler.postDelayed(this::pauseWebViewVideo, 280L);
+        }
         if (autoBgHandedOff) {
             final String handedVid = autoBgVid;
             autoBgHandedOff = false;

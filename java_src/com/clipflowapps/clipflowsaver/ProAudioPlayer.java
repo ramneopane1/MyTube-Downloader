@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "27.8";
+            String curVer = "27.9";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -747,6 +747,8 @@ public class ProAudioPlayer {
         if (act == null || files == null || files.isEmpty()) return;
         appCtx = act.getApplicationContext();
         isPrivateMode = false;
+        sLaunchedFromYtHub = false;
+        sYtReturnCb = null;
         activeVideoQuality = "Audio-only";
         queue.clear();
         queue.addAll(files);
@@ -847,7 +849,7 @@ public class ProAudioPlayer {
             if (dlBtn != null) dlBtn.setVisibility(online ? View.VISIBLE : View.GONE);
             if (pill != null) {
                 pill.setVisibility(online ? View.VISIBLE : View.GONE);
-                pill.setText((showVid && !videoFirstFrameReady) ? (activeVideoQuality + "…") : activeVideoQuality);
+                if (sLaunchedFromYtHub && sYtReturnCb != null) { pill.setText("YouTube Video"); } else { pill.setText((showVid && !videoFirstFrameReady) ? (activeVideoQuality + "…") : activeVideoQuality); }
             }
             TextView ccBtn = sCcBtnRef.get();
             if (ccBtn != null) {
@@ -915,6 +917,7 @@ public class ProAudioPlayer {
     private static void switchOnlineQuality(final Activity act, final String newQual) {
         final String vid = getCurrentOnlineVid();
         if (vid.isEmpty() || mp == null) return;
+        if (!"Audio-only".equals(newQual) && handleReturnToYouTubeVideoIfNeeded()) return;
         sVideoRetryVid = vid;
         sVideoRetryStage = 0;
         activeVideoQuality = newQual;
@@ -4309,7 +4312,7 @@ public class ProAudioPlayer {
         btnQualityPill.setBackground(pillBg);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(act, 26));
         plp.rightMargin = dp(act, 2);
-        btnQualityPill.setOnClickListener(v -> showQualityPickerSheet(act));
+        btnQualityPill.setOnClickListener(v -> { if (handleReturnToYouTubeVideoIfNeeded()) return; showQualityPickerSheet(act); });
         top.addView(btnQualityPill, plp);
         sQualityPillRef = new WeakReference<>(btnQualityPill);
 
@@ -4745,6 +4748,7 @@ public class ProAudioPlayer {
         if (dlg.getWindow() != null) {
             dlg.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         }
+        sActiveSheetDlgRef = new WeakReference<>(dlg);
         dlg.show();
     }
 
@@ -4881,10 +4885,128 @@ public class ProAudioPlayer {
     }
 
 
+
+    public interface YouTubeReturnCallback {
+        void onReturnToVideo(String vid, int posMs);
+    }
+    private static volatile YouTubeReturnCallback sYtReturnCb = null;
+    private static volatile boolean sLaunchedFromYtHub = false;
+    private static volatile int sPendingStartPosMs = 0;
+    private static volatile String sPendingStartVid = "";
+    private static WeakReference<Dialog> sActiveSheetDlgRef = new WeakReference<>(null);
+
+    public static boolean isActuallyPlaying() {
+        try {
+            return mp != null && mp.isPlaying();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void pauseIfPlayingExternal() {
+        try {
+            if (mp != null && mp.isPlaying()) {
+                mp.pause();
+                try { updateNotif(); } catch (Throwable ignored) {}
+                try { notifyUi(); } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void dismissSheetForYouTubeReturn() {
+        try {
+            Dialog d = sActiveSheetDlgRef.get();
+            if (d != null && d.isShowing()) d.dismiss();
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean handleReturnToYouTubeVideoIfNeeded() {
+        if (!sLaunchedFromYtHub || sYtReturnCb == null) return false;
+        final String vid = getCurrentOnlineVid();
+        final int posMs = (mp != null && prepared) ? Math.max(0, mp.getCurrentPosition()) : Math.max(0, sPendingStartPosMs);
+        final YouTubeReturnCallback cb = sYtReturnCb;
+        sLaunchedFromYtHub = false;
+        sYtReturnCb = null;
+        sPendingStartPosMs = 0;
+        sPendingStartVid = "";
+        activeVideoQuality = "Audio-only";
+        try {
+            if (mp != null && mp.isPlaying()) mp.pause();
+        } catch (Throwable ignored) {}
+        try { updateNotif(); } catch (Throwable ignored) {}
+        try { notifyUi(); } catch (Throwable ignored) {}
+        dismissSheetForYouTubeReturn();
+        MAIN.post(() -> {
+            try { cb.onReturnToVideo(vid, posMs); } catch (Throwable ignored) {}
+        });
+        return true;
+    }
+
+    private static void scheduleExactStartSeek(final String vid, final int startPosMs) {
+        sPendingStartPosMs = Math.max(0, startPosMs);
+        sPendingStartVid = (vid != null) ? vid : "";
+        if (startPosMs <= 500 || vid == null || vid.length() != 11) return;
+        final int wantGen = playGeneration;
+        final int[] tries = {0};
+        final Runnable seekJob = new Runnable() {
+            @Override
+            public void run() {
+                if (wantGen != playGeneration || tries[0]++ > 90) {
+                    if (wantGen == playGeneration) {
+                        sPendingStartPosMs = 0;
+                        sPendingStartVid = "";
+                    }
+                    return;
+                }
+                try {
+                    if (mp != null && prepared && vid.equals(getCurrentOnlineVid())) {
+                        int dur = mp.getDuration();
+                        int target = (dur > 2000) ? Math.min(startPosMs, dur - 1200) : startPosMs;
+                        if (target > 500) {
+                            mp.seekTo(target);
+                            notifyUi();
+                            try { syncSessionMetadata(); } catch (Throwable ignored) {}
+                        }
+                        sPendingStartPosMs = 0;
+                        sPendingStartVid = "";
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+                MAIN.postDelayed(this, 120L);
+            }
+        };
+        MAIN.postDelayed(seekJob, 120L);
+    }
+
+    public static void playOnlineFromYouTube(final Activity act, final String vid, final String title, final String artist, final int startPosMs, final YouTubeReturnCallback returnCb) {
+        if (act == null || vid == null || vid.length() != 11) return;
+        ensureInit(act);
+        isPrivateMode = false;
+        activeVideoQuality = "Audio-only";
+        sLaunchedFromYtHub = (returnCb != null);
+        sYtReturnCb = returnCb;
+        radioSessionGen++;
+        endlessLoading = false;
+        queue.clear();
+        TrackMeta tm = new TrackMeta();
+        tm.title = (title != null && !title.trim().isEmpty()) ? title.trim() : "YouTube Audio";
+        tm.artist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "YouTube";
+        Bitmap _preArt = THUMB_MEM_CACHE.get(vid);
+        if (_preArt != null && !_preArt.isRecycled()) tm.art = _preArt;
+        ONLINE_META.put(vid, tm);
+        queue.add(new File("/online/" + vid + ".m4a"));
+        playAt(0, null);
+        scheduleExactStartSeek(vid, startPosMs);
+        if (!endlessLoading && queue.size() <= 6) maybeExtendEndlessQueue(0);
+        showInternal(act, queue.get(0), curTitle, null, null, true);
+    }
+
     public static void playOnlineList(final Activity act, final List<String> videoIds, final List<String> titles, final List<String> artists, final int startIdx) {
         if (act == null || videoIds == null || videoIds.isEmpty()) return;
         ensureInit(act);
         isPrivateMode = false;
+        sLaunchedFromYtHub = false;
+        sYtReturnCb = null;
         radioSessionGen++;
         endlessLoading = false;
         queue.clear();
@@ -4919,26 +5041,7 @@ public class ProAudioPlayer {
         queue.add(new File("/online/" + vid + ".m4a"));
         playAt(0, null);
         if (!endlessLoading && queue.size() <= 6) maybeExtendEndlessQueue(0);
-        if (startPosMs > 1500) {
-            final int wantGen = playGeneration;
-            final int[] tries = {0};
-            final Runnable seekJob = new Runnable() {
-                @Override
-                public void run() {
-                    if (wantGen != playGeneration || tries[0]++ > 40) return;
-                    try {
-                        if (mp != null && prepared && vid.equals(getCurrentOnlineVid())) {
-                            int dur = mp.getDuration();
-                            int target = (dur > 2000) ? Math.min(startPosMs, dur - 1500) : startPosMs;
-                            if (target > 1000) mp.seekTo(target);
-                            return;
-                        }
-                    } catch (Throwable ignored) {}
-                    MAIN.postDelayed(this, 250L);
-                }
-            };
-            MAIN.postDelayed(seekJob, 300L);
-        }
+        scheduleExactStartSeek(vid, startPosMs);
     }
 
     public static int pauseIfSameOnlineVid(final String vid) {
