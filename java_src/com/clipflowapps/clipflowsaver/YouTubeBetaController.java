@@ -814,7 +814,7 @@ public class YouTubeBetaController {
                 final String killWatchJs = "(function(){try{"
                     + "var vs=document.querySelectorAll('video');"
                     + "for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;}catch(e){}}"
-                    + "var hl=document.querySelector('a#home-icon,ytm-home-logo a,ytm-mobile-topbar-renderer a[href="/"],ytm-pivot-bar-item-renderer a[href="/"]');"
+                    + "var hl=document.querySelector('a#home-icon,ytm-home-logo a,ytm-mobile-topbar-renderer a[href=\"/\"],ytm-pivot-bar-item-renderer a[href=\"/\"]');"
                     + "if(hl){hl.click();return 'clicked';}"
                     + "}catch(e){}return 'none';})();";
                 if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(killWatchJs, null);
