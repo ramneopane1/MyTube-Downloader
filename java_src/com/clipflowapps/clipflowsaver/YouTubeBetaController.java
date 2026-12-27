@@ -422,9 +422,39 @@ public class YouTubeBetaController {
         }
     }
 
+    private static java.lang.ref.WeakReference<YouTubeBetaController> sActiveCtrlRef = new java.lang.ref.WeakReference<>(null);
+
+    public static boolean isActiveAlive() {
+        YouTubeBetaController c = sActiveCtrlRef.get();
+        return c != null && c.act != null && !c.act.isFinishing() && c.webView != null;
+    }
+
+    public static void pauseActiveWebViewIfAny() {
+        final YouTubeBetaController c = sActiveCtrlRef.get();
+        if (c == null) return;
+        c.mainHandler.post(() -> {
+            try {
+                c.currentVideoPlaying = false;
+                c.pauseWebViewVideo();
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public void loadExternalUrl(String url) {
+        if (webView == null || url == null || !url.startsWith("https://m.youtube.com")) return;
+        mainHandler.post(() -> {
+            try {
+                ProAudioPlayer.pauseIfPlayingExternal();
+                webView.onResume();
+                webView.loadUrl(url);
+            } catch (Throwable ignored) {}
+        });
+    }
+
     public YouTubeBetaController(Activity act, int bridgePort) {
         this.act = act;
         this.bridgePort = bridgePort;
+        sActiveCtrlRef = new java.lang.ref.WeakReference<>(this);
         if (bridgePort > 1024 && bridgePort < 65535) {
             ProAudioPlayer.setYtmBridgePort(act, bridgePort);
         }
@@ -519,7 +549,7 @@ public class YouTubeBetaController {
         public void onVideoPlayState(final boolean playing, final int posMs) {
             currentVideoPlaying = playing;
             if (posMs >= 0) currentVideoPosMs = posMs;
-            if (playing && ProAudioPlayer.isActuallyPlaying()) {
+            if (playing && ProAudioPlayer.isPlayingOrPreparing()) {
                 final String vidNow = currentVid;
                 mainHandler.post(() -> {
                     int syncedMs = (vidNow != null && vidNow.length() == 11)
@@ -868,9 +898,20 @@ public class YouTubeBetaController {
                 fullscreenContainer.setVisibility(View.VISIBLE);
                 mainContainer.setVisibility(View.GONE);
                 try {
+                    if (act.getWindow() != null) {
+                        act.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        if (Build.VERSION.SDK_INT >= 28) {
+                            android.view.WindowManager.LayoutParams wlp = act.getWindow().getAttributes();
+                            wlp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                            act.getWindow().setAttributes(wlp);
+                        }
+                    }
                     act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
                     act.getWindow().getDecorView().setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_FULLSCREEN
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                             | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     );
@@ -1032,8 +1073,19 @@ public class YouTubeBetaController {
         act.setContentView(root);
         String startYtUrl = "https://m.youtube.com";
         try {
-            String savedU = act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).getString("last_url", "");
-            if (savedU != null && savedU.startsWith("https://m.youtube.com")) startYtUrl = savedU;
+            android.content.Intent inIt = act.getIntent();
+            String explicitUrl = (inIt != null) ? inIt.getStringExtra("yt_open_url") : null;
+            boolean allowRestore = (inIt != null) && inIt.getBooleanExtra("yt_restore_last", false);
+            if (explicitUrl != null && explicitUrl.startsWith("https://m.youtube.com")) {
+                startYtUrl = explicitUrl;
+                try { inIt.removeExtra("yt_open_url"); } catch (Throwable ignored) {}
+            } else if (allowRestore) {
+                String savedU = act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).getString("last_url", "");
+                if (savedU != null && savedU.startsWith("https://m.youtube.com")) startYtUrl = savedU;
+                try { inIt.removeExtra("yt_restore_last"); } catch (Throwable ignored) {}
+            } else {
+                act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).edit().remove("last_url").apply();
+            }
         } catch (Throwable ignored) {}
         webView.loadUrl(startYtUrl);
     }
@@ -1128,6 +1180,14 @@ public class YouTubeBetaController {
         } catch (Throwable ignored) {}
         customViewCallback = null;
         try {
+            if (act.getWindow() != null) {
+                act.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                if (Build.VERSION.SDK_INT >= 28) {
+                    android.view.WindowManager.LayoutParams wlp = act.getWindow().getAttributes();
+                    wlp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                    act.getWindow().setAttributes(wlp);
+                }
+            }
             act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             if (Build.VERSION.SDK_INT >= 23) {
                 int sbCol = act.getWindow().getStatusBarColor();
@@ -1150,7 +1210,15 @@ public class YouTubeBetaController {
             return;
         }
         try {
+            String curU = (webView != null) ? webView.getUrl() : "";
+            if (curU != null && !curU.isEmpty() && !isYtHomeRoot(curU)) {
+                webView.loadUrl("https://m.youtube.com");
+                return;
+            }
+        } catch (Throwable ignored) {}
+        try {
             act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).edit().remove("last_url").apply();
+            AppLockManager.saveLastScreen(act, "home");
         } catch (Throwable ignored) {}
         act.finish();
     }
@@ -1159,7 +1227,7 @@ public class YouTubeBetaController {
         final boolean wasManualBg = manualBgLaunched;
         manualBgLaunched = false;
         try { if (webView != null) webView.onResume(); } catch (Throwable ignored) {}
-        if (wasManualBg && ProAudioPlayer.isActuallyPlaying()) {
+        if (wasManualBg && ProAudioPlayer.isPlayingOrPreparing()) {
             pauseWebViewVideo();
             mainHandler.postDelayed(this::pauseWebViewVideo, 280L);
         }
@@ -1190,14 +1258,16 @@ public class YouTubeBetaController {
 
     public void onPause() {
         try {
-            if (webView != null) {
+            if (act.isFinishing()) {
+                act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).edit().remove("last_url").apply();
+            } else if (webView != null) {
                 String curU = webView.getUrl();
                 if (curU != null && curU.startsWith("https://m.youtube.com")) {
                     act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).edit().putString("last_url", curU).apply();
                 }
             }
         } catch (Throwable ignored) {}
-        if (!manualBgLaunched && currentVid.length() == 11 && currentVideoPlaying) {
+        if (!act.isFinishing() && !manualBgLaunched && currentVid.length() == 11 && currentVideoPlaying) {
             autoBgHandedOff = true;
             autoBgVid = currentVid;
             pauseWebViewVideo();
@@ -1209,7 +1279,8 @@ public class YouTubeBetaController {
                     currentVid,
                     currentTitle.isEmpty() ? "YouTube Audio" : currentTitle,
                     currentAuthor.isEmpty() ? "YouTube" : currentAuthor,
-                    currentVideoPosMs
+                    currentVideoPosMs,
+                    (retVid, retPosMs) -> mainHandler.post(() -> returnFromBgAudioToYouTube(retVid, retPosMs))
                 );
             } catch (Throwable ignored) {}
         }
@@ -1217,6 +1288,7 @@ public class YouTubeBetaController {
     }
 
     public void onDestroy() {
+        if (sActiveCtrlRef.get() == this) sActiveCtrlRef = new java.lang.ref.WeakReference<>(null);
         mainHandler.removeCallbacksAndMessages(null);
         try { if (customView != null) exitFullscreen(); } catch (Throwable ignored) {}
         try {

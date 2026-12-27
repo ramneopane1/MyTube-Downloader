@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "27.10";
+            String curVer = "27.11";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -849,7 +849,7 @@ public class ProAudioPlayer {
             if (dlBtn != null) dlBtn.setVisibility(online ? View.VISIBLE : View.GONE);
             if (pill != null) {
                 pill.setVisibility(online ? View.VISIBLE : View.GONE);
-                if (sLaunchedFromYtHub && sYtReturnCb != null) { pill.setText("YouTube Video"); } else { pill.setText((showVid && !videoFirstFrameReady) ? (activeVideoQuality + "…") : activeVideoQuality); }
+                if (sLaunchedFromYtHub) { pill.setText("YouTube Video"); } else { pill.setText((showVid && !videoFirstFrameReady) ? (activeVideoQuality + "…") : activeVideoQuality); }
             }
             TextView ccBtn = sCcBtnRef.get();
             if (ccBtn != null) {
@@ -2200,13 +2200,22 @@ public class ProAudioPlayer {
                     }
                 }
             }
+            if (sSuppressedByExternal || sUserPausedFlag) {
+                try { p.pause(); } catch (Throwable ignored) {}
+                syncSessionMetadata();
+                syncSessionStateForced(false);
+                updateNotif();
+                notifyUi();
+                return;
+            }
+            YouTubeBetaController.pauseActiveWebViewIfAny();
             requestFocus();
             try { p.setLooping(repeatMode == 2); } catch (Throwable ignored) {}
             attachEffects(p.getAudioSessionId());
             p.start();
             applySpeedPitch();
             syncSessionMetadata();
-            syncSessionState();
+            syncSessionStateForced(true);
             updateNotif();
             notifyUi();
         });
@@ -3000,10 +3009,17 @@ public class ProAudioPlayer {
         } catch (Throwable ignored) {}
     }
 
+    private static volatile boolean sSuppressedByExternal = false;
+    private static volatile boolean sUserPausedFlag = false;
+
     private static void syncSessionState() {
+        boolean playing = !sUserPausedFlag && !sSuppressedByExternal && (mp != null && prepared && mp.isPlaying());
+        syncSessionStateForced(playing);
+    }
+
+    private static void syncSessionStateForced(boolean playing) {
         if (mediaSession == null || Build.VERSION.SDK_INT < 21) return;
         try {
-            boolean playing = (mp != null && prepared && mp.isPlaying());
             long pos = (mp != null && prepared) ? Math.max(0L, mp.getCurrentPosition()) : 0L;
             long acts = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
@@ -3279,6 +3295,8 @@ public class ProAudioPlayer {
 
         prepared = false;
         pausedByFocus = false;
+        sSuppressedByExternal = false;
+        sUserPausedFlag = false;
         releaseEffects();
         if (mp != null && isOnlineFile(f)) {
             try { mp.reset(); } catch (Throwable ignored) {}
@@ -3503,9 +3521,27 @@ public class ProAudioPlayer {
             return;
         }
         try {
-            if (mp.isPlaying()) { mp.pause(); pausedByFocus = false; }
-            else { requestFocus(); mp.start(); applySpeedPitch(); }
-            syncSessionState(); updateNotif(); notifyUi();
+            if (mp.isPlaying()) {
+                sUserPausedFlag = true;
+                mp.pause();
+                pausedByFocus = false;
+                syncSessionStateForced(false);
+                updateNotif();
+                notifyUi();
+                MAIN.postDelayed(() -> {
+                    if (sUserPausedFlag) { syncSessionStateForced(false); updateNotif(); }
+                }, 160L);
+            } else {
+                sUserPausedFlag = false;
+                sSuppressedByExternal = false;
+                YouTubeBetaController.pauseActiveWebViewIfAny();
+                requestFocus();
+                mp.start();
+                applySpeedPitch();
+                syncSessionStateForced(true);
+                updateNotif();
+                notifyUi();
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -3641,7 +3677,7 @@ public class ProAudioPlayer {
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(ch);
             }
-            boolean playing = prepared && mp.isPlaying();
+            boolean playing = !sUserPausedFlag && !sSuppressedByExternal && prepared && mp.isPlaying();
             String nTitle = isPrivateMode ? "Private Audio" : (curTitle.isEmpty() ? "MyTube Audio" : curTitle);
             String nSub = isPrivateMode ? "MyTube Locker" : curArtist;
             Bitmap art = (curArt != null) ? curArt : makeDefaultArt(nTitle, isPrivateMode);
@@ -4903,13 +4939,34 @@ public class ProAudioPlayer {
         }
     }
 
-    public static void pauseIfPlayingExternal() {
+    public static boolean isPlayingOrPreparing() {
         try {
-            if (mp != null && mp.isPlaying()) {
-                mp.pause();
-                try { updateNotif(); } catch (Throwable ignored) {}
-                try { notifyUi(); } catch (Throwable ignored) {}
+            if (sSuppressedByExternal || sUserPausedFlag) return false;
+            if (mp == null) return false;
+            if (mp.isPlaying()) return true;
+            return !prepared && !queue.isEmpty() && curIdx >= 0 && curIdx < queue.size();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void pauseIfPlayingExternal() {
+        sSuppressedByExternal = true;
+        sUserPausedFlag = true;
+        try {
+            if (mp != null) {
+                try { mp.pause(); } catch (Throwable ignored) {}
             }
+            syncSessionStateForced(false);
+            updateNotif();
+            notifyUi();
+            MAIN.postDelayed(() -> {
+                if (sUserPausedFlag || sSuppressedByExternal) {
+                    try { if (mp != null && mp.isPlaying()) mp.pause(); } catch (Throwable ignored) {}
+                    syncSessionStateForced(false);
+                    updateNotif();
+                }
+            }, 180L);
         } catch (Throwable ignored) {}
     }
 
@@ -4921,23 +4978,46 @@ public class ProAudioPlayer {
     }
 
     private static boolean handleReturnToYouTubeVideoIfNeeded() {
-        if (!sLaunchedFromYtHub || sYtReturnCb == null) return false;
+        if (!sLaunchedFromYtHub) return false;
         final String vid = getCurrentOnlineVid();
         final int posMs = (mp != null && prepared) ? Math.max(0, mp.getCurrentPosition()) : Math.max(0, sPendingStartPosMs);
         final YouTubeReturnCallback cb = sYtReturnCb;
-        sLaunchedFromYtHub = false;
-        sYtReturnCb = null;
+        sSuppressedByExternal = true;
+        sUserPausedFlag = true;
         sPendingStartPosMs = 0;
         sPendingStartVid = "";
         activeVideoQuality = "Audio-only";
         try {
-            if (mp != null && mp.isPlaying()) mp.pause();
+            if (mp != null) mp.pause();
         } catch (Throwable ignored) {}
+        syncSessionStateForced(false);
         try { updateNotif(); } catch (Throwable ignored) {}
         try { notifyUi(); } catch (Throwable ignored) {}
         dismissSheetForYouTubeReturn();
         MAIN.post(() -> {
-            try { cb.onReturnToVideo(vid, posMs); } catch (Throwable ignored) {}
+            try {
+                boolean liveYt = YouTubeBetaController.isActiveAlive();
+                if (liveYt && cb != null) {
+                    if (appCtx != null) {
+                        try {
+                            Intent front = new Intent(appCtx, YMusicOnlineActivity.class);
+                            front.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                            front.putExtra("yt_beta_mode", "youtube");
+                            appCtx.startActivity(front);
+                        } catch (Throwable ignored) {}
+                    }
+                    cb.onReturnToVideo(vid, posMs);
+                } else if (appCtx != null && vid != null && vid.length() == 11) {
+                    int sec = Math.max(0, posMs / 1000);
+                    String url = "https://m.youtube.com/watch?v=" + vid + (sec > 1 ? ("&t=" + sec + "s") : "");
+                    YMusicOnlineActivity.setNextLaunchYouTubeMode(true);
+                    Intent it = new Intent(appCtx, YMusicOnlineActivity.class);
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    it.putExtra("yt_beta_mode", "youtube");
+                    it.putExtra("yt_open_url", url);
+                    appCtx.startActivity(it);
+                }
+            } catch (Throwable ignored) {}
         });
         return true;
     }
@@ -5025,10 +5105,19 @@ public class ProAudioPlayer {
         showInternal(act, queue.get(idx), curTitle, null, null, true);
     }
 
-    public static void playOnlineBackgroundSilent(final Activity act, final String vid, final String title, final String artist, final int startPosMs) {
+        public static void playOnlineBackgroundSilent(final Activity act, final String vid, final String title, final String artist, final int startPosMs) {
+        playOnlineBackgroundSilent(act, vid, title, artist, startPosMs, null);
+    }
+
+    public static void playOnlineBackgroundSilent(final Activity act, final String vid, final String title, final String artist, final int startPosMs, final YouTubeReturnCallback returnCb) {
         if (act == null || vid == null || vid.length() != 11) return;
         ensureInit(act);
         isPrivateMode = false;
+        sSuppressedByExternal = false;
+        sUserPausedFlag = false;
+        activeVideoQuality = "Audio-only";
+        sLaunchedFromYtHub = true;
+        if (returnCb != null) sYtReturnCb = returnCb;
         radioSessionGen++;
         endlessLoading = false;
         queue.clear();
@@ -5048,9 +5137,20 @@ public class ProAudioPlayer {
         if (vid == null || vid.length() != 11 || mp == null) return -1;
         try {
             if (!vid.equals(getCurrentOnlineVid())) return -1;
-            int pos = prepared ? Math.max(0, mp.getCurrentPosition()) : 0;
-            if (mp.isPlaying()) mp.pause();
+            int pos = prepared ? Math.max(0, mp.getCurrentPosition()) : Math.max(0, sPendingStartPosMs);
+            sSuppressedByExternal = true;
+            sUserPausedFlag = true;
+            try { mp.pause(); } catch (Throwable ignored) {}
+            syncSessionStateForced(false);
+            updateNotif();
             notifyUi();
+            MAIN.postDelayed(() -> {
+                if (sUserPausedFlag || sSuppressedByExternal) {
+                    try { if (mp != null && mp.isPlaying()) mp.pause(); } catch (Throwable ignored) {}
+                    syncSessionStateForced(false);
+                    updateNotif();
+                }
+            }, 180L);
             return pos;
         } catch (Throwable ignored) {
             return -1;

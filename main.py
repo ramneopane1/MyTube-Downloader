@@ -4837,7 +4837,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.10"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.11"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4861,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.10")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.11")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -8746,7 +8746,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v27.10"
+        self.title = "MyTube Downloader v27.11"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8769,7 +8769,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.10", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.11", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8941,7 +8941,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v27.10", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v27.11", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9074,10 +9074,10 @@ class MyTubeApp(App):
         box.add_widget(_cb)
         pop.open()
 
-    def open_youtube_beta_hub(self):
-        return self.open_ymusic_online_hub(yt_beta=True)
+    def open_youtube_beta_hub(self, restore_last=False):
+        return self.open_ymusic_online_hub(yt_beta=True, restore_last=restore_last)
 
-    def open_ymusic_online_hub(self, yt_beta=False):
+    def open_ymusic_online_hub(self, yt_beta=False, restore_last=False):
         try:
             port = int(_YTM_SOCK_PORT or 0)
             if not port:
@@ -9110,6 +9110,8 @@ class MyTubeApp(App):
             self._last_yt_hub_ts = _now_t
             it = Intent(act, HubCls)
             it.putExtra("yt_beta_mode", "youtube" if yt_beta else "ymusic")
+            if yt_beta and restore_last:
+                it.putExtra("yt_restore_last", True)
             it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
             it.putExtra('ytm_bridge_port', int(port))
             act.startActivity(it)
@@ -9521,7 +9523,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.10"
+                ver_s = "v27.11"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9698,7 +9700,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.10"
+                ver_s = "v27.11"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -10866,7 +10868,7 @@ class MyTubeApp(App):
             if not screen or screen in ("home", "browser"):
                 return
             if screen == "youtube":
-                self.open_youtube_beta_hub()
+                self.open_youtube_beta_hub(restore_last=True)
             elif screen == "ymusic":
                 self.open_ymusic_online_hub(yt_beta=False)
             elif screen == "downloads":

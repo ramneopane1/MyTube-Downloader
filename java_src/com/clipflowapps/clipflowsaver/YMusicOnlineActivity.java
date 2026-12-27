@@ -4048,6 +4048,13 @@ public class YMusicOnlineActivity extends Activity {
             ytBetaCtrl = new YouTubeBetaController(this, resolveLiveBridgePort());
             ytBetaCtrl.onCreate();
             AppLockManager.saveLastScreen(this, "youtube");
+        } else if (wantYt && ytBetaCtrl != null) {
+            String extUrl = (intent != null) ? intent.getStringExtra("yt_open_url") : null;
+            if (extUrl != null && extUrl.startsWith("https://m.youtube.com")) {
+                try { intent.removeExtra("yt_open_url"); } catch (Throwable ignored) {}
+                ytBetaCtrl.loadExternalUrl(extUrl);
+            }
+            AppLockManager.saveLastScreen(this, "youtube");
         } else if (!wantYt && ytBetaCtrl != null) {
             try { if (intent != null) { intent.removeExtra("yt_beta"); intent.removeExtra("yt_beta_mode"); } } catch (Throwable ignored) {}
             try { ytBetaCtrl.onDestroy(); } catch (Throwable ignored) {}
