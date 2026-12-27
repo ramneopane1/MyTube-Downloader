@@ -73,6 +73,85 @@ public class AppLockManager {
     private static volatile long sLastBgElapsed = 0L;
     private static volatile long sJustUnlockedAtElapsed = 0L;
     private static volatile long sLastLaunchMs = 0L;
+    private static final String RESUME_PREF = "mytube_resume_state_v280";
+    private static final String KEY_LAST_SCREEN = "last_screen";
+    private static volatile String sColdRestoreScreen = "";
+    private static volatile boolean sColdRestoreLoaded = false;
+
+    public static boolean isLockScreenShowing() {
+        return sLockActivityStarted || isBioPromptActive() || sDeviceCredInFlight;
+    }
+
+    private static void captureColdRestoreOnStartup(Context ctx) {
+        if (sColdRestoreLoaded || ctx == null) return;
+        sColdRestoreLoaded = true;
+        try {
+            String saved = ctx.getApplicationContext()
+                .getSharedPreferences(RESUME_PREF, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_SCREEN, "home");
+            sColdRestoreScreen = (saved != null) ? saved.trim() : "home";
+        } catch (Throwable ignored) {
+            sColdRestoreScreen = "home";
+        }
+    }
+
+    public static void saveLastScreen(Context ctx, String screenKey) {
+        if (ctx == null) return;
+        String k = (screenKey != null && !screenKey.trim().isEmpty()) ? screenKey.trim() : "home";
+        if ("browser".equals(k)) k = "home";
+        try {
+            ctx.getApplicationContext()
+                .getSharedPreferences(RESUME_PREF, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_SCREEN, k)
+                .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public static String consumeColdRestoreScreen(Context ctx) {
+        if (!sColdRestoreLoaded && ctx != null) captureColdRestoreOnStartup(ctx);
+        String out = (sColdRestoreScreen != null) ? sColdRestoreScreen : "";
+        sColdRestoreScreen = "";
+        if ("home".equals(out) || "browser".equals(out)) return "";
+        return out;
+    }
+
+    private static void trackActivityLastScreen(Activity activity) {
+        if (activity == null || isShareProxy(activity) || isLockActivity(activity)) return;
+        String cls = activity.getClass().getName();
+        if (cls.endsWith(".BrowserSnifferActivity")) {
+            saveLastScreen(activity, "home");
+            return;
+        }
+        if (cls.endsWith(".YMusicOnlineActivity")) {
+            boolean ytMode = false;
+            try {
+                if (activity instanceof YMusicOnlineActivity) {
+                    ytMode = ((YMusicOnlineActivity) activity).isYouTubeHubMode();
+                }
+            } catch (Throwable ignored) {}
+            saveLastScreen(activity, ytMode ? "youtube" : "ymusic");
+            return;
+        }
+        if (cls.endsWith(".DownloadsLibraryActivity")) { saveLastScreen(activity, "downloads"); return; }
+        if (cls.endsWith(".DeviceAudioLibraryActivity")) { saveLastScreen(activity, "audio_lib"); return; }
+        if (cls.endsWith(".DeviceMediaLibrariesActivity")) {
+            String mode = "video";
+            try {
+                Intent it = activity.getIntent();
+                String m = (it != null) ? it.getStringExtra("lib_mode") : null;
+                if (m != null && !m.trim().isEmpty()) mode = m.trim().toLowerCase();
+            } catch (Throwable ignored) {}
+            saveLastScreen(activity, "media_" + mode);
+            return;
+        }
+        if (cls.endsWith(".StudioToolsActivity")) { saveLastScreen(activity, "studio"); return; }
+        if (cls.endsWith(".WhatsAppStatusActivity")) { saveLastScreen(activity, "whatsapp"); return; }
+        if (cls.endsWith(".PrivateLockerActivity")) { saveLastScreen(activity, "locker"); return; }
+        if (cls.endsWith(".SecuritySettingsActivity")) { saveLastScreen(activity, "security"); return; }
+        if (cls.contains("PythonActivity")) { saveLastScreen(activity, "home"); }
+    }
+
 
     public interface AuthListener {
         void onSuccess();
@@ -527,6 +606,7 @@ public class AppLockManager {
     public static void initForApplication(final Application app) {
         if (app == null || sCallbacksRegistered) return;
         sCallbacksRegistered = true;
+        captureColdRestoreOnStartup(app);
 
         try {
             app.registerComponentCallbacks(new android.content.ComponentCallbacks2() {
@@ -592,6 +672,7 @@ public class AppLockManager {
                     sLockActivityStarted = true;
                     return;
                 }
+                trackActivityLastScreen(activity);
                 applySecureWindowFlag(activity);
                 synchronized (sStartedIds) {
                     sStartedIds.add(System.identityHashCode(activity));

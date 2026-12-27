@@ -1030,7 +1030,12 @@ public class YouTubeBetaController {
         ));
 
         act.setContentView(root);
-        webView.loadUrl("https://m.youtube.com");
+        String startYtUrl = "https://m.youtube.com";
+        try {
+            String savedU = act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).getString("last_url", "");
+            if (savedU != null && savedU.startsWith("https://m.youtube.com")) startYtUrl = savedU;
+        } catch (Throwable ignored) {}
+        webView.loadUrl(startYtUrl);
     }
 
     private float computeFsFillScale() {
@@ -1144,6 +1149,9 @@ public class YouTubeBetaController {
         if (smartWebViewGoBack()) {
             return;
         }
+        try {
+            act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).edit().remove("last_url").apply();
+        } catch (Throwable ignored) {}
         act.finish();
     }
 
@@ -1181,6 +1189,14 @@ public class YouTubeBetaController {
     }
 
     public void onPause() {
+        try {
+            if (webView != null) {
+                String curU = webView.getUrl();
+                if (curU != null && curU.startsWith("https://m.youtube.com")) {
+                    act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).edit().putString("last_url", curU).apply();
+                }
+            }
+        } catch (Throwable ignored) {}
         if (!manualBgLaunched && currentVid.length() == 11 && currentVideoPlaying) {
             autoBgHandedOff = true;
             autoBgVid = currentVid;

@@ -87,6 +87,7 @@ import java.util.concurrent.Executors;
 public class YMusicOnlineActivity extends Activity {
     private YouTubeBetaController ytBetaCtrl = null;
     private static volatile boolean sPendingYouTubeMode = false;
+    public boolean isYouTubeHubMode() { return ytBetaCtrl != null; }
     public static void setNextLaunchYouTubeMode(boolean enabled) {
         sPendingYouTubeMode = enabled;
     }
@@ -3656,9 +3657,16 @@ public class YMusicOnlineActivity extends Activity {
     // Activity Creation
     // =========================================================
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (outState != null) outState.putBoolean("saved_yt_beta_mode", ytBetaCtrl != null);
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (consumeLaunchYouTubeMode(getIntent())) {
+        boolean restoredYt = (savedInstanceState != null && savedInstanceState.getBoolean("saved_yt_beta_mode", false));
+        if (restoredYt || consumeLaunchYouTubeMode(getIntent())) {
             ytBetaCtrl = new YouTubeBetaController(this, resolveLiveBridgePort());
             ytBetaCtrl.onCreate();
             return;
@@ -4039,6 +4047,7 @@ public class YMusicOnlineActivity extends Activity {
         if (wantYt && ytBetaCtrl == null) {
             ytBetaCtrl = new YouTubeBetaController(this, resolveLiveBridgePort());
             ytBetaCtrl.onCreate();
+            AppLockManager.saveLastScreen(this, "youtube");
         } else if (!wantYt && ytBetaCtrl != null) {
             try { if (intent != null) { intent.removeExtra("yt_beta"); intent.removeExtra("yt_beta_mode"); } } catch (Throwable ignored) {}
             try { ytBetaCtrl.onDestroy(); } catch (Throwable ignored) {}

@@ -346,13 +346,26 @@ public class BrowserSnifferActivity extends Activity {
     
     private void wipeBrowserDataSilently() {
         clearSavedCloudCookies(BrowserSnifferActivity.this);
+        cloudMode = false;
         try {
             CookieManager cm = CookieManager.getInstance();
-            preserveInstagramCookie(BrowserSnifferActivity.this);
-            if (Build.VERSION.SDK_INT >= 21) { cm.removeAllCookies(null); cm.flush(); }
-            else { cm.removeAllCookie(); }
+            if (Build.VERSION.SDK_INT >= 21) {
+                cm.removeSessionCookies(null);
+                cm.removeAllCookies(null);
+                cm.flush();
+            } else {
+                cm.removeSessionCookie();
+                cm.removeAllCookie();
+            }
         } catch (Exception ignored) {}
         try { WebStorage.getInstance().deleteAllData(); } catch (Exception ignored) {}
+        try {
+            android.webkit.WebViewDatabase wdb = android.webkit.WebViewDatabase.getInstance(this);
+            if (wdb != null) {
+                wdb.clearFormData();
+                wdb.clearHttpAuthUsernamePassword();
+            }
+        } catch (Exception ignored) {}
         try {
             if (webView != null) {
                 webView.stopLoading();
@@ -363,11 +376,18 @@ public class BrowserSnifferActivity extends Activity {
                 webView.clearFormData();
             }
         } catch (Exception ignored) {}
-        try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().remove(KEY_LAST_URL).apply(); } catch (Exception ignored) {}
+        try {
+            getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit()
+                .remove(KEY_LAST_URL)
+                .remove("ig_cookie")
+                .remove("instagram_cookie")
+                .apply();
+        } catch (Exception ignored) {}
         try { clearSniffed(); } catch (Exception ignored) {}
         try { blockedAdsCount.set(0); } catch (Exception ignored) {}
         currentPageUrl = "https://www.google.com";
         currentPageTitle = "Google";
+        try { AppLockManager.saveLastScreen(this, "home"); } catch (Throwable ignored) {}
     }
 
     private void clearBrowserData() {
@@ -437,7 +457,7 @@ public class BrowserSnifferActivity extends Activity {
         LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(38), dp(40));
         backLp.setMargins(0, 0, dp(6), 0); backBtn.setLayoutParams(backLp);
         backBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { if (webView != null && webView.canGoBack()) webView.goBack(); else finish(); }
+            @Override public void onClick(View v) { if (webView != null && webView.canGoBack()) webView.goBack(); else { wipeBrowserDataSilently(); finish(); } }
         });
         topBar.addView(backBtn);
 
@@ -549,24 +569,27 @@ public class BrowserSnifferActivity extends Activity {
     }
 
     private boolean cloudMode = false;
-    @Override protected void onResume() { super.onResume(); sActiveInstance = this; AppLockManager.ensureLockedIfNeeded(this); }
+    private boolean browserExitWiped = false;
+    @Override protected void onResume() {
+        super.onResume();
+        browserExitWiped = false;
+        sActiveInstance = this;
+        try { AppLockManager.saveLastScreen(this, "home"); } catch (Throwable ignored) {}
+        AppLockManager.ensureLockedIfNeeded(this);
+    }
     @Override protected void onPause() {
-        if (cloudMode) {
-            try { preserveCloudCookies(BrowserSnifferActivity.this, currentPageUrl); if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
-            super.onPause();
-            return;
-        }
-        clearBrowserSessionOnly(); super.onPause();
+        super.onPause();
     }
     @Override
     protected void onStop() {
         super.onStop();
-        if (cloudMode) {
-            try { preserveCloudCookies(BrowserSnifferActivity.this, currentPageUrl); if (Build.VERSION.SDK_INT >= 21) CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
-            return;
+        if (isChangingConfigurations()) return;
+        if (AppLockManager.isLockScreenShowing()) return;
+        if (!browserExitWiped) {
+            browserExitWiped = true;
+            wipeBrowserDataSilently();
         }
-        clearBrowserSessionOnly();
-        if (!isChangingConfigurations() && !isFinishing()) {
+        if (!isFinishing()) {
             try { finish(); } catch (Throwable ignored) {}
         }
     }

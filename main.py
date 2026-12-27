@@ -4837,7 +4837,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.9"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.10"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4861,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.9")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.10")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -8746,7 +8746,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v27.9"
+        self.title = "MyTube Downloader v27.10"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8769,7 +8769,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.9", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.10", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8941,7 +8941,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v27.9", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v27.10", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9109,6 +9109,7 @@ class MyTubeApp(App):
                 return
             self._last_yt_hub_ts = _now_t
             it = Intent(act, HubCls)
+            it.putExtra("yt_beta_mode", "youtube" if yt_beta else "ymusic")
             it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP)
             it.putExtra('ytm_bridge_port', int(port))
             act.startActivity(it)
@@ -9520,7 +9521,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.9"
+                ver_s = "v27.10"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9697,7 +9698,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.9"
+                ver_s = "v27.10"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -10809,7 +10810,7 @@ class MyTubeApp(App):
         def _maybe_resume_last_screen(*_):
             return
             try:
-                self.open_ymusic_online_hub()
+                pass  # legacy auto-open YT Music removed
             except Exception:
                 root.opacity = 1
         if _resume_ym_now:
@@ -10842,7 +10843,48 @@ class MyTubeApp(App):
                 if PythonActivity.mActivity: handled_share = self.handle_cold_intent(PythonActivity.mActivity.getIntent())
             except Exception: pass
             Clock.schedule_once(lambda *_: self.request_needed_permissions(), 0.8)
-        if not handled_share and not self.check_pending_sniffed(): self.load_app_state()
+        if not handled_share and not self.check_pending_sniffed():
+            self.load_app_state()
+            Clock.schedule_once(lambda *_: self._restore_last_screen_v280(), 0.30)
+
+    def _restore_last_screen_v280(self, _retry=0):
+        try:
+            if not ANDROID_READY:
+                return
+            if getattr(self, "_open_dl_pop_pending", False):
+                return
+            from jnius import autoclass as _rs_ac
+            ALM = _rs_ac("com.clipflowapps.clipflowsaver.AppLockManager")
+            PA = _rs_ac("org.kivy.android.PythonActivity").mActivity
+            if PA is None:
+                return
+            if ALM.isLockScreenShowing():
+                if _retry < 40:
+                    Clock.schedule_once(lambda *_: self._restore_last_screen_v280(_retry + 1), 0.45)
+                return
+            screen = str(ALM.consumeColdRestoreScreen(PA) or "").strip().lower()
+            if not screen or screen in ("home", "browser"):
+                return
+            if screen == "youtube":
+                self.open_youtube_beta_hub()
+            elif screen == "ymusic":
+                self.open_ymusic_online_hub(yt_beta=False)
+            elif screen == "downloads":
+                self.open_downloads_library()
+            elif screen == "audio_lib":
+                self.open_device_audio_library()
+            elif screen.startswith("media_"):
+                self.open_device_media_library(screen.split("_", 1)[1] or "video")
+            elif screen == "studio":
+                self.open_studio_tools()
+            elif screen == "whatsapp":
+                self.open_whatsapp_status()
+            elif screen == "locker":
+                self.open_private_locker()
+            elif screen == "security":
+                self.open_security_settings()
+        except Exception:
+            pass
 
     def on_pause(self):
         self._app_in_bg = True
