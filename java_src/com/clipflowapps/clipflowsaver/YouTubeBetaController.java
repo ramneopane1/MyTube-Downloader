@@ -51,9 +51,6 @@ public class YouTubeBetaController {
         "s0.2mdn.net",
         "/pagead/",
         "/api/stats/ads",
-        "/ptracking",
-        "/get_midroll_info",
-        "/youtubei/v1/player/ad_break",
         "youtube.com/youtubei/v1/log_event",
         "play.google.com/log"
     };
@@ -237,12 +234,11 @@ public class YouTubeBetaController {
         + "  return '';"
         + "}"
         + "function isAdPlaying(){"
-        + "  if(document.querySelector('.ad-showing,.ad-interrupting,.ytp-ad-player-overlay,.ytp-ad-player-overlay-layout,.ytp-ad-persistent-progress-bar-container,ad-badge-view-model,[class*=\"ad-player-overlay\"],[class*=\"visit-advertiser\"]'))return true;"
         + "  var mp=document.querySelector('#movie_player,.html5-video-player');"
-        + "  if(mp){"
-        + "    var b=mp.querySelector('.ytp-ad-badge,.ytp-ad-simple-ad-badge,[class*=\"ad-badge\"]');"
-        + "    if(b&&b.offsetHeight>0)return true;"
-        + "  }"
+        + "  if(!mp)return false;"
+        + "  if(mp.classList&&(mp.classList.contains('ad-showing')||mp.classList.contains('ad-interrupting')))return true;"
+        + "  var b=mp.querySelector('.ytp-ad-player-overlay,.ytp-ad-player-overlay-layout,.ytp-ad-badge,.ytp-ad-simple-ad-badge,.ytp-ad-persistent-progress-bar-container');"
+        + "  if(b&&b.offsetHeight>0)return true;"
         + "  return false;"
         + "}"
         + "function sweep(){"
@@ -251,18 +247,28 @@ public class YouTubeBetaController {
         + "    rotateDomShortsOnce();"
         + "    var sk=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-slot button,button[class*=\"skip\"],[class*=\"skip-ad\"]');"
         + "    if(sk){try{sk.click();}catch(e){}}"
-        + "    var v=document.querySelector('video');"
+        + "    var v=document.querySelector('#movie_player video,.html5-video-player video')||document.querySelector('video');"
         + "    if(isAdPlaying()){"
         + "      if(v){"
         + "        if(!v.muted){v.muted=true;adMutedByUs=true;}"
         + "        try{if(v.playbackRate<16){v.playbackRate=16;adSpdByUs=true;}}catch(e){}"
-        + "        if(v.duration&&isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.1){v.currentTime=v.duration;}"
+        + "        if(v.readyState>=2&&v.duration&&isFinite(v.duration)&&v.duration>0.5&&v.duration<=120&&v.currentTime<v.duration-0.25){try{v.currentTime=v.duration-0.1;}catch(e){}}"
         + "      }"
         + "    }else if(v){"
         + "      if(adMutedByUs){v.muted=false;adMutedByUs=false;}"
         + "      if(v.muted&&!v.paused){try{v.muted=false;}catch(e){}}"
         + "      var ub=document.querySelector('.ytp-unmute,.ytp-unmute-inner');if(ub){try{ub.click();}catch(e){}}"
         + "      if(adSpdByUs){try{v.playbackRate=1;}catch(e){}adSpdByUs=false;}"
+        + "      if(location.pathname.indexOf('/watch')===0&&!v.paused&&!v.ended){"
+        + "        var ct=v.currentTime||0,nowT=Date.now();"
+        + "        if(v.readyState<3&&Math.abs(ct-(window.__mtStCt||0))<0.05){"
+        + "          if(!window.__mtStAt)window.__mtStAt=nowT;"
+        + "          if((nowT-window.__mtStAt)>4200&&(window.__mtStN||0)<2){"
+        + "            window.__mtStN=(window.__mtStN||0)+1;window.__mtStAt=nowT;"
+        + "            try{v.currentTime=Math.max(0.05,ct+0.05);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}"
+        + "          }"
+        + "        }else{window.__mtStCt=ct;window.__mtStAt=nowT;if(v.readyState>=3&&ct>0.5)window.__mtStN=0;}"
+        + "      }"
         + "    }"
         + "    var vid=getVid(location.href);"
         + "    var tEl=document.querySelector('h2.slim-video-information-title,h1.slim-video-information-title,.slim-video-metadata-header h2,ytm-reel-player-header-renderer h2');"
@@ -789,6 +795,7 @@ public class YouTubeBetaController {
         currentVideoPlaying = false;
 
         if (webView != null) {
+            clearHistoryOnNextHome = true;
             webView.loadUrl("https://m.youtube.com");
         }
         if (actionPill != null) actionPill.setVisibility(View.GONE);
@@ -1031,24 +1038,42 @@ public class YouTubeBetaController {
             || n.equals("https://www.youtube.com") || n.startsWith("https://m.youtube.com/?");
     }
 
+    private volatile boolean clearHistoryOnNextHome = false;
+    private String lastBackFromKey = "";
+    private long lastBackAtMs = 0L;
+
+    private String canonicalBackKey(String url) {
+        if (url == null) return "";
+        String t = url.trim();
+        if (t.isEmpty() || t.equals("about:blank")) return "";
+        if (isYtHomeRoot(t)) return "home";
+        String vid = extractVidFromUrl(t);
+        if (vid != null && vid.length() == 11) {
+            return (t.contains("/shorts/") ? "shorts:" : "watch:") + vid;
+        }
+        return normalizeYtUrl(t);
+    }
+
     private boolean smartWebViewGoBack() {
         if (webView == null || !webView.canGoBack()) return false;
         try {
             String cur = webView.getUrl();
-            if (isYtHomeRoot(cur)) return false;
+            String curKey = canonicalBackKey(cur);
+            if (curKey.isEmpty() || "home".equals(curKey)) return false;
             android.webkit.WebBackForwardList list = webView.copyBackForwardList();
             if (list == null) return false;
             int idx = list.getCurrentIndex();
-            String curNorm = normalizeYtUrl(cur);
+            long now = System.currentTimeMillis();
             for (int target = idx - 1; target >= 0; target--) {
                 android.webkit.WebHistoryItem it = list.getItemAtIndex(target);
                 String u = (it != null) ? it.getUrl() : "";
-                String un = normalizeYtUrl(u);
-                if (un.isEmpty() || un.equals("about:blank") || un.equals(curNorm)) {
-                    continue;
-                }
+                String tk = canonicalBackKey(u);
+                if (tk.isEmpty() || tk.equals(curKey)) continue;
+                if ((now - lastBackAtMs) < 1800L && tk.equals(lastBackFromKey)) continue;
                 int steps = target - idx;
                 if (webView.canGoBackOrForward(steps)) {
+                    lastBackFromKey = curKey;
+                    lastBackAtMs = now;
                     webView.goBackOrForward(steps);
                     return true;
                 }
@@ -1534,6 +1559,12 @@ public class YouTubeBetaController {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 if (Build.VERSION.SDK_INT >= 21 && request != null && request.getUrl() != null) {
                     String u = request.getUrl().toString();
+                    if (u.contains("/youtubei/v1/player/ad_break")) {
+                        return new WebResourceResponse(
+                            "application/json", "UTF-8",
+                            new ByteArrayInputStream("{\"adPlacements\":[],\"playerAds\":[]}".getBytes(StandardCharsets.UTF_8))
+                        );
+                    }
                     if (isAdUrl(u)) {
                         return new WebResourceResponse(
                             "text/plain", "UTF-8",
@@ -1581,6 +1612,10 @@ public class YouTubeBetaController {
                 super.onPageFinished(view, url);
                 if (pullContainer != null) pullContainer.finishRefresh();
                 try { view.evaluateJavascript(INJECT_JS, null); } catch (Throwable ignored) {}
+                if (clearHistoryOnNextHome && isYtHomeRoot(url)) {
+                    clearHistoryOnNextHome = false;
+                    try { view.clearHistory(); } catch (Throwable ignored) {}
+                }
                 String vid = extractVidFromUrl(url);
                 updateVideoContext(vid, currentTitle, currentAuthor);
             }
@@ -1975,6 +2010,7 @@ public class YouTubeBetaController {
         try {
             String curU = (webView != null) ? webView.getUrl() : "";
             if (curU != null && !curU.isEmpty() && !isYtHomeRoot(curU)) {
+                clearHistoryOnNextHome = true;
                 webView.loadUrl("https://m.youtube.com");
                 return;
             }
