@@ -65,7 +65,7 @@ public class YouTubeBetaController {
         + "ytm-upsell-dialog-renderer,ytm-statement-banner-renderer,ytm-brand-video-singleton-renderer,"
         + ".ytm-autonav-bar-upsell,.open-in-app-banner,.yt-spec-dialog-layout,ytm-app-banner-renderer,"
         + "button[aria-label=\"Open App\"],a[aria-label=\"Open App\"],.ytp-ad-overlay-container,"
-        + ".ytp-ad-message-container,#player-ads,.video-ads .ytp-ad-module,#progress,yt-page-navigation-progress,ytm-progress-bar,.progress-bar-line,.progress-bar-played{display:none!important;opacity:0!important;height:0!important;pointer-events:none!important;}';"
+        + ".ytp-ad-message-container,#player-ads,.video-ads .ytp-ad-module,#progress,yt-page-navigation-progress,ytm-progress-bar,.progress-bar-line,.progress-bar-played,.ytp-unmute,.ytp-unmute-inner,.ytp-unmute-box{display:none!important;opacity:0!important;height:0!important;pointer-events:none!important;} .video-thumbnail-bg,.media-item-thumbnail-container,.yt-core-image-content-mode-scale-aspect-fill,ytm-thumbnail-cover{background-color:#141414!important;}';"
         + "function ensureCss(){"
         + "  try{"
         + "    if(!document.getElementById('mt-beta-css')){"
@@ -260,6 +260,8 @@ public class YouTubeBetaController {
         + "      }"
         + "    }else if(v){"
         + "      if(adMutedByUs){v.muted=false;adMutedByUs=false;}"
+        + "      if(v.muted&&!v.paused){try{v.muted=false;}catch(e){}}"
+        + "      var ub=document.querySelector('.ytp-unmute,.ytp-unmute-inner');if(ub){try{ub.click();}catch(e){}}"
         + "      if(adSpdByUs){try{v.playbackRate=1;}catch(e){}adSpdByUs=false;}"
         + "    }"
         + "    var vid=getVid(location.href);"
@@ -856,6 +858,11 @@ public class YouTubeBetaController {
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
+            public android.graphics.Bitmap getDefaultVideoPoster() {
+                return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888);
+            }
+
+            @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 if (progressBar != null) {
                     progressBar.setProgress(newProgress);
@@ -1400,6 +1407,10 @@ public class YouTubeBetaController {
 
         private boolean canStartPull(float touchY) {
             if (refreshing || customView != null || webView == null) return false;
+            try {
+                String cu = webView.getUrl();
+                if (cu != null && (cu.contains("/watch") || cu.contains("/live/"))) return false;
+            } catch (Throwable ignored) {}
             if (isShortsUrl()) {
                 int h = getHeight();
                 boolean inTopZone = (h > 0 && touchY <= h * 0.28f);

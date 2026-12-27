@@ -1,6 +1,8 @@
 package com.clipflowapps.clipflowsaver;
 
 import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -12,17 +14,61 @@ import android.os.PowerManager;
 
 public class MediaPlaybackService extends Service {
     public static final int NOTIF_ID = 9401;
+    private static final String FALLBACK_CH_ID = "mytube_media_v95";
     public static final String ACTION_START_OR_UPDATE = "com.clipflowapps.clipflowsaver.MPS_START";
     public static final String ACTION_STOP = "com.clipflowapps.clipflowsaver.MPS_STOP";
 
     private static volatile Notification sLastNotif = null;
     private static volatile boolean sRunning = false;
+    private static volatile boolean sWantForeground = false;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private Notification buildFallbackNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(FALLBACK_CH_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(FALLBACK_CH_ID, "Media Player", NotificationManager.IMPORTANCE_LOW);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            Notification.Builder nb = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(this, FALLBACK_CH_ID)
+                : new Notification.Builder(this);
+            int smallIc = android.R.drawable.ic_media_play;
+            try { int ai = getApplicationInfo().icon; if (ai != 0) smallIc = ai; } catch (Throwable ignored) {}
+            return nb.setContentTitle("MyTube Audio")
+                .setContentText("Media playback")
+                .setSmallIcon(smallIc)
+                .setOngoing(false)
+                .setOnlyAlertOnce(true)
+                .build();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void enterForegroundSafe(Notification n) {
+        Notification safeN = (n != null) ? n : buildFallbackNotification();
+        if (safeN == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, safeN, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIF_ID, safeN);
+            }
+            sRunning = true;
+        } catch (Throwable t) {
+            try {
+                startForeground(NOTIF_ID, safeN);
+                sRunning = true;
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void acquireLocks() {
@@ -68,30 +114,15 @@ public class MediaPlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = (intent != null) ? intent.getAction() : null;
-        if (ACTION_STOP.equals(action)) {
+        enterForegroundSafe(sLastNotif);
+        if (ACTION_STOP.equals(action) || !sWantForeground) {
             releaseLocks();
             sRunning = false;
             try { stopForeground(true); } catch (Throwable ignored) {}
-            stopSelf();
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
-        Notification n = sLastNotif;
-        if (n != null) {
-            acquireLocks();
-            try {
-                if (Build.VERSION.SDK_INT >= 29) {
-                    startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-                } else {
-                    startForeground(NOTIF_ID, n);
-                }
-                sRunning = true;
-            } catch (Throwable t) {
-                try {
-                    startForeground(NOTIF_ID, n);
-                    sRunning = true;
-                } catch (Throwable ignored) {}
-            }
-        }
+        acquireLocks();
         return START_STICKY;
     }
 
@@ -105,6 +136,7 @@ public class MediaPlaybackService extends Service {
     public static void startOrUpdate(Context ctx, Notification notif) {
         if (ctx == null || notif == null) return;
         sLastNotif = notif;
+        sWantForeground = true;
         try {
             Intent it = new Intent(ctx.getApplicationContext(), MediaPlaybackService.class);
             it.setAction(ACTION_START_OR_UPDATE);
@@ -118,8 +150,8 @@ public class MediaPlaybackService extends Service {
 
     public static void stop(Context ctx) {
         if (ctx == null) return;
-        sLastNotif = null;
-        sRunning = false;
+        sWantForeground = false;
+        if (!sRunning) return;
         try {
             Intent it = new Intent(ctx.getApplicationContext(), MediaPlaybackService.class);
             it.setAction(ACTION_STOP);

@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "27.11";
+            String curVer = "27.12";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -2212,6 +2212,17 @@ public class ProAudioPlayer {
             requestFocus();
             try { p.setLooping(repeatMode == 2); } catch (Throwable ignored) {}
             attachEffects(p.getAudioSessionId());
+            try {
+                String _pv = isOnlineFile(f) ? extractOnlineVid(f) : "";
+                if (!_pv.isEmpty() && _pv.equals(sInitialStartVid) && sInitialStartPosMs > 500) {
+                    int _dur = p.getDuration();
+                    int _tgt = (_dur > 2000) ? Math.min(sInitialStartPosMs, _dur - 1200) : sInitialStartPosMs;
+                    int _cur = Math.max(0, p.getCurrentPosition());
+                    if (_tgt > 500 && Math.abs(_cur - _tgt) > 1500) p.seekTo(_tgt);
+                    sInitialStartPosMs = 0;
+                    sInitialStartVid = "";
+                }
+            } catch (Throwable ignored) {}
             p.start();
             applySpeedPitch();
             syncSessionMetadata();
@@ -3370,7 +3381,9 @@ public class ProAudioPlayer {
                         prepared = false;
                         mp.fastStallFailover = false;
                         try {
-                            mp.setDataSource(appCtx, android.net.Uri.parse(_wsu), _wsh);
+                            int _is1 = (vid != null && vid.equals(sInitialStartVid) && sInitialStartPosMs > 500) ? sInitialStartPosMs : 0;
+                            if (_is1 > 0) mp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_wsu), _wsh, _is1);
+                            else mp.setDataSource(appCtx, android.net.Uri.parse(_wsu), _wsh);
                             mp.prepareAsync();
                             notifyUi();
                             scheduleAudioStuckWatchdog(myGen, vid, f, 5500L);
@@ -3387,7 +3400,9 @@ public class ProAudioPlayer {
                         Map<String, String> _fh = new HashMap<>();
                         _fh.put("User-Agent", (_fastPair.length >= 2 && !_fastPair[1].isEmpty()) ? _fastPair[1] : "Mozilla/5.0");
                         _fh.put("Accept", "*/*");
-                        if (appCtx != null) mp.setDataSource(appCtx, Uri.parse(_fastPair[0]), _fh);
+                        int _is2 = (vid != null && vid.equals(sInitialStartVid) && sInitialStartPosMs > 500) ? sInitialStartPosMs : 0;
+                        if (appCtx != null && _is2 > 0) mp.setDataSourceWithStart(appCtx, Uri.parse(_fastPair[0]), _fh, _is2);
+                        else if (appCtx != null) mp.setDataSource(appCtx, Uri.parse(_fastPair[0]), _fh);
                         else mp.setDataSource(_fastPair[0]);
                         mp.prepareAsync();
                         notifyUi();
@@ -3452,7 +3467,10 @@ public class ProAudioPlayer {
                             Map<String, String> hdrs = new HashMap<>();
                             hdrs.put("User-Agent", (streamPair.length >= 2 && !streamPair[1].isEmpty()) ? streamPair[1] : "Mozilla/5.0");
                             hdrs.put("Accept", "*/*");
-                            if (appCtx != null) {
+                            int _is3 = (vid != null && vid.equals(sInitialStartVid) && sInitialStartPosMs > 500) ? sInitialStartPosMs : 0;
+                            if (appCtx != null && _is3 > 0) {
+                                mp.setDataSourceWithStart(appCtx, Uri.parse(streamPair[0]), hdrs, _is3);
+                            } else if (appCtx != null) {
                                 mp.setDataSource(appCtx, Uri.parse(streamPair[0]), hdrs);
                             } else {
                                 mp.setDataSource(streamPair[0]);
@@ -4929,6 +4947,8 @@ public class ProAudioPlayer {
     private static volatile boolean sLaunchedFromYtHub = false;
     private static volatile int sPendingStartPosMs = 0;
     private static volatile String sPendingStartVid = "";
+    private static volatile int sInitialStartPosMs = 0;
+    private static volatile String sInitialStartVid = "";
     private static WeakReference<Dialog> sActiveSheetDlgRef = new WeakReference<>(null);
 
     public static boolean isActuallyPlaying() {
@@ -5074,6 +5094,8 @@ public class ProAudioPlayer {
         Bitmap _preArt = THUMB_MEM_CACHE.get(vid);
         if (_preArt != null && !_preArt.isRecycled()) tm.art = _preArt;
         ONLINE_META.put(vid, tm);
+        sInitialStartVid = vid;
+        sInitialStartPosMs = Math.max(0, startPosMs);
         queue.add(new File("/online/" + vid + ".m4a"));
         playAt(0, null);
         scheduleExactStartSeek(vid, startPosMs);
@@ -5087,6 +5109,8 @@ public class ProAudioPlayer {
         isPrivateMode = false;
         sLaunchedFromYtHub = false;
         sYtReturnCb = null;
+        sInitialStartPosMs = 0;
+        sInitialStartVid = "";
         radioSessionGen++;
         endlessLoading = false;
         queue.clear();
@@ -5127,6 +5151,8 @@ public class ProAudioPlayer {
         Bitmap _preArt = THUMB_MEM_CACHE.get(vid);
         if (_preArt != null && !_preArt.isRecycled()) tm.art = _preArt;
         ONLINE_META.put(vid, tm);
+        sInitialStartVid = vid;
+        sInitialStartPosMs = Math.max(0, startPosMs);
         queue.add(new File("/online/" + vid + ".m4a"));
         playAt(0, null);
         if (!endlessLoading && queue.size() <= 6) maybeExtendEndlessQueue(0);
