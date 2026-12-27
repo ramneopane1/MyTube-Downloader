@@ -369,6 +369,11 @@ public class YouTubeBetaController {
     private int pipH = 0;
     private float pipDockedX = -1f;
     private float pipDockedY = -1f;
+    private volatile long pipStartedAtMs = 0L;
+    private volatile boolean pipFromScrub = false;
+    private volatile long pipScrubFinishDur = 240L;
+    private volatile android.graphics.Bitmap currentVidThumb = null;
+    private volatile String currentVidThumbId = "";
 
     private final Runnable pipProgTicker = new Runnable() {
         @Override
@@ -547,120 +552,74 @@ public class YouTubeBetaController {
         ));
 
         final int touchSlop = ViewConfiguration.get(act).getScaledTouchSlop();
+        pipCard.setPivotX(0f);
+        pipCard.setPivotY(0f);
         pipCard.setOnTouchListener(new View.OnTouchListener() {
-            private float downRawX, downRawY, startTx, startTy;
-            private float downLocalX, downLocalY;
+            private float downRawX, downRawY, startTx, startTy, downLocalX, downLocalY;
             private boolean dragging = false;
             private android.view.VelocityTracker vt;
-
-            private boolean hitView(View child, float lx, float ly) {
+            private boolean hitView(View ch, float lx, float ly) {
                 int pad = dp(6);
-                return lx >= child.getLeft() - pad && lx <= child.getRight() + pad
-                    && ly >= child.getTop() - pad && ly <= child.getBottom() + pad;
+                return lx >= ch.getLeft() - pad && lx <= ch.getRight() + pad && ly >= ch.getTop() - pad && ly <= ch.getBottom() + pad;
             }
-
             @Override
             public boolean onTouch(View v, MotionEvent ev) {
                 if (!pipActive) return false;
-                int action = ev.getActionMasked();
-                int parentW = mainContainer != null ? mainContainer.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
-                int parentH = mainContainer != null ? mainContainer.getHeight() : act.getResources().getDisplayMetrics().heightPixels;
-                float margin = dp(10);
-                float minX = margin;
-                float maxX = Math.max(minX, parentW - pipW - margin);
-                float minY = dp(56);
-                float maxY = Math.max(minY, parentH - pipH - dp(68));
-
-                switch (action) {
-                    case MotionEvent.ACTION_DOWN:
-                        pipCard.animate().cancel();
-                        downRawX = ev.getRawX();
-                        downRawY = ev.getRawY();
-                        downLocalX = ev.getX();
-                        downLocalY = ev.getY();
-                        startTx = pipCard.getTranslationX();
-                        startTy = pipCard.getTranslationY();
-                        dragging = false;
-                        if (vt != null) { try { vt.recycle(); } catch (Throwable ignored) {} }
-                        vt = android.view.VelocityTracker.obtain();
-                        vt.addMovement(ev);
+                int actM = ev.getActionMasked();
+                int pW = mainContainer != null ? mainContainer.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+                int pH = mainContainer != null ? mainContainer.getHeight() : act.getResources().getDisplayMetrics().heightPixels;
+                float mrg = dp(10), minX = mrg, maxX = Math.max(minX, pW - pipW - mrg);
+                float minY = dp(56), maxY = Math.max(minY, pH - pipH - dp(68));
+                if (actM == MotionEvent.ACTION_DOWN) {
+                    pipCard.animate().cancel();
+                    downRawX = ev.getRawX(); downRawY = ev.getRawY();
+                    downLocalX = ev.getX(); downLocalY = ev.getY();
+                    startTx = pipCard.getTranslationX(); startTy = pipCard.getTranslationY();
+                    dragging = false;
+                    if (vt != null) { try { vt.recycle(); } catch (Throwable ignored) {} }
+                    vt = android.view.VelocityTracker.obtain();
+                    vt.addMovement(ev);
+                    return true;
+                } else if (actM == MotionEvent.ACTION_MOVE) {
+                    if (vt != null) vt.addMovement(ev);
+                    float dx = ev.getRawX() - downRawX, dy = ev.getRawY() - downRawY;
+                    if (!dragging && Math.hypot(dx, dy) > touchSlop) dragging = true;
+                    if (dragging) {
+                        float rawNx = startTx + dx, nx = rawNx;
+                        if (rawNx < minX) nx = minX + (rawNx - minX) * 0.45f;
+                        else if (rawNx > maxX) nx = maxX + (rawNx - maxX) * 0.45f;
+                        float ny = Math.max(minY, Math.min(maxY, startTy + dy));
+                        pipCard.setTranslationX(nx); pipCard.setTranslationY(ny);
+                        float over = nx < minX - dp(28) ? (minX - dp(28) - nx) / (pipW * 0.65f) : (nx > maxX + dp(28) ? (nx - (maxX + dp(28))) / (pipW * 0.65f) : 0f);
+                        pipCard.setAlpha(Math.max(0.40f, 1f - Math.min(0.60f, over)));
+                    }
+                    return true;
+                } else if (actM == MotionEvent.ACTION_UP || actM == MotionEvent.ACTION_CANCEL) {
+                    float vx = 0f, vy = 0f;
+                    if (vt != null) { vt.addMovement(ev); vt.computeCurrentVelocity(1000, dp(2200)); vx = vt.getXVelocity(); vy = vt.getYVelocity(); vt.recycle(); vt = null; }
+                    if (!dragging) {
+                        pipCard.setAlpha(1f);
+                        if (hitView(pipBtnClose, downLocalX, downLocalY)) closeInAppPip(true);
+                        else if (hitView(pipBtnPlayPause, downLocalX, downLocalY)) togglePipPlayPause();
+                        else expandPipBackToYouTube();
                         return true;
-
-                    case MotionEvent.ACTION_MOVE:
-                        if (vt != null) vt.addMovement(ev);
-                        float dx = ev.getRawX() - downRawX;
-                        float dy = ev.getRawY() - downRawY;
-                        if (!dragging && Math.hypot(dx, dy) > touchSlop) {
-                            dragging = true;
-                        }
-                        if (dragging) {
-                            float nx = startTx + dx;
-                            float ny = Math.max(minY - dp(12), Math.min(maxY + dp(12), startTy + dy));
-                            pipCard.setTranslationX(nx);
-                            pipCard.setTranslationY(ny);
-                            float over = 0f;
-                            if (nx < minX - dp(24)) over = (minX - dp(24) - nx) / (pipW * 0.7f);
-                            else if (nx > maxX + dp(24)) over = (nx - (maxX + dp(24))) / (pipW * 0.7f);
-                            pipCard.setAlpha(Math.max(0.35f, 1f - Math.min(0.65f, over)));
-                        }
+                    }
+                    float cx = pipCard.getTranslationX(), cy = pipCard.getTranslationY();
+                    if (cx < minX - pipW * 0.42f || cx > maxX + pipW * 0.42f) {
+                        float outX = cx < minX ? (-pipW - dp(24)) : (pW + dp(24));
+                        pipCard.animate().translationX(outX).alpha(0f).setDuration(220L).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).withEndAction(() -> closeInAppPip(false)).start();
                         return true;
-
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        float vx = 0f, vy = 0f;
-                        if (vt != null) {
-                            vt.addMovement(ev);
-                            vt.computeCurrentVelocity(1000);
-                            vx = vt.getXVelocity();
-                            vy = vt.getYVelocity();
-                            vt.recycle();
-                            vt = null;
-                        }
-                        if (!dragging) {
-                            pipCard.setAlpha(1f);
-                            if (hitView(pipBtnClose, downLocalX, downLocalY)) {
-                                closeInAppPip(true);
-                            } else if (hitView(pipBtnPlayPause, downLocalX, downLocalY)) {
-                                togglePipPlayPause();
-                            } else {
-                                expandPipBackToYouTube();
-                            }
-                            return true;
-                        }
-                        float curX = pipCard.getTranslationX();
-                        float curY = pipCard.getTranslationY();
-                        boolean flingDismissLeft = (curX < minX - pipW * 0.36f) || (vx < -dp(1350) && curX < minX + dp(20));
-                        boolean flingDismissRight = (curX > maxX + pipW * 0.36f) || (vx > dp(1350) && curX > maxX - dp(20));
-                        if (flingDismissLeft || flingDismissRight) {
-                            float outX = flingDismissLeft ? (-pipW - dp(30)) : (parentW + dp(30));
-                            pipCard.animate()
-                                .translationX(outX)
-                                .alpha(0f)
-                                .setDuration(190L)
-                                .setInterpolator(new android.view.animation.AccelerateInterpolator())
-                                .withEndAction(() -> closeInAppPip(false))
-                                .start();
-                            return true;
-                        }
-                        float projX = curX + vx * 0.13f;
-                        float projY = curY + vy * 0.13f;
-                        float snapX = (projX + pipW * 0.5f < parentW * 0.5f) ? minX : maxX;
-                        float snapY = Math.max(minY, Math.min(maxY, projY));
-                        pipDockedX = snapX;
-                        pipDockedY = snapY;
-                        pipCard.animate()
-                            .translationX(snapX)
-                            .translationY(snapY)
-                            .alpha(1f)
-                            .setDuration(270L)
-                            .setInterpolator(new android.view.animation.OvershootInterpolator(0.55f))
-                            .start();
-                        return true;
+                    }
+                    float projX = cx + vx * 0.045f, projY = cy + vy * 0.045f;
+                    float snapX = (projX + pipW * 0.5f < pW * 0.5f) ? minX : maxX;
+                    float snapY = Math.max(minY, Math.min(maxY, projY));
+                    pipDockedX = snapX; pipDockedY = snapY;
+                    pipCard.animate().translationX(snapX).translationY(snapY).alpha(1f).setDuration(320L).setInterpolator(new android.view.animation.DecelerateInterpolator(2.2f)).start();
+                    return true;
                 }
                 return false;
             }
         });
-
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pipW, pipH, Gravity.TOP | Gravity.START);
         mainContainer.addView(pipCard, lp);
     }
@@ -817,6 +776,7 @@ public class YouTubeBetaController {
         ProAudioPlayer.pauseIfPlayingExternal();
         releasePipPlayers();
         final int myGen = ++pipSessionGen;
+        pipStartedAtMs = System.currentTimeMillis();
         pipActive = true;
         pipPlaying = true;
         pipPrepared = false;
@@ -829,9 +789,7 @@ public class YouTubeBetaController {
         currentVideoPlaying = false;
 
         if (webView != null) {
-            if (!smartWebViewGoBack()) {
-                webView.loadUrl("https://m.youtube.com");
-            }
+            webView.loadUrl("https://m.youtube.com");
         }
         if (actionPill != null) actionPill.setVisibility(View.GONE);
 
@@ -854,24 +812,13 @@ public class YouTubeBetaController {
         }
         updatePipPlayPauseIcon();
 
-        pipCard.animate().cancel();
-        pipCard.setVisibility(View.VISIBLE);
-        pipCard.bringToFront();
-        pipCard.setTranslationX((parentW - pipW) * 0.5f);
-        pipCard.setTranslationY(dp(58));
-        pipCard.setScaleX(1.38f);
-        pipCard.setScaleY(1.38f);
-        pipCard.setAlpha(0.85f);
-        pipCard.animate()
-            .translationX(destX)
-            .translationY(destY)
-            .scaleX(1f)
-            .scaleY(1f)
-            .alpha(1f)
-            .setDuration(260L)
-            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
-            .start();
-
+        final boolean fromScrub = pipFromScrub; final long animDur = fromScrub ? pipScrubFinishDur : 280L; pipFromScrub = false;
+        pipCard.animate().cancel(); pipCard.setPivotX(0f); pipCard.setPivotY(0f); pipCard.setVisibility(View.VISIBLE); pipCard.bringToFront();
+        if (!fromScrub) {
+            float fullSc = pipW > 0 ? ((float) parentW / (float) pipW) : 1.85f;
+            pipCard.setTranslationX(0f); pipCard.setTranslationY(dp(48)); pipCard.setScaleX(fullSc); pipCard.setScaleY(fullSc); pipCard.setAlpha(0.95f);
+        }
+        pipCard.animate().translationX(destX).translationY(destY).scaleX(1f).scaleY(1f).alpha(1f).setDuration(animDur).setInterpolator(new android.view.animation.DecelerateInterpolator(2.0f)).start();
         new Thread(() -> {
             java.net.HttpURLConnection tc = null;
             try {
@@ -1241,7 +1188,10 @@ public class YouTubeBetaController {
             currentVideoPlaying = playing;
             if (posMs >= 0) currentVideoPosMs = posMs;
             if (playing && pipActive) {
-                mainHandler.post(() -> closeInAppPip(true));
+                long age = System.currentTimeMillis() - pipStartedAtMs;
+                if (age > 1600L && isWatchUrl() && currentVid.length() == 11 && !currentVid.equals(pipVid)) {
+                    mainHandler.post(() -> closeInAppPip(true));
+                }
             }
             if (playing && ProAudioPlayer.isPlayingOrPreparing()) {
                 final String vidNow = currentVid;
@@ -1272,6 +1222,18 @@ public class YouTubeBetaController {
             currentVideoPosMs = 0;
         } else {
             ensurePlayStateHookJs();
+            if (!cleanVid.equals(currentVidThumbId)) {
+                final String tv = cleanVid; currentVidThumbId = tv;
+                new Thread(() -> {
+                    java.net.HttpURLConnection tc = null;
+                    try {
+                        tc = (java.net.HttpURLConnection) new java.net.URL("https://i.ytimg.com/vi/" + tv + "/hqdefault.jpg").openConnection();
+                        tc.setConnectTimeout(3500); tc.setReadTimeout(3500);
+                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(tc.getInputStream());
+                        if (bmp != null && tv.equals(currentVidThumbId)) currentVidThumb = bmp;
+                    } catch (Throwable ignored) {} finally { if (tc != null) try { tc.disconnect(); } catch (Throwable ignored) {} }
+                }, "mt-vid-thumb-pre").start();
+            }
         }
     }
 
@@ -1457,50 +1419,88 @@ public class YouTubeBetaController {
 
         final int pipSwipeSlop = ViewConfiguration.get(act).getScaledTouchSlop();
         mainContainer = new FrameLayout(act) {
-            private float swStartX, swStartY;
-            private boolean swTracking = false;
-            private boolean swTriggered = false;
+            private float swStartX, swStartY, scrubStartScale = 1.85f, scrubDestX = 0f, scrubDestY = 0f, scrubMaxDrag = 300f, scrubP = 0f;
+            private boolean swTracking = false, swScrubbing = false;
+            private android.view.VelocityTracker swVt;
+
+            private void beginVisualScrub() {
+                if (pipCard == null) initInAppPipOverlay();
+                if (pipCard == null) return;
+                int pw = getWidth() > 0 ? getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+                int ph = getHeight() > 0 ? getHeight() : act.getResources().getDisplayMetrics().heightPixels;
+                float mrg = dp(10);
+                scrubDestX = pipDockedX >= 0f ? Math.max(mrg, Math.min(pw - pipW - mrg, pipDockedX)) : Math.max(mrg, pw - pipW - mrg);
+                scrubDestY = pipDockedY >= 0f ? Math.max(dp(56), Math.min(ph - pipH - dp(68), pipDockedY)) : Math.max(dp(56), ph - pipH - dp(68));
+                scrubStartScale = pipW > 0 ? ((float) pw / (float) pipW) : 1.85f;
+                scrubMaxDrag = Math.max(dp(180), scrubDestY - dp(48));
+                pipCard.animate().cancel();
+                pipCard.setPivotX(0f); pipCard.setPivotY(0f);
+                if (pipThumbIv != null) {
+                    if (currentVidThumb != null && currentVid.equals(currentVidThumbId)) pipThumbIv.setImageBitmap(currentVidThumb);
+                    pipThumbIv.setAlpha(1f); pipThumbIv.setVisibility(View.VISIBLE);
+                }
+                pipCard.setTranslationX(0f); pipCard.setTranslationY(dp(48));
+                pipCard.setScaleX(scrubStartScale); pipCard.setScaleY(scrubStartScale);
+                pipCard.setAlpha(1f); pipCard.setVisibility(View.VISIBLE); pipCard.bringToFront();
+            }
+
+            private void applyScrub(float dy) {
+                if (pipCard == null) return;
+                float p = Math.max(0f, Math.min(1f, dy / Math.max(1f, scrubMaxDrag)));
+                scrubP = p;
+                float sc = scrubStartScale + (1f - scrubStartScale) * p;
+                pipCard.setScaleX(sc); pipCard.setScaleY(sc);
+                pipCard.setTranslationX(scrubDestX * p);
+                pipCard.setTranslationY(dp(48) + (scrubDestY - dp(48)) * p);
+                if (pullContainer != null) pullContainer.setAlpha(1f - 0.14f * p);
+            }
 
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
                 if (ev != null && !pipActive && customView == null && currentVid.length() == 11 && isWatchUrl()) {
                     int actM = ev.getActionMasked();
                     if (ev.getPointerCount() > 1) {
-                        swTracking = false;
-                        swTriggered = false;
+                        if (swScrubbing && pipCard != null) { pipCard.setVisibility(View.GONE); if (pullContainer != null) pullContainer.setAlpha(1f); }
+                        swTracking = false; swScrubbing = false;
+                        if (swVt != null) { swVt.recycle(); swVt = null; }
                     } else if (actM == MotionEvent.ACTION_DOWN) {
-                        swStartX = ev.getX();
-                        swStartY = ev.getY();
-                        int vidBottom = dp(56) + Math.round(getWidth() * 9f / 16f);
-                        swTracking = (swStartY >= dp(44) && swStartY <= vidBottom);
-                        swTriggered = false;
+                        swStartX = ev.getX(); swStartY = ev.getY();
+                        int vidBot = dp(56) + Math.round(getWidth() * 9f / 16f);
+                        swTracking = (swStartY >= dp(44) && swStartY <= vidBot);
+                        swScrubbing = false; scrubP = 0f;
+                        if (swVt != null) { try { swVt.recycle(); } catch (Throwable ignored) {} }
+                        if (swTracking) { swVt = android.view.VelocityTracker.obtain(); swVt.addMovement(ev); }
                     } else if (actM == MotionEvent.ACTION_MOVE) {
-                        if (swTriggered) return true;
+                        if (swVt != null) swVt.addMovement(ev);
+                        float dx = ev.getX() - swStartX, dy = ev.getY() - swStartY;
+                        if (swScrubbing) { applyScrub(dy); return true; }
                         if (swTracking) {
-                            float dx = ev.getX() - swStartX;
-                            float dy = ev.getY() - swStartY;
                             if (dy < -pipSwipeSlop || (Math.abs(dx) > pipSwipeSlop * 1.4f && Math.abs(dx) > Math.abs(dy))) {
-                                swTracking = false;
-                            } else if (dy > dp(52) && dy > Math.abs(dx) * 1.5f) {
-                                swTriggered = true;
-                                swTracking = false;
-                                MotionEvent cEv = MotionEvent.obtain(ev);
-                                cEv.setAction(MotionEvent.ACTION_CANCEL);
-                                super.dispatchTouchEvent(cEv);
-                                cEv.recycle();
-                                minimizeCurrentVideoToPip();
-                                return true;
+                                swTracking = false; if (swVt != null) { swVt.recycle(); swVt = null; }
+                            } else if (dy > pipSwipeSlop * 1.6f && dy > Math.abs(dx) * 1.4f) {
+                                swScrubbing = true; swTracking = false;
+                                MotionEvent cEv = MotionEvent.obtain(ev); cEv.setAction(MotionEvent.ACTION_CANCEL); super.dispatchTouchEvent(cEv); cEv.recycle();
+                                beginVisualScrub(); applyScrub(dy); return true;
                             }
                         }
                     } else if (actM == MotionEvent.ACTION_UP || actM == MotionEvent.ACTION_CANCEL) {
-                        boolean wasTrig = swTriggered;
-                        swTracking = false;
-                        swTriggered = false;
-                        if (wasTrig) return true;
+                        float vy = 0f;
+                        if (swVt != null) { swVt.addMovement(ev); swVt.computeCurrentVelocity(1000, dp(3500)); vy = swVt.getYVelocity(); swVt.recycle(); swVt = null; }
+                        boolean wasScrub = swScrubbing; swTracking = false; swScrubbing = false;
+                        if (wasScrub) {
+                            if (pullContainer != null) pullContainer.animate().alpha(1f).setDuration(180L).start();
+                            if (actM == MotionEvent.ACTION_UP && ((vy > dp(720) && scrubP > 0.08f) || (scrubP >= 0.30f && vy > -dp(260)))) {
+                                pipDockedX = scrubDestX; pipDockedY = scrubDestY;
+                                pipFromScrub = true; pipScrubFinishDur = Math.max(150L, Math.min(280L, Math.round(280f * (1f - scrubP))));
+                                minimizeCurrentVideoToPip();
+                            } else if (pipCard != null) {
+                                pipCard.animate().translationX(0f).translationY(dp(48)).scaleX(scrubStartScale).scaleY(scrubStartScale)
+                                    .setDuration(210L).setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                                    .withEndAction(() -> { if (!pipActive && pipCard != null) { pipCard.setVisibility(View.GONE); pipCard.setScaleX(1f); pipCard.setScaleY(1f); } }).start();
+                            }
+                            return true;
+                        }
                     }
-                } else if (swTriggered && ev != null && (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
-                    swTracking = false;
-                    swTriggered = false;
                 }
                 return super.dispatchTouchEvent(ev);
             }
