@@ -97,6 +97,8 @@ public class AppLockManager {
 
     public static void saveLastScreen(Context ctx, String screenKey) {
         if (ctx == null) return;
+        sColdRestoreLoaded = true;
+        sColdRestoreScreen = "";
         String k = (screenKey != null && !screenKey.trim().isEmpty()) ? screenKey.trim() : "home";
         if ("browser".equals(k)) k = "home";
         try {

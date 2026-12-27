@@ -29,7 +29,7 @@ import android.view.ViewParent;
 import android.widget.FrameLayout;
 
 public class SplashInitProvider extends ContentProvider {
-    private static final long MIN_SHOW_MS = 1600L;
+    private static final long MIN_SHOW_MS = 900L;
     private static final long MAX_SHOW_MS = 7000L;
     private static final long FADE_MS = 260L;
 
@@ -94,14 +94,23 @@ public class SplashInitProvider extends ContentProvider {
                     @Override
                     public void onActivityCreated(final Activity activity, Bundle savedInstanceState) {
                         if (activity == null) return;
-                        if ("org.kivy.android.PythonActivity".equals(activity.getClass().getName())) {
-                            if (sSplashShownOnce || isSilentShareIntent(activity.getIntent())) return;
+                        String cls = activity.getClass().getName();
+                        if ("org.kivy.android.PythonActivity".equals(cls)) {
+                            if (savedInstanceState != null || sSplashShownOnce || isSilentShareIntent(activity.getIntent())) {
+                                sSplashShownOnce = true;
+                                sSplashBlockingLock = false;
+                                return;
+                            }
                             sSplashShownOnce = true;
                             sDismissing = false;
                             sHostActivity = activity;
                             sSplashBlockingLock = true;
                             sShownAtMs = SystemClock.uptimeMillis();
                             attachToActivity(activity);
+                        } else if (!cls.endsWith(".AppLockActivity") && !cls.endsWith(".ShareProxyActivity")) {
+                            sSplashShownOnce = true;
+                            sSplashBlockingLock = false;
+                            if (sSplashView != null) dismissNow();
                         }
                     }
 
@@ -115,8 +124,11 @@ public class SplashInitProvider extends ContentProvider {
 
                     @Override
                     public void onActivityResumed(Activity activity) {
-                        if (activity != null && activity == sHostActivity) {
+                        if (activity == null) return;
+                        if (activity == sHostActivity) {
                             sHostResumed = true;
+                        } else if ("org.kivy.android.PythonActivity".equals(activity.getClass().getName()) && sSplashView != null) {
+                            dismissNow();
                         }
                     }
 
