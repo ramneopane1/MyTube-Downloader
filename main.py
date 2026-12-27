@@ -4837,7 +4837,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.7"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="27.8"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4861,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.7")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "27.8")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -8255,16 +8255,14 @@ from kivy.uix.widget import Widget as _IosWidgetBase
 class IosStyleBar(_IosWidgetBase):
     def __init__(self, initial_style="ios", on_style=None, on_open_themes=None, **kwargs):
         super().__init__(**kwargs)
-        self._style = initial_style if initial_style in ("ios", "phone", "classic") else "ios"
+        self._style = initial_style if initial_style in ("ios", "classic") else "ios"
         self._on_style = on_style
         self._on_open_themes = on_open_themes
         self._is_light = True
         self._acc_rgba = (0.0, 0.478, 1.0, 1.0)
         self._items = [
             ("ios", "iOS UI"),
-            ("phone", "Phone Sync"),
             ("classic", "Classic"),
-            ("open_themes", "Themes App"),
         ]
         self._lbls = []
         for _k, _t in self._items:
@@ -8276,7 +8274,7 @@ class IosStyleBar(_IosWidgetBase):
         self.bind(pos=self._redraw_trig, size=self._redraw_trig)
 
     def set_state(self, style_key, is_light_ui=True, acc_rgba=None):
-        if style_key in ("ios", "phone", "classic"):
+        if style_key in ("ios", "classic"):
             self._style = style_key
         self._is_light = bool(is_light_ui)
         if acc_rgba is not None:
@@ -8383,7 +8381,7 @@ class IosTileCard(_IosBtnBehav, _IosWidgetBase):
         )
         self._sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         self._chev_lbl = Label(
-            text=">", size_hint=(None, None), font_size="13.5sp", bold=True, halign="right", valign="middle"
+            text="", size_hint=(None, None), font_size="13.5sp", bold=True, halign="right", valign="middle"
         )
         self._chev_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         self.add_widget(self._title_lbl)
@@ -8397,7 +8395,7 @@ class IosTileCard(_IosBtnBehav, _IosWidgetBase):
 
     def apply_ios_theme(self, is_light=True, ui_style="ios", phone_tint=None, accent_rgba=None):
         self._is_light = bool(is_light)
-        self._ui_style = ui_style if ui_style in ("ios", "phone", "classic") else "ios"
+        self._ui_style = ui_style if ui_style in ("ios", "classic") else "ios"
         self._phone_tint = phone_tint
         if accent_rgba is not None:
             self._accent_rgba = accent_rgba
@@ -8460,6 +8458,99 @@ class IosTileCard(_IosBtnBehav, _IosWidgetBase):
             Line(points=[cx - s * 0.34, cy - s * 0.34, cx + s * 0.34, cy - s * 0.34], width=lw)
 
     def _redraw(self, *_):
+        if getattr(self, "_chev_lbl", None) is not None:
+            self._chev_lbl.text = ""
+            self._chev_lbl.opacity = 0.0
+        if getattr(self, "_ui_style", "ios") == "classic":
+            return self._redraw_classic_soft_heavy_v278()
+        _keep = (getattr(self, "_title_lbl", None), getattr(self, "_sub_lbl", None), getattr(self, "_chev_lbl", None))
+        for _ch in list(self.children):
+            if _ch not in _keep:
+                _ch.opacity = 1.0
+        res = self._redraw_ios_v277_orig(*_)
+        if getattr(self, "_chev_lbl", None) is not None:
+            self._chev_lbl.text = ""
+            self._chev_lbl.opacity = 0.0
+        return res
+
+    def _redraw_classic_soft_heavy_v278(self):
+        from kivy.graphics import Color, RoundedRectangle, Rectangle, Line
+        from kivy.metrics import dp
+        x, y = self.pos
+        w, h = self.size
+        if w <= 2 or h <= 2:
+            return
+        is_l = bool(getattr(self, "_is_light", True))
+        r, g, b = getattr(self, "_rgb", (0.0, 0.478, 1.0))
+        rad = dp(20)
+
+        _keep = (getattr(self, "_title_lbl", None), getattr(self, "_sub_lbl", None), getattr(self, "_chev_lbl", None))
+        for _ch in list(self.children):
+            if _ch not in _keep:
+                _ch.opacity = 0.0
+        if getattr(self, "_chev_lbl", None) is not None:
+            self._chev_lbl.text = ""
+            self._chev_lbl.opacity = 0.0
+
+        card_bg = (1.0, 1.0, 1.0, 1.0) if is_l else (0.122, 0.122, 0.130, 1.0)
+        card_bd = (0.0, 0.0, 0.0, 0.055) if is_l else (1.0, 1.0, 1.0, 0.095)
+
+        kind = getattr(self, "_icon_kind", "queue")
+        mode_tag = "light" if is_l else "dark"
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        png_cand1 = os.path.join(base_dir, "assets", "classic_icons", f"{kind}_{mode_tag}.png")
+        png_cand2 = os.path.join("assets", "classic_icons", f"{kind}_{mode_tag}.png")
+        png_src = png_cand1 if os.path.isfile(png_cand1) else (png_cand2 if os.path.isfile(png_cand2) else "")
+
+        self.canvas.before.clear()
+        with self.canvas.before:
+            if is_l:
+                Color(0.0, 0.0, 0.0, 0.032)
+                RoundedRectangle(pos=(x, y - dp(3.0)), size=(w, h), radius=[rad])
+                Color(0.0, 0.0, 0.0, 0.022)
+                RoundedRectangle(pos=(x, y - dp(1.2)), size=(w, h), radius=[rad])
+            Color(*card_bg)
+            RoundedRectangle(pos=(x, y), size=(w, h), radius=[rad])
+            Color(*card_bd)
+            Line(rounded_rectangle=(x + 0.5, y + 0.5, w - 1, h - 1, rad), width=dp(0.9))
+
+            pad_x = dp(11)
+            pad_top = dp(8)
+            if png_src:
+                isz = dp(48)
+                ix = x + pad_x
+                iy = y + h - pad_top - isz
+                Color(1.0, 1.0, 1.0, 1.0)
+                Rectangle(source=png_src, pos=(ix, iy), size=(isz, isz))
+            else:
+                isz = dp(44)
+                ix = x + dp(13)
+                iy = y + h - dp(10) - isz
+                irad = dp(15)
+                Color(r, g, b, 0.14 if is_l else 0.22)
+                RoundedRectangle(pos=(ix + dp(1), iy - dp(2.8)), size=(isz - dp(2), isz), radius=[irad])
+                Color(r, g, b, 0.18 if is_l else 0.28)
+                RoundedRectangle(pos=(ix, iy), size=(isz, isz), radius=[irad])
+                Color(1.0, 1.0, 1.0, 0.35 if is_l else 0.10)
+                RoundedRectangle(pos=(ix + dp(2), iy + isz * 0.48), size=(isz - dp(4), isz * 0.46), radius=[irad, irad, dp(6), dp(6)])
+                Color(r, g, b, 0.22 if is_l else 0.35)
+                Line(rounded_rectangle=(ix + 0.8, iy + 0.8, isz - 1.6, isz - 1.6, irad), width=dp(1.2))
+                if hasattr(self, "_draw_vector_icon"):
+                    self._draw_vector_icon(ix + isz * 0.5, iy + isz * 0.5, isz * 0.58, (r, g, b, 1.0))
+
+            if getattr(self, "_pressed", False):
+                Color(0, 0, 0, 0.05) if is_l else Color(1, 1, 1, 0.07)
+                RoundedRectangle(pos=(x, y), size=(w, h), radius=[rad])
+
+        self._title_lbl.pos = (x + dp(13), y + dp(27))
+        self._title_lbl.size = (w - dp(26), dp(22))
+        self._title_lbl.color = (0.05, 0.05, 0.08, 1.0) if is_l else (0.98, 0.98, 1.0, 1.0)
+
+        self._sub_lbl.pos = (x + dp(13), y + dp(10))
+        self._sub_lbl.size = (w - dp(26), dp(17))
+        self._sub_lbl.color = (0.46, 0.46, 0.52, 1.0) if is_l else (0.58, 0.58, 0.63, 1.0)
+
+    def _redraw_ios_v277_orig(self, *_):
         from kivy.graphics import Color, RoundedRectangle, Line
         from kivy.metrics import dp
         x, y = self.pos
@@ -8541,7 +8632,7 @@ class IosTileCard(_IosBtnBehav, _IosWidgetBase):
 
         self._chev_lbl.pos = (x + w - dp(28), y + h - dp(36))
         self._chev_lbl.size = (dp(16), dp(22))
-        self._chev_lbl.opacity = 1.0 if st != "classic" else 0.0
+        self._chev_lbl.opacity = 0.0
         ar, ag, ab, _ = self._accent_rgba
         self._chev_lbl.color = (ar, ag, ab, 0.78 if is_l else 0.88)
 # --- MYTUBE_IOS_PHONE_THEME_V274_END ---
@@ -8655,7 +8746,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v27.7"
+        self.title = "MyTube Downloader v27.8"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8678,7 +8769,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.7", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v27.8", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8850,7 +8941,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v27.7", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v27.8", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9251,7 +9342,7 @@ class MyTubeApp(App):
             if os.path.isfile(p):
                 d = json.loads(open(p, "r", encoding="utf-8").read())
                 st = str(d.get("ui_style") or "ios").lower()
-                if st in ("ios", "phone", "classic"):
+                if st in ("ios", "classic"):
                     return st
         except Exception:
             pass
@@ -9269,7 +9360,7 @@ class MyTubeApp(App):
             pass
 
     def _on_ui_style_selected_v274(self, new_style):
-        if new_style not in ("ios", "phone", "classic"):
+        if new_style not in ("ios", "classic"):
             new_style = "ios"
         self._ui_style = new_style
         self._save_ui_style_v274(new_style)
@@ -9279,7 +9370,7 @@ class MyTubeApp(App):
             self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
         try:
             lbls = {"ios": "iOS Glass Theme Active", "phone": "Phone Theme Auto-Sync Active", "classic": "Classic Material Theme"}
-            show_toast(lbls.get(new_style, new_style))
+            pass  # toast silenced
         except Exception:
             pass
 
@@ -9353,6 +9444,9 @@ class MyTubeApp(App):
             from kivy.metrics import dp, sp
 
             style = getattr(self, "_ui_style", "ios")
+            if style not in ("ios", "classic"):
+                style = "ios"
+                self._ui_style = "ios"
             mode = getattr(self, "_theme_mode", "system")
             is_light = self._resolve_is_light_theme(mode)
             acc_key = getattr(self, "_accent_key", "orange")
@@ -9385,9 +9479,9 @@ class MyTubeApp(App):
 
             tgrid = getattr(self, "_tools_grid", None)
             if tgrid is not None:
-                tgrid.row_default_height = dp(104 if style != "classic" else 96)
-                tgrid.spacing = dp(12 if style != "classic" else 11)
-            _tile_h = dp(104 if style != "classic" else 96)
+                tgrid.row_default_height = dp(104)
+                tgrid.spacing = dp(12)
+            _tile_h = dp(104)
             for _t in getattr(self, "_flagship_tiles", []):
                 _t.size_hint_y = None
                 _t.height = _tile_h
@@ -9396,6 +9490,11 @@ class MyTubeApp(App):
                     Clock.schedule_once(_t._redraw_trig, 0)
 
             if style == "classic":
+                if getattr(self, "_accent_lbl", None) is not None:
+                    self._accent_lbl.text = "Accent"
+                if getattr(self, "_header_sub_lbl", None) is not None:
+                    _cv = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
+                    self._header_sub_lbl.text = "Classic Studio · " + (_cv if _cv.startswith("v") else "v27.8")
                 return
 
             if style == "phone" and phone_tint is not None:
@@ -9421,7 +9520,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.7"
+                ver_s = "v27.8"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9447,7 +9546,7 @@ class MyTubeApp(App):
                 self._ios_paint_box_v274(acard, card_bg, card_bd, rad_dp=15, shadow_light=is_light)
             albl = getattr(self, "_accent_lbl", None)
             if albl is not None:
-                albl.text = "Phone Color" if style == "phone" else "Accent"
+                albl.text = "Accent"
                 albl.color = (0.36, 0.36, 0.40, 1.0) if is_light else (0.64, 0.64, 0.68, 1.0)
 
             hcard = getattr(self, "_hero_card", None)
@@ -9523,7 +9622,7 @@ class MyTubeApp(App):
             self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
         try:
             names = {"orange": "Sunset Orange", "blue": "Google Blue", "green": "Emerald Green", "purple": "Royal Purple", "crimson": "Crimson Red"}
-            show_toast(f"Accent: {names.get(new_accent, new_accent)}")
+            pass  # toast silenced
         except Exception:
             pass
 
@@ -9544,7 +9643,7 @@ class MyTubeApp(App):
             self._apply_ymusic_home_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_flagship_v266_theme(self._theme_root, self._theme_paste_btn, self._theme_clear_btn); self._apply_ios_phone_theme_v274(self._theme_root, self._theme_paste_btn, self._theme_clear_btn)
         try:
             lbl = {"dark": "Dark Mode", "system": "System Mode", "light": "Light Mode"}[new_mode]
-            show_toast(f"Theme: {lbl}")
+            pass  # toast silenced
         except Exception:
             pass
 
@@ -9598,7 +9697,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v27.7"
+                ver_s = "v27.8"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
