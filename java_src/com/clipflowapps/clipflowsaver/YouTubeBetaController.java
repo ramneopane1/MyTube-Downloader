@@ -344,6 +344,694 @@ public class YouTubeBetaController {
     private volatile String currentTitle = "YouTube Video";
     private volatile String currentAuthor = "YouTube";
 
+    // === YOUTUBE-STYLE SMOOTH DRAGGABLE IN-APP PiP MINI-PLAYER ===
+    private FrameLayout pipCard;
+    private android.view.TextureView pipTexture;
+    private android.widget.ImageView pipThumbIv;
+    private TextView pipBtnPlayPause;
+    private View pipProgFill;
+    private android.view.Surface pipSurface;
+    private android.media.MediaPlayer pipMp;
+    private android.media.MediaPlayer pipAudioMp;
+    private volatile boolean pipActive = false;
+    private volatile boolean pipPlaying = false;
+    private volatile boolean pipPrepared = false;
+    private volatile boolean pipPausedForBg = false;
+    private volatile int pipSessionGen = 0;
+    private volatile String pipVid = "";
+    private volatile String pipTitle = "";
+    private volatile String pipAuthor = "";
+    private volatile int pipLastKnownPosMs = 0;
+    private volatile int pipDurMs = 0;
+    private volatile int pipVideoW = 16;
+    private volatile int pipVideoH = 9;
+    private int pipW = 0;
+    private int pipH = 0;
+    private float pipDockedX = -1f;
+    private float pipDockedY = -1f;
+
+    private final Runnable pipProgTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!pipActive) return;
+            try {
+                if (pipMp != null && pipPrepared) {
+                    int pos = Math.max(0, pipMp.getCurrentPosition());
+                    int dur = Math.max(pipDurMs, pipMp.getDuration());
+                    pipLastKnownPosMs = pos;
+                    if (dur > 0) {
+                        pipDurMs = dur;
+                        if (pipProgFill != null && pipW > 0) {
+                            float frac = Math.max(0f, Math.min(1f, (float) pos / (float) dur));
+                            ViewGroup.LayoutParams lp = pipProgFill.getLayoutParams();
+                            if (lp != null) {
+                                int nw = Math.max(dp(2), Math.round(pipW * frac));
+                                if (lp.width != nw) {
+                                    lp.width = nw;
+                                    pipProgFill.setLayoutParams(lp);
+                                }
+                            }
+                        }
+                    }
+                    if (pipAudioMp != null && pipPlaying) {
+                        try {
+                            int ap = pipAudioMp.getCurrentPosition();
+                            if (Math.abs(ap - pos) > 350) pipAudioMp.seekTo(pos);
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            } catch (Throwable ignored) {}
+            if (pipActive) mainHandler.postDelayed(this, 450L);
+        }
+    };
+
+    private boolean isWatchUrl() {
+        try {
+            String u = (webView != null) ? webView.getUrl() : null;
+            return u != null && (u.contains("/watch") || u.contains("/live/"));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void applyPipTextureCenterCrop() {
+        if (pipTexture == null || pipW <= 0 || pipH <= 0 || pipVideoW <= 0 || pipVideoH <= 0) return;
+        try {
+            float viewAR = (float) pipW / (float) pipH;
+            float vidAR = (float) pipVideoW / (float) pipVideoH;
+            float sx = 1f, sy = 1f;
+            if (vidAR > viewAR) {
+                sx = vidAR / viewAR;
+            } else {
+                sy = viewAR / vidAR;
+            }
+            android.graphics.Matrix m = new android.graphics.Matrix();
+            m.setScale(sx, sy, pipW / 2f, pipH / 2f);
+            pipTexture.setTransform(m);
+        } catch (Throwable ignored) {}
+    }
+
+    private void updatePipPlayPauseIcon() {
+        if (pipBtnPlayPause == null) return;
+        pipBtnPlayPause.setText(pipPlaying ? "\u275A\u275A" : "\u25B6");
+        pipBtnPlayPause.setTextSize(pipPlaying ? 11.5f : 13.5f);
+    }
+
+    private void initInAppPipOverlay() {
+        if (mainContainer == null || pipCard != null) return;
+        int scrW = act.getResources().getDisplayMetrics().widthPixels;
+        pipW = Math.min(dp(202), Math.round(scrW * 0.54f));
+        pipH = Math.round(pipW * 9f / 16f);
+
+        pipCard = new FrameLayout(act);
+        pipCard.setBackgroundColor(0xFF0E0E0E);
+        pipCard.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= 21) {
+            pipCard.setElevation(dp(14));
+            pipCard.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(14));
+                }
+            });
+            pipCard.setClipToOutline(true);
+        }
+
+        pipTexture = new android.view.TextureView(act);
+        pipTexture.setSurfaceTextureListener(new android.view.TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(android.graphics.SurfaceTexture st, int width, int height) {
+                if (pipSurface != null) {
+                    try { pipSurface.release(); } catch (Throwable ignored) {}
+                }
+                pipSurface = new android.view.Surface(st);
+                if (pipMp != null) {
+                    try { pipMp.setSurface(pipSurface); } catch (Throwable ignored) {}
+                }
+                applyPipTextureCenterCrop();
+            }
+            @Override
+            public void onSurfaceTextureSizeChanged(android.graphics.SurfaceTexture st, int width, int height) {
+                applyPipTextureCenterCrop();
+            }
+            @Override
+            public boolean onSurfaceTextureDestroyed(android.graphics.SurfaceTexture st) {
+                if (pipMp != null) {
+                    try { pipMp.setSurface(null); } catch (Throwable ignored) {}
+                }
+                if (pipSurface != null) {
+                    try { pipSurface.release(); } catch (Throwable ignored) {}
+                    pipSurface = null;
+                }
+                return true;
+            }
+            @Override
+            public void onSurfaceTextureUpdated(android.graphics.SurfaceTexture st) {}
+        });
+        pipCard.addView(pipTexture, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        pipThumbIv = new android.widget.ImageView(act);
+        pipThumbIv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        pipThumbIv.setBackgroundColor(0xFF141414);
+        pipCard.addView(pipThumbIv, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        View rim = new View(act);
+        GradientDrawable rimBg = new GradientDrawable();
+        rimBg.setColor(Color.TRANSPARENT);
+        rimBg.setCornerRadius(dp(14));
+        rimBg.setStroke(dp(1), 0x38FFFFFF);
+        rim.setBackground(rimBg);
+        pipCard.addView(rim, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        pipBtnPlayPause = new TextView(act);
+        pipBtnPlayPause.setText("\u275A\u275A");
+        pipBtnPlayPause.setTextColor(Color.WHITE);
+        pipBtnPlayPause.setTextSize(11.5f);
+        pipBtnPlayPause.setTypeface(null, Typeface.BOLD);
+        pipBtnPlayPause.setGravity(Gravity.CENTER);
+        GradientDrawable ppBg = new GradientDrawable();
+        ppBg.setShape(GradientDrawable.OVAL);
+        ppBg.setColor(0xA6000000);
+        pipBtnPlayPause.setBackground(ppBg);
+        FrameLayout.LayoutParams ppLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.START);
+        ppLp.setMargins(dp(8), dp(8), 0, 0);
+        pipCard.addView(pipBtnPlayPause, ppLp);
+
+        final TextView pipBtnClose = new TextView(act);
+        pipBtnClose.setText("\u2715");
+        pipBtnClose.setTextColor(Color.WHITE);
+        pipBtnClose.setTextSize(14f);
+        pipBtnClose.setTypeface(null, Typeface.BOLD);
+        pipBtnClose.setGravity(Gravity.CENTER);
+        GradientDrawable clBg = new GradientDrawable();
+        clBg.setShape(GradientDrawable.OVAL);
+        clBg.setColor(0xA6000000);
+        pipBtnClose.setBackground(clBg);
+        FrameLayout.LayoutParams clLp = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.TOP | Gravity.END);
+        clLp.setMargins(0, dp(8), dp(8), 0);
+        pipCard.addView(pipBtnClose, clLp);
+
+        FrameLayout progTrack = new FrameLayout(act);
+        progTrack.setBackgroundColor(0x44FFFFFF);
+        pipProgFill = new View(act);
+        pipProgFill.setBackgroundColor(0xFFFF0000);
+        progTrack.addView(pipProgFill, new FrameLayout.LayoutParams(dp(2), ViewGroup.LayoutParams.MATCH_PARENT));
+        pipCard.addView(progTrack, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.BOTTOM
+        ));
+
+        final int touchSlop = ViewConfiguration.get(act).getScaledTouchSlop();
+        pipCard.setOnTouchListener(new View.OnTouchListener() {
+            private float downRawX, downRawY, startTx, startTy;
+            private float downLocalX, downLocalY;
+            private boolean dragging = false;
+            private android.view.VelocityTracker vt;
+
+            private boolean hitView(View child, float lx, float ly) {
+                int pad = dp(6);
+                return lx >= child.getLeft() - pad && lx <= child.getRight() + pad
+                    && ly >= child.getTop() - pad && ly <= child.getBottom() + pad;
+            }
+
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (!pipActive) return false;
+                int action = ev.getActionMasked();
+                int parentW = mainContainer != null ? mainContainer.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+                int parentH = mainContainer != null ? mainContainer.getHeight() : act.getResources().getDisplayMetrics().heightPixels;
+                float margin = dp(10);
+                float minX = margin;
+                float maxX = Math.max(minX, parentW - pipW - margin);
+                float minY = dp(56);
+                float maxY = Math.max(minY, parentH - pipH - dp(68));
+
+                switch (action) {
+                    case MotionEvent.ACTION_DOWN:
+                        pipCard.animate().cancel();
+                        downRawX = ev.getRawX();
+                        downRawY = ev.getRawY();
+                        downLocalX = ev.getX();
+                        downLocalY = ev.getY();
+                        startTx = pipCard.getTranslationX();
+                        startTy = pipCard.getTranslationY();
+                        dragging = false;
+                        if (vt != null) { try { vt.recycle(); } catch (Throwable ignored) {} }
+                        vt = android.view.VelocityTracker.obtain();
+                        vt.addMovement(ev);
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE:
+                        if (vt != null) vt.addMovement(ev);
+                        float dx = ev.getRawX() - downRawX;
+                        float dy = ev.getRawY() - downRawY;
+                        if (!dragging && Math.hypot(dx, dy) > touchSlop) {
+                            dragging = true;
+                        }
+                        if (dragging) {
+                            float nx = startTx + dx;
+                            float ny = Math.max(minY - dp(12), Math.min(maxY + dp(12), startTy + dy));
+                            pipCard.setTranslationX(nx);
+                            pipCard.setTranslationY(ny);
+                            float over = 0f;
+                            if (nx < minX - dp(24)) over = (minX - dp(24) - nx) / (pipW * 0.7f);
+                            else if (nx > maxX + dp(24)) over = (nx - (maxX + dp(24))) / (pipW * 0.7f);
+                            pipCard.setAlpha(Math.max(0.35f, 1f - Math.min(0.65f, over)));
+                        }
+                        return true;
+
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        float vx = 0f, vy = 0f;
+                        if (vt != null) {
+                            vt.addMovement(ev);
+                            vt.computeCurrentVelocity(1000);
+                            vx = vt.getXVelocity();
+                            vy = vt.getYVelocity();
+                            vt.recycle();
+                            vt = null;
+                        }
+                        if (!dragging) {
+                            pipCard.setAlpha(1f);
+                            if (hitView(pipBtnClose, downLocalX, downLocalY)) {
+                                closeInAppPip(true);
+                            } else if (hitView(pipBtnPlayPause, downLocalX, downLocalY)) {
+                                togglePipPlayPause();
+                            } else {
+                                expandPipBackToYouTube();
+                            }
+                            return true;
+                        }
+                        float curX = pipCard.getTranslationX();
+                        float curY = pipCard.getTranslationY();
+                        boolean flingDismissLeft = (curX < minX - pipW * 0.36f) || (vx < -dp(1350) && curX < minX + dp(20));
+                        boolean flingDismissRight = (curX > maxX + pipW * 0.36f) || (vx > dp(1350) && curX > maxX - dp(20));
+                        if (flingDismissLeft || flingDismissRight) {
+                            float outX = flingDismissLeft ? (-pipW - dp(30)) : (parentW + dp(30));
+                            pipCard.animate()
+                                .translationX(outX)
+                                .alpha(0f)
+                                .setDuration(190L)
+                                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                                .withEndAction(() -> closeInAppPip(false))
+                                .start();
+                            return true;
+                        }
+                        float projX = curX + vx * 0.13f;
+                        float projY = curY + vy * 0.13f;
+                        float snapX = (projX + pipW * 0.5f < parentW * 0.5f) ? minX : maxX;
+                        float snapY = Math.max(minY, Math.min(maxY, projY));
+                        pipDockedX = snapX;
+                        pipDockedY = snapY;
+                        pipCard.animate()
+                            .translationX(snapX)
+                            .translationY(snapY)
+                            .alpha(1f)
+                            .setDuration(270L)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(0.55f))
+                            .start();
+                        return true;
+                }
+                return false;
+            }
+        });
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pipW, pipH, Gravity.TOP | Gravity.START);
+        mainContainer.addView(pipCard, lp);
+    }
+
+    private void togglePipPlayPause() {
+        if (!pipActive || pipMp == null || !pipPrepared) return;
+        try {
+            if (pipPlaying) {
+                pipMp.pause();
+                if (pipAudioMp != null) { try { pipAudioMp.pause(); } catch (Throwable ignored) {} }
+                pipPlaying = false;
+            } else {
+                ProAudioPlayer.pauseIfPlayingExternal();
+                pauseWebViewVideo();
+                pipMp.start();
+                if (pipAudioMp != null) {
+                    try {
+                        pipAudioMp.seekTo(Math.max(0, pipMp.getCurrentPosition()));
+                        pipAudioMp.start();
+                    } catch (Throwable ignored) {}
+                }
+                pipPlaying = true;
+            }
+            updatePipPlayPauseIcon();
+        } catch (Throwable ignored) {}
+    }
+
+    private void pausePipIfPlaying() {
+        if (!pipActive || !pipPlaying) return;
+        try {
+            if (pipMp != null && pipPrepared) {
+                pipLastKnownPosMs = Math.max(0, pipMp.getCurrentPosition());
+                pipMp.pause();
+            }
+            if (pipAudioMp != null) { try { pipAudioMp.pause(); } catch (Throwable ignored) {} }
+            pipPlaying = false;
+            updatePipPlayPauseIcon();
+        } catch (Throwable ignored) {}
+    }
+
+    private void releasePipPlayers() {
+        mainHandler.removeCallbacks(pipProgTicker);
+        pipPrepared = false;
+        pipPlaying = false;
+        if (pipMp != null) {
+            try { pipMp.setSurface(null); } catch (Throwable ignored) {}
+            try { if (pipMp.isPlaying()) pipMp.stop(); } catch (Throwable ignored) {}
+            try { pipMp.release(); } catch (Throwable ignored) {}
+            pipMp = null;
+        }
+        if (pipAudioMp != null) {
+            try { if (pipAudioMp.isPlaying()) pipAudioMp.stop(); } catch (Throwable ignored) {}
+            try { pipAudioMp.release(); } catch (Throwable ignored) {}
+            pipAudioMp = null;
+        }
+    }
+
+    private void closeInAppPip(boolean animate) {
+        pipSessionGen++;
+        pipActive = false;
+        pipPausedForBg = false;
+        releasePipPlayers();
+        if (pipCard == null) return;
+        pipCard.animate().cancel();
+        if (animate && pipCard.getVisibility() == View.VISIBLE) {
+            pipCard.animate()
+                .scaleX(0.84f)
+                .scaleY(0.84f)
+                .alpha(0f)
+                .setDuration(160L)
+                .withEndAction(() -> {
+                    if (!pipActive && pipCard != null) {
+                        pipCard.setVisibility(View.GONE);
+                        pipCard.setScaleX(1f);
+                        pipCard.setScaleY(1f);
+                        pipCard.setAlpha(1f);
+                    }
+                })
+                .start();
+        } else {
+            pipCard.setVisibility(View.GONE);
+            pipCard.setScaleX(1f);
+            pipCard.setScaleY(1f);
+            pipCard.setAlpha(1f);
+        }
+    }
+
+    private void expandPipBackToYouTube() {
+        if (!pipActive) return;
+        final String targetVid = pipVid;
+        final int posMs = (pipMp != null && pipPrepared) ? Math.max(0, pipMp.getCurrentPosition()) : Math.max(0, pipLastKnownPosMs);
+        closeInAppPip(true);
+        if (targetVid == null || targetVid.length() != 11 || webView == null) return;
+        ProAudioPlayer.pauseIfPlayingExternal();
+        int sec = Math.max(0, posMs / 1000);
+        String curUrl = "";
+        try { curUrl = webView.getUrl() != null ? webView.getUrl() : ""; } catch (Throwable ignored) {}
+        if (targetVid.equals(extractVidFromUrl(curUrl))) {
+            seekAndPlayWebViewVideo(posMs);
+        } else {
+            currentVid = targetVid;
+            currentVideoPosMs = posMs;
+            String url = "https://m.youtube.com/watch?v=" + targetVid + (sec > 1 ? ("&t=" + sec + "s") : "");
+            webView.loadUrl(url);
+        }
+    }
+
+    private void finishLaunchPipAt(final String vidNow, final String titleNow, final String authorNow, final int posMs, final boolean[] started) {
+        if (started[0]) return;
+        started[0] = true;
+        startInAppPipInternal(vidNow, titleNow, authorNow, Math.max(0, posMs));
+    }
+
+    private void minimizeCurrentVideoToPip() {
+        if (currentVid == null || currentVid.length() != 11 || customView != null) return;
+        if (pipCard == null) initInAppPipOverlay();
+        if (pipCard == null) return;
+
+        final String vidNow = currentVid;
+        final String titleNow = currentTitle.isEmpty() ? "YouTube Video" : currentTitle;
+        final String authorNow = currentAuthor.isEmpty() ? "YouTube" : currentAuthor;
+        final int fallbackMs = Math.max(0, currentVideoPosMs);
+        final boolean[] started = {false};
+
+        if (webView != null && Build.VERSION.SDK_INT >= 19) {
+            final String js = "(function(){try{"
+                + "var vs=document.querySelectorAll('video'),v=null;"
+                + "for(var i=0;i<vs.length;i++){if(vs[i].readyState>0||!vs[i].paused){v=vs[i];break;}}"
+                + "if(!v&&vs.length)v=vs[0];"
+                + "var ms=v?Math.floor((v.currentTime||0)*1000):-1;"
+                + "for(var j=0;j<vs.length;j++){try{vs[j].pause();}catch(e){}}"
+                + "return String(ms);"
+                + "}catch(e){return '-1';}})();";
+            try {
+                webView.evaluateJavascript(js, (val) -> {
+                    int parsed = fallbackMs;
+                    try {
+                        if (val != null) {
+                            int v = Integer.parseInt(val.replace("\"", "").trim());
+                            if (v >= 0) parsed = v;
+                        }
+                    } catch (Throwable ignored) {}
+                    finishLaunchPipAt(vidNow, titleNow, authorNow, parsed, started);
+                });
+                mainHandler.postDelayed(() -> finishLaunchPipAt(vidNow, titleNow, authorNow, fallbackMs, started), 180L);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        pauseWebViewVideo();
+        finishLaunchPipAt(vidNow, titleNow, authorNow, fallbackMs, started);
+    }
+
+    private void startInAppPipInternal(final String vid, final String title, final String author, final int startPosMs) {
+        ProAudioPlayer.pauseIfPlayingExternal();
+        releasePipPlayers();
+        final int myGen = ++pipSessionGen;
+        pipActive = true;
+        pipPlaying = true;
+        pipPrepared = false;
+        pipPausedForBg = false;
+        pipVid = vid;
+        pipTitle = title;
+        pipAuthor = author;
+        pipLastKnownPosMs = startPosMs;
+        pipDurMs = 0;
+        currentVideoPlaying = false;
+
+        if (webView != null) {
+            if (!smartWebViewGoBack()) {
+                webView.loadUrl("https://m.youtube.com");
+            }
+        }
+        if (actionPill != null) actionPill.setVisibility(View.GONE);
+
+        int parentW = mainContainer != null ? mainContainer.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+        int parentH = mainContainer != null ? mainContainer.getHeight() : act.getResources().getDisplayMetrics().heightPixels;
+        float margin = dp(10);
+        float destX = (pipDockedX >= 0f) ? Math.max(margin, Math.min(parentW - pipW - margin, pipDockedX)) : Math.max(margin, parentW - pipW - margin);
+        float destY = (pipDockedY >= 0f) ? Math.max(dp(56), Math.min(parentH - pipH - dp(68), pipDockedY)) : Math.max(dp(56), parentH - pipH - dp(68));
+        pipDockedX = destX;
+        pipDockedY = destY;
+
+        if (pipThumbIv != null) {
+            pipThumbIv.setImageDrawable(null);
+            pipThumbIv.setAlpha(1f);
+            pipThumbIv.setVisibility(View.VISIBLE);
+        }
+        if (pipProgFill != null) {
+            ViewGroup.LayoutParams plp = pipProgFill.getLayoutParams();
+            if (plp != null) { plp.width = dp(2); pipProgFill.setLayoutParams(plp); }
+        }
+        updatePipPlayPauseIcon();
+
+        pipCard.animate().cancel();
+        pipCard.setVisibility(View.VISIBLE);
+        pipCard.bringToFront();
+        pipCard.setTranslationX((parentW - pipW) * 0.5f);
+        pipCard.setTranslationY(dp(58));
+        pipCard.setScaleX(1.38f);
+        pipCard.setScaleY(1.38f);
+        pipCard.setAlpha(0.85f);
+        pipCard.animate()
+            .translationX(destX)
+            .translationY(destY)
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .setDuration(260L)
+            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+            .start();
+
+        new Thread(() -> {
+            java.net.HttpURLConnection tc = null;
+            try {
+                tc = (java.net.HttpURLConnection) new java.net.URL("https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg").openConnection();
+                tc.setConnectTimeout(4000);
+                tc.setReadTimeout(4000);
+                final android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(tc.getInputStream());
+                if (bmp != null) {
+                    mainHandler.post(() -> {
+                        if (pipActive && myGen == pipSessionGen && pipThumbIv != null) {
+                            pipThumbIv.setImageBitmap(bmp);
+                        }
+                    });
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (tc != null) try { tc.disconnect(); } catch (Throwable ignored) {}
+            }
+        }, "mt-pip-thumb").start();
+
+        final int port = getSafeBridgePort();
+        if (port <= 0) return;
+        new Thread(() -> {
+            java.net.HttpURLConnection c = null;
+            try {
+                java.net.URL u = new java.net.URL("http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=360&prog=1");
+                c = (java.net.HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(6000);
+                c.setReadTimeout(12000);
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String ln;
+                while ((ln = br.readLine()) != null) sb.append(ln);
+                br.close();
+                org.json.JSONObject jo = new org.json.JSONObject(sb.toString());
+                final String vUrl = jo.optString("video_url", "");
+                final String aUrl = jo.optString("audio_url", "");
+                final java.util.Map<String, String> hdrs = new java.util.HashMap<>();
+                org.json.JSONObject ho = jo.optJSONObject("headers");
+                if (ho != null) {
+                    java.util.Iterator<String> it = ho.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        String val = ho.optString(k, "");
+                        if (!val.isEmpty()) hdrs.put(k, val);
+                    }
+                }
+                if (!hdrs.containsKey("User-Agent")) hdrs.put("User-Agent", MOBILE_UA);
+                if (vUrl.isEmpty()) return;
+
+                mainHandler.post(() -> {
+                    if (!pipActive || myGen != pipSessionGen || act.isFinishing()) return;
+                    startPipMediaPlayers(myGen, vUrl, aUrl, hdrs, startPosMs);
+                });
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
+            }
+        }, "mt-pip-stream").start();
+    }
+
+    private void startPipMediaPlayers(final int myGen, final String vUrl, final String aUrl, final java.util.Map<String, String> hdrs, final int startPosMs) {
+        try {
+            releasePipPlayers();
+            final android.media.MediaPlayer mpV = new android.media.MediaPlayer();
+            pipMp = mpV;
+            if (Build.VERSION.SDK_INT >= 21) {
+                mpV.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build());
+            } else {
+                mpV.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
+            }
+            if (pipSurface != null) mpV.setSurface(pipSurface);
+            else if (pipTexture != null && pipTexture.isAvailable()) {
+                pipSurface = new android.view.Surface(pipTexture.getSurfaceTexture());
+                mpV.setSurface(pipSurface);
+            }
+
+            final boolean hasSeparateAudio = (aUrl != null && !aUrl.isEmpty());
+            if (hasSeparateAudio) {
+                try {
+                    final android.media.MediaPlayer mpA = new android.media.MediaPlayer();
+                    pipAudioMp = mpA;
+                    if (Build.VERSION.SDK_INT >= 21) {
+                        mpA.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build());
+                    } else {
+                        mpA.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
+                    }
+                    mpA.setDataSource(act, Uri.parse(aUrl), hdrs);
+                    mpA.setOnPreparedListener(pa -> {
+                        if (!pipActive || myGen != pipSessionGen) return;
+                        try {
+                            int target = (pipMp != null && pipPrepared) ? Math.max(0, pipMp.getCurrentPosition()) : startPosMs;
+                            if (target > 500) pa.seekTo(target);
+                            if (pipPlaying && pipPrepared) pa.start();
+                        } catch (Throwable ignored) {}
+                    });
+                    mpA.prepareAsync();
+                } catch (Throwable ignored) {}
+            }
+
+            mpV.setOnVideoSizeChangedListener((mp, vw, vh) -> {
+                if (vw > 0 && vh > 0) {
+                    pipVideoW = vw;
+                    pipVideoH = vh;
+                    applyPipTextureCenterCrop();
+                }
+            });
+            mpV.setOnInfoListener((mp, what, extra) -> {
+                if (what == android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && pipThumbIv != null) {
+                    pipThumbIv.animate().alpha(0f).setDuration(140L).withEndAction(() -> {
+                        if (pipThumbIv != null) pipThumbIv.setVisibility(View.GONE);
+                    }).start();
+                }
+                return false;
+            });
+            mpV.setOnPreparedListener(mp -> {
+                if (!pipActive || myGen != pipSessionGen || mp != pipMp) return;
+                pipPrepared = true;
+                pipDurMs = Math.max(0, mp.getDuration());
+                int target = (pipDurMs > 2000) ? Math.min(startPosMs, pipDurMs - 1000) : startPosMs;
+                if (target > 500) {
+                    try { mp.seekTo(target); } catch (Throwable ignored) {}
+                }
+                ProAudioPlayer.pauseIfPlayingExternal();
+                mp.start();
+                if (pipAudioMp != null) {
+                    try {
+                        if (target > 500) pipAudioMp.seekTo(target);
+                        pipAudioMp.start();
+                    } catch (Throwable ignored) {}
+                }
+                pipPlaying = true;
+                updatePipPlayPauseIcon();
+                mainHandler.removeCallbacks(pipProgTicker);
+                mainHandler.post(pipProgTicker);
+                mainHandler.postDelayed(() -> {
+                    if (pipActive && myGen == pipSessionGen && pipThumbIv != null && pipThumbIv.getVisibility() == View.VISIBLE) {
+                        pipThumbIv.animate().alpha(0f).setDuration(180L).withEndAction(() -> {
+                            if (pipThumbIv != null) pipThumbIv.setVisibility(View.GONE);
+                        }).start();
+                    }
+                }, 420L);
+            });
+            mpV.setOnCompletionListener(mp -> {
+                if (!pipActive || myGen != pipSessionGen) return;
+                pipPlaying = false;
+                updatePipPlayPauseIcon();
+            });
+            mpV.setDataSource(act, Uri.parse(vUrl), hdrs);
+            mpV.prepareAsync();
+        } catch (Throwable ignored) {}
+    }
+
+
     // === PRO LIGHTWEIGHT ENGINE + DNS PREWARM (Fast Launch, Zero White Screen, Zero Back Loop) ===
     private static volatile boolean sEngineWarmed = false;
 
@@ -438,6 +1126,7 @@ public class YouTubeBetaController {
             try {
                 c.currentVideoPlaying = false;
                 c.pauseWebViewVideo();
+                c.pausePipIfPlaying();
             } catch (Throwable ignored) {}
         });
     }
@@ -551,6 +1240,9 @@ public class YouTubeBetaController {
         public void onVideoPlayState(final boolean playing, final int posMs) {
             currentVideoPlaying = playing;
             if (posMs >= 0) currentVideoPosMs = posMs;
+            if (playing && pipActive) {
+                mainHandler.post(() -> closeInAppPip(true));
+            }
             if (playing && ProAudioPlayer.isPlayingOrPreparing()) {
                 final String vidNow = currentVid;
                 mainHandler.post(() -> {
@@ -637,6 +1329,7 @@ public class YouTubeBetaController {
     }
 
     private void launchNativeBgAudio() {
+        if (pipActive) closeInAppPip(false);
         if (currentVid.length() != 11) {
             Toast.makeText(act, "Pehle koi YouTube video kholein", Toast.LENGTH_SHORT).show();
             return;
@@ -762,7 +1455,56 @@ public class YouTubeBetaController {
         root = new FrameLayout(act);
         root.setBackgroundColor(ytBgCol);
 
-        mainContainer = new FrameLayout(act);
+        final int pipSwipeSlop = ViewConfiguration.get(act).getScaledTouchSlop();
+        mainContainer = new FrameLayout(act) {
+            private float swStartX, swStartY;
+            private boolean swTracking = false;
+            private boolean swTriggered = false;
+
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (ev != null && !pipActive && customView == null && currentVid.length() == 11 && isWatchUrl()) {
+                    int actM = ev.getActionMasked();
+                    if (ev.getPointerCount() > 1) {
+                        swTracking = false;
+                        swTriggered = false;
+                    } else if (actM == MotionEvent.ACTION_DOWN) {
+                        swStartX = ev.getX();
+                        swStartY = ev.getY();
+                        int vidBottom = dp(56) + Math.round(getWidth() * 9f / 16f);
+                        swTracking = (swStartY >= dp(44) && swStartY <= vidBottom);
+                        swTriggered = false;
+                    } else if (actM == MotionEvent.ACTION_MOVE) {
+                        if (swTriggered) return true;
+                        if (swTracking) {
+                            float dx = ev.getX() - swStartX;
+                            float dy = ev.getY() - swStartY;
+                            if (dy < -pipSwipeSlop || (Math.abs(dx) > pipSwipeSlop * 1.4f && Math.abs(dx) > Math.abs(dy))) {
+                                swTracking = false;
+                            } else if (dy > dp(52) && dy > Math.abs(dx) * 1.5f) {
+                                swTriggered = true;
+                                swTracking = false;
+                                MotionEvent cEv = MotionEvent.obtain(ev);
+                                cEv.setAction(MotionEvent.ACTION_CANCEL);
+                                super.dispatchTouchEvent(cEv);
+                                cEv.recycle();
+                                minimizeCurrentVideoToPip();
+                                return true;
+                            }
+                        }
+                    } else if (actM == MotionEvent.ACTION_UP || actM == MotionEvent.ACTION_CANCEL) {
+                        boolean wasTrig = swTriggered;
+                        swTracking = false;
+                        swTriggered = false;
+                        if (wasTrig) return true;
+                    }
+                } else if (swTriggered && ev != null && (ev.getActionMasked() == MotionEvent.ACTION_UP || ev.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
+                    swTracking = false;
+                    swTriggered = false;
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+        };
         root.addView(mainContainer, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
@@ -980,6 +1722,19 @@ public class YouTubeBetaController {
         btnDl.setPadding(dp(12), dp(7), dp(12), dp(7));
         btnDl.setOnClickListener(v -> launchNativeDownload());
 
+        TextView btnPip = new TextView(act);
+        btnPip.setText("PiP");
+        btnPip.setTextColor(0xFFE5E5E5);
+        btnPip.setTextSize(12.5f);
+        btnPip.setTypeface(null, Typeface.BOLD);
+        btnPip.setPadding(dp(11), dp(7), dp(11), dp(7));
+        btnPip.setOnClickListener(v -> minimizeCurrentVideoToPip());
+
+        View divPip = new View(act);
+        divPip.setBackgroundColor(0xFF404040);
+
+        actionPill.addView(btnPip);
+        actionPill.addView(divPip, new LinearLayout.LayoutParams(dp(1), dp(18)));
         actionPill.addView(btnAudio);
         actionPill.addView(div, new LinearLayout.LayoutParams(dp(1), dp(18)));
         actionPill.addView(btnDl);
@@ -992,6 +1747,7 @@ public class YouTubeBetaController {
         pillLp.rightMargin = dp(14);
         pillLp.bottomMargin = dp(66);
         mainContainer.addView(actionPill, pillLp);
+        initInAppPipOverlay();
 
         final android.view.ScaleGestureDetector fsScaleDetector = new android.view.ScaleGestureDetector(
             act,
@@ -1234,6 +1990,26 @@ public class YouTubeBetaController {
         final boolean wasManualBg = manualBgLaunched;
         manualBgLaunched = false;
         try { if (webView != null) webView.onResume(); } catch (Throwable ignored) {}
+        if (pipPausedForBg && pipActive) {
+            pipPausedForBg = false;
+            autoBgHandedOff = false;
+            autoBgVid = "";
+            final int resumePipMs = ProAudioPlayer.pauseIfSameOnlineVid(pipVid);
+            if (pipMp != null && pipPrepared) {
+                try {
+                    if (resumePipMs > 500) {
+                        pipMp.seekTo(resumePipMs);
+                        if (pipAudioMp != null) pipAudioMp.seekTo(resumePipMs);
+                    }
+                    pipMp.start();
+                    if (pipAudioMp != null) pipAudioMp.start();
+                    pipPlaying = true;
+                    updatePipPlayPauseIcon();
+                    mainHandler.removeCallbacks(pipProgTicker);
+                    mainHandler.post(pipProgTicker);
+                } catch (Throwable ignored) {}
+            }
+        }
         if (wasManualBg && ProAudioPlayer.isPlayingOrPreparing()) {
             pauseWebViewVideo();
             mainHandler.postDelayed(this::pauseWebViewVideo, 280L);
@@ -1274,7 +2050,25 @@ public class YouTubeBetaController {
                 }
             }
         } catch (Throwable ignored) {}
-        if (!act.isFinishing() && !manualBgLaunched && currentVid.length() == 11 && currentVideoPlaying) {
+        if (!act.isFinishing() && pipActive && pipPlaying && pipVid != null && pipVid.length() == 11) {
+            int pPos = (pipMp != null && pipPrepared) ? Math.max(0, pipMp.getCurrentPosition()) : Math.max(0, pipLastKnownPosMs);
+            pausePipIfPlaying();
+            pipPausedForBg = true;
+            autoBgHandedOff = true;
+            autoBgVid = pipVid;
+            try {
+                int p = getSafeBridgePort();
+                if (p > 0) ProAudioPlayer.setYtmBridgePort(act, p);
+                ProAudioPlayer.playOnlineBackgroundSilent(
+                    act,
+                    pipVid,
+                    pipTitle.isEmpty() ? "YouTube Audio" : pipTitle,
+                    pipAuthor.isEmpty() ? "YouTube" : pipAuthor,
+                    pPos,
+                    (retVid, retPosMs) -> mainHandler.post(() -> returnFromBgAudioToYouTube(retVid, retPosMs))
+                );
+            } catch (Throwable ignored) {}
+        } else if (!act.isFinishing() && !manualBgLaunched && currentVid.length() == 11 && currentVideoPlaying) {
             autoBgHandedOff = true;
             autoBgVid = currentVid;
             pauseWebViewVideo();
@@ -1295,6 +2089,7 @@ public class YouTubeBetaController {
     }
 
     public void onDestroy() {
+        try { closeInAppPip(false); } catch (Throwable ignored) {}
         if (sActiveCtrlRef.get() == this) sActiveCtrlRef = new java.lang.ref.WeakReference<>(null);
         mainHandler.removeCallbacksAndMessages(null);
         try { if (customView != null) exitFullscreen(); } catch (Throwable ignored) {}
