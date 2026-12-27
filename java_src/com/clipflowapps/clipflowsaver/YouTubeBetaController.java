@@ -1267,7 +1267,7 @@ public class YouTubeBetaController {
                 if (age > 900L && isWatchUrl() && currentVid.length() == 11 && !currentVid.equals(pipVid)) {
                     mainHandler.post(() -> closeInAppPip(false));
                 } else {
-                    mainHandler.post(this::pauseWebViewVideo);
+                    mainHandler.post(() -> pauseWebViewVideo());
                 }
             }
             if (playing && ProAudioPlayer.isPlayingOrPreparing()) {
@@ -2084,7 +2084,7 @@ public class YouTubeBetaController {
         }
         if (wasManualBg && ProAudioPlayer.isPlayingOrPreparing()) {
             pauseWebViewVideo();
-            mainHandler.postDelayed(this::pauseWebViewVideo, 280L);
+            mainHandler.postDelayed(() -> pauseWebViewVideo(), 280L);
         }
         if (autoBgHandedOff) {
             final String handedVid = autoBgVid;
