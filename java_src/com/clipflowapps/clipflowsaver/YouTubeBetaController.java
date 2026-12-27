@@ -810,7 +810,21 @@ public class YouTubeBetaController {
 
         if (webView != null) {
             clearHistoryOnNextHome = true;
-            webView.loadUrl("https://m.youtube.com");
+            try {
+                final String killWatchJs = "(function(){try{"
+                    + "var vs=document.querySelectorAll('video');"
+                    + "for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;}catch(e){}}"
+                    + "var hl=document.querySelector('a#home-icon,ytm-home-logo a,ytm-mobile-topbar-renderer a[href="/"],ytm-pivot-bar-item-renderer a[href="/"]');"
+                    + "if(hl){hl.click();return 'clicked';}"
+                    + "}catch(e){}return 'none';})();";
+                if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(killWatchJs, null);
+            } catch (Throwable ignored) {}
+            final int _chkGen = myGen;
+            mainHandler.postDelayed(() -> {
+                if (pipActive && _chkGen == pipSessionGen && webView != null && isWatchUrl()) {
+                    try { webView.stopLoading(); webView.loadUrl("https://m.youtube.com"); } catch (Throwable ignored) {}
+                }
+            }, 380L);
         }
         if (actionPill != null) actionPill.setVisibility(View.GONE);
 
@@ -1250,8 +1264,10 @@ public class YouTubeBetaController {
             if (posMs >= 0) currentVideoPosMs = posMs;
             if (playing && pipActive) {
                 long age = System.currentTimeMillis() - pipStartedAtMs;
-                if (age > 1600L && isWatchUrl() && currentVid.length() == 11 && !currentVid.equals(pipVid)) {
-                    mainHandler.post(() -> closeInAppPip(true));
+                if (age > 900L && isWatchUrl() && currentVid.length() == 11 && !currentVid.equals(pipVid)) {
+                    mainHandler.post(() -> closeInAppPip(false));
+                } else {
+                    mainHandler.post(this::pauseWebViewVideo);
                 }
             }
             if (playing && ProAudioPlayer.isPlayingOrPreparing()) {
@@ -1286,6 +1302,14 @@ public class YouTubeBetaController {
             currentVideoPosMs = 0;
         } else {
             ensurePlayStateHookJs();
+            if (pipActive && !cleanVid.equals(pipVid) && isWatchUrl() && (System.currentTimeMillis() - pipStartedAtMs) > 900L) {
+                closeInAppPip(false);
+            }
+            try {
+                int _pwPort = getSafeBridgePort();
+                if (_pwPort > 0) ProAudioPlayer.setYtmBridgePort(act, _pwPort);
+                ProAudioPlayer.prewarmOnlineVidAsync(act, cleanVid);
+            } catch (Throwable ignored) {}
             if (!cleanVid.equals(currentVidThumbId)) {
                 final String tv = cleanVid; currentVidThumbId = tv;
                 new Thread(() -> {
@@ -1398,6 +1422,7 @@ public class YouTubeBetaController {
     }
 
     private void returnFromBgAudioToYouTube(final String retVid, final int retPosMs) {
+        if (pipActive) closeInAppPip(false);
         manualBgLaunched = false;
         autoBgHandedOff = false;
         autoBgVid = "";
@@ -1956,19 +1981,16 @@ public class YouTubeBetaController {
         if (autoHide) mainHandler.postDelayed(hideZoomBadgeTask, 1200L);
     }
 
-        private void applyWebVideoZoom(final float scale, final float fillScale, final boolean animate) {
+            private void applyWebVideoZoom(final float scale, final float fillScale, final boolean animate) {
         if (webView == null) return;
         final boolean isReset = (scale <= 1.015f);
-        final boolean isFill = (!isReset && Math.abs(scale - fillScale) <= 0.05f);
-        final float extraScale = (!isReset && scale > fillScale) ? Math.min(3.5f, scale / Math.max(1.05f, fillScale)) : 1.0f;
+        final float targetSc = isReset ? 1.0f : Math.max(1.0f, Math.min(3.5f, scale));
         final String js = "(function(){try{"
             + "var id='mt-fs-zoom-css',st=document.getElementById(id);"
             + "if(" + (isReset ? "true" : "false") + "){if(st)st.remove();return;}"
             + "if(!st){st=document.createElement('style');st.id=id;(document.head||document.documentElement).appendChild(st);}"
             + "var tr=" + (animate ? "'transform 0.16s ease-out'" : "'none'") + ";"
-            + "var sc=" + String.format(java.util.Locale.US, "%.3f", isFill ? 1.0f : (scale > fillScale ? extraScale : scale)) + ";"
-            + "var rule='#movie_player video,video.html5-main-video{object-fit:" + ((isFill || scale > fillScale) ? "cover" : "contain") + "!important;width:100%!important;height:100%!important;top:0!important;left:0!important;transform-origin:center center!important;transition:'+tr+'!important;'+(sc>1.01?('transform:scale('+sc.toFixed(3)+')!important;'):'transform:none!important;')+'}';"
-            + "st.textContent=rule;"
+            + "st.textContent='#movie_player video,video.html5-main-video{transform-origin:center center!important;transition:'+tr+'!important;transform:scale(" + String.format(java.util.Locale.US, "%.3f", targetSc) + ")!important;}';"
             + "}catch(e){}})();";
         try {
             if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);

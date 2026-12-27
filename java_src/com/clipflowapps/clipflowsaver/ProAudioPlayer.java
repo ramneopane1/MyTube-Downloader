@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "28.6";
+            String curVer = "28.7";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -2212,18 +2212,37 @@ public class ProAudioPlayer {
             requestFocus();
             try { p.setLooping(repeatMode == 2); } catch (Throwable ignored) {}
             attachEffects(p.getAudioSessionId());
+            sStartingOnline = false;
+            int _wantSeekMs = 0;
             try {
                 String _pv = isOnlineFile(f) ? extractOnlineVid(f) : "";
                 if (!_pv.isEmpty() && _pv.equals(sInitialStartVid) && sInitialStartPosMs > 500) {
                     int _dur = p.getDuration();
-                    int _tgt = (_dur > 2000) ? Math.min(sInitialStartPosMs, _dur - 1200) : sInitialStartPosMs;
+                    _wantSeekMs = (_dur > 2000) ? Math.min(sInitialStartPosMs, _dur - 1200) : sInitialStartPosMs;
                     int _cur = Math.max(0, p.getCurrentPosition());
-                    if (_tgt > 500 && Math.abs(_cur - _tgt) > 1500) p.seekTo(_tgt);
-                    sInitialStartPosMs = 0;
-                    sInitialStartVid = "";
+                    if (_wantSeekMs > 500 && Math.abs(_cur - _wantSeekMs) > 1500) p.seekTo(_wantSeekMs);
                 }
             } catch (Throwable ignored) {}
             p.start();
+            if (_wantSeekMs > 500) {
+                final int _fSeek = _wantSeekMs;
+                final int _fGen = playGeneration;
+                try {
+                    if (Math.abs(p.getCurrentPosition() - _fSeek) > 1500) p.seekTo(_fSeek);
+                } catch (Throwable ignored) {}
+                MAIN.postDelayed(() -> {
+                    if (_fGen != playGeneration || mp == null || !prepared || sUserPausedFlag || sSuppressedByExternal) return;
+                    try {
+                        if (Math.abs(mp.getCurrentPosition() - _fSeek) > 2000) {
+                            mp.seekTo(_fSeek);
+                            syncSessionStateForced(true);
+                            notifyUi();
+                        }
+                    } catch (Throwable ignored) {}
+                }, 320L);
+                sInitialStartPosMs = 0;
+                sInitialStartVid = "";
+            }
             applySpeedPitch();
             syncSessionMetadata();
             syncSessionStateForced(true);
@@ -3022,16 +3041,17 @@ public class ProAudioPlayer {
 
     private static volatile boolean sSuppressedByExternal = false;
     private static volatile boolean sUserPausedFlag = false;
+    private static volatile boolean sStartingOnline = false;
 
     private static void syncSessionState() {
-        boolean playing = !sUserPausedFlag && !sSuppressedByExternal && (mp != null && prepared && mp.isPlaying());
+        boolean playing = !sUserPausedFlag && !sSuppressedByExternal && (mp != null && ((prepared && mp.isPlaying()) || sStartingOnline));
         syncSessionStateForced(playing);
     }
 
     private static void syncSessionStateForced(boolean playing) {
         if (mediaSession == null || Build.VERSION.SDK_INT < 21) return;
         try {
-            long pos = (mp != null && prepared) ? Math.max(0L, mp.getCurrentPosition()) : 0L;
+            long pos = (mp != null && prepared) ? Math.max(0L, mp.getCurrentPosition()) : Math.max(0L, sInitialStartPosMs);
             long acts = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP;
@@ -3308,6 +3328,7 @@ public class ProAudioPlayer {
         pausedByFocus = false;
         sSuppressedByExternal = false;
         sUserPausedFlag = false;
+        sStartingOnline = isOnlineFile(f);
         releaseEffects();
         if (mp != null && isOnlineFile(f)) {
             try { mp.reset(); } catch (Throwable ignored) {}
@@ -3541,6 +3562,7 @@ public class ProAudioPlayer {
         try {
             if (mp.isPlaying()) {
                 sUserPausedFlag = true;
+                sStartingOnline = false;
                 mp.pause();
                 pausedByFocus = false;
                 syncSessionStateForced(false);
@@ -3695,7 +3717,7 @@ public class ProAudioPlayer {
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(ch);
             }
-            boolean playing = !sUserPausedFlag && !sSuppressedByExternal && prepared && mp.isPlaying();
+            boolean playing = !sUserPausedFlag && !sSuppressedByExternal && ((prepared && mp.isPlaying()) || sStartingOnline);
             String nTitle = isPrivateMode ? "Private Audio" : (curTitle.isEmpty() ? "MyTube Audio" : curTitle);
             String nSub = isPrivateMode ? "MyTube Locker" : curArtist;
             Bitmap art = (curArt != null) ? curArt : makeDefaultArt(nTitle, isPrivateMode);
@@ -4973,6 +4995,7 @@ public class ProAudioPlayer {
     public static void pauseIfPlayingExternal() {
         sSuppressedByExternal = true;
         sUserPausedFlag = true;
+        sStartingOnline = false;
         try {
             if (mp != null) {
                 try { mp.pause(); } catch (Throwable ignored) {}
@@ -5004,6 +5027,7 @@ public class ProAudioPlayer {
         final YouTubeReturnCallback cb = sYtReturnCb;
         sSuppressedByExternal = true;
         sUserPausedFlag = true;
+        sStartingOnline = false;
         sPendingStartPosMs = 0;
         sPendingStartVid = "";
         activeVideoQuality = "Audio-only";
@@ -5129,7 +5153,34 @@ public class ProAudioPlayer {
         showInternal(act, queue.get(idx), curTitle, null, null, true);
     }
 
-        public static void playOnlineBackgroundSilent(final Activity act, final String vid, final String title, final String artist, final int startPosMs) {
+        private static final java.util.Set<String> sPrewarmInflight = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+
+    public static void prewarmOnlineVidAsync(final Context ctx, final String vid) {
+        if (ctx == null || vid == null || vid.length() != 11) return;
+        if (appCtx == null) appCtx = ctx.getApplicationContext();
+        if (ONLINE_STREAM_CACHE.containsKey(vid) && VIDEO_FMT_CACHE.containsKey(vid) && THUMB_MEM_CACHE.containsKey(vid)) return;
+        if (!sPrewarmInflight.add(vid)) return;
+        STREAM_POOL.submit(() -> {
+            try {
+                if (!ONLINE_STREAM_CACHE.containsKey(vid)) {
+                    try { resolveYouTubeAudioStream(vid); } catch (Throwable ignored) {}
+                }
+                if (!THUMB_MEM_CACHE.containsKey(vid)) {
+                    try {
+                        Bitmap b = fetchOnlineArtSync(vid);
+                        if (b != null) THUMB_MEM_CACHE.put(vid, b);
+                    } catch (Throwable ignored) {}
+                }
+                if (!VIDEO_FMT_CACHE.containsKey(vid)) {
+                    try { fetchAndCacheFormatsSync(vid); } catch (Throwable ignored) {}
+                }
+            } finally {
+                sPrewarmInflight.remove(vid);
+            }
+        });
+    }
+
+    public static void playOnlineBackgroundSilent(final Activity act, final String vid, final String title, final String artist, final int startPosMs) {
         playOnlineBackgroundSilent(act, vid, title, artist, startPosMs, null);
     }
 
@@ -5155,6 +5206,9 @@ public class ProAudioPlayer {
         sInitialStartPosMs = Math.max(0, startPosMs);
         queue.add(new File("/online/" + vid + ".m4a"));
         playAt(0, null);
+        syncSessionMetadata();
+        syncSessionStateForced(true);
+        updateNotif();
         if (!endlessLoading && queue.size() <= 6) maybeExtendEndlessQueue(0);
         scheduleExactStartSeek(vid, startPosMs);
     }
@@ -5166,6 +5220,7 @@ public class ProAudioPlayer {
             int pos = prepared ? Math.max(0, mp.getCurrentPosition()) : Math.max(0, sPendingStartPosMs);
             sSuppressedByExternal = true;
             sUserPausedFlag = true;
+            sStartingOnline = false;
             try { mp.pause(); } catch (Throwable ignored) {}
             syncSessionStateForced(false);
             updateNotif();
