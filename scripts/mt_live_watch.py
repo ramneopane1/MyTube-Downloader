@@ -43,15 +43,29 @@ signal.signal(signal.SIGINT, _handle_sig)
 signal.signal(signal.SIGTERM, _handle_sig)
 
 
+_GH_TOKEN = None
+
+
+def _get_gh_token():
+    global _GH_TOKEN
+    if _GH_TOKEN is None:
+        try:
+            _GH_TOKEN = subprocess.check_output(["gh", "auth", "token"], text=True, stderr=subprocess.DEVNULL, timeout=5).strip()
+        except Exception:
+            _GH_TOKEN = ""
+    return _GH_TOKEN
+
+
 def _api_get(repo, path):
     url = f"https://api.github.com/repos/{repo}/{path}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "MyTube-Termux-LiveWatch",
-            "Accept": "application/vnd.github+json",
-        },
-    )
+    hdrs = {
+        "User-Agent": "MyTube-Termux-LiveWatch",
+        "Accept": "application/vnd.github+json",
+    }
+    tok = _get_gh_token()
+    if tok:
+        hdrs["Authorization"] = f"Bearer {tok}"
+    req = urllib.request.Request(url, headers=hdrs)
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.loads(r.read().decode("utf-8", "ignore"))
 

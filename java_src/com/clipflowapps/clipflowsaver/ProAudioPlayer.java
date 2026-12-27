@@ -306,7 +306,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "27.6";
+            String curVer = "27.7";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -4901,6 +4901,57 @@ public class ProAudioPlayer {
         playAt(idx, null);
         if (!endlessLoading && queue.size() - idx <= 6) maybeExtendEndlessQueue(idx);
         showInternal(act, queue.get(idx), curTitle, null, null, true);
+    }
+
+    public static void playOnlineBackgroundSilent(final Activity act, final String vid, final String title, final String artist, final int startPosMs) {
+        if (act == null || vid == null || vid.length() != 11) return;
+        ensureInit(act);
+        isPrivateMode = false;
+        radioSessionGen++;
+        endlessLoading = false;
+        queue.clear();
+        TrackMeta tm = new TrackMeta();
+        tm.title = (title != null && !title.trim().isEmpty()) ? title.trim() : "YouTube Audio";
+        tm.artist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : "YouTube";
+        Bitmap _preArt = THUMB_MEM_CACHE.get(vid);
+        if (_preArt != null && !_preArt.isRecycled()) tm.art = _preArt;
+        ONLINE_META.put(vid, tm);
+        queue.add(new File("/online/" + vid + ".m4a"));
+        playAt(0, null);
+        if (!endlessLoading && queue.size() <= 6) maybeExtendEndlessQueue(0);
+        if (startPosMs > 1500) {
+            final int wantGen = playGeneration;
+            final int[] tries = {0};
+            final Runnable seekJob = new Runnable() {
+                @Override
+                public void run() {
+                    if (wantGen != playGeneration || tries[0]++ > 40) return;
+                    try {
+                        if (mp != null && prepared && vid.equals(getCurrentOnlineVid())) {
+                            int dur = mp.getDuration();
+                            int target = (dur > 2000) ? Math.min(startPosMs, dur - 1500) : startPosMs;
+                            if (target > 1000) mp.seekTo(target);
+                            return;
+                        }
+                    } catch (Throwable ignored) {}
+                    MAIN.postDelayed(this, 250L);
+                }
+            };
+            MAIN.postDelayed(seekJob, 300L);
+        }
+    }
+
+    public static int pauseIfSameOnlineVid(final String vid) {
+        if (vid == null || vid.length() != 11 || mp == null) return -1;
+        try {
+            if (!vid.equals(getCurrentOnlineVid())) return -1;
+            int pos = prepared ? Math.max(0, mp.getCurrentPosition()) : 0;
+            if (mp.isPlaying()) mp.pause();
+            notifyUi();
+            return pos;
+        } catch (Throwable ignored) {
+            return -1;
+        }
     }
 
 

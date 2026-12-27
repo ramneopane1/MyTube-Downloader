@@ -486,6 +486,12 @@ public class YouTubeBetaController {
         return false;
     }
 
+    private volatile boolean currentVideoPlaying = false;
+    private volatile int currentVideoPosMs = 0;
+    private volatile boolean manualBgLaunched = false;
+    private volatile boolean autoBgHandedOff = false;
+    private volatile String autoBgVid = "";
+
     private class BetaJsBridge {
         @JavascriptInterface
         public void onPullState(final boolean atTop) {
@@ -508,6 +514,12 @@ public class YouTubeBetaController {
         public void onVideoContext(final String vid, final String title, final String author) {
             mainHandler.post(() -> updateVideoContext(vid, title, author));
         }
+
+        @JavascriptInterface
+        public void onVideoPlayState(final boolean playing, final int posMs) {
+            currentVideoPlaying = playing;
+            if (posMs >= 0) currentVideoPosMs = posMs;
+        }
     }
 
     private void updateVideoContext(String vid, String title, String author) {
@@ -519,6 +531,37 @@ public class YouTubeBetaController {
         if (actionPill != null) {
             actionPill.setVisibility(cleanVid.isEmpty() ? View.GONE : View.VISIBLE);
         }
+        if (cleanVid.isEmpty()) {
+            currentVideoPlaying = false;
+            currentVideoPosMs = 0;
+        } else {
+            ensurePlayStateHookJs();
+        }
+    }
+
+    private void ensurePlayStateHookJs() {
+        if (webView == null) return;
+        final String js = "(function(){"
+            + "if(window.__mtPlayHooked)return;window.__mtPlayHooked=true;"
+            + "function report(){try{"
+            + "var vs=document.querySelectorAll('video'),v=null;"
+            + "for(var i=0;i<vs.length;i++){if(vs[i].readyState>0||!vs[i].paused){v=vs[i];break;}}"
+            + "if(!v&&vs.length)v=vs[0];"
+            + "if(v&&window.MyTubeBeta&&window.MyTubeBeta.onVideoPlayState){"
+            + "var pl=(!v.paused&&!v.ended&&v.readyState>=2);"
+            + "var ms=Math.floor((v.currentTime||0)*1000);"
+            + "window.MyTubeBeta.onVideoPlayState(pl,ms);"
+            + "}"
+            + "}catch(e){}}"
+            + "setInterval(report,450);"
+            + "document.addEventListener('play',report,true);"
+            + "document.addEventListener('pause',report,true);"
+            + "report();"
+            + "})();";
+        try {
+            if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);
+            else webView.loadUrl("javascript:" + js);
+        } catch (Throwable ignored) {}
     }
 
     private void pauseWebViewVideo() {
@@ -536,6 +579,8 @@ public class YouTubeBetaController {
             Toast.makeText(act, "Pehle koi YouTube video kholein", Toast.LENGTH_SHORT).show();
             return;
         }
+        manualBgLaunched = true;
+        autoBgHandedOff = false;
         pauseWebViewVideo();
         int p = getSafeBridgePort();
         if (p > 0) ProAudioPlayer.setYtmBridgePort(act, p);
@@ -885,6 +930,8 @@ public class YouTubeBetaController {
             }
         };
         fullscreenContainer.setBackgroundColor(Color.BLACK);
+        fullscreenContainer.setClipChildren(true);
+        fullscreenContainer.setClipToPadding(true);
         fullscreenContainer.setVisibility(View.GONE);
         root.addView(fullscreenContainer, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -923,33 +970,44 @@ public class YouTubeBetaController {
         final String js = "(function(){"
             + "var s=" + String.format(java.util.Locale.US, "%.3f", scale) + ";"
             + "var f=" + String.format(java.util.Locale.US, "%.3f", fillScale) + ";"
+            + "var st=document.getElementById('__mtZoomStyle');"
+            + "if(s<=1.015){"
+            + "  if(st&&st.parentNode)st.parentNode.removeChild(st);"
+            + "  window.__mtZoomApplied=1.0;"
+            + "  return;"
+            + "}"
             + "var vs=document.querySelectorAll('video');"
             + "var v=null;for(var i=0;i<vs.length;i++){if(vs[i].readyState>0||!vs[i].paused){v=vs[i];break;}}"
-            + "if(!v&&vs.length)v=vs[0];if(!v)return;"
-            + "var p=v.parentElement;if(p){try{p.style.removeProperty('overflow');}catch(e){}}"
-            + "var sw=window.innerWidth||screen.width||1;"
-            + "var sh=window.innerHeight||screen.height||1;"
-            + "var scrAR=Math.max(sw,sh)/Math.max(1,Math.min(sw,sh));"
-            + "var vidAR=(v.videoWidth>0&&v.videoHeight>0)?(v.videoWidth/v.videoHeight):(16/9);"
-            + "var realFill=Math.max(scrAR/vidAR,vidAR/scrAR);"
-            + "if(!isFinite(realFill)||realFill<1.12)realFill=f;"
-            + "if(realFill>2.2)realFill=2.2;"
+            + "if(!v&&vs.length)v=vs[0];"
+            + "var sw=window.innerWidth||screen.width||800;"
+            + "var sh=window.innerHeight||screen.height||400;"
+            + "var scrAR=sw/Math.max(1,sh);"
+            + "var vidAR=(v&&v.videoWidth>0&&v.videoHeight>0)?(v.videoWidth/v.videoHeight):(16/9);"
+            + "var fitW,fitH;"
+            + "if(scrAR>=vidAR){fitH=sh;fitW=sh*vidAR;}else{fitW=sw;fitH=sw/vidAR;}"
+            + "var realFill=Math.max(sw/Math.max(1,fitW),sh/Math.max(1,fitH));"
+            + "if(!isFinite(realFill)||realFill<1.08)realFill=f;"
+            + "if(realFill>2.5)realFill=2.5;"
             + "var target=s;"
-            + "if(s<=1.015){target=1.0;}"
-            + "else if(Math.abs(s-f)<=0.04){target=realFill;}"
+            + "if(Math.abs(s-f)<=0.05){target=realFill;}"
             + "else if(s>f){target=realFill*(s/f);}"
             + "target=Math.max(1.0,Math.min(4.0,target));"
             + "window.__mtZoomApplied=target;"
-            + "if(target<=1.01){"
-            + "  v.style.removeProperty('transition');"
-            + "  v.style.removeProperty('transform-origin');"
-            + "  v.style.removeProperty('transform');"
-            + "  v.style.removeProperty('object-fit');"
-            + "}else{"
-            + "  v.style.setProperty('transition','" + (animate ? "transform 0.16s ease-out" : "none") + "','important');"
-            + "  v.style.setProperty('transform-origin','center center','important');"
-            + "  v.style.setProperty('transform','scale('+target.toFixed(3)+')','important');"
-            + "}"
+            + "var cw=(fitW*target),ch=(fitH*target);"
+            + "var cl=(sw-cw)/2.0,ct=(sh-ch)/2.0;"
+            + "if(!st){st=document.createElement('style');st.id='__mtZoomStyle';(document.head||document.documentElement).appendChild(st);}"
+            + "var css='html,body,#movie_player,.html5-video-player{overflow:hidden !important;}'"
+            + "+'video,.html5-video-player video,video.html5-main-video{'"
+            + "+'position:fixed !important;'"
+            + "+'width:'+cw.toFixed(1)+'px !important;'"
+            + "+'height:'+ch.toFixed(1)+'px !important;'"
+            + "+'left:'+cl.toFixed(1)+'px !important;'"
+            + "+'top:'+ct.toFixed(1)+'px !important;'"
+            + "+'margin:0 !important;max-width:none !important;max-height:none !important;'"
+            + "+'object-fit:cover !important;transform:none !important;'"
+            + "+'" + (animate ? "transition:width 0.14s ease-out,height 0.14s ease-out,left 0.14s ease-out,top 0.14s ease-out !important;" : "transition:none !important;") + "'"
+            + "+'}';"
+            + "st.textContent=css;"
             + "})();";
         try {
             if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);
@@ -998,10 +1056,50 @@ public class YouTubeBetaController {
     }
 
     public void onResume() {
+        manualBgLaunched = false;
         try { if (webView != null) webView.onResume(); } catch (Throwable ignored) {}
+        if (autoBgHandedOff) {
+            final String handedVid = autoBgVid;
+            autoBgHandedOff = false;
+            autoBgVid = "";
+            final int resumeMs = ProAudioPlayer.pauseIfSameOnlineVid(handedVid);
+            if (resumeMs >= 0 && webView != null) {
+                mainHandler.postDelayed(() -> {
+                    if (webView == null) return;
+                    final double sec = resumeMs / 1000.0;
+                    final String js = "(function(){try{"
+                        + "var vs=document.querySelectorAll('video'),v=null;"
+                        + "for(var i=0;i<vs.length;i++){if(vs[i].readyState>0){v=vs[i];break;}}"
+                        + "if(!v&&vs.length)v=vs[0];if(!v)return;"
+                        + "if(" + String.format(java.util.Locale.US, "%.2f", sec) + ">1.0){try{v.currentTime=" + String.format(java.util.Locale.US, "%.2f", sec) + ";}catch(e){}}"
+                        + "var p=v.play();if(p&&p.catch)p.catch(function(){});"
+                        + "}catch(e){}})();";
+                    try {
+                        if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);
+                        else webView.loadUrl("javascript:" + js);
+                    } catch (Throwable ignored) {}
+                }, 260L);
+            }
+        }
     }
 
     public void onPause() {
+        if (!manualBgLaunched && currentVid.length() == 11 && currentVideoPlaying) {
+            autoBgHandedOff = true;
+            autoBgVid = currentVid;
+            pauseWebViewVideo();
+            try {
+                int p = getSafeBridgePort();
+                if (p > 0) ProAudioPlayer.setYtmBridgePort(act, p);
+                ProAudioPlayer.playOnlineBackgroundSilent(
+                    act,
+                    currentVid,
+                    currentTitle.isEmpty() ? "YouTube Audio" : currentTitle,
+                    currentAuthor.isEmpty() ? "YouTube" : currentAuthor,
+                    currentVideoPosMs
+                );
+            } catch (Throwable ignored) {}
+        }
         try { if (webView != null) webView.onPause(); } catch (Throwable ignored) {}
     }
 
