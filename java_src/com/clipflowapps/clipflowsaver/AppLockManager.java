@@ -258,11 +258,49 @@ public class AppLockManager {
         return new String(out);
     }
 
-    private static String hashSecret(String secret, String saltHex) {
+    private static final String PBKDF2_PREFIX = "PBKDF2$";
+    private static final int ALM_PBKDF2_ITERS = 20000;
+
+    private static byte[] almHexToBytes(String h) {
+        if (h == null || (h.length() % 2) != 0) return new byte[0];
+        byte[] out = new byte[h.length() / 2];
+        for (int i = 0; i < out.length; i++) out[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16);
+        return out;
+    }
+
+    private static byte[] almPbkdf2Sha256(String pw, byte[] salt, int iters, int dkLen) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(pw.getBytes("UTF-8"), "HmacSHA256"));
+        int blocks = (dkLen + 31) / 32;
+        byte[] dk = new byte[dkLen], bi = new byte[4];
+        for (int b = 1; b <= blocks; b++) {
+            bi[0] = (byte) (b >>> 24); bi[1] = (byte) (b >>> 16); bi[2] = (byte) (b >>> 8); bi[3] = (byte) b;
+            mac.reset(); mac.update(salt); mac.update(bi);
+            byte[] u = mac.doFinal(), t = java.util.Arrays.copyOf(u, u.length);
+            for (int i = 1; i < iters; i++) {
+                mac.reset(); u = mac.doFinal(u);
+                for (int j = 0; j < t.length; j++) t[j] ^= u[j];
+            }
+            System.arraycopy(t, 0, dk, (b - 1) * 32, Math.min(32, dkLen - (b - 1) * 32));
+        }
+        return dk;
+    }
+
+    private static String hashSecretLegacy(String secret, String saltHex) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            String payload = saltHex + ":" + secret;
-            return bytesToHex(md.digest(payload.getBytes("UTF-8")));
+            return bytesToHex(md.digest((saltHex + ":" + secret).getBytes("UTF-8")));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String hashSecret(String secret, String saltHex) {
+        try {
+            byte[] dk = almPbkdf2Sha256(secret, almHexToBytes(saltHex), ALM_PBKDF2_ITERS, 32);
+            String hex = bytesToHex(dk);
+            java.util.Arrays.fill(dk, (byte) 0);
+            return PBKDF2_PREFIX + ALM_PBKDF2_ITERS + "$" + hex;
         } catch (Throwable t) {
             return "";
         }
@@ -308,6 +346,7 @@ public class AppLockManager {
     }
 
     public static boolean verifyPersonalCredential(Context ctx, String attempt) {
+        long t0 = android.os.SystemClock.elapsedRealtime();
         if (ctx == null || attempt == null || attempt.isEmpty()) return false;
         if (getLockoutRemainingSec(ctx) > 0) return false;
 
@@ -318,26 +357,50 @@ public class AppLockManager {
             return false;
         }
 
-        String candHash = hashSecret(attempt, saltHex);
+        boolean isV2 = savedHash.startsWith(PBKDF2_PREFIX);
+        String candHash = "";
+        if (isV2) {
+            try {
+                String[] parts = savedHash.split("\\$");
+                if (parts.length == 3) {
+                    int iters = Math.max(5000, Math.min(100000, Integer.parseInt(parts[1])));
+                    byte[] dk = almPbkdf2Sha256(attempt, almHexToBytes(saltHex), iters, 32);
+                    candHash = PBKDF2_PREFIX + iters + "$" + bytesToHex(dk);
+                    java.util.Arrays.fill(dk, (byte) 0);
+                }
+            } catch (Throwable ignored) {}
+        } else {
+            candHash = hashSecretLegacy(attempt, saltHex);
+        }
+
         boolean match = false;
         try {
-            match = MessageDigest.isEqual(
-                candHash.getBytes("UTF-8"),
-                savedHash.getBytes("UTF-8")
-            );
+            if (!candHash.isEmpty()) {
+                match = MessageDigest.isEqual(candHash.getBytes("UTF-8"), savedHash.getBytes("UTF-8"));
+            }
         } catch (Throwable ignored) {}
 
+        MyTubeLogger.recordLatency(ctx, "applock_verify", android.os.SystemClock.elapsedRealtime() - t0);
+
         if (match) {
-            sp.edit().putInt(KEY_FAIL_COUNT, 0).putLong(KEY_LOCKOUT_UNTIL, 0L).apply();
+            SharedPreferences.Editor ed = sp.edit().putInt(KEY_FAIL_COUNT, 0).putLong(KEY_LOCKOUT_UNTIL, 0L);
+            if (!isV2) {
+                byte[] newSalt = new byte[16];
+                new SecureRandom().nextBytes(newSalt);
+                String newSaltHex = bytesToHex(newSalt);
+                String newHash = hashSecret(attempt, newSaltHex);
+                if (!newHash.isEmpty()) {
+                    ed.putString(KEY_PERSONAL_SALT, newSaltHex).putString(KEY_PERSONAL_HASH, newHash);
+                }
+            }
+            ed.apply();
             return true;
         }
 
         int fails = sp.getInt(KEY_FAIL_COUNT, 0) + 1;
         if (fails >= MAX_FAIL_ATTEMPTS) {
-            sp.edit()
-                .putInt(KEY_FAIL_COUNT, 0)
-                .putLong(KEY_LOCKOUT_UNTIL, System.currentTimeMillis() + LOCKOUT_DURATION_MS)
-                .apply();
+            sp.edit().putInt(KEY_FAIL_COUNT, 0).putLong(KEY_LOCKOUT_UNTIL, System.currentTimeMillis() + LOCKOUT_DURATION_MS).apply();
+            MyTubeLogger.logWarn(ctx, "applock", "lockout_triggered");
         } else {
             sp.edit().putInt(KEY_FAIL_COUNT, fails).apply();
         }

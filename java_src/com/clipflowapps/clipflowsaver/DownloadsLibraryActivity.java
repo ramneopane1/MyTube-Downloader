@@ -116,6 +116,17 @@ public class DownloadsLibraryActivity extends Activity {
     private int lastActiveDlCount = -1;
     private boolean liveDlTickerOn = false;
     private LinearLayout binBar;
+    private static final int DL_PAGE_SIZE = 60;
+    private int dlVisibleLimit = DL_PAGE_SIZE;
+    private String dlLastStateKey = "";
+    private android.widget.ListView dlListView;
+    private android.widget.BaseAdapter dlAdapter;
+    private LinearLayout dlHeaderBox;
+    private LinearLayout dlFooterBox;
+    private Button dlFooterBtn;
+    private final List<MediaItem> dlFullRows = new ArrayList<>();
+    private final List<MediaItem> dlRows = new ArrayList<>();
+    private Runnable dlSearchDebounce;
     private LinearLayout listLayout;
     private Button binToggleBtn;
     private Button btnDownloading, btnAll, btnVid, btnAud, btnPho, btnPdf;
@@ -260,7 +271,9 @@ public class DownloadsLibraryActivity extends Activity {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 searchQuery = (s != null) ? s.toString().trim() : "";
-                renderList();
+                if (dlSearchDebounce != null) mainHandler.removeCallbacks(dlSearchDebounce);
+                if (searchQuery.isEmpty()) { renderList(); }
+                else { dlSearchDebounce = () -> renderList(); mainHandler.postDelayed(dlSearchDebounce, 160L); }
             }
             @Override public void afterTextChanged(android.text.Editable s) {}
         });
@@ -379,12 +392,61 @@ public class DownloadsLibraryActivity extends Activity {
         binBar.addView(emptyBtn, elp);
         root.addView(binBar);
 
-        ScrollView sv = new ScrollView(this);
-        listLayout = new LinearLayout(this);
-        listLayout.setOrientation(LinearLayout.VERTICAL);
-        listLayout.setPadding(0, dp(10), 0, dp(10));
-        sv.addView(listLayout);
-        root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        dlListView = new android.widget.ListView(this);
+        dlListView.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        dlListView.setDividerHeight(0);
+        dlListView.setPadding(0, dp(10), 0, dp(10));
+        dlListView.setClipToPadding(false);
+
+        dlHeaderBox = new LinearLayout(this);
+        dlHeaderBox.setOrientation(LinearLayout.VERTICAL);
+        dlHeaderBox.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        listLayout = dlHeaderBox;
+        dlListView.addHeaderView(dlHeaderBox, null, false);
+
+        dlFooterBox = new LinearLayout(this);
+        dlFooterBox.setOrientation(LinearLayout.VERTICAL);
+        dlFooterBox.setPadding(0, dp(4), 0, dp(10));
+        dlFooterBox.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dlFooterBtn = makeBtn("Aur Files Dikhao", ThemeSyncManager.getAccentHex(this));
+        dlFooterBtn.setTextSize(12f);
+        dlFooterBtn.setVisibility(View.GONE);
+        dlFooterBtn.setOnClickListener(v -> loadMoreDlRows());
+        dlFooterBox.addView(dlFooterBtn, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(40)));
+        dlListView.addFooterView(dlFooterBox, null, false);
+
+        dlAdapter = new android.widget.BaseAdapter() {
+            @Override public int getCount() { return dlRows.size(); }
+            @Override public Object getItem(int pos) { return dlRows.get(pos); }
+            @Override public long getItemId(int pos) { return pos; }
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                MediaItem it = dlRows.get(pos);
+                LinearLayout card = buildItemRow(it, inBinMode);
+                ThemeSyncManager.rethemeTextTree(card, DownloadsLibraryActivity.this);
+                FrameLayout wrap = (cv instanceof FrameLayout) ? (FrameLayout) cv : new FrameLayout(DownloadsLibraryActivity.this);
+                wrap.removeAllViews();
+                FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                flp.bottomMargin = dp(8);
+                wrap.addView(card, flp);
+                wrap.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                return wrap;
+            }
+        };
+        dlListView.setAdapter(dlAdapter);
+        dlListView.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(android.widget.AbsListView view, int state) {}
+            @Override public void onScroll(android.widget.AbsListView view, int first, int vis, int tot) {
+                if (tot > 0 && (first + vis) >= (tot - 3) && dlVisibleLimit < dlFullRows.size()) {
+                    dlListView.post(() -> loadMoreDlRows());
+                }
+            }
+        });
+        root.addView(dlListView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         multiActionBar = new LinearLayout(this);
         multiActionBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -1170,14 +1232,49 @@ public class DownloadsLibraryActivity extends Activity {
         }
     }
 
+    private void loadMoreDlRows() {
+        if (dlVisibleLimit >= dlFullRows.size()) {
+            if (dlFooterBtn != null) dlFooterBtn.setVisibility(View.GONE);
+            return;
+        }
+        dlVisibleLimit = Math.min(dlFullRows.size(), dlVisibleLimit + DL_PAGE_SIZE);
+        refreshDlPageSlice();
+    }
+
+    private void refreshDlPageSlice() {
+        dlRows.clear();
+        int end = Math.min(dlFullRows.size(), dlVisibleLimit);
+        for (int i = 0; i < end; i++) dlRows.add(dlFullRows.get(i));
+        if (dlFooterBtn != null) {
+            int rem = dlFullRows.size() - end;
+            if (rem > 0) {
+                dlFooterBtn.setText("Aur " + Math.min(DL_PAGE_SIZE, rem) + " files dikhao (" + rem + " baki)");
+                dlFooterBtn.setVisibility(View.VISIBLE);
+            } else {
+                dlFooterBtn.setVisibility(View.GONE);
+            }
+        }
+        if (dlAdapter != null) dlAdapter.notifyDataSetChanged();
+    }
+
     private void renderList() {
-        listLayout.removeAllViews();
+        long _t0 = android.os.SystemClock.elapsedRealtime();
+        if (dlHeaderBox != null) dlHeaderBox.removeAllViews();
         rowCardMap.clear();
         rowChkMap.clear();
         currentDisplayed.clear();
+        dlFullRows.clear();
+
+        String stateKey = (inBinMode ? "bin" : currentTab) + "|" + (searchQuery == null ? "" : searchQuery);
+        boolean resetPage = !stateKey.equals(dlLastStateKey);
+        if (resetPage) {
+            dlLastStateKey = stateKey;
+            dlVisibleLimit = DL_PAGE_SIZE;
+        }
+
         if (inBinMode) {
             currentDisplayed.addAll(binItems);
-            if (listLayout != null) listLayout.post(() -> ThemeSyncManager.rethemeTextTree(listLayout, DownloadsLibraryActivity.this));
+            dlFullRows.addAll(binItems);
             if (binItems.isEmpty()) {
                 if (selectionMode) exitSelectionMode();
                 infoTxt.setText("Recycle Bin khali hai.");
@@ -1187,29 +1284,30 @@ public class DownloadsLibraryActivity extends Activity {
                 empty.setTextSize(13);
                 empty.setGravity(Gravity.CENTER);
                 empty.setPadding(dp(16), dp(48), dp(16), dp(16));
-                listLayout.addView(empty);
+                if (dlHeaderBox != null) dlHeaderBox.addView(empty);
+                refreshDlPageSlice();
                 return;
             }
             infoTxt.setText("Recycle Bin mein " + binItems.size() + " files hain — tap ya long-press karein");
-            for (final MediaItem it : binItems) {
-                listLayout.addView(buildItemRow(it, true));
-            }
+            refreshDlPageSlice();
+            if (resetPage && dlListView != null) dlListView.setSelection(0);
             updateSelectionUi();
+            MyTubeLogger.recordLatency(this, "dl_render", android.os.SystemClock.elapsedRealtime() - _t0);
             return;
         }
 
-        if (TAB_DOWNLOADING.equals(currentTab)) {
+        if (TAB_DOWNLOADING.equals(currentTab) && dlHeaderBox != null) {
             TextView hAct = new TextView(this);
             hAct.setText("ACTIVE DOWNLOADS");
             hAct.setTextColor(ThemeSyncManager.getAccentColor(this));
             hAct.setTextSize(11f);
             hAct.setTypeface(null, android.graphics.Typeface.BOLD);
             hAct.setPadding(dp(2), dp(2), 0, dp(6));
-            listLayout.addView(hAct);
+            dlHeaderBox.addView(hAct);
 
             activeDlContainer = new LinearLayout(this);
             activeDlContainer.setOrientation(LinearLayout.VERTICAL);
-            listLayout.addView(activeDlContainer);
+            dlHeaderBox.addView(activeDlContainer);
             refreshActiveDlContainer();
 
             TextView hDone = new TextView(this);
@@ -1218,10 +1316,12 @@ public class DownloadsLibraryActivity extends Activity {
             hDone.setTextSize(11f);
             hDone.setTypeface(null, android.graphics.Typeface.BOLD);
             hDone.setPadding(dp(2), dp(12), 0, dp(6));
-            listLayout.addView(hDone);
+            dlHeaderBox.addView(hDone);
+            ThemeSyncManager.rethemeTextTree(dlHeaderBox, DownloadsLibraryActivity.this);
         } else {
             activeDlContainer = null;
         }
+
         List<MediaItem> filtered = new ArrayList<>();
         for (MediaItem it : allItems) {
             if (TAB_ALL.equals(currentTab) || TAB_DOWNLOADING.equals(currentTab) || currentTab.equals(it.type)) {
@@ -1240,7 +1340,7 @@ public class DownloadsLibraryActivity extends Activity {
             filtered = qMatched;
         }
         currentDisplayed.addAll(filtered);
-        if (listLayout != null) listLayout.post(() -> ThemeSyncManager.rethemeTextTree(listLayout, DownloadsLibraryActivity.this));
+        dlFullRows.addAll(filtered);
 
         if (filtered.isEmpty()) {
             if (selectionMode) exitSelectionMode();
@@ -1251,15 +1351,16 @@ public class DownloadsLibraryActivity extends Activity {
             empty.setTextSize(13);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(16), dp(48), dp(16), dp(16));
-            listLayout.addView(empty);
+            if (dlHeaderBox != null) dlHeaderBox.addView(empty);
+            refreshDlPageSlice();
             return;
         }
 
         infoTxt.setText("Total " + filtered.size() + " files mili — multi-select ke liye 'Select' ya long-press karein");
-        for (final MediaItem it : filtered) {
-            listLayout.addView(buildItemRow(it, false));
-        }
+        refreshDlPageSlice();
+        if (resetPage && dlListView != null) dlListView.setSelection(0);
         updateSelectionUi();
+        MyTubeLogger.recordLatency(this, "dl_render", android.os.SystemClock.elapsedRealtime() - _t0);
     }
 
     private String formatSize(long bytes) {

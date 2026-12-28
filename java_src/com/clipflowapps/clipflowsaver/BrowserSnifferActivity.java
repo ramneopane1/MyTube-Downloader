@@ -682,6 +682,7 @@ public class BrowserSnifferActivity extends Activity {
 
             @Override public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
+                MyTubeLogger.logWarn(BrowserSnifferActivity.this, "ssl_block", error != null ? String.valueOf(error.getPrimaryError()) : "unknown");
                 runOnUiThread(new Runnable() {
                     @Override public void run() { Toast.makeText(BrowserSnifferActivity.this, "Unsafe SSL site block kar di gayi!", Toast.LENGTH_SHORT).show(); }
                 });
@@ -1536,20 +1537,14 @@ else if (kind == null && cloudMode) {
             CookieManager cm = CookieManager.getInstance();
             String ck = cm.getCookie(pageUrl);
             if (ck == null || ck.trim().isEmpty()) return;
-            ctx.getApplicationContext()
-                .getSharedPreferences(CLOUD_COOKIE_PREF, android.content.Context.MODE_PRIVATE)
-                .edit()
-                .putString(bd, ck.trim())
-                .apply();
+            SecureStorageHelper.putSecretString(ctx, CLOUD_COOKIE_PREF, bd, ck.trim());
         } catch (Throwable ignored) {}
     }
 
     public static String getSavedCloudCookieForDomain(android.content.Context ctx, String baseDomain) {
         if (ctx == null || baseDomain == null || baseDomain.isEmpty()) return "";
         try {
-            return ctx.getApplicationContext()
-                .getSharedPreferences(CLOUD_COOKIE_PREF, android.content.Context.MODE_PRIVATE)
-                .getString(baseDomain.toLowerCase(Locale.US), "");
+            return SecureStorageHelper.getSecretString(ctx, CLOUD_COOKIE_PREF, baseDomain.toLowerCase(Locale.US));
         } catch (Throwable ignored) {
             return "";
         }

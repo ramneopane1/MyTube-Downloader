@@ -549,6 +549,12 @@ public class SecuritySettingsActivity extends Activity {
             }
         });
         actCard.addView(btnSys);
+        MyTubeLogger.installUncaughtHandler(this);
+        Button btnDiag = makeActionBtn("Diagnostics & P95 Latency Logs", "#262C38", "#3D4659");
+        btnDiag.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { MyTubeLogger.showDiagnosticsDialog(SecuritySettingsActivity.this); }
+        });
+        actCard.addView(btnDiag);
         body.addView(actCard);
 
         // 7. Short Note Card

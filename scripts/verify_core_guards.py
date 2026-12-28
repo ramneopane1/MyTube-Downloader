@@ -43,8 +43,50 @@ for needle, desc in [
 ]:
     if needle not in aum: errors.append(f"[AutoUpdateManager] {desc}")
 
+# === v29.2 SECURITY / TLS / CRYPTO / LOGGER REGRESSION GUARDS ===
+mp_path = os.path.join(REPO, "main.py")
+if os.path.exists(mp_path):
+    mp_txt = open(mp_path, encoding="utf-8").read()
+    for bad, msg in [
+        ("verify=False", "main.py contains insecure verify=False"),
+        ("_create_unverified_context", "main.py contains _create_unverified_context TLS bypass"),
+    ]:
+        if bad in mp_txt:
+            errors.append(f"[TLS] {msg}")
+
+alm_txt = read_f("AppLockManager.java")
+for need, msg in [
+    ("almPbkdf2Sha256", "AppLockManager PBKDF2 hashing missing"),
+    ("MessageDigest.isEqual", "AppLockManager constant-time compare missing"),
+]:
+    if need not in alm_txt:
+        errors.append(f"[AppLockManager] {msg}")
+
+pla_txt = read_f("PrivateLockerActivity.java")
+for need, msg in [
+    ("pbkdf2HmacSha256", "PrivateLocker PBKDF2 missing"),
+    ("VAULT_MAGIC_V3", "PrivateLocker MTV3 Encrypt-then-MAC missing"),
+]:
+    if need not in pla_txt:
+        errors.append(f"[PrivateLockerActivity] {msg}")
+
+bsa_txt = read_f("BrowserSnifferActivity.java")
+for need, msg in [
+    ("handler.cancel()", "BrowserSniffer SSL error cancel missing"),
+    ("SecureStorageHelper.putSecretString(ctx, CLOUD_COOKIE_PREF", "BrowserSniffer cloud cookies not encrypted"),
+]:
+    if need not in bsa_txt:
+        errors.append(f"[BrowserSnifferActivity] {msg}")
+
+for req_j in ("SecureStorageHelper.java", "MyTubeLogger.java"):
+    jp = os.path.join(JD, req_j)
+    if not os.path.exists(jp):
+        errors.append(f"[Missing] {req_j}")
+    elif "this::" in open(jp, encoding="utf-8").read():
+        errors.append(f"[Compat] {req_j} contains unsupported this::")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v15.3 core playback & in-app updater guards verified OK!")
+print("[PASS] All v29.2 core playback, updater, TLS, crypto & logger guards verified OK!")

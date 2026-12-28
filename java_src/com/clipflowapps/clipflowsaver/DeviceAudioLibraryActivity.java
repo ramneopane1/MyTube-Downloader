@@ -411,10 +411,14 @@ public class DeviceAudioLibraryActivity extends Activity {
         etSearch.setSingleLine(true);
         etSearch.setBackground(null);
         etSearch.addTextChangedListener(new TextWatcher() {
+            private final android.os.Handler _debH = new android.os.Handler(android.os.Looper.getMainLooper());
+            private Runnable _debR;
             @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
             @Override public void onTextChanged(CharSequence s, int st, int b, int c) {
                 searchQuery = s != null ? s.toString().trim() : "";
-                rebuildFilteredData();
+                if (_debR != null) _debH.removeCallbacks(_debR);
+                if (searchQuery.isEmpty()) { rebuildFilteredData(); }
+                else { _debR = () -> rebuildFilteredData(); _debH.postDelayed(_debR, 160L); }
             }
             @Override public void afterTextChanged(Editable s) {}
         });

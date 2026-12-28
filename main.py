@@ -73,16 +73,14 @@ def _prewarm_ytdlp_v179():
 _fyt_th.Thread(target=_prewarm_ytdlp_v179, daemon=True).start()
 # === END FAST_YT_ENGINE_V179 ===
 
-import ssl as _ssl_v80
-try:
-    _ssl_v80._create_default_https_context = _ssl_v80._create_unverified_context
-except Exception:
-    pass
-
 import os, re, ssl, glob, json, time, shutil, threading, subprocess, urllib.request, certifi
 from concurrent.futures import ThreadPoolExecutor
 os.environ["SSL_CERT_FILE"] = certifi.where()
 os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
+try:
+    ssl._create_default_https_context = lambda *a, **kw: ssl.create_default_context(cafile=certifi.where())
+except Exception:
+    pass
 
 import yt_dlp
 from kivy.app import App
@@ -2002,6 +2000,41 @@ def write_instagram_cookiefile():
         return None
 
 
+_MT_CB_STATE = {}
+_MT_CB_LOCK = threading.Lock()
+
+def _mt_cb_allow(url_str):
+    try:
+        from urllib.parse import urlsplit as _cb_us
+        host = (_cb_us(str(url_str or "")).hostname or "").lower()
+        if not host:
+            return True
+        now = time.time()
+        with _MT_CB_LOCK:
+            st = _MT_CB_STATE.get(host)
+            if st and now < st[1]:
+                return False
+    except Exception:
+        pass
+    return True
+
+def _mt_cb_record(url_str, ok):
+    try:
+        from urllib.parse import urlsplit as _cb_us
+        host = (_cb_us(str(url_str or "")).hostname or "").lower()
+        if not host:
+            return
+        now = time.time()
+        with _MT_CB_LOCK:
+            if ok:
+                _MT_CB_STATE.pop(host, None)
+            else:
+                cnt, _until = _MT_CB_STATE.get(host, (0, 0.0))
+                cnt += 1
+                _MT_CB_STATE[host] = (0, now + 45.0) if cnt >= 3 else (cnt, 0.0)
+    except Exception:
+        pass
+
 def _mt_ca_bundle_path():
     try:
         import certifi as _cf_mt
@@ -2073,6 +2106,8 @@ def urlopen_media_safe(url_or_req, *args, **kwargs):
                 pass
     if any(d in low for d in ("rapidcdn", "snapsave")) and "referer" not in hdrs:
         req.add_header("Referer", "https://snapsave.app/")
+    if not args and "timeout" not in kwargs:
+        kwargs["timeout"] = 12
     return _ur_m.urlopen(req, *args, **kwargs)
 
 
@@ -2197,10 +2232,14 @@ def _extract_instagram_fallback_v174(url):
         return default
 
     def _http_fetch(target_u, headers, data=None, timeout=6):
+        if not _mt_cb_allow(target_u):
+            return ""
         try:
             req = _ur174.Request(target_u, data=data, headers=headers)
             with _ur174.urlopen(req, timeout=timeout, context=ctx) as resp:
-                return resp.read(2500000).decode("utf-8", errors="ignore")
+                txt = resp.read(2500000).decode("utf-8", errors="ignore")
+                _mt_cb_record(target_u, True)
+                return txt
         except Exception:
             pass
         try:
@@ -2211,9 +2250,12 @@ def _extract_instagram_fallback_v174(url):
             else:
                 r = _rq174.get(target_u, headers=headers, timeout=timeout, verify=_ca)
             if r.status_code == 200 and r.text:
+                _mt_cb_record(target_u, True)
                 return r.text[:2500000]
+            if r.status_code >= 500:
+                _mt_cb_record(target_u, False)
         except Exception:
-            pass
+            _mt_cb_record(target_u, False)
         return ""
 
     found_vid = []
@@ -2869,7 +2911,7 @@ def _extract_ig_via_snapsave_v86(target_url, shortcode=""):
             kind_seg = "reel" if any(k in clean_u.lower() for k in ("/reel/", "/reels/")) else "p"
             clean_u = f"https://www.instagram.com/{kind_seg}/{shortcode}/"
 
-        ctx = ssl._create_unverified_context()
+        ctx = _mt_verified_ssl_ctx()
         ua = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         body = urllib.parse.urlencode({"url": clean_u}).encode("utf-8")
         req = urllib.request.Request(
@@ -3025,7 +3067,7 @@ def _fmt_size_v84(n):
 def _probe_media_size_v84(url, headers=None, fast_only=False):
     try:
         import ssl, urllib.request
-        ssl_ctx = ssl._create_unverified_context()
+        ssl_ctx = _mt_verified_ssl_ctx()
         u_low = str(url or "").lower()
         is_ext_cdn = any(d in u_low for d in ("rapidcdn", "snapsave", "snapcdn"))
         hdrs = {
@@ -3118,7 +3160,7 @@ def extract_instagram_photos(url):
         if "instagram.com" not in low and "instagr.am" not in low:
             return []
 
-        ssl_ctx = ssl._create_unverified_context()
+        ssl_ctx = _mt_verified_ssl_ctx()
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -4854,12 +4896,12 @@ def _start_ytm_socket_bridge():
         return _YTM_SOCK_PORT
     try:
         import os, re as _re, ssl, socket, hashlib, random, threading, subprocess as _sp, concurrent.futures as _cf, json, time, uuid, shutil, tempfile, urllib.parse, urllib.request
-        _SSL_CTX = ssl._create_unverified_context()
+        _SSL_CTX = _mt_verified_ssl_ctx()
         _YTDLP_CDIR = os.path.join(tempfile.gettempdir(), "ytdlp_cache")
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.1"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.2"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4883,7 +4925,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.1")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.2")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -5319,7 +5361,7 @@ def _start_ytm_socket_bridge():
             cached = _YTM_SUGGEST_CACHE_V186.get(kl)
             if cached and now < cached[1]:
                 return cached[0]
-            ctx = _ssl186._create_unverified_context()
+            ctx = _mt_verified_ssl_ctx()
             enc = _up186.quote(qk)
             ua = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
             out = []
@@ -8768,7 +8810,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v29.1"
+        self.title = "MyTube Downloader v29.2"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8791,7 +8833,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.1", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.2", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8963,7 +9005,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v29.1", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v29.2", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9545,7 +9587,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.1"
+                ver_s = "v29.2"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9722,7 +9764,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.1"
+                ver_s = "v29.2"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
