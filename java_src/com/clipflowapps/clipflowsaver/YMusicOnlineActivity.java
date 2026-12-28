@@ -2491,11 +2491,11 @@ public class YMusicOnlineActivity extends Activity {
             }
         }
         if (!showedDisk && !fromPull) {
-            setPageLoadingUi(page, true);
             page.tvEmpty.setVisibility(View.GONE);
             page.items.clear();
             updateShowMoreFooter(page);
             page.adapter.notifyDataSetChanged();
+            setPageLoadingUi(page, true);
         }
         final boolean hasInstant = showedDisk || fromPull;
         final int port = resolveLiveBridgePort();
@@ -2582,11 +2582,11 @@ public class YMusicOnlineActivity extends Activity {
             }
         }
         if (!showedDiskCache && !fromPull) {
-            setPageLoadingUi(page, true);
             page.tvEmpty.setVisibility(View.GONE);
             page.items.clear();
             updateShowMoreFooter(page);
             page.adapter.notifyDataSetChanged();
+            setPageLoadingUi(page, true);
         }
 
         final boolean hasInstantUi = showedDiskCache || fromPull;
@@ -2757,9 +2757,12 @@ public class YMusicOnlineActivity extends Activity {
         return box;
     }
 
+    private final java.util.HashSet<TabPage> loadingPagesSet = new java.util.HashSet<>();
+
     private void setPageLoadingUi(TabPage page, boolean show) {
         if (page == null) return;
         if (!show) {
+            loadingPagesSet.remove(page);
             if (page.spinner != null) page.spinner.setVisibility(View.GONE);
             if (page.skeletonOverlay != null) {
                 try {
@@ -2802,6 +2805,7 @@ public class YMusicOnlineActivity extends Activity {
                 pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
                 pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
                 page.skeletonOverlay.setTag(pulse);
+                loadingPagesSet.add(page);
                 pulse.start();
             } catch (Throwable ignored) {}
         } else if (page.spinner != null) {
@@ -4162,6 +4166,8 @@ public class YMusicOnlineActivity extends Activity {
     protected void onDestroy() { dismissSuggestPopup();
         if (ytBetaCtrl != null) { ytBetaCtrl.onDestroy(); super.onDestroy(); return; }
         tickerRunning = false;
+        for (TabPage _lp : new ArrayList<>(loadingPagesSet)) setPageLoadingUi(_lp, false);
+        loadingPagesSet.clear();
         mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

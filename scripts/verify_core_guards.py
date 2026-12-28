@@ -205,8 +205,31 @@ if os.path.exists(byml_path):
     if "network_security_config.xml" not in byml_txt:
         errors.append("[v29.6 CI] build.yml missing network_security_config.xml enforcement")
 
+# === v29.7 DYNAMIC ISLAND PAUSE/PLAY FIX / YMO SKELETON ORDER / LIST SCROLL GUARDS ===
+mps_txt = read_f("MediaPlaybackService.java")
+for need, msg in [
+    ("NOTIF_ID = 4201", "MediaPlaybackService NOTIF_ID must match ProAudioPlayer (4201) to prevent Dynamic Island duplicate collapse"),
+    ("pauseWithGrace(", "MediaPlaybackService missing pauseWithGrace() to keep Dynamic Island open on pause/play"),
+    ("STOP_FOREGROUND_DETACH", "MediaPlaybackService missing STOP_FOREGROUND_DETACH after pause grace"),
+]:
+    if need not in mps_txt:
+        errors.append(f"[v29.7 MediaIsland] {msg}")
+
+if "MediaPlaybackService.pauseWithGrace(" not in pap:
+    errors.append("[v29.7 MediaIsland] ProAudioPlayer not using pauseWithGrace() on pause")
+
+if "loadingPagesSet" not in ymo_txt:
+    errors.append("[v29.7 YMusicOnline] skeleton animator cleanup tracking missing")
+
+if "staLoadMoreQueued" not in sta_txt:
+    errors.append("[v29.7 StudioTools] onScroll pagination single-flight guard missing")
+
+dla_txt = read_f("DownloadsLibraryActivity.java")
+if "dlLoadMoreQueued" not in dla_txt:
+    errors.append("[v29.7 DownloadsLibrary] onScroll pagination single-flight guard missing")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.6 perf, Studio ListView, NetworkSec, WebView lockdown, onTrimMemory & vault guards verified OK!")
+print("[PASS] All v29.7 Dynamic Island, YMusic skeleton, pagination & security guards verified OK!")

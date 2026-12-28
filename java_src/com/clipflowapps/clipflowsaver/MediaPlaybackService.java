@@ -9,24 +9,58 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 
 public class MediaPlaybackService extends Service {
-    public static final int NOTIF_ID = 9401;
+    // Unified with ProAudioPlayer.NOTIF_ID (4201) so HyperOS Dynamic Island never sees duplicate IDs
+    public static final int NOTIF_ID = 4201;
     private static final String FALLBACK_CH_ID = "mytube_media_v95";
     public static final String ACTION_START_OR_UPDATE = "com.clipflowapps.clipflowsaver.MPS_START";
     public static final String ACTION_STOP = "com.clipflowapps.clipflowsaver.MPS_STOP";
+    private static final long PAUSE_GRACE_MS = 20000L;
 
+    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    private static volatile MediaPlaybackService sInstance = null;
     private static volatile Notification sLastNotif = null;
     private static volatile boolean sRunning = false;
     private static volatile boolean sWantForeground = false;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
+    private static final Runnable sPauseDetachTask = new Runnable() {
+        @Override
+        public void run() {
+            if (sWantForeground) return;
+            MediaPlaybackService svc = sInstance;
+            if (svc != null) {
+                svc.releaseLocks();
+                try {
+                    if (Build.VERSION.SDK_INT >= 24) {
+                        svc.stopForeground(STOP_FOREGROUND_DETACH);
+                    } else {
+                        svc.stopForeground(false);
+                    }
+                } catch (Throwable ignored) {}
+                sRunning = false;
+                try { svc.stopSelf(); } catch (Throwable ignored) {}
+            } else {
+                sRunning = false;
+            }
+        }
+    };
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        sInstance = this;
     }
 
     private Notification buildFallbackNotification() {
@@ -113,44 +147,109 @@ public class MediaPlaybackService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        sInstance = this;
         String action = (intent != null) ? intent.getAction() : null;
-        enterForegroundSafe(sLastNotif);
-        if (ACTION_STOP.equals(action) || !sWantForeground) {
+        if (ACTION_STOP.equals(action)) {
+            sMain.removeCallbacks(sPauseDetachTask);
+            if (!sRunning) enterForegroundSafe(sLastNotif);
             releaseLocks();
             sRunning = false;
-            try { stopForeground(true); } catch (Throwable ignored) {}
+            try {
+                if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+                else stopForeground(true);
+            } catch (Throwable ignored) {}
             stopSelf(startId);
             return START_NOT_STICKY;
         }
+        enterForegroundSafe(sLastNotif);
+        if (!sWantForeground) {
+            releaseLocks();
+            sMain.removeCallbacks(sPauseDetachTask);
+            sMain.postDelayed(sPauseDetachTask, PAUSE_GRACE_MS);
+            return START_NOT_STICKY;
+        }
+        sMain.removeCallbacks(sPauseDetachTask);
         acquireLocks();
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
+        sMain.removeCallbacks(sPauseDetachTask);
         releaseLocks();
         sRunning = false;
+        if (sInstance == this) sInstance = null;
         super.onDestroy();
+    }
+
+    public static boolean isRunning() {
+        return sRunning && sInstance != null;
+    }
+
+    private static void postNotifInPlace(Context ctx, Notification notif) {
+        if (ctx == null || notif == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getApplicationContext().getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(NOTIF_ID, notif);
+        } catch (Throwable ignored) {}
     }
 
     public static void startOrUpdate(Context ctx, Notification notif) {
         if (ctx == null || notif == null) return;
         sLastNotif = notif;
         sWantForeground = true;
+        sMain.removeCallbacks(sPauseDetachTask);
+        MediaPlaybackService svc = sInstance;
+        if (sRunning && svc != null) {
+            svc.acquireLocks();
+            postNotifInPlace(ctx, notif);
+            return;
+        }
         try {
             Intent it = new Intent(ctx.getApplicationContext(), MediaPlaybackService.class);
             it.setAction(ACTION_START_OR_UPDATE);
-            if (!sRunning && Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 26) {
                 ctx.getApplicationContext().startForegroundService(it);
             } else {
                 ctx.getApplicationContext().startService(it);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            postNotifInPlace(ctx, notif);
+        }
+    }
+
+    public static void pauseWithGrace(Context ctx, Notification notif) {
+        if (ctx == null) return;
+        if (notif != null) {
+            sLastNotif = notif;
+            postNotifInPlace(ctx, notif);
+        }
+        sWantForeground = false;
+        sMain.removeCallbacks(sPauseDetachTask);
+        MediaPlaybackService svc = sInstance;
+        if (sRunning && svc != null) {
+            svc.releaseLocks();
+            sMain.postDelayed(sPauseDetachTask, PAUSE_GRACE_MS);
+        }
     }
 
     public static void stop(Context ctx) {
         if (ctx == null) return;
         sWantForeground = false;
+        sMain.removeCallbacks(sPauseDetachTask);
+        final MediaPlaybackService svc = sInstance;
+        if (svc != null) {
+            sMain.post(() -> {
+                try {
+                    svc.releaseLocks();
+                    if (Build.VERSION.SDK_INT >= 24) svc.stopForeground(STOP_FOREGROUND_REMOVE);
+                    else svc.stopForeground(true);
+                } catch (Throwable ignored) {}
+                sRunning = false;
+                try { svc.stopSelf(); } catch (Throwable ignored) {}
+            });
+            return;
+        }
         if (!sRunning) return;
         try {
             Intent it = new Intent(ctx.getApplicationContext(), MediaPlaybackService.class);

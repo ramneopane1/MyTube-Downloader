@@ -309,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "29.6";
+            String curVer = "29.7";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -1987,7 +1987,7 @@ public class ProAudioPlayer {
                 syncSessionState();
                 updateNotif();
                 MAIN.postDelayed(() -> {
-                    if (mp != null) { syncSessionState(); updateNotif(); }
+                    if (mp != null) { syncSessionState(); }
                 }, 450);
                 notifyUi();
             } else if (ch == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
@@ -3094,7 +3094,7 @@ public class ProAudioPlayer {
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, pos, playing ? speedVal : 0f)
                 .build();
             mediaSession.setPlaybackState(ps);
-            mediaSession.setActive(true);
+            if (!mediaSession.isActive()) mediaSession.setActive(true);
         } catch (Throwable ignored) {}
     }
 
@@ -3603,7 +3603,7 @@ public class ProAudioPlayer {
                 updateNotif();
                 notifyUi();
                 MAIN.postDelayed(() -> {
-                    if (sUserPausedFlag) { syncSessionStateForced(false); updateNotif(); }
+                    if (sUserPausedFlag) { syncSessionStateForced(false); }
                 }, 160L);
             } else {
                 sUserPausedFlag = false;
@@ -3788,9 +3788,8 @@ public class ProAudioPlayer {
                     .setShowActionsInCompactView(0, 1, 2));
             }
             Notification _builtNotif = nb.build();
-            nm.notify(NOTIF_ID, _builtNotif);
             if (playing) MediaPlaybackService.startOrUpdate(appCtx, _builtNotif);
-            else MediaPlaybackService.stop(appCtx);
+            else MediaPlaybackService.pauseWithGrace(appCtx, _builtNotif);
         } catch (Throwable ignored) {}
     }
 

@@ -272,6 +272,7 @@ public class StudioToolsActivity extends Activity {
     private TextView descTv, countTv;
     private static final int STA_PAGE_SIZE = 60;
     private int staVisibleLimit = STA_PAGE_SIZE;
+    private boolean staLoadMoreQueued = false;
     private String staLastStateKey = "";
     private android.widget.ListView staListView;
     private android.widget.BaseAdapter staAdapter;
@@ -456,8 +457,9 @@ public class StudioToolsActivity extends Activity {
         staListView.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(android.widget.AbsListView view, int state) {}
             @Override public void onScroll(android.widget.AbsListView view, int first, int vis, int tot) {
-                if (tot > 0 && (first + vis) >= (tot - 3) && staVisibleLimit < staFullShown.size()) {
-                    staListView.post(() -> loadMoreStaRows());
+                if (!staLoadMoreQueued && tot > 0 && (first + vis) >= (tot - 3) && staVisibleLimit < staFullShown.size()) {
+                    staLoadMoreQueued = true;
+                    staListView.post(() -> { staLoadMoreQueued = false; loadMoreStaRows(); });
                 }
             }
         });

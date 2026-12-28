@@ -119,6 +119,7 @@ public class DownloadsLibraryActivity extends Activity {
     private static final int DL_PAGE_SIZE = 60;
     private int dlVisibleLimit = DL_PAGE_SIZE;
     private String dlLastStateKey = "";
+    private boolean dlLoadMoreQueued = false;
     private android.widget.ListView dlListView;
     private android.widget.BaseAdapter dlAdapter;
     private LinearLayout dlHeaderBox;
@@ -441,8 +442,9 @@ public class DownloadsLibraryActivity extends Activity {
         dlListView.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(android.widget.AbsListView view, int state) {}
             @Override public void onScroll(android.widget.AbsListView view, int first, int vis, int tot) {
-                if (tot > 0 && (first + vis) >= (tot - 3) && dlVisibleLimit < dlFullRows.size()) {
-                    dlListView.post(() -> loadMoreDlRows());
+                if (!dlLoadMoreQueued && (tot > 0 && (first + vis) >= (tot - 3) && dlVisibleLimit < dlFullRows.size())) {
+                    dlLoadMoreQueued = true;
+                    dlListView.post(() -> { dlLoadMoreQueued = false; loadMoreDlRows(); });
                 }
             }
         });
@@ -552,9 +554,7 @@ public class DownloadsLibraryActivity extends Activity {
             selectedPaths.clear();
             for (MediaItem m : currentDisplayed) selectedPaths.add(m.file.getAbsolutePath());
         }
-        for (MediaItem m : currentDisplayed) {
-            refreshSingleDlRowVisual(m.file.getAbsolutePath());
-        }
+        if (dlAdapter != null) dlAdapter.notifyDataSetChanged();
         updateSelectionUi();
     }
 
