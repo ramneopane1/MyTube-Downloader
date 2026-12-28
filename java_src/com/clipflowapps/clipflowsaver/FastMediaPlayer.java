@@ -898,6 +898,7 @@ public class FastMediaPlayer {
                 c.setInstanceFollowRedirects(false);
                 c.setConnectTimeout(4000);
                 c.setReadTimeout((target.contains("127.0.0.1") || target.contains("localhost")) ? 18000 : 10000);
+            if (target.contains("127.0.0.1") || target.contains("localhost")) ProAudioPlayer.attachBridgeToken(c);
                 if (userAgent != null && !userAgent.isEmpty()) {
                     c.setRequestProperty("User-Agent", userAgent);
                 }

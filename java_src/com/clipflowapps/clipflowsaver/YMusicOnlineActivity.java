@@ -394,6 +394,7 @@ public class YMusicOnlineActivity extends Activity {
                 if (pBridge > 0) {
                     try {
                         c = (HttpURLConnection) new URL("http://127.0.0.1:" + pBridge + "/suggest?q=" + enc).openConnection();
+                        ProAudioPlayer.attachBridgeToken(c);
                         c.setConnectTimeout(2000);
                         c.setReadTimeout(3500);
                         if (c.getResponseCode() == 200) {
@@ -695,6 +696,7 @@ public class YMusicOnlineActivity extends Activity {
             try {
                 String enc = URLEncoder.encode("New Music Videos official Bollywood 2026", "UTF-8");
                 HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/search?q=" + enc).openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(5000);
                 c.setReadTimeout(12000);
                 if (c.getResponseCode() == 200) {
@@ -826,6 +828,7 @@ public class YMusicOnlineActivity extends Activity {
                     + URLEncoder.encode(plCard.playlistId != null ? plCard.playlistId : "", "UTF-8")
                     + "&q=" + URLEncoder.encode(plCard.sectionQuery != null ? plCard.sectionQuery : plCard.title, "UTF-8");
                 c = (HttpURLConnection) new URL(urlStr).openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(18000);
                 if (c.getResponseCode() == 200) {
@@ -1567,6 +1570,7 @@ public class YMusicOnlineActivity extends Activity {
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/prewarm?ids=" + idsCsv).openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(3000);
                 c.setReadTimeout(4000);
                 c.getResponseCode();
@@ -1584,6 +1588,7 @@ public class YMusicOnlineActivity extends Activity {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(urlStr).openConnection();
+            if (urlStr != null && urlStr.startsWith("http://127.0.0.1:")) ProAudioPlayer.attachBridgeToken(c);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setConnectTimeout(5000);
@@ -2399,6 +2404,7 @@ public class YMusicOnlineActivity extends Activity {
                 String urlStr = "http://127.0.0.1:" + port + "/more?cid=" + URLEncoder.encode(cidSnapshot, "UTF-8")
                     + "&last_id=" + lastVid + "&q=" + URLEncoder.encode(seedQSnapshot, "UTF-8");
                 c = (HttpURLConnection) new URL(urlStr).openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(18000);
                 if (c.getResponseCode() == 200) {
@@ -2496,6 +2502,7 @@ public class YMusicOnlineActivity extends Activity {
             try {
                 URL u = new URL("http://127.0.0.1:" + port + "/yt_browse?type=" + btype + (forceRefresh ? ("&force=1&rev=" + rev) : ""));
                 c = (HttpURLConnection) u.openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(18000);
                 if (c.getResponseCode() == 200) {
@@ -2612,6 +2619,7 @@ public class YMusicOnlineActivity extends Activity {
                 String enc = URLEncoder.encode(query, "UTF-8");
                 String urlStr = "http://127.0.0.1:" + port + "/search?q=" + enc + (forceRefresh ? ("&refresh=1&rev=" + rev) : "");
                 c = (HttpURLConnection) new URL(urlStr).openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(18000);
                 if (c.getResponseCode() == 200) {

@@ -137,8 +137,38 @@ if os.path.exists(byml_path):
         if need not in byml_txt:
             errors.append(f"[CI Gate] {msg}")
 
+# === v29.5 BRIDGE TOKEN / ENCRYPTED CACHE AUTH / IG COOKIE WIPE / RELEASE SHA-256 GUARDS ===
+if os.path.exists(mp_path):
+    for need, msg in [
+        ("_YTM_BRIDGE_TOKEN", "main.py localhost bridge token missing"),
+        ("hmac.compare_digest", "main.py constant-time bridge token verify missing"),
+        ("wipe_instagram_cookiefile", "main.py IG temp cookiefile auto-wipe missing"),
+        ("yt_auth_v124.enc", "main.py encrypted yt_auth Keystore storage missing"),
+    ]:
+        if need not in mp_txt:
+            errors.append(f"[v29.5 main.py] {msg}")
+
+for need, msg in [
+    ("setYtmBridgeToken(", "ProAudioPlayer bridge token setter missing"),
+    ("attachBridgeToken(", "ProAudioPlayer bridge token header helper missing"),
+    ("bridgeTokenParam(", "ProAudioPlayer bridge token query helper missing"),
+]:
+    if need not in pap:
+        errors.append(f"[v29.5 ProAudioPlayer] {msg}")
+
+for need, msg in [
+    ("computeFileSha256(", "AutoUpdateManager SHA-256 file hasher missing"),
+    ("fetchExpectedReleaseSha256(", "AutoUpdateManager release SHA-256 fetcher missing"),
+]:
+    if need not in aum:
+        errors.append(f"[v29.5 AutoUpdateManager] {msg}")
+
+if os.path.exists(byml_path):
+    if ".sha256" not in byml_txt or "sha256sum" not in byml_txt:
+        errors.append("[v29.5 CI] build.yml missing release .sha256 checksum generation/upload")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.4 core, security, updater, skeleton, debounce & CI gate guards verified OK!")
+print("[PASS] All v29.5 security, bridge-auth, encrypted-cache, SHA-256 updater & CI guards verified OK!")

@@ -87,6 +87,7 @@ public class YMusicDownloadSheet {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(urlStr).openConnection();
+            if (urlStr != null && urlStr.startsWith("http://127.0.0.1:")) ProAudioPlayer.attachBridgeToken(c);
             c.setRequestMethod("GET");
             c.setConnectTimeout(5000);
             c.setReadTimeout(readTimeoutMs);

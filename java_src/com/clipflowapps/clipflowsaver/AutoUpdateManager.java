@@ -173,7 +173,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "29.4";
+        return "29.5";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -845,6 +845,19 @@ public class AutoUpdateManager {
                 if (!tmpApk.equals(finalApk) && finalApk.exists()) finalApk.delete();
                 if (!tmpApk.renameTo(finalApk)) { try (InputStream ci = new java.io.FileInputStream(tmpApk); FileOutputStream co = new FileOutputStream(finalApk)) { byte[] b = new byte[65536]; int n; while ((n = ci.read(b)) > 0) co.write(b, 0, n); } tmpApk.delete(); }
                 if (!finalApk.exists() || finalApk.length() < 5000000L) throw new Exception("APK file incomplete");
+                long _shaT0 = android.os.SystemClock.elapsedRealtime();
+                String expSha = fetchExpectedReleaseSha256(apkUrl);
+                if (expSha != null && expSha.length() == 64) {
+                    String actSha = computeFileSha256(finalApk);
+                    boolean shaOk = !actSha.isEmpty() && java.security.MessageDigest.isEqual(
+                        expSha.getBytes("UTF-8"), actSha.getBytes("UTF-8"));
+                    MyTubeLogger.recordLatency(appCtx, "updater_sha256", android.os.SystemClock.elapsedRealtime() - _shaT0);
+                    if (!shaOk) {
+                        try { finalApk.delete(); } catch (Throwable ignored) {}
+                        MyTubeLogger.logError(appCtx, "updater_sha256", "checksum_mismatch");
+                        throw new Exception("APK checksum mismatch (corrupt download)");
+                    }
+                }
                 sDownloadedTag = tag;
                 sDownloading = false;
                 MAIN.post(() -> triggerInstallFromPopup(act, finalApk));
@@ -858,6 +871,43 @@ public class AutoUpdateManager {
                 }
             }
         }).start();
+    }
+
+    private static String computeFileSha256(File f) {
+        if (f == null || !f.exists()) return "";
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = fis.read(buf)) > 0) md.update(buf, 0, n);
+            byte[] dig = md.digest();
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) sb.append(String.format(java.util.Locale.US, "%02X", b));
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String fetchExpectedReleaseSha256(String apkUrl) {
+        if (apkUrl == null || !apkUrl.startsWith(ALLOWED_PREFIX)) return "";
+        HttpURLConnection c = null;
+        try {
+            c = openWithRedirects(apkUrl + ".sha256");
+            if (c.getResponseCode() != 200) return "";
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
+                String ln;
+                while ((ln = br.readLine()) != null && sb.length() < 256) sb.append(ln).append(' ');
+            }
+            String first = sb.toString().trim().split("\\s+")[0].trim().toUpperCase(Locale.US);
+            if (first.matches("[0-9A-F]{64}")) return first;
+            return "";
+        } catch (Throwable ignored) {
+            return "";
+        } finally {
+            if (c != null) { try { c.disconnect(); } catch (Throwable ignored) {} }
+        }
     }
 
     private static java.util.Set<String> extractCertDigests(android.content.pm.PackageInfo pi) {

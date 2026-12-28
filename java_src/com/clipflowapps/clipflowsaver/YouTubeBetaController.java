@@ -904,6 +904,7 @@ public class YouTubeBetaController {
             try {
                 java.net.URL u = new java.net.URL("http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=360&prog=1" + (forceRefresh ? "&force=1" : ""));
                 c = (java.net.HttpURLConnection) u.openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(12000);
                 java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));

@@ -1995,9 +1995,25 @@ def write_instagram_cookiefile():
                 lines.append(f".instagram.com\tTRUE\t/\tTRUE\t{exp}\t{k}\t{v}\n")
         with open(cpath, "w", encoding="utf-8") as f:
             f.writelines(lines)
+        try: os.chmod(cpath, 0o600)
+        except Exception: pass
         return cpath
     except Exception:
         return None
+
+def wipe_instagram_cookiefile(cpath=None):
+    try:
+        import tempfile
+        p = cpath or os.path.join(tempfile.gettempdir(), "mytube_ig_cookies.txt")
+        if p and os.path.isfile(p):
+            try:
+                sz = min(os.path.getsize(p), 65536)
+                with open(p, "wb") as _wf:
+                    if sz > 0: _wf.write(b"\x00" * sz)
+            except Exception: pass
+            os.remove(p)
+    except Exception:
+        pass
 
 
 _MT_CB_STATE = {}
@@ -2486,6 +2502,7 @@ def _extract_instagram_fallback_v174(url):
                     "X-IG-App-ID": "936619743392459",
                 },
             }
+            _cf = None
             if use_ck:
                 if ck_hdr:
                     _opts["http_headers"]["Cookie"] = ck_hdr
@@ -2501,6 +2518,8 @@ def _extract_instagram_fallback_v174(url):
                     info = ydl.extract_info(u, download=False)
             except Exception:
                 continue
+            finally:
+                if _cf: wipe_instagram_cookiefile(_cf)
             if isinstance(info, dict):
                 entries = info.get("entries") or [info]
                 for ent in entries:
@@ -4889,19 +4908,26 @@ _YTM_FMT_CACHE = {}
 _YTM_DL_JOBS = {}
 _YTM_AUTH_COOKIE = ""
 _YTM_AUTH_NAME = ""
+_YTM_BRIDGE_TOKEN = ""
 
 def _start_ytm_socket_bridge():
-    global _YTM_SOCK_PORT, _YTM_AUTH_COOKIE, _YTM_AUTH_NAME
+    global _YTM_SOCK_PORT, _YTM_AUTH_COOKIE, _YTM_AUTH_NAME, _YTM_BRIDGE_TOKEN
     if _YTM_SOCK_PORT:
         return _YTM_SOCK_PORT
     try:
-        import os, re as _re, ssl, socket, hashlib, random, threading, subprocess as _sp, concurrent.futures as _cf, json, time, uuid, shutil, tempfile, urllib.parse, urllib.request
+        import os, re as _re, ssl, socket, hashlib, hmac, secrets, random, threading, subprocess as _sp, concurrent.futures as _cf, json, time, uuid, shutil, tempfile, urllib.parse, urllib.request
+        _YTM_BRIDGE_TOKEN = secrets.token_hex(16)
+        try:
+            from jnius import autoclass as _ytm_tok_ac
+            _ytm_tok_ac("com.clipflowapps.clipflowsaver.ProAudioPlayer").setYtmBridgeToken(_YTM_BRIDGE_TOKEN)
+        except Exception:
+            pass
         _SSL_CTX = _mt_verified_ssl_ctx()
         _YTDLP_CDIR = os.path.join(tempfile.gettempdir(), "ytdlp_cache")
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.4"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.5"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4925,12 +4951,48 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.4")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.5")
+        def _get_sec_ctx():
+            try:
+                from jnius import autoclass as _sc_ac
+                return _sc_ac("org.kivy.android.PythonActivity").mActivity, _sc_ac("com.clipflowapps.clipflowsaver.SecureStorageHelper")
+            except Exception:
+                return None, None
+        def _save_yt_auth_secure(ck_val, nm_val):
+            _act, _ssh = _get_sec_ctx()
+            if _act is not None and _ssh is not None:
+                try:
+                    if ck_val:
+                        _ssh.writeSecretFile(_act, "yt_auth_v124.enc", json.dumps({"cookie": ck_val, "name": nm_val}))
+                    else:
+                        _ssh.writeSecretFile(_act, "yt_auth_v124.enc", "")
+                    if os.path.exists(_AUTH_FILE):
+                        try: os.remove(_AUTH_FILE)
+                        except Exception: pass
+                    return
+                except Exception:
+                    pass
+            try:
+                if not ck_val and os.path.exists(_AUTH_FILE):
+                    os.remove(_AUTH_FILE)
+            except Exception:
+                pass
         try:
-            if os.path.exists(_AUTH_FILE):
+            _act, _ssh = _get_sec_ctx()
+            _raw_enc = str(_ssh.readSecretFile(_act, "yt_auth_v124.enc") or "").strip() if (_act is not None and _ssh is not None) else ""
+            if _raw_enc:
+                _ad = json.loads(_raw_enc)
+                _YTM_AUTH_COOKIE = str(_ad.get("cookie") or "")
+                _YTM_AUTH_NAME = str(_ad.get("name") or "")
+                if os.path.exists(_AUTH_FILE):
+                    try: os.remove(_AUTH_FILE)
+                    except Exception: pass
+            elif os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
                 _YTM_AUTH_COOKIE = str(_ad.get("cookie") or "")
                 _YTM_AUTH_NAME = str(_ad.get("name") or "")
+                if _YTM_AUTH_COOKIE:
+                    _save_yt_auth_secure(_YTM_AUTH_COOKIE, _YTM_AUTH_NAME)
         except Exception:
             pass
 
@@ -7403,6 +7465,10 @@ def _start_ytm_socket_bridge():
                         k, v = ln.split(":", 1)
                         in_hdrs[k.strip().lower()] = v.strip()
 
+                _req_tok = (in_hdrs.get("x-mt-token") or (qs.get("tok", [""])[0] or "")).strip()
+                if _YTM_BRIDGE_TOKEN and not hmac.compare_digest(_req_tok, _YTM_BRIDGE_TOKEN):
+                    return _reply_empty(conn, 403)
+
                 clen_in = int(in_hdrs.get("content-length") or 0) if str(in_hdrs.get("content-length") or "").isdigit() else 0
                 if method == "POST" and 0 < clen_in < 131072:
                     while len(body_bytes) < clen_in:
@@ -7447,18 +7513,11 @@ def _start_ytm_socket_bridge():
                         _YTM_SEEN_IDS.clear()
                         if ck:
                             _YTM_AUTH_NAME = _fetch_account_name()
-                            try:
-                                open(_AUTH_FILE, "w", encoding="utf-8").write(json.dumps({"cookie": _YTM_AUTH_COOKIE, "name": _YTM_AUTH_NAME}))
-                            except Exception:
-                                pass
+                            _save_yt_auth_secure(_YTM_AUTH_COOKIE, _YTM_AUTH_NAME)
                             return _reply_json(conn, 200, {"ok": True, "signed_in": True, "name": _YTM_AUTH_NAME})
                         else:
                             _YTM_AUTH_NAME = ""
-                            try:
-                                if os.path.exists(_AUTH_FILE):
-                                    os.remove(_AUTH_FILE)
-                            except Exception:
-                                pass
+                            _save_yt_auth_secure("", "")
                             return _reply_json(conn, 200, {"ok": True, "signed_in": False, "name": ""})
                     return _reply_json(conn, 200, {"ok": True, "signed_in": bool(_YTM_AUTH_COOKIE), "name": _YTM_AUTH_NAME})
 
@@ -7879,8 +7938,9 @@ def _start_ytm_socket_bridge():
                     best_u, best_h, err = _resolve_stream_info(vid, force=False)
                     if not best_u:
                         return _reply_json(conn, 404, {"ok": False, "err": err or "no_audio"})
-                    proxy_u = f"http://127.0.0.1:{_YTM_SOCK_PORT}/proxy?id={vid}"
-                    cache_u = f"http://127.0.0.1:{_YTM_SOCK_PORT}/cache?id={vid}"
+                    _tok_q = f"&tok={_YTM_BRIDGE_TOKEN}" if _YTM_BRIDGE_TOKEN else ""
+                    proxy_u = f"http://127.0.0.1:{_YTM_SOCK_PORT}/proxy?id={vid}{_tok_q}"
+                    cache_u = f"http://127.0.0.1:{_YTM_SOCK_PORT}/cache?id={vid}{_tok_q}"
                     return _reply_json(conn, 200, {
                         "ok": True,
                         "url": best_u,
@@ -8157,7 +8217,9 @@ def _start_ytm_socket_bridge():
         _YTM_SOCK_PORT = srv.getsockname()[1]
         try:
             from jnius import autoclass as _ytm_ac
-            _ytm_ac('com.clipflowapps.clipflowsaver.ProAudioPlayer').setYtmBridgePort(None, int(_YTM_SOCK_PORT))
+            _pap_c = _ytm_ac('com.clipflowapps.clipflowsaver.ProAudioPlayer')
+            _pap_c.setYtmBridgeToken(_YTM_BRIDGE_TOKEN)
+            _pap_c.setYtmBridgePort(None, int(_YTM_SOCK_PORT))
         except Exception:
             pass
 
@@ -8810,7 +8872,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v29.4"
+        self.title = "MyTube Downloader v29.5"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8833,7 +8895,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.4", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.5", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9005,7 +9067,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v29.4", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v29.5", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9587,7 +9649,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.4"
+                ver_s = "v29.5"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9764,7 +9826,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.4"
+                ver_s = "v29.5"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -11792,10 +11854,13 @@ class MyTubeApp(App):
                         _ig_ck_file = write_instagram_cookiefile()
                         if _ig_ck_file:
                             opts['cookiefile'] = _ig_ck_file
-                if is_yt and client is None and not custom_headers:
-                    info = _extract_yt_fast_reused_v179(url)
-                else:
-                    with yt_dlp.YoutubeDL(opts) as ydl: info = ydl.extract_info(url, download=False)
+                try:
+                    if is_yt and client is None and not custom_headers:
+                        info = _extract_yt_fast_reused_v179(url)
+                    else:
+                        with yt_dlp.YoutubeDL(opts) as ydl: info = ydl.extract_info(url, download=False)
+                finally:
+                    if opts.get('cookiefile'): wipe_instagram_cookiefile(opts.get('cookiefile'))
                 if isinstance(info, dict) and info.get("entries"):
                     entries = [e for e in info["entries"] if isinstance(e, dict)]
                     if entries: info = entries[0]

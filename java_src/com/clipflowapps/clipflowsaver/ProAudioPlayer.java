@@ -68,6 +68,7 @@ public class ProAudioPlayer {
         try {
             URL u = new URL("http://127.0.0.1:" + port + "/formats?id=" + vid);
             c = (HttpURLConnection) u.openConnection();
+            ProAudioPlayer.attachBridgeToken(c);
             c.setConnectTimeout(4500);
             c.setReadTimeout(14000);
             if (c.getResponseCode() == 200) {
@@ -95,6 +96,7 @@ public class ProAudioPlayer {
             String qEnc = java.net.URLEncoder.encode(qReq != null ? qReq : "Auto", "UTF-8");
             URL u = new URL("http://127.0.0.1:" + port + "/video_stream?id=" + vid + "&q=" + qEnc);
             c = (HttpURLConnection) u.openConnection();
+            ProAudioPlayer.attachBridgeToken(c);
             c.setConnectTimeout(5000);
             c.setReadTimeout(16000);
             if (c.getResponseCode() == 200) {
@@ -226,6 +228,7 @@ public class ProAudioPlayer {
                 + (progOnly ? "&prog=1" : "")
                 + ((audioLang != null && !audioLang.isEmpty()) ? ("&lang=" + encParam(audioLang)) : "");
             c = (HttpURLConnection) new URL(urlStr).openConnection();
+            ProAudioPlayer.attachBridgeToken(c);
             c.setConnectTimeout(5000);
             c.setReadTimeout(22000);
             if (c.getResponseCode() == 200) {
@@ -250,8 +253,8 @@ public class ProAudioPlayer {
             String[] ci = ONLINE_STREAM_CACHE.get(vid);
             String proxyU = (ci != null && ci.length >= 3 && ci[2] != null) ? ci[2] : "";
             String cacheU = (ci != null && ci.length >= 4 && ci[3] != null) ? ci[3] : "";
-            if (proxyU.isEmpty() && port > 0) proxyU = "http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam();
-            if (cacheU.isEmpty() && port > 0) cacheU = "http://127.0.0.1:" + port + "/cache?id=" + vid;
+            if (proxyU.isEmpty() && port > 0) proxyU = "http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam() + bridgeTokenParam();
+            if (cacheU.isEmpty() && port > 0) cacheU = "http://127.0.0.1:" + port + "/cache?id=" + vid + bridgeTokenParam();
             long resumeMs = 0L;
             try { resumeMs = mp.getLatestTargetPosMs(); } catch (Throwable ignored) {}
             if (onlineStage == 1 && !proxyU.isEmpty()) {
@@ -306,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "29.4";
+            String curVer = "29.5";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -374,6 +377,7 @@ public class ProAudioPlayer {
                                     if (_c != null) _fetched = pickAudioTrackFromFormatsObj(_c, activeAudioLang);
                                     if (_fetched == null) {
                                         java.net.HttpURLConnection _hc = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:" + _bPort + "/formats?id=" + _vid).openConnection();
+                                        ProAudioPlayer.attachBridgeToken(_hc);
                                         _hc.setConnectTimeout(4000);
                                         _hc.setReadTimeout(14000);
                                         if (_hc.getResponseCode() == 200) {
@@ -409,7 +413,7 @@ public class ProAudioPlayer {
                                             _tp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_au), _ah, _lat);
                                         } else {
                                             onlineWarmAudioUsed = false;
-                                            String _pu = "http://127.0.0.1:" + _bPort + "/proxy?id=" + _vid + langQueryParam();
+                                            String _pu = "http://127.0.0.1:" + _bPort + "/proxy?id=" + _vid + langQueryParam() + bridgeTokenParam();
                                             _tp.setDataSourceWithStart(appCtx, android.net.Uri.parse(_pu), null, _lat);
                                         }
                                         _tp.prepareAsync();
@@ -553,6 +557,7 @@ public class ProAudioPlayer {
                 HttpURLConnection c = null;
                 try {
                     c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/prewarm?ids=" + sb.toString()).openConnection();
+                    ProAudioPlayer.attachBridgeToken(c);
                     c.setConnectTimeout(3000);
                     c.setReadTimeout(4000);
                     c.getResponseCode();
@@ -605,6 +610,7 @@ public class ProAudioPlayer {
                 String tEnc = java.net.URLEncoder.encode(seedTitle, "UTF-8");
                 URL u = new URL("http://127.0.0.1:" + port + "/related?id=" + seedVid + "&q=" + qEnc + "&t=" + tEnc);
                 c = (HttpURLConnection) u.openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(6000);
                 c.setReadTimeout(14000);
                 if (c.getResponseCode() == 200) {
@@ -665,6 +671,7 @@ public class ProAudioPlayer {
                                             HttpURLConnection pc = null;
                                             try {
                                                 pc = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/prewarm?ids=" + pStr).openConnection();
+                                                ProAudioPlayer.attachBridgeToken(pc);
                                                 pc.setConnectTimeout(3000);
                                                 pc.setReadTimeout(4000);
                                                 pc.getResponseCode();
@@ -718,6 +725,28 @@ public class ProAudioPlayer {
     private static int sAudioHeroHeightPx = 0;
 
     private static volatile int sStaticBridgePort = 0;
+    private static volatile String sBridgeToken = "";
+
+    public static void setYtmBridgeToken(String tok) {
+        if (tok != null) sBridgeToken = tok.trim();
+    }
+
+    public static String getYtmBridgeToken() {
+        return sBridgeToken != null ? sBridgeToken : "";
+    }
+
+    public static String bridgeTokenParam() {
+        String t = getYtmBridgeToken();
+        return t.isEmpty() ? "" : ("&tok=" + t);
+    }
+
+    public static void attachBridgeToken(java.net.HttpURLConnection c) {
+        if (c == null) return;
+        String t = getYtmBridgeToken();
+        if (!t.isEmpty()) {
+            try { c.setRequestProperty("X-MT-Token", t); } catch (Throwable ignored) {}
+        }
+    }
 
     public static void setYtmBridgePort(Context ctx, int port) {
         if (port > 1024 && port < 65535) sStaticBridgePort = port;
@@ -1241,6 +1270,7 @@ public class ProAudioPlayer {
             try {
                 URL u = new URL("http://127.0.0.1:" + port + "/captions?id=" + vid + "&lang=" + encParam(lang));
                 c = (HttpURLConnection) u.openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
                 c.setConnectTimeout(5000);
                 c.setReadTimeout(12000);
                 if (c.getResponseCode() == 200) {
@@ -1518,6 +1548,7 @@ public class ProAudioPlayer {
                 try {
                     if (port > 0) {
                         c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/captions_list?id=" + vid).openConnection();
+                        ProAudioPlayer.attachBridgeToken(c);
                         c.setConnectTimeout(5000);
                         c.setReadTimeout(12000);
                         if (c.getResponseCode() == 200) {
@@ -2338,11 +2369,11 @@ public class ProAudioPlayer {
                 // [MYTUBE_HOOK:PAP_V159_PROXY_FALLBACK_URL]
                 if (proxyU.isEmpty() && !errVid.isEmpty()) {
                     int _ep = getYtmBridgePort();
-                    if (_ep > 0) proxyU = "http://127.0.0.1:" + _ep + "/proxy?id=" + errVid + langQueryParam();
+                    if (_ep > 0) proxyU = "http://127.0.0.1:" + _ep + "/proxy?id=" + errVid + langQueryParam() + bridgeTokenParam();
                 }
                 if (cacheU.isEmpty() && !errVid.isEmpty()) {
                     int _ep2 = getYtmBridgePort();
-                    if (_ep2 > 0) cacheU = "http://127.0.0.1:" + _ep2 + "/cache?id=" + errVid;
+                    if (_ep2 > 0) cacheU = "http://127.0.0.1:" + _ep2 + "/cache?id=" + errVid + bridgeTokenParam();
                 }
                 // [MYTUBE_HOOK:AUDIO_SEEK_V158_RECOVERY]
                 if (onlineStage < 2 && !proxyU.isEmpty()) {
@@ -2379,6 +2410,7 @@ public class ProAudioPlayer {
                                         if (_c != null) _fetched = pickAudioTrackFromFormatsObj(_c, activeAudioLang);
                                         if (_fetched == null) {
                                             java.net.HttpURLConnection _hc = (java.net.HttpURLConnection) new java.net.URL(_fBase + "/formats?id=" + _tVid).openConnection();
+                                            ProAudioPlayer.attachBridgeToken(_hc);
                                             _hc.setConnectTimeout(4000);
                                             _hc.setReadTimeout(14000);
                                             if (_hc.getResponseCode() == 200) {
@@ -2513,6 +2545,7 @@ public class ProAudioPlayer {
                 try {
                     if (VIDEO_FMT_CACHE.get(_wVid) != null) return;
                     java.net.HttpURLConnection _wc = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:" + _wPort + "/formats?id=" + _wVid).openConnection();
+                    ProAudioPlayer.attachBridgeToken(_wc);
                     _wc.setConnectTimeout(4000);
                     _wc.setReadTimeout(14000);
                     if (_wc.getResponseCode() == 200) {
@@ -2538,6 +2571,7 @@ public class ProAudioPlayer {
                 try {
                     URL bu = new URL("http://127.0.0.1:" + port + "/formats?id=" + vid);
                     bConn = (HttpURLConnection) bu.openConnection();
+                    ProAudioPlayer.attachBridgeToken(bConn);
                     bConn.setRequestMethod("GET");
                     bConn.setConnectTimeout(4500);
                     bConn.setReadTimeout(18000);
@@ -2548,8 +2582,8 @@ public class ProAudioPlayer {
                     if (root.optJSONArray("videos") != null && root.optJSONArray("videos").length() > 0) VIDEO_FMT_CACHE.put(vid, root);
                     JSONObject aObj = root.optJSONObject("audio");
                         String u = ((aObj != null && !aObj.optString("m4a_url", "").isEmpty()) ? aObj.optString("m4a_url", "") : root.optString("url", ""));
-                        String pu = root.optString("proxy_url", "http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam());
-                        String cu = root.optString("cache_url", "http://127.0.0.1:" + port + "/cache?id=" + vid);
+                        String pu = root.optString("proxy_url", "http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam() + bridgeTokenParam());
+                        String cu = root.optString("cache_url", "http://127.0.0.1:" + port + "/cache?id=" + vid + bridgeTokenParam());
                         if (u.startsWith("http")) {
                             JSONObject hj = (aObj != null && aObj.optJSONObject("headers") != null) ? aObj.optJSONObject("headers") : root.optJSONObject("headers");
                             String ua = (hj != null) ? hj.optString("User-Agent", "") : "";
@@ -5303,8 +5337,8 @@ public class ProAudioPlayer {
                 ""
             }
         };
-        String proxyU = (port > 0) ? ("http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam()) : "";
-        String cacheU = (port > 0) ? ("http://127.0.0.1:" + port + "/cache?id=" + vid) : "";
+        String proxyU = (port > 0) ? ("http://127.0.0.1:" + port + "/proxy?id=" + vid + langQueryParam() + bridgeTokenParam()) : "";
+        String cacheU = (port > 0) ? ("http://127.0.0.1:" + port + "/cache?id=" + vid + bridgeTokenParam()) : "";
         for (String[] cl : clients) {
             java.net.HttpURLConnection conn = null;
             try {
