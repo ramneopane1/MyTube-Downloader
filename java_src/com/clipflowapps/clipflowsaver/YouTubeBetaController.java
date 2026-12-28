@@ -471,7 +471,7 @@ public class YouTubeBetaController {
         if (browseWebView != null || mainContainer == null || act == null || act.isFinishing()) return;
         try {
             browseWebView = new WebView(act);
-            browseWebView.setBackgroundColor(ytBgCol);
+            browseWebView.setBackgroundColor(ThemeSyncManager.isLight(act) ? 0xFFFFFFFF : 0xFF0F0F0F);
             browseWebView.setOverScrollMode(View.OVER_SCROLL_NEVER);
             WebSettings bs = browseWebView.getSettings();
             bs.setJavaScriptEnabled(true); bs.setDomStorageEnabled(true); bs.setDatabaseEnabled(true);
