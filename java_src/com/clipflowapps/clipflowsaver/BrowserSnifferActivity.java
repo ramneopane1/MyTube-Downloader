@@ -1291,12 +1291,8 @@ else if (kind == null && cloudMode) {
             String ck = cm != null ? cm.getCookie("https://www.instagram.com/") : null;
             if (ck != null && ck.contains("sessionid=")) {
                 sSavedIgCookie = ck;
-                ctx.getSharedPreferences("mytube_ig_auth", android.content.Context.MODE_PRIVATE)
-                    .edit().putString("ig_cookie", ck).apply();
-                java.io.File f = new java.io.File(ctx.getFilesDir(), "ig_session.ck");
-                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
-                    fos.write(ck.getBytes("UTF-8"));
-                }
+                SecureStorageHelper.putSecretString(ctx, "mytube_ig_auth", "ig_cookie", ck);
+                SecureStorageHelper.writeSecretFile(ctx, "ig_session.ck", ck);
                 if (!sIgToastShown) {
                     sIgToastShown = true;
                     final android.content.Context appCtx = ctx.getApplicationContext();
@@ -1320,26 +1316,17 @@ else if (kind == null && cloudMode) {
         }
         if (ctx != null) {
             try {
-                String spCk = ctx.getSharedPreferences("mytube_ig_auth", android.content.Context.MODE_PRIVATE).getString("ig_cookie", "");
+                String spCk = SecureStorageHelper.getSecretString(ctx, "mytube_ig_auth", "ig_cookie");
                 if (spCk != null && spCk.contains("sessionid=")) {
                     sSavedIgCookie = spCk;
                     return spCk;
                 }
             } catch (Throwable ignored) {}
             try {
-                java.io.File f = new java.io.File(ctx.getFilesDir(), "ig_session.ck");
-                if (f.exists() && f.length() > 10) {
-                    byte[] b = new byte[(int) Math.min(f.length(), 16384)];
-                    try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
-                        int n = fis.read(b);
-                        if (n > 0) {
-                            String fCk = new String(b, 0, n, "UTF-8").trim();
-                            if (fCk.contains("sessionid=")) {
-                                sSavedIgCookie = fCk;
-                                return fCk;
-                            }
-                        }
-                    }
+                String fCk = SecureStorageHelper.readSecretFile(ctx, "ig_session.ck");
+                if (fCk != null && fCk.contains("sessionid=")) {
+                    sSavedIgCookie = fCk;
+                    return fCk;
                 }
             } catch (Throwable ignored) {}
         }

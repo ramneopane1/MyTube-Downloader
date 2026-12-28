@@ -1946,10 +1946,9 @@ def get_webview_cookie_header(url):
             fdir = act.getFilesDir().getAbsolutePath() if act is not None else ""
             ck_file = os.path.join(fdir, "ig_session.ck") if fdir else ""
             if ck and "sessionid=" in ck:
-                if ck_file:
+                if act is not None:
                     try:
-                        with open(ck_file, "w", encoding="utf-8") as _f:
-                            _f.write(ck)
+                        autoclass("com.clipflowapps.clipflowsaver.SecureStorageHelper").writeSecretFile(act, "ig_session.ck", ck)
                     except Exception:
                         pass
                 return ck
@@ -1957,11 +1956,13 @@ def get_webview_cookie_header(url):
                 saved = str(BrowserSnifferCls.getSavedInstagramCookie(act) or "").strip()
                 if saved and "sessionid=" in saved:
                     return saved
-            if ck_file and os.path.exists(ck_file):
-                with open(ck_file, "r", encoding="utf-8") as _f:
-                    saved = _f.read().strip()
-                if saved and "sessionid=" in saved:
-                    return saved
+            if act is not None:
+                try:
+                    saved = str(autoclass("com.clipflowapps.clipflowsaver.SecureStorageHelper").readSecretFile(act, "ig_session.ck") or "").strip()
+                    if saved and "sessionid=" in saved:
+                        return saved
+                except Exception:
+                    pass
         except Exception:
             pass
     return ck
@@ -2001,13 +2002,33 @@ def write_instagram_cookiefile():
         return None
 
 
+def _mt_ca_bundle_path():
+    try:
+        import certifi as _cf_mt
+        p = _cf_mt.where()
+        if p and os.path.isfile(p):
+            return p
+    except Exception:
+        pass
+    return True
+
+def _mt_verified_ssl_ctx():
+    import ssl as _ssl_v
+    ca = _mt_ca_bundle_path()
+    try:
+        if isinstance(ca, str) and os.path.isfile(ca):
+            return _ssl_v.create_default_context(cafile=ca)
+    except Exception:
+        pass
+    return _ssl_v.create_default_context()
+
 def resolve_instagram_share_url(url):
     u = str(url or "").strip()
     if "/share/" not in u.lower():
         return u
     try:
         import ssl, urllib.request
-        ssl_ctx = ssl._create_unverified_context()
+        ssl_ctx = _mt_verified_ssl_ctx()
         req = urllib.request.Request(
             u,
             headers={
@@ -2027,7 +2048,7 @@ def resolve_instagram_share_url(url):
 def urlopen_media_safe(url_or_req, *args, **kwargs):
     import ssl as _ssl_m, urllib.request as _ur_m
     if "context" not in kwargs:
-        kwargs["context"] = _ssl_m._create_unverified_context()
+        kwargs["context"] = _mt_verified_ssl_ctx()
     if isinstance(url_or_req, str):
         u_str = url_or_req
         req = _ur_m.Request(u_str)
@@ -2135,7 +2156,7 @@ def _extract_instagram_fallback_v174(url):
     m_sc = _r174.search(r'/(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,30})', u)
     sc = m_sc.group(1) if m_sc else ""
 
-    ctx = _ssl174._create_unverified_context()
+    ctx = _mt_verified_ssl_ctx()
     ua_web = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     ua_mob = "Instagram 317.0.0.34.109 Android (33/13; 420dpi; 1080x2400; Xiaomi; Redmi Note 14 Pro; qcom; en_IN; 564223123)"
 
@@ -2184,10 +2205,11 @@ def _extract_instagram_fallback_v174(url):
             pass
         try:
             import requests as _rq174
+            _ca = _mt_ca_bundle_path()
             if data is not None:
-                r = _rq174.post(target_u, data=data, headers=headers, timeout=timeout, verify=False)
+                r = _rq174.post(target_u, data=data, headers=headers, timeout=timeout, verify=_ca)
             else:
-                r = _rq174.get(target_u, headers=headers, timeout=timeout, verify=False)
+                r = _rq174.get(target_u, headers=headers, timeout=timeout, verify=_ca)
             if r.status_code == 200 and r.text:
                 return r.text[:2500000]
         except Exception:
@@ -4837,7 +4859,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.0"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.1"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4861,7 +4883,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.0")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.1")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -8746,7 +8768,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v29.0"
+        self.title = "MyTube Downloader v29.1"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8769,7 +8791,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.0", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.1", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -8941,7 +8963,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v29.0", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v29.1", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9523,7 +9545,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.0"
+                ver_s = "v29.1"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9700,7 +9722,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.0"
+                ver_s = "v29.1"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:

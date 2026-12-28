@@ -107,9 +107,15 @@ public class PrivateLockerActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private static final String KEY_WRAPPED_MK = "wrapped_mk_v2";
-    private static final byte[] VAULT_MAGIC = new byte[]{'M', 'T', 'V', '2'};
+    private static final String KEY_PIN_SALT_V3 = "pin_salt_v3", KEY_PIN_HASH_V3 = "pin_pbkdf2_v3";
+    private static final String KEY_WRAPPED_MK = "wrapped_mk_v2", KEY_WRAPPED_MK_V3 = "wrapped_mk_v3";
+    private static final String KEY_FAIL_CNT = "pin_fail_count", KEY_LOCK_UNTIL = "pin_lock_until";
+    private static final int PBKDF2_ITERS = 20000, REQ_EXPORT_BACKUP = 8823, REQ_IMPORT_BACKUP = 8824;
+    private static final byte[] VAULT_MAGIC = {'M', 'T', 'V', '2'}, VAULT_MAGIC_V3 = {'M', 'T', 'V', '3'}, BACKUP_MAGIC = {'M', 'T', 'B', 'K'};
     private static volatile byte[] sMasterKey = null;
+    private android.widget.ListView vaultListView;
+    private android.widget.BaseAdapter vaultAdapter;
+    private String pendingExportPwd = null;
 
     public static File getLockerDir(Context ctx) {
         File dir = new File(ctx.getFilesDir(), "vault_secure");
@@ -118,97 +124,249 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private static File getLegacyLockerDir() {
-        File base = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube");
-        return new File(base, ".locker");
+        return new File(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube"), ".locker");
+    }
+
+    private static String bytesToHexL(byte[] d) {
+        StringBuilder sb = new StringBuilder(d.length * 2);
+        for (byte b : d) sb.append(String.format(Locale.US, "%02x", b));
+        return sb.toString();
+    }
+
+    private static byte[] hexToBytes(String h) {
+        if (h == null || (h.length() % 2) != 0) return new byte[0];
+        byte[] o = new byte[h.length() / 2];
+        for (int i = 0; i < o.length; i++) o[i] = (byte) Integer.parseInt(h.substring(i * 2, i * 2 + 2), 16);
+        return o;
+    }
+
+    private static byte[] pbkdf2HmacSha256(String pw, byte[] salt, int iters, int dkLen) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(pw.getBytes("UTF-8"), "HmacSHA256"));
+        int blocks = (dkLen + 31) / 32;
+        byte[] dk = new byte[dkLen], bi = new byte[4];
+        for (int b = 1; b <= blocks; b++) {
+            bi[0] = (byte) (b >>> 24); bi[1] = (byte) (b >>> 16); bi[2] = (byte) (b >>> 8); bi[3] = (byte) b;
+            mac.reset(); mac.update(salt); mac.update(bi);
+            byte[] u = mac.doFinal(), t = java.util.Arrays.copyOf(u, u.length);
+            for (int i = 1; i < iters; i++) {
+                mac.reset(); u = mac.doFinal(u);
+                for (int j = 0; j < t.length; j++) t[j] ^= u[j];
+            }
+            System.arraycopy(t, 0, dk, (b - 1) * 32, Math.min(32, dkLen - (b - 1) * 32));
+        }
+        return dk;
+    }
+
+    private static byte[] hmacSubkey(byte[] mk, String label) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(mk, "HmacSHA256"));
+        return mac.doFinal(label.getBytes("UTF-8"));
     }
 
     private static byte[] derivePinKey(String pin) throws Exception {
-        MessageDigest md = MessageDigest.getInstance("SHA-256");
-        return md.digest(("mytube_aes256_v2_" + pin).getBytes("UTF-8"));
+        return MessageDigest.getInstance("SHA-256").digest(("mytube_aes256_v2_" + pin).getBytes("UTF-8"));
+    }
+
+    private static byte[] derivePinKeyV3(Context ctx, String pin) throws Exception {
+        String s = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE).getString(KEY_PIN_SALT_V3, "");
+        if (s == null || s.length() < 32) return null;
+        return pbkdf2HmacSha256(pin, hexToBytes(s), PBKDF2_ITERS, 32);
+    }
+
+    private static void savePinV3(Context ctx, String pin) {
+        try {
+            byte[] salt = new byte[16]; new java.security.SecureRandom().nextBytes(salt);
+            byte[] dk = pbkdf2HmacSha256(pin, salt, PBKDF2_ITERS, 32);
+            String sHex = bytesToHexL(salt), hHex = bytesToHexL(dk);
+            java.util.Arrays.fill(dk, (byte) 0);
+            ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE).edit()
+                .putString(KEY_PIN_SALT_V3, sHex).putString(KEY_PIN_HASH_V3, hHex).remove(KEY_PIN_HASH).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean hasConfiguredPin(SharedPreferences sp) {
+        if (sp == null) return false;
+        String h3 = sp.getString(KEY_PIN_HASH_V3, ""), h2 = sp.getString(KEY_PIN_HASH, "");
+        return (h3 != null && !h3.isEmpty()) || (h2 != null && !h2.isEmpty());
+    }
+
+    private static boolean verifyPinConstantTime(Context ctx, String pin) {
+        if (ctx == null || pin == null || pin.isEmpty()) return false;
+        SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE);
+        String h3 = sp.getString(KEY_PIN_HASH_V3, ""), s3 = sp.getString(KEY_PIN_SALT_V3, "");
+        if (h3 != null && !h3.isEmpty() && s3 != null && s3.length() >= 32) {
+            try {
+                byte[] dk = pbkdf2HmacSha256(pin, hexToBytes(s3), PBKDF2_ITERS, 32);
+                String c = bytesToHexL(dk); java.util.Arrays.fill(dk, (byte) 0);
+                return MessageDigest.isEqual(c.getBytes("UTF-8"), h3.getBytes("UTF-8"));
+            } catch (Throwable t) { return false; }
+        }
+        String leg = sp.getString(KEY_PIN_HASH, "");
+        if (leg == null || leg.isEmpty()) return false;
+        String cl = hashPinStatic(pin);
+        if (cl.isEmpty()) return false;
+        try { return MessageDigest.isEqual(cl.getBytes("UTF-8"), leg.getBytes("UTF-8")); } catch (Throwable t) { return false; }
     }
 
     private static void wrapAndSaveMasterKey(Context ctx, byte[] mk, String pin) {
+        if (ctx == null || mk == null || mk.length != 32 || pin == null || pin.isEmpty()) return;
+        byte[] dk = null;
         try {
-            byte[] iv = new byte[16];
-            new java.security.SecureRandom().nextBytes(iv);
-            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
-            c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(derivePinKey(pin), "AES"), new javax.crypto.spec.IvParameterSpec(iv));
-            byte[] enc = c.doFinal(mk);
-            byte[] combined = new byte[iv.length + enc.length];
-            System.arraycopy(iv, 0, combined, 0, iv.length);
-            System.arraycopy(enc, 0, combined, iv.length, enc.length);
-            String b64 = android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP);
-            ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE).edit().putString(KEY_WRAPPED_MK, b64).apply();
-        } catch (Throwable ignored) {}
+            dk = derivePinKeyV3(ctx, pin);
+            if (dk == null) { savePinV3(ctx, pin); dk = derivePinKeyV3(ctx, pin); }
+            if (dk == null) return;
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(dk, "AES"));
+            byte[] iv = c.getIV(), enc = c.doFinal(mk);
+            byte[] comb = new byte[1 + iv.length + enc.length];
+            comb[0] = (byte) iv.length;
+            System.arraycopy(iv, 0, comb, 1, iv.length);
+            System.arraycopy(enc, 0, comb, 1 + iv.length, enc.length);
+            ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE).edit()
+                .putString(KEY_WRAPPED_MK_V3, android.util.Base64.encodeToString(comb, android.util.Base64.NO_WRAP))
+                .remove(KEY_WRAPPED_MK).apply();
+        } catch (Throwable ignored) {
+        } finally { if (dk != null) java.util.Arrays.fill(dk, (byte) 0); }
     }
 
     private static byte[] unwrapOrCreateMasterKey(Context ctx, String pin) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE);
+        String b3 = sp.getString(KEY_WRAPPED_MK_V3, "");
+        if (b3 != null && !b3.isEmpty()) {
+            byte[] dk = null;
+            try {
+                dk = derivePinKeyV3(ctx, pin);
+                if (dk != null) {
+                    byte[] comb = android.util.Base64.decode(b3, android.util.Base64.NO_WRAP);
+                    if (comb.length > 29) {
+                        int ivLen = comb[0] & 0xFF;
+                        byte[] iv = java.util.Arrays.copyOfRange(comb, 1, 1 + ivLen);
+                        byte[] enc = java.util.Arrays.copyOfRange(comb, 1 + ivLen, comb.length);
+                        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                        c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(dk, "AES"), new javax.crypto.spec.GCMParameterSpec(128, iv));
+                        return c.doFinal(enc);
+                    }
+                }
+            } catch (Throwable t) { return null; }
+            finally { if (dk != null) java.util.Arrays.fill(dk, (byte) 0); }
+        }
         try {
-            SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE);
-            String b64 = sp.getString(KEY_WRAPPED_MK, "");
-            if (b64 != null && !b64.isEmpty()) {
-                byte[] combined = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP);
-                if (combined.length == 48) {
-                    byte[] iv = java.util.Arrays.copyOfRange(combined, 0, 16);
-                    byte[] enc = java.util.Arrays.copyOfRange(combined, 16, 48);
+            String b2 = sp.getString(KEY_WRAPPED_MK, "");
+            if (b2 != null && !b2.isEmpty()) {
+                byte[] comb = android.util.Base64.decode(b2, android.util.Base64.NO_WRAP);
+                if (comb.length == 48) {
+                    byte[] iv = java.util.Arrays.copyOfRange(comb, 0, 16), enc = java.util.Arrays.copyOfRange(comb, 16, 48);
                     javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
                     c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(derivePinKey(pin), "AES"), new javax.crypto.spec.IvParameterSpec(iv));
-                    return c.doFinal(enc);
+                    byte[] legMk = c.doFinal(enc);
+                    wrapAndSaveMasterKey(ctx, legMk, pin);
+                    return legMk;
                 }
             }
-            byte[] mk = new byte[32];
-            new java.security.SecureRandom().nextBytes(mk);
+            byte[] mk = new byte[32]; new java.security.SecureRandom().nextBytes(mk);
             wrapAndSaveMasterKey(ctx, mk, pin);
             return mk;
-        } catch (Throwable t) {
-            return null;
-        }
+        } catch (Throwable t) { return null; }
     }
 
     private static void wipeMasterKey() {
-        byte[] k = sMasterKey;
-        sMasterKey = null;
+        byte[] k = sMasterKey; sMasterKey = null;
         if (k != null) java.util.Arrays.fill(k, (byte) 0);
     }
 
-    private static boolean isEncryptedVaultFile(File f) {
-        if (f == null || !f.exists() || f.length() < 20) return false;
+    private static boolean hasMagic(File f, byte[] magic, long minLen) {
+        if (f == null || !f.exists() || f.length() < minLen) return false;
         try (FileInputStream in = new FileInputStream(f)) {
-            byte[] hdr = new byte[4];
-            if (in.read(hdr) == 4) {
-                return hdr[0] == VAULT_MAGIC[0] && hdr[1] == VAULT_MAGIC[1] && hdr[2] == VAULT_MAGIC[2] && hdr[3] == VAULT_MAGIC[3];
-            }
-        } catch (Throwable ignored) {}
-        return false;
+            byte[] h = new byte[4];
+            return in.read(h) == 4 && h[0] == magic[0] && h[1] == magic[1] && h[2] == magic[2] && h[3] == magic[3];
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private static boolean isEncryptedVaultFile(File f) {
+        return hasMagic(f, VAULT_MAGIC_V3, 52L) || hasMagic(f, VAULT_MAGIC, 20L);
     }
 
     private static boolean encryptStreamToVault(InputStream in, File dst, byte[] key) {
         if (in == null || dst == null || key == null || key.length != 32) return false;
+        byte[] ek = null, mk = null;
         try (FileOutputStream fos = new FileOutputStream(dst)) {
-            byte[] iv = new byte[16];
-            new java.security.SecureRandom().nextBytes(iv);
-            fos.write(VAULT_MAGIC);
-            fos.write(iv);
+            ek = hmacSubkey(key, "mt_v3_enc"); mk = hmacSubkey(key, "mt_v3_mac");
+            byte[] iv = new byte[16]; new java.security.SecureRandom().nextBytes(iv);
             javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
-            c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
-            try (javax.crypto.CipherOutputStream cos = new javax.crypto.CipherOutputStream(fos, c)) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) > 0) cos.write(buf, 0, n);
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(ek, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(mk, "HmacSHA256"));
+            fos.write(VAULT_MAGIC_V3); mac.update(VAULT_MAGIC_V3);
+            fos.write(iv); mac.update(iv);
+            byte[] buf = new byte[65536]; int n;
+            while ((n = in.read(buf)) > 0) {
+                byte[] ct = c.update(buf, 0, n);
+                if (ct != null && ct.length > 0) { fos.write(ct); mac.update(ct); }
             }
-            return dst.exists() && dst.length() > 20;
+            byte[] tail = c.doFinal();
+            if (tail != null && tail.length > 0) { fos.write(tail); mac.update(tail); }
+            fos.write(mac.doFinal()); fos.flush();
+            return dst.exists() && dst.length() >= 52L;
         } catch (Throwable t) {
             try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
             return false;
+        } finally {
+            if (ek != null) java.util.Arrays.fill(ek, (byte) 0);
+            if (mk != null) java.util.Arrays.fill(mk, (byte) 0);
         }
     }
 
     private static boolean decryptVaultToFile(File src, File dst, byte[] key) {
         if (src == null || !src.exists() || dst == null) return false;
-        if (!isEncryptedVaultFile(src)) {
+        if (hasMagic(src, VAULT_MAGIC_V3, 52L)) {
+            if (key == null || key.length != 32) return false;
+            byte[] ek = null, mk = null; long len = src.length();
+            try {
+                ek = hmacSubkey(key, "mt_v3_enc"); mk = hmacSubkey(key, "mt_v3_mac");
+                javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+                mac.init(new javax.crypto.spec.SecretKeySpec(mk, "HmacSHA256"));
+                byte[] tag = new byte[32], buf = new byte[65536];
+                try (FileInputStream fis = new FileInputStream(src)) {
+                    long rem = len - 32L;
+                    while (rem > 0) {
+                        int n = fis.read(buf, 0, (int) Math.min(buf.length, rem));
+                        if (n <= 0) return false;
+                        mac.update(buf, 0, n); rem -= n;
+                    }
+                    int tr = 0;
+                    while (tr < 32) { int n = fis.read(tag, tr, 32 - tr); if (n <= 0) return false; tr += n; }
+                }
+                if (!MessageDigest.isEqual(mac.doFinal(), tag)) return false;
+                try (FileInputStream fis = new FileInputStream(src); FileOutputStream fos = new FileOutputStream(dst)) {
+                    byte[] hdr = new byte[4], iv = new byte[16];
+                    if (fis.read(hdr) != 4 || fis.read(iv) != 16) return false;
+                    javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+                    c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(ek, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+                    long remCt = len - 52L;
+                    while (remCt > 0) {
+                        int n = fis.read(buf, 0, (int) Math.min(buf.length, remCt));
+                        if (n <= 0) return false;
+                        byte[] pt = c.update(buf, 0, n);
+                        if (pt != null && pt.length > 0) fos.write(pt);
+                        remCt -= n;
+                    }
+                    byte[] tail = c.doFinal();
+                    if (tail != null && tail.length > 0) fos.write(tail);
+                    fos.flush();
+                }
+                return dst.exists();
+            } catch (Throwable t) {
+                try { if (dst.exists()) dst.delete(); } catch (Throwable ignored) {}
+                return false;
+            } finally {
+                if (ek != null) java.util.Arrays.fill(ek, (byte) 0);
+                if (mk != null) java.util.Arrays.fill(mk, (byte) 0);
+            }
+        }
+        if (!hasMagic(src, VAULT_MAGIC, 20L)) {
             try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
-                byte[] buf = new byte[65536];
-                int n;
+                byte[] buf = new byte[65536]; int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 return dst.exists() && dst.length() > 0;
             } catch (Throwable t) {
@@ -218,14 +376,12 @@ public class PrivateLockerActivity extends Activity {
         }
         if (key == null || key.length != 32) return false;
         try (FileInputStream fis = new FileInputStream(src); FileOutputStream fos = new FileOutputStream(dst)) {
-            byte[] hdr = new byte[4];
-            byte[] iv = new byte[16];
+            byte[] hdr = new byte[4], iv = new byte[16];
             if (fis.read(hdr) != 4 || fis.read(iv) != 16) return false;
             javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
             c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
             try (javax.crypto.CipherInputStream cis = new javax.crypto.CipherInputStream(fis, c)) {
-                byte[] buf = new byte[65536];
-                int n;
+                byte[] buf = new byte[65536]; int n;
                 while ((n = cis.read(buf)) > 0) fos.write(buf, 0, n);
             }
             return dst.exists() && dst.length() > 0;
@@ -669,17 +825,7 @@ public class PrivateLockerActivity extends Activity {
         return true;
     }
 
-    private String hashPin(String pin) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] b = md.digest(("mytube_salt_70_" + pin).getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte x : b) sb.append(String.format(Locale.US, "%02x", x));
-            return sb.toString();
-        } catch (Throwable t) {
-            return pin;
-        }
-    }
+    private String hashPin(String pin) { return hashPinStatic(pin); }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -722,7 +868,7 @@ public class PrivateLockerActivity extends Activity {
         rootContainer.removeAllViews();
         rootContainer.setPadding(dp(20), dp(28), dp(20), dp(20));
 
-        boolean hasPin = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).contains(KEY_PIN_HASH);
+        boolean hasPin = hasConfiguredPin(getSharedPreferences(PREF_LOCKER, MODE_PRIVATE));
 
         pinTitleTv = new TextView(this);
         pinTitleTv.setText(isChange ? "Naya 4-Digit PIN Set Karein" : (hasPin ? "Private Locker Unlock" : "Naya 4-Digit PIN Banayein"));
@@ -811,9 +957,9 @@ public class PrivateLockerActivity extends Activity {
 
         if (enteredPin.length() == 4) {
             SharedPreferences sp = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE);
-            String savedHash = sp.getString(KEY_PIN_HASH, null);
+            boolean hasSavedPin = hasConfiguredPin(sp);
 
-            if (changingPin || savedHash == null) {
+            if (changingPin || !hasSavedPin) {
                 if (firstSetupPin.isEmpty()) {
                     firstSetupPin = enteredPin;
                     enteredPin = "";
@@ -822,12 +968,10 @@ public class PrivateLockerActivity extends Activity {
                     pinHintTv.setText("Wahi 4-digit PIN dubara dalein");
                 } else {
                     if (firstSetupPin.equals(enteredPin)) {
-                        sp.edit().putString(KEY_PIN_HASH, hashPin(enteredPin)).apply();
-                        if (changingPin && sMasterKey != null) {
-                            wrapAndSaveMasterKey(this, sMasterKey, enteredPin);
-                        } else {
-                            sMasterKey = unwrapOrCreateMasterKey(this, enteredPin);
-                        }
+                        savePinV3(this, enteredPin);
+                        if (changingPin && sMasterKey != null) wrapAndSaveMasterKey(this, sMasterKey, enteredPin);
+                        else sMasterKey = unwrapOrCreateMasterKey(this, enteredPin);
+                        firstSetupPin = ""; enteredPin = ""; changingPin = false;
                         Toast.makeText(this, "PIN save ho gaya!", Toast.LENGTH_SHORT).show();
                         showVaultScreen();
                     } else {
@@ -849,9 +993,10 @@ public class PrivateLockerActivity extends Activity {
                     pinHintTv.setTextColor(Color.parseColor("#EF5350"));
                     return;
                 }
-                if (savedHash.equals(hashPin(enteredPin))) {
-                    sp.edit().putInt("pin_fail_count", 0).putLong("pin_lock_until", 0L).apply();
+                if (verifyPinConstantTime(this, enteredPin)) {
+                    sp.edit().putInt(KEY_FAIL_CNT, 0).putLong(KEY_LOCK_UNTIL, 0L).apply();
                     sMasterKey = unwrapOrCreateMasterKey(this, enteredPin);
+                    enteredPin = "";
                     migrateLegacyLockerIfNeeded();
                     showVaultScreen();
                 } else {
@@ -964,12 +1109,22 @@ public class PrivateLockerActivity extends Activity {
         addRow.addView(addGalBtn, glp);
         rootContainer.addView(addRow);
 
-        ScrollView sv = new ScrollView(this);
-        listLayout = new LinearLayout(this);
-        listLayout.setOrientation(LinearLayout.VERTICAL);
-        listLayout.setPadding(0, dp(10), 0, dp(10));
-        sv.addView(listLayout);
-        rootContainer.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        LinearLayout bkRow = new LinearLayout(this); bkRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams bkrp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        bkrp.setMargins(0, dp(6), 0, 0);
+        Button expBtn = makeBtn("Export Backup", "#00695C"); expBtn.setTextSize(11.5f);
+        expBtn.setOnClickListener(v -> promptBackupExport());
+        bkRow.addView(expBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        Button impBtn = makeBtn("Import Backup", "#4527A0"); impBtn.setTextSize(11.5f);
+        impBtn.setOnClickListener(v -> promptBackupImportPicker());
+        LinearLayout.LayoutParams iblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        iblp.setMargins(dp(8), 0, 0, 0); bkRow.addView(impBtn, iblp);
+        rootContainer.addView(bkRow, bkrp);
+        vaultListView = new android.widget.ListView(this);
+        vaultListView.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        vaultListView.setDividerHeight(dp(8)); vaultListView.setPadding(0, dp(8), 0, dp(8)); vaultListView.setClipToPadding(false);
+        vaultAdapter = createVaultAdapter(); vaultListView.setAdapter(vaultAdapter);
+        rootContainer.addView(vaultListView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         vaultMultiBar = new LinearLayout(this);
         vaultMultiBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -1422,6 +1577,15 @@ public class PrivateLockerActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_DELETE_ORIG) return;
+        if (requestCode == REQ_EXPORT_BACKUP) {
+            String pwd = pendingExportPwd; pendingExportPwd = null;
+            if (isVaultUnlockedV92 && resultCode == RESULT_OK && data != null && data.getData() != null && pwd != null) performEncryptedBackupExport(data.getData(), pwd);
+            return;
+        }
+        if (requestCode == REQ_IMPORT_BACKUP) {
+            if (isVaultUnlockedV92 && resultCode == RESULT_OK && data != null && data.getData() != null) promptBackupImportPassword(data.getData());
+            return;
+        }
         if (!isVaultUnlockedV92) { Toast.makeText(this, "Pehle Private Locker PIN daal kar unlock karein!", Toast.LENGTH_SHORT).show(); return; }
         if (requestCode == REQ_PICK_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
             final Uri uri = data.getData();
@@ -1569,102 +1733,271 @@ public class PrivateLockerActivity extends Activity {
         }
         Collections.sort(lockedItems, (a, b) -> Long.compare(b.lockedAt, a.lockedAt));
 
-        listLayout.removeAllViews();
-        if (lockedItems.isEmpty()) {
-            infoTxt.setText("Private Locker khali hai — yahan rakhi files Gallery mein nahi dikhengi.");
-            return;
-        }
-        infoTxt.setText(lockedItems.size() + " hidden files locked hain (Gallery se safe)");
-
+        infoTxt.setText(lockedItems.isEmpty() ? "Private Locker khali hai — yahan rakhi files Gallery mein nahi dikhengi." : (lockedItems.size() + " hidden files locked hain (Gallery se safe)"));
         updateVaultSelUi();
-        for (final LockedItem it : lockedItems) {
-            final boolean isSel = vaultSelectMode && selectedVaultNames.contains(it.file.getName());
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.HORIZONTAL);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor(isSel ? "#2E2216" : "#1A2233"));
-            bg.setCornerRadius(dp(10));
-            if (isSel) bg.setStroke(dp(2), Color.parseColor("#FF8800"));
-            card.setBackground(bg);
-            card.setPadding(dp(10), dp(10), dp(10), dp(10));
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            cp.setMargins(0, 0, 0, dp(8));
-            card.setLayoutParams(cp);
+        if (vaultAdapter != null) vaultAdapter.notifyDataSetChanged();
+    }
 
-            if (vaultSelectMode) {
-                TextView chk = new TextView(this);
-                chk.setText(isSel ? "✓" : "");
-                chk.setTextColor(Color.WHITE);
-                chk.setTextSize(13);
-                chk.setTypeface(null, android.graphics.Typeface.BOLD);
-                chk.setGravity(Gravity.CENTER);
-                GradientDrawable cbg = new GradientDrawable();
-                cbg.setShape(GradientDrawable.OVAL);
-                cbg.setColor(isSel ? Color.parseColor("#FF8800") : Color.TRANSPARENT);
-                cbg.setStroke(dp(2), isSel ? Color.parseColor("#FF8800") : Color.parseColor("#78909C"));
-                chk.setBackground(cbg);
-                LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
-                cklp.setMargins(0, 0, dp(8), 0);
-                card.addView(chk, cklp);
+    private static class VaultVH { TextView chk, badge, nm, meta; Button unhideBtn; }
+
+    private android.widget.BaseAdapter createVaultAdapter() {
+        return new android.widget.BaseAdapter() {
+            @Override public int getCount() { return lockedItems.size(); }
+            @Override public Object getItem(int pos) { return lockedItems.get(pos); }
+            @Override public long getItemId(int pos) { return pos; }
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                final LockedItem it = lockedItems.get(pos);
+                final boolean isSel = vaultSelectMode && selectedVaultNames.contains(it.file.getName());
+                LinearLayout card; VaultVH vh;
+                if (cv instanceof LinearLayout && cv.getTag() instanceof VaultVH) {
+                    card = (LinearLayout) cv; vh = (VaultVH) cv.getTag();
+                } else {
+                    card = new LinearLayout(PrivateLockerActivity.this);
+                    card.setOrientation(LinearLayout.HORIZONTAL); card.setGravity(Gravity.CENTER_VERTICAL);
+                    card.setPadding(dp(10), dp(10), dp(10), dp(10));
+                    vh = new VaultVH();
+                    vh.chk = new TextView(PrivateLockerActivity.this);
+                    vh.chk.setTextColor(Color.WHITE); vh.chk.setTextSize(13);
+                    vh.chk.setTypeface(null, android.graphics.Typeface.BOLD); vh.chk.setGravity(Gravity.CENTER);
+                    LinearLayout.LayoutParams cklp = new LinearLayout.LayoutParams(dp(24), dp(24));
+                    cklp.setMargins(0, 0, dp(8), 0); card.addView(vh.chk, cklp);
+                    vh.badge = new TextView(PrivateLockerActivity.this);
+                    vh.badge.setTextColor(Color.WHITE); vh.badge.setTextSize(14); vh.badge.setGravity(Gravity.CENTER);
+                    GradientDrawable bbg = new GradientDrawable(); bbg.setColor(Color.parseColor("#2E3B55")); bbg.setCornerRadius(dp(8));
+                    vh.badge.setBackground(bbg); card.addView(vh.badge, new LinearLayout.LayoutParams(dp(46), dp(46)));
+                    LinearLayout col = new LinearLayout(PrivateLockerActivity.this);
+                    col.setOrientation(LinearLayout.VERTICAL); col.setPadding(dp(10), 0, dp(8), 0);
+                    vh.nm = new TextView(PrivateLockerActivity.this);
+                    vh.nm.setTextColor(Color.WHITE); vh.nm.setTextSize(13);
+                    vh.nm.setMaxLines(2); vh.nm.setEllipsize(TextUtils.TruncateAt.END); col.addView(vh.nm);
+                    vh.meta = new TextView(PrivateLockerActivity.this);
+                    vh.meta.setTextColor(Color.parseColor("#90A4AE")); vh.meta.setTextSize(11); col.addView(vh.meta);
+                    card.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    vh.unhideBtn = makeBtn("Unhide", "#2E7D32");
+                    vh.unhideBtn.setTextSize(11); vh.unhideBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+                    card.addView(vh.unhideBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
+                    card.setTag(vh);
+                }
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(isSel ? "#2E2216" : "#1A2233")); bg.setCornerRadius(dp(10));
+                if (isSel) bg.setStroke(dp(2), Color.parseColor("#FF8800"));
+                card.setBackground(bg);
+                vh.chk.setVisibility(vaultSelectMode ? View.VISIBLE : View.GONE);
+                if (vaultSelectMode) {
+                    vh.chk.setText(isSel ? "✓" : "");
+                    GradientDrawable cbg = new GradientDrawable(); cbg.setShape(GradientDrawable.OVAL);
+                    cbg.setColor(isSel ? Color.parseColor("#FF8800") : Color.TRANSPARENT);
+                    cbg.setStroke(dp(2), isSel ? Color.parseColor("#FF8800") : Color.parseColor("#78909C"));
+                    vh.chk.setBackground(cbg);
+                }
+                vh.badge.setText("video".equals(it.type) ? "▶" : ("audio".equals(it.type) ? "♪" : ("photo".equals(it.type) ? "IMG" : "FILE")));
+                vh.nm.setText(it.origName);
+                vh.meta.setText(String.format(Locale.US, "%.1f MB • %s", it.size / 1048576.0, new SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(new Date(it.lockedAt))));
+                vh.unhideBtn.setVisibility(vaultSelectMode ? View.GONE : View.VISIBLE);
+                card.setClickable(true); card.setLongClickable(true);
+                if (vaultSelectMode) {
+                    card.setOnClickListener(v -> {
+                        String k = it.file.getName();
+                        if (selectedVaultNames.contains(k)) selectedVaultNames.remove(k); else selectedVaultNames.add(k);
+                        updateVaultSelUi(); notifyDataSetChanged();
+                    });
+                    card.setOnLongClickListener(null);
+                } else {
+                    vh.unhideBtn.setOnClickListener(v -> unhideItem(it));
+                    card.setOnClickListener(v -> showLockedActions(it));
+                    card.setOnLongClickListener(v -> { vaultSelectMode = true; selectedVaultNames.add(it.file.getName()); updateVaultSelUi(); notifyDataSetChanged(); return true; });
+                }
+                return card;
             }
-            TextView badge = new TextView(this);
-            badge.setText("video".equals(it.type) ? "▶" : ("audio".equals(it.type) ? "♪" : ("photo".equals(it.type) ? "IMG" : "FILE")));
-            badge.setTextColor(Color.WHITE);
-            badge.setTextSize(14);
-            badge.setGravity(Gravity.CENTER);
-            GradientDrawable bbg = new GradientDrawable();
-            bbg.setColor(Color.parseColor("#2E3B55"));
-            bbg.setCornerRadius(dp(8));
-            badge.setBackground(bbg);
-            card.addView(badge, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        };
+    }
 
-            LinearLayout col = new LinearLayout(this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            col.setPadding(dp(10), 0, dp(8), 0);
+    private void promptBackupExport() {
+        if (sMasterKey == null) { Toast.makeText(this, "Pehle unlock karein", Toast.LENGTH_SHORT).show(); return; }
+        if (lockedItems.isEmpty()) { Toast.makeText(this, "Locker khali hai", Toast.LENGTH_SHORT).show(); return; }
+        LinearLayout wrap = new LinearLayout(this); wrap.setOrientation(LinearLayout.VERTICAL); wrap.setPadding(dp(18), dp(10), dp(18), 0);
+        android.widget.EditText et1 = new android.widget.EditText(this), et2 = new android.widget.EditText(this);
+        et1.setHint("Backup Password (min 4 chars)"); et1.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        et2.setHint("Confirm Password"); et2.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        wrap.addView(et1); wrap.addView(et2);
+        new AlertDialog.Builder(this).setTitle("Encrypted Locker Backup")
+            .setMessage("Yeh password yaad rakhein — restore ke liye yahi lagega.")
+            .setView(wrap).setPositiveButton("Save", (d, w) -> {
+                String p1 = et1.getText() != null ? et1.getText().toString() : "", p2 = et2.getText() != null ? et2.getText().toString() : "";
+                if (p1.length() < 4) { Toast.makeText(this, "Min 4 character password dalein", Toast.LENGTH_SHORT).show(); return; }
+                if (!p1.equals(p2)) { Toast.makeText(this, "Passwords match nahi hue!", Toast.LENGTH_SHORT).show(); return; }
+                pendingExportPwd = p1;
+                try {
+                    Intent it = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    it.addCategory(Intent.CATEGORY_OPENABLE); it.setType("application/octet-stream");
+                    it.putExtra(Intent.EXTRA_TITLE, "MyTube_Locker_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".mtbak");
+                    startActivityForResult(it, REQ_EXPORT_BACKUP);
+                } catch (Throwable t) { pendingExportPwd = null; Toast.makeText(this, "Picker nahi khul paya", Toast.LENGTH_SHORT).show(); }
+            }).setNegativeButton("Cancel", null).show();
+    }
 
-            TextView nm = new TextView(this);
-            nm.setText(it.origName);
-            nm.setTextColor(Color.WHITE);
-            nm.setTextSize(13);
-            nm.setMaxLines(2);
-            nm.setEllipsize(TextUtils.TruncateAt.END);
-            col.addView(nm);
+    private void promptBackupImportPicker() {
+        if (sMasterKey == null) { Toast.makeText(this, "Pehle unlock karein", Toast.LENGTH_SHORT).show(); return; }
+        try {
+            Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT); it.addCategory(Intent.CATEGORY_OPENABLE); it.setType("*/*");
+            startActivityForResult(it, REQ_IMPORT_BACKUP);
+        } catch (Throwable t) { Toast.makeText(this, "Picker nahi khul paya", Toast.LENGTH_SHORT).show(); }
+    }
 
-            String dt = new SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(new Date(it.lockedAt));
-            TextView meta = new TextView(this);
-            meta.setText(String.format(Locale.US, "%.1f MB • %s", it.size / 1048576.0, dt));
-            meta.setTextColor(Color.parseColor("#90A4AE"));
-            meta.setTextSize(11);
-            col.addView(meta);
-            card.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-            card.setClickable(true);
-            card.setLongClickable(true);
-            if (vaultSelectMode) {
-                card.setOnClickListener(v -> {
-                    String k = it.file.getName();
-                    if (selectedVaultNames.contains(k)) selectedVaultNames.remove(k);
-                    else selectedVaultNames.add(k);
-                    scanAndRenderVault();
-                });
-            } else {
-                Button unhideBtn = makeBtn("Unhide", "#2E7D32");
-                unhideBtn.setTextSize(11);
-                unhideBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
-                unhideBtn.setOnClickListener(v -> unhideItem(it));
-                card.addView(unhideBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)));
-                card.setOnClickListener(v -> showLockedActions(it));
-                card.setOnLongClickListener(v -> {
-                    vaultSelectMode = true;
-                    selectedVaultNames.add(it.file.getName());
-                    scanAndRenderVault();
-                    return true;
-                });
+    private void performEncryptedBackupExport(final Uri dstUri, final String pwd) {
+        if (dstUri == null || pwd == null || pwd.length() < 4 || sMasterKey == null) return;
+        final byte[] kc = java.util.Arrays.copyOf(sMasterKey, sMasterKey.length);
+        final List<LockedItem> itemsSnap = new ArrayList<>(lockedItems);
+        Toast.makeText(this, itemsSnap.size() + " files backup ho rahi hain...", Toast.LENGTH_SHORT).show();
+        pool.execute(() -> {
+            File tmpZip = new File(getCacheDir(), "bk_out_" + System.currentTimeMillis() + ".zip");
+            File tmpDec = new File(getCacheDir(), "bk_dec_" + System.currentTimeMillis() + ".bin");
+            byte[] bk = null, ek = null, mk = null; boolean ok = false; int cnt = 0;
+            try {
+                org.json.JSONArray man = new org.json.JSONArray();
+                try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(new java.io.BufferedOutputStream(new FileOutputStream(tmpZip)))) {
+                    byte[] buf = new byte[65536];
+                    for (LockedItem it : itemsSnap) {
+                        if (tmpDec.exists()) tmpDec.delete();
+                        if (!decryptVaultToFile(it.file, tmpDec, kc)) continue;
+                        String en = "e_" + cnt + ".bin";
+                        zos.putNextEntry(new java.util.zip.ZipEntry(en));
+                        try (FileInputStream fis = new FileInputStream(tmpDec)) { int n; while ((n = fis.read(buf)) > 0) zos.write(buf, 0, n); }
+                        zos.closeEntry();
+                        JSONObject o = new JSONObject();
+                        o.put("entry", en); o.put("origName", it.origName); o.put("origPath", it.origPath);
+                        o.put("type", it.type); o.put("mime", it.mime); o.put("lockedAt", it.lockedAt);
+                        man.put(o); cnt++;
+                    }
+                    if (cnt == 0) throw new Exception("Empty");
+                    zos.putNextEntry(new java.util.zip.ZipEntry("manifest.json"));
+                    zos.write(man.toString().getBytes("UTF-8")); zos.closeEntry(); zos.finish();
+                }
+                byte[] salt = new byte[16], iv = new byte[16];
+                java.security.SecureRandom sr = new java.security.SecureRandom(); sr.nextBytes(salt); sr.nextBytes(iv);
+                bk = pbkdf2HmacSha256(pwd, salt, PBKDF2_ITERS, 32); ek = hmacSubkey(bk, "mt_bk_enc"); mk = hmacSubkey(bk, "mt_bk_mac");
+                javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+                c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(ek, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+                javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+                mac.init(new javax.crypto.spec.SecretKeySpec(mk, "HmacSHA256"));
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(dstUri); FileInputStream zis = new FileInputStream(tmpZip)) {
+                    if (out == null) throw new Exception("Stream null");
+                    out.write(BACKUP_MAGIC); mac.update(BACKUP_MAGIC); out.write(salt); mac.update(salt); out.write(iv); mac.update(iv);
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = zis.read(buf)) > 0) { byte[] ct = c.update(buf, 0, n); if (ct != null && ct.length > 0) { out.write(ct); mac.update(ct); } }
+                    byte[] tail = c.doFinal(); if (tail != null && tail.length > 0) { out.write(tail); mac.update(tail); }
+                    out.write(mac.doFinal()); out.flush();
+                }
+                ok = true;
+            } catch (Throwable ignored) { ok = false; }
+            finally {
+                java.util.Arrays.fill(kc, (byte) 0);
+                if (bk != null) java.util.Arrays.fill(bk, (byte) 0);
+                if (ek != null) java.util.Arrays.fill(ek, (byte) 0);
+                if (mk != null) java.util.Arrays.fill(mk, (byte) 0);
+                try { if (tmpZip.exists()) tmpZip.delete(); } catch (Throwable ignored) {}
+                try { if (tmpDec.exists()) tmpDec.delete(); } catch (Throwable ignored) {}
             }
-            listLayout.addView(card);
-        }
+            final boolean fOk = ok; final int fCnt = cnt;
+            mainHandler.post(() -> { if (!isFinishing()) Toast.makeText(this, fOk ? ("Backup saved (" + fCnt + " files)") : "Backup fail hua", Toast.LENGTH_LONG).show(); });
+        });
+    }
+
+    private void promptBackupImportPassword(final Uri srcUri) {
+        if (srcUri == null) return;
+        android.widget.EditText et = new android.widget.EditText(this);
+        et.setHint("Backup Password Dalein");
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout wrap = new LinearLayout(this); wrap.setPadding(dp(18), dp(10), dp(18), 0);
+        wrap.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this).setTitle("Backup Restore Karein").setView(wrap)
+            .setPositiveButton("Restore", (d, w) -> {
+                String p = et.getText() != null ? et.getText().toString() : "";
+                if (p.isEmpty()) Toast.makeText(this, "Password zaroori hai", Toast.LENGTH_SHORT).show();
+                else performEncryptedBackupImport(srcUri, p);
+            }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void performEncryptedBackupImport(final Uri srcUri, final String pwd) {
+        if (srcUri == null || pwd == null || pwd.isEmpty() || sMasterKey == null) return;
+        final byte[] kc = java.util.Arrays.copyOf(sMasterKey, sMasterKey.length);
+        Toast.makeText(this, "Backup verify & restore ho raha hai...", Toast.LENGTH_SHORT).show();
+        pool.execute(() -> {
+            File tmpIn = new File(getCacheDir(), "bk_in_" + System.currentTimeMillis() + ".mtbak");
+            File tmpZip = new File(getCacheDir(), "bk_uz_" + System.currentTimeMillis() + ".zip");
+            byte[] bk = null, ek = null, mk = null; int res = 0; String err = null;
+            try {
+                try (InputStream is = getContentResolver().openInputStream(srcUri); FileOutputStream fos = new FileOutputStream(tmpIn)) {
+                    if (is == null) throw new Exception("File open fail");
+                    byte[] buf = new byte[65536]; int n; while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                long len = tmpIn.length();
+                if (len < 68L || !hasMagic(tmpIn, BACKUP_MAGIC, 68L)) throw new Exception("Invalid .mtbak backup");
+                byte[] hdr = new byte[4], salt = new byte[16], iv = new byte[16], tag = new byte[32];
+                try (FileInputStream fis = new FileInputStream(tmpIn)) {
+                    if (fis.read(hdr) != 4 || fis.read(salt) != 16 || fis.read(iv) != 16) throw new Exception("Corrupt header");
+                }
+                bk = pbkdf2HmacSha256(pwd, salt, PBKDF2_ITERS, 32); ek = hmacSubkey(bk, "mt_bk_enc"); mk = hmacSubkey(bk, "mt_bk_mac");
+                javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+                mac.init(new javax.crypto.spec.SecretKeySpec(mk, "HmacSHA256"));
+                byte[] buf = new byte[65536];
+                try (FileInputStream fis = new FileInputStream(tmpIn)) {
+                    long rem = len - 32L;
+                    while (rem > 0) { int n = fis.read(buf, 0, (int) Math.min(buf.length, rem)); if (n <= 0) throw new Exception("Read fail"); mac.update(buf, 0, n); rem -= n; }
+                    int tr = 0; while (tr < 32) { int n = fis.read(tag, tr, 32 - tr); if (n <= 0) throw new Exception("Tag fail"); tr += n; }
+                }
+                if (!MessageDigest.isEqual(mac.doFinal(), tag)) throw new Exception("Galat password ya tampered backup!");
+                try (FileInputStream fis = new FileInputStream(tmpIn); FileOutputStream zos = new FileOutputStream(tmpZip)) {
+                    byte[] sk = new byte[36]; int sr = 0;
+                    while (sr < 36) { int n = fis.read(sk, sr, 36 - sr); if (n <= 0) throw new Exception("Skip fail"); sr += n; }
+                    javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding");
+                    c.init(javax.crypto.Cipher.DECRYPT_MODE, new javax.crypto.spec.SecretKeySpec(ek, "AES"), new javax.crypto.spec.IvParameterSpec(iv));
+                    long remCt = len - 68L;
+                    while (remCt > 0) {
+                        int n = fis.read(buf, 0, (int) Math.min(buf.length, remCt)); if (n <= 0) throw new Exception("Decrypt fail");
+                        byte[] pt = c.update(buf, 0, n); if (pt != null && pt.length > 0) zos.write(pt); remCt -= n;
+                    }
+                    byte[] tail = c.doFinal(); if (tail != null && tail.length > 0) zos.write(tail); zos.flush();
+                }
+                try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(tmpZip)) {
+                    java.util.zip.ZipEntry me = zf.getEntry("manifest.json"); if (me == null) throw new Exception("Manifest missing");
+                    java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                    try (InputStream mis = zf.getInputStream(me)) { int n; while ((n = mis.read(buf)) > 0) baos.write(buf, 0, n); }
+                    org.json.JSONArray arr = new org.json.JSONArray(new String(baos.toByteArray(), "UTF-8"));
+                    File dir = getLockerDir(this); SharedPreferences.Editor ed = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.getJSONObject(i); String en = o.optString("entry", "");
+                        if (!en.matches("e_\\d+\\.bin")) continue;
+                        java.util.zip.ZipEntry ze = zf.getEntry(en); if (ze == null) continue;
+                        String vn = "lk_" + System.currentTimeMillis() + "_" + res + ".vault"; File dst = new File(dir, vn);
+                        boolean okE; try (InputStream zin = zf.getInputStream(ze)) { okE = encryptStreamToVault(zin, dst, kc); }
+                        if (okE) {
+                            JSONObject m = new JSONObject();
+                            m.put("origName", o.optString("origName", vn));
+                            m.put("origPath", o.optString("origPath", new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyTube/" + o.optString("origName", vn)).getAbsolutePath()));
+                            m.put("type", o.optString("type", "file")); m.put("mime", o.optString("mime", "*/*"));
+                            m.put("lockedAt", o.optLong("lockedAt", System.currentTimeMillis()));
+                            ed.putString("item_" + vn, m.toString()); res++;
+                        }
+                    }
+                    ed.apply();
+                }
+            } catch (Throwable t) { err = t.getMessage() != null ? t.getMessage() : "Restore failed"; }
+            finally {
+                java.util.Arrays.fill(kc, (byte) 0);
+                if (bk != null) java.util.Arrays.fill(bk, (byte) 0);
+                if (ek != null) java.util.Arrays.fill(ek, (byte) 0);
+                if (mk != null) java.util.Arrays.fill(mk, (byte) 0);
+                try { if (tmpIn.exists()) tmpIn.delete(); } catch (Throwable ignored) {}
+                try { if (tmpZip.exists()) tmpZip.delete(); } catch (Throwable ignored) {}
+            }
+            final int fRes = res; final String fErr = err;
+            mainHandler.post(() -> {
+                if (isFinishing()) return;
+                if (fErr != null && fRes == 0) Toast.makeText(this, fErr, Toast.LENGTH_LONG).show();
+                else { Toast.makeText(this, fRes + " file(s) restore ho gayi!", Toast.LENGTH_LONG).show(); scanAndRenderVault(); }
+            });
+        });
     }
 
     private void showLockedActions(final LockedItem it) {
@@ -1799,22 +2132,14 @@ public class PrivateLockerActivity extends Activity {
     }
 
     public static String hashPinStatic(String pin) {
-        try {
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] b = md.digest(("mytube_salt_70_" + pin).getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte x : b) sb.append(String.format(java.util.Locale.US, "%02x", x));
-            return sb.toString();
-        } catch (Throwable t) {
-            return pin;
-        }
+        try { return bytesToHexL(java.security.MessageDigest.getInstance("SHA-256").digest(("mytube_salt_70_" + pin).getBytes("UTF-8"))); }
+        catch (Throwable t) { return ""; }
     }
 
     public static void verifyPinAndRun(final android.content.Context ctx, final String title, final Runnable onOk) {
         if (ctx == null || onOk == null) return;
         final android.content.SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, android.content.Context.MODE_PRIVATE);
-        final String savedHash = sp.getString(KEY_PIN_HASH, "");
-        if (savedHash == null || savedHash.isEmpty()) {
+        if (!hasConfiguredPin(sp)) {
             new android.app.AlertDialog.Builder(ctx)
                 .setTitle("PIN Set Nahi Hai")
                 .setMessage("Bina PIN dale Private Locker mein file add nahi kar sakte. Pehle Private Locker khol kar apna PIN set karein.")
@@ -1836,17 +2161,26 @@ public class PrivateLockerActivity extends Activity {
             .setTitle(title != null ? title : "Private Locker PIN Dalein")
             .setView(wrap)
             .setPositiveButton("Confirm", (d, w) -> {
+                long nowMs = System.currentTimeMillis(), lockUntil = sp.getLong(KEY_LOCK_UNTIL, 0L);
+                if (nowMs < lockUntil) {
+                    android.widget.Toast.makeText(ctx, "Locker locked! " + Math.max(1L, (lockUntil - nowMs + 999L) / 1000L) + " sec baad try karein.", android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 String pin = et.getText() != null ? et.getText().toString().trim() : "";
-                if (!pin.isEmpty() && hashPinStatic(pin).equals(savedHash)) {
+                if (!pin.isEmpty() && verifyPinConstantTime(ctx, pin)) {
+                    sp.edit().putInt(KEY_FAIL_CNT, 0).putLong(KEY_LOCK_UNTIL, 0L).apply();
                     boolean alreadyOpen = (sMasterKey != null);
                     if (!alreadyOpen) sMasterKey = unwrapOrCreateMasterKey(ctx, pin);
-                    try {
-                        onOk.run();
-                    } finally {
-                        if (!alreadyOpen) wipeMasterKey();
-                    }
+                    try { onOk.run(); } finally { if (!alreadyOpen) wipeMasterKey(); }
                 } else {
-                    android.widget.Toast.makeText(ctx, "Galat PIN! File locker mein move nahi hui.", android.widget.Toast.LENGTH_SHORT).show();
+                    int fails = sp.getInt(KEY_FAIL_CNT, 0) + 1;
+                    if (fails >= 5) {
+                        sp.edit().putInt(KEY_FAIL_CNT, 0).putLong(KEY_LOCK_UNTIL, nowMs + 30000L).apply();
+                        android.widget.Toast.makeText(ctx, "5 galat PIN! 30 sec locked.", android.widget.Toast.LENGTH_SHORT).show();
+                    } else {
+                        sp.edit().putInt(KEY_FAIL_CNT, fails).apply();
+                        android.widget.Toast.makeText(ctx, "Galat PIN! (" + (5 - fails) + " attempts bache)", android.widget.Toast.LENGTH_SHORT).show();
+                    }
                 }
             })
             .setNegativeButton("Cancel", null)

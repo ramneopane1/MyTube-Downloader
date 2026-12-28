@@ -1760,7 +1760,8 @@ public class YMusicOnlineActivity extends Activity {
                 captured[0] = true;
                 ytCookie = ck;
                 ytAccountName = "YouTube Account";
-                prefs.edit().putString("yt_cookie", ck).putString("yt_account_name", ytAccountName).apply();
+                SecureStorageHelper.putSecretString(YMusicOnlineActivity.this, PREF_YM, "yt_cookie", ck);
+                prefs.edit().putString("yt_account_name", ytAccountName).apply();
                 FEED_MEM_CACHE.clear();
                 FEED_CID_CACHE.clear();
                 Toast.makeText(YMusicOnlineActivity.this, "YouTube Sign-In successful!", Toast.LENGTH_SHORT).show();
@@ -3677,7 +3678,7 @@ public class YMusicOnlineActivity extends Activity {
             getWindow().setNavigationBarColor(BG_MINI);
         }
         prefs = getSharedPreferences(PREF_YM, MODE_PRIVATE);
-        ytCookie = prefs.getString("yt_cookie", "");
+        ytCookie = SecureStorageHelper.getSecretString(this, PREF_YM, "yt_cookie");
         ytAccountName = prefs.getString("yt_account_name", "");
         bridgePort = resolveLiveBridgePort();
         try {

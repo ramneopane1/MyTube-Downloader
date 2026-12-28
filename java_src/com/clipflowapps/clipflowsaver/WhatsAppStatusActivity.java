@@ -83,6 +83,9 @@ public class WhatsAppStatusActivity extends Activity {
     private final List<StatusItem> items = new ArrayList<>();
     private final ExecutorService thumbPool = Executors.newFixedThreadPool(3);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<>(64);
+    private android.widget.ListView gridListView;
+    private android.widget.BaseAdapter gridAdapter;
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -174,12 +177,14 @@ public class WhatsAppStatusActivity extends Activity {
         permBtn.setVisibility(View.GONE);
         root.addView(permBtn, plp);
 
-        ScrollView sv = new ScrollView(this);
-        gridLayout = new LinearLayout(this);
-        gridLayout.setOrientation(LinearLayout.VERTICAL);
-        gridLayout.setPadding(0, dp(10), 0, dp(10));
-        sv.addView(gridLayout);
-        root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        gridListView = new android.widget.ListView(this);
+        gridListView.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        gridListView.setDividerHeight(0);
+        gridListView.setPadding(0, dp(10), 0, dp(10));
+        gridListView.setClipToPadding(false);
+        gridAdapter = createStatusAdapter();
+        gridListView.setAdapter(gridAdapter);
+        root.addView(gridListView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         Button closeBtn = makeBtn("Band Karo", "#37474F");
         closeBtn.setOnClickListener(v -> finish());
@@ -193,6 +198,7 @@ public class WhatsAppStatusActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        try { thumbCache.evictAll(); } catch (Throwable ignored) {}
         try { thumbPool.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
     }
@@ -295,8 +301,8 @@ public class WhatsAppStatusActivity extends Activity {
     }
 
     private void loadCurrentTab() {
-        gridLayout.removeAllViews();
         items.clear();
+        if (gridAdapter != null) gridAdapter.notifyDataSetChanged();
 
         String appLabel = currentIsBiz ? "WA Business" : "WhatsApp";
         Uri treeUri = getSavedTreeUri(currentIsBiz);
@@ -357,31 +363,7 @@ public class WhatsAppStatusActivity extends Activity {
         Collections.sort(items, (a, b) -> Long.compare(b.lastModified, a.lastModified));
         infoTxt.setText(appLabel + ": " + items.size() + " Status mile (dekhne ke liye tap karein, naam ke liye ✎ dabayein)");
 
-        for (int i = 0; i < items.size(); i += 2) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rp.setMargins(0, 0, 0, dp(10));
-
-            LinearLayout c1 = buildCard(items.get(i));
-            LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            lp1.setMargins(0, 0, dp(5), 0);
-            row.addView(c1, lp1);
-
-            if (i + 1 < items.size()) {
-                LinearLayout c2 = buildCard(items.get(i + 1));
-                LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                lp2.setMargins(dp(5), 0, 0, 0);
-                row.addView(c2, lp2);
-            } else {
-                LinearLayout spacer = new LinearLayout(this);
-                LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                lp2.setMargins(dp(5), 0, 0, 0);
-                row.addView(spacer, lp2);
-            }
-            gridLayout.addView(row, rp);
-        }
+        if (gridAdapter != null) gridAdapter.notifyDataSetChanged();
     }
 
     private String makeDefaultSaveName(StatusItem it) {
@@ -406,6 +388,105 @@ public class WhatsAppStatusActivity extends Activity {
             next.add(rawName);
             sp.edit().putStringSet(KEY_SAVED_SET, next).apply();
         } catch (Throwable ignored) {}
+    }
+
+    private static class CardHolder {
+        LinearLayout card; FrameLayout mediaBox; ImageView thumb; TextView badge; Button saveBtn, renameBtn;
+    }
+    private static class PairHolder { CardHolder c1, c2; View spacer; }
+
+    private CardHolder makeCardHolder() {
+        CardHolder ch = new CardHolder();
+        ch.card = new LinearLayout(this); ch.card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cbg = new GradientDrawable(); cbg.setColor(Color.parseColor("#1C2331")); cbg.setCornerRadius(dp(10));
+        ch.card.setBackground(cbg); ch.card.setPadding(dp(6), dp(6), dp(6), dp(6));
+        ch.mediaBox = new FrameLayout(this); ch.mediaBox.setBackgroundColor(Color.parseColor("#0B0F17"));
+        ch.thumb = new ImageView(this); ch.thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ch.mediaBox.addView(ch.thumb, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(170)));
+        ch.badge = new TextView(this); ch.badge.setTextColor(Color.WHITE); ch.badge.setTextSize(10);
+        ch.badge.setPadding(dp(7), dp(3), dp(7), dp(3));
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.gravity = Gravity.TOP | Gravity.START; blp.setMargins(dp(6), dp(6), 0, 0);
+        ch.mediaBox.addView(ch.badge, blp);
+        ch.card.addView(ch.mediaBox, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(170)));
+        LinearLayout actRow = new LinearLayout(this); actRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
+        arp.setMargins(0, dp(6), 0, 0);
+        ch.saveBtn = makeBtn("Save", "#2E7D32"); ch.saveBtn.setTextSize(12);
+        actRow.addView(ch.saveBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        ch.renameBtn = makeBtn("✎", "#37474F"); ch.renameBtn.setTextSize(14);
+        LinearLayout.LayoutParams rbp = new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.MATCH_PARENT);
+        rbp.setMargins(dp(5), 0, 0, 0);
+        actRow.addView(ch.renameBtn, rbp);
+        ch.card.addView(actRow, arp);
+        return ch;
+    }
+
+    private void bindCardHolder(final CardHolder ch, final StatusItem it) {
+        ch.badge.setText(it.isVideo ? "▶ VIDEO" : "PHOTO");
+        GradientDrawable bbg = new GradientDrawable();
+        bbg.setColor(Color.parseColor(it.isVideo ? "#CC000000" : "#AA1976D2")); bbg.setCornerRadius(dp(6));
+        ch.badge.setBackground(bbg);
+        boolean saved = isAlreadySaved(it.rawName);
+        ch.saveBtn.setText(saved ? "Saved ✓" : "Save");
+        setBtnColor(ch.saveBtn, saved ? "#455A64" : "#2E7D32");
+        ch.saveBtn.setOnClickListener(v -> saveStatusFile(it, makeDefaultSaveName(it), ch.saveBtn));
+        ch.renameBtn.setOnClickListener(v -> showRenameSaveDialog(it, ch.saveBtn));
+        ch.mediaBox.setOnClickListener(v -> showPreviewDialog(it, ch.saveBtn));
+        final String key = it.uri.toString() + "|" + it.lastModified;
+        ch.thumb.setTag(key);
+        Bitmap cached = thumbCache.get(key);
+        if (cached != null && !cached.isRecycled()) { ch.thumb.setImageBitmap(cached); }
+        else {
+            ch.thumb.setImageDrawable(null);
+            thumbPool.execute(() -> {
+                Bitmap bmp = decodeThumbnail(it.uri, it.isVideo, 360);
+                if (bmp != null) {
+                    thumbCache.put(key, bmp);
+                    if (!isFinishing()) mainHandler.post(() -> {
+                        if (!isFinishing() && key.equals(ch.thumb.getTag())) ch.thumb.setImageBitmap(bmp);
+                    });
+                }
+            });
+        }
+    }
+
+    private android.widget.BaseAdapter createStatusAdapter() {
+        return new android.widget.BaseAdapter() {
+            @Override public int getCount() { return (items.size() + 1) / 2; }
+            @Override public Object getItem(int pos) { return pos; }
+            @Override public long getItemId(int pos) { return pos; }
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                LinearLayout row; PairHolder ph;
+                if (cv instanceof LinearLayout && cv.getTag() instanceof PairHolder) {
+                    row = (LinearLayout) cv; ph = (PairHolder) cv.getTag();
+                } else {
+                    row = new LinearLayout(WhatsAppStatusActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL); row.setPadding(0, 0, 0, dp(10));
+                    ph = new PairHolder();
+                    ph.c1 = makeCardHolder();
+                    LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    lp1.setMargins(0, 0, dp(5), 0);
+                    row.addView(ph.c1.card, lp1);
+                    ph.c2 = makeCardHolder();
+                    LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    lp2.setMargins(dp(5), 0, 0, 0);
+                    row.addView(ph.c2.card, lp2);
+                    ph.spacer = new View(WhatsAppStatusActivity.this);
+                    row.addView(ph.spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+                    row.setTag(ph);
+                }
+                int idx = pos * 2;
+                bindCardHolder(ph.c1, items.get(idx));
+                if (idx + 1 < items.size()) {
+                    ph.c2.card.setVisibility(View.VISIBLE); ph.spacer.setVisibility(View.GONE);
+                    bindCardHolder(ph.c2, items.get(idx + 1));
+                } else {
+                    ph.c2.card.setVisibility(View.GONE); ph.spacer.setVisibility(View.VISIBLE);
+                }
+                return row;
+            }
+        };
     }
 
     private LinearLayout buildCard(StatusItem it) {
@@ -677,6 +758,7 @@ public class WhatsAppStatusActivity extends Activity {
                 MediaScannerConnection.scanFile(this, new String[]{outFile.getAbsolutePath()}, new String[]{mime}, null);
             }
             markSaved(it.rawName);
+            if (gridAdapter != null) gridAdapter.notifyDataSetChanged();
             if (btn != null) {
                 btn.setText("Saved ✓");
                 setBtnColor(btn, "#455A64");
