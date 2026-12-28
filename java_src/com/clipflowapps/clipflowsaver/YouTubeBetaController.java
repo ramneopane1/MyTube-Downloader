@@ -245,16 +245,18 @@ public class YouTubeBetaController {
         + "  try{"
         + "    ensureCss();"
         + "    rotateDomShortsOnce();"
-        + "    var sk=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-slot button,button[class*=\"skip\"],[class*=\"skip-ad\"]');"
-        + "    if(sk){try{sk.click();}catch(e){}}"
-        + "    var v=document.querySelector('#movie_player video,.html5-video-player video')||document.querySelector('video');"
-        + "    if(isAdPlaying()){"
+        + "    var onMediaPg=(location.pathname.indexOf('/watch')===0||location.pathname.indexOf('/shorts')===0||location.pathname.indexOf('/live/')===0);"
+        + "    if(!onMediaPg){var avs=document.querySelectorAll('video');for(var ai=0;ai<avs.length;ai++){try{if(!avs[ai].paused)avs[ai].pause();avs[ai].muted=true;}catch(e){}}}"
+        + "    var sk=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-slot button,[class*=\"skip-ad\"]');"
+        + "    if(onMediaPg&&sk){try{sk.click();}catch(e){}}"
+        + "    var v=onMediaPg?(document.querySelector('#movie_player video,.html5-video-player video')||document.querySelector('video')):null;"
+        + "    if(onMediaPg&&isAdPlaying()){"
         + "      if(v){"
         + "        if(!v.muted){v.muted=true;adMutedByUs=true;}"
         + "        try{if(v.playbackRate<16){v.playbackRate=16;adSpdByUs=true;}}catch(e){}"
         + "        if(v.readyState>=2&&v.duration&&isFinite(v.duration)&&v.duration>0.5&&v.duration<=120&&v.currentTime<v.duration-0.25){try{v.currentTime=v.duration-0.1;}catch(e){}}"
         + "      }"
-        + "    }else if(v){"
+        + "    }else if(v&&onMediaPg){"
         + "      if(adMutedByUs){v.muted=false;adMutedByUs=false;}"
         + "      if(v.muted&&!v.paused){try{v.muted=false;}catch(e){}}"
         + "      var ub=document.querySelector('.ytp-unmute,.ytp-unmute-inner');if(ub){try{ub.click();}catch(e){}}"
@@ -315,6 +317,14 @@ public class YouTubeBetaController {
         + "    }"
         + "  }catch(e){}"
         + "},true);"
+        + "window.__mtUserTapAt=0;var _mtTx=0,_mtTy=0;"
+        + "document.addEventListener('touchstart',function(e){if(e&&e.touches&&e.touches.length===1){_mtTx=e.touches[0].clientX;_mtTy=e.touches[0].clientY;}},true);"
+        + "document.addEventListener('touchend',function(e){try{if(e&&e.isTrusted&&e.changedTouches&&e.changedTouches.length===1){var t=e.changedTouches[0];if(Math.hypot(t.clientX-_mtTx,t.clientY-_mtTy)<=26){window.__mtUserTapAt=Date.now();}}}catch(er){}},true);"
+        + "document.addEventListener('click',function(e){if(e&&e.isTrusted)window.__mtUserTapAt=Date.now();},true);"
+        + "function isMtHome(p){return (!p||p==='/'||p==='');}"
+        + "function isMtMedia(p){return !!p&&(p.indexOf('/shorts')===0||p.indexOf('/watch')===0||p.indexOf('/live/')===0);}"
+        + "function blockAutoNav(u){try{if(!u)return false;var nu=new URL(String(u),location.href);return isMtHome(location.pathname)&&isMtMedia(nu.pathname)&&(Date.now()-(window.__mtUserTapAt||0))>3500;}catch(er){return false;}}"
+        + "try{var _oPs=history.pushState;history.pushState=function(s,t,u){if(blockAutoNav(u))return;return _oPs.apply(this,arguments);};var _oRs=history.replaceState;history.replaceState=function(s,t,u){if(blockAutoNav(u))return;return _oRs.apply(this,arguments);};}catch(er){}"
         + "window.addEventListener('scroll',reportTop,{passive:true});"
         + "reportTop();"
         + "setInterval(reportTop,400);"
@@ -741,6 +751,7 @@ public class YouTubeBetaController {
             currentVid = targetVid;
             currentVideoPosMs = posMs;
             String url = "https://m.youtube.com/watch?v=" + targetVid + (sec > 1 ? ("&t=" + sec + "s") : "");
+            allowExternalNavUntilMs = System.currentTimeMillis() + 6000L;
             webView.loadUrl(url);
         }
     }
@@ -1080,6 +1091,20 @@ public class YouTubeBetaController {
     }
 
     private volatile boolean clearHistoryOnNextHome = false;
+    private volatile long lastUserTapAtMs = 0L, allowExternalNavUntilMs = 0L, lastAutoBlockAtMs = 0L;
+    private volatile String lastVisitedPathKey = "home";
+
+    private static boolean isBareShortsStub(String u) {
+        String n = normalizeYtUrl(u);
+        return n.equals("https://m.youtube.com/shorts") || n.startsWith("https://m.youtube.com/shorts?")
+            || n.equals("https://www.youtube.com/shorts") || n.startsWith("https://www.youtube.com/shorts?");
+    }
+
+    private void resetHomeAutoGuard() {
+        lastUserTapAtMs = 0L; allowExternalNavUntilMs = 0L; lastVisitedPathKey = "home";
+        currentVideoPlaying = false; pauseWebViewVideo();
+        try { if (webView != null && Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript("window.__mtUserTapAt=0;", null); } catch (Throwable ignored) {}
+    }
     private String lastBackFromKey = "";
     private long lastBackAtMs = 0L;
 
@@ -1109,12 +1134,13 @@ public class YouTubeBetaController {
                 android.webkit.WebHistoryItem it = list.getItemAtIndex(target);
                 String u = (it != null) ? it.getUrl() : "";
                 String tk = canonicalBackKey(u);
-                if (tk.isEmpty() || tk.equals(curKey)) continue;
+                if (tk.isEmpty() || tk.equals(curKey) || isBareShortsStub(u)) continue;
                 if ((now - lastBackAtMs) < 1800L && tk.equals(lastBackFromKey)) continue;
                 int steps = target - idx;
                 if (webView.canGoBackOrForward(steps)) {
                     lastBackFromKey = curKey;
                     lastBackAtMs = now;
+                    if ("home".equals(tk)) resetHomeAutoGuard();
                     webView.goBackOrForward(steps);
                     return true;
                 }
@@ -1150,6 +1176,7 @@ public class YouTubeBetaController {
             try {
                 ProAudioPlayer.pauseIfPlayingExternal();
                 webView.onResume();
+                allowExternalNavUntilMs = System.currentTimeMillis() + 6000L;
                 webView.loadUrl(url);
             } catch (Throwable ignored) {}
         });
@@ -1321,6 +1348,7 @@ public class YouTubeBetaController {
         final String js = "(function(){"
             + "if(window.__mtPlayHooked)return;window.__mtPlayHooked=true;"
             + "function report(){try{"
+            + "if(location.pathname==='/'||location.pathname===''){if(window.MyTubeBeta&&window.MyTubeBeta.onVideoPlayState)window.MyTubeBeta.onVideoPlayState(false,0);return;}"
             + "var v=document.querySelector('#movie_player video,.html5-video-player video,video.html5-main-video');"
             + "if(!v){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){if(!vs[i].paused||vs[i].currentTime>0){v=vs[i];break;}}if(!v&&vs.length)v=vs[0];}"
             + "if(v&&window.MyTubeBeta&&window.MyTubeBeta.onVideoPlayState){"
@@ -1425,6 +1453,7 @@ public class YouTubeBetaController {
             currentVid = retVid;
             currentVideoPosMs = safeMs;
             String url = "https://m.youtube.com/watch?v=" + retVid + (safeSec > 1 ? ("&t=" + safeSec + "s") : "");
+            allowExternalNavUntilMs = System.currentTimeMillis() + 6000L;
             webView.loadUrl(url);
             return;
         }
@@ -1498,7 +1527,7 @@ public class YouTubeBetaController {
 
         final int pipSwipeSlop = ViewConfiguration.get(act).getScaledTouchSlop();
         mainContainer = new FrameLayout(act) {
-            private float swStartX, swStartY, scrubStartScale = 1.85f, scrubDestX = 0f, scrubDestY = 0f, scrubMaxDrag = 300f, scrubP = 0f;
+            private float swStartX, swStartY, tapDownX = 0f, tapDownY = 0f, scrubStartScale = 1.85f, scrubDestX = 0f, scrubDestY = 0f, scrubMaxDrag = 300f, scrubP = 0f;
             private boolean swTracking = false, swScrubbing = false;
             private android.view.VelocityTracker swVt;
 
@@ -1536,6 +1565,11 @@ public class YouTubeBetaController {
 
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (ev != null && !fsPinching) {
+                    int _ta = ev.getActionMasked();
+                    if (_ta == MotionEvent.ACTION_DOWN) { tapDownX = ev.getX(); tapDownY = ev.getY(); }
+                    else if (_ta == MotionEvent.ACTION_UP && ev.getPointerCount() == 1 && Math.hypot(ev.getX() - tapDownX, ev.getY() - tapDownY) <= Math.max(dp(24), pipSwipeSlop * 2.2f)) lastUserTapAtMs = System.currentTimeMillis();
+                }
                 if (ev != null && !pipActive && customView == null && currentVid.length() == 11 && isWatchUrl()) {
                     int actM = ev.getActionMasked();
                     if (ev.getPointerCount() > 1) {
@@ -1649,9 +1683,10 @@ public class YouTubeBetaController {
             private boolean handleUrlOverride(WebView view, String url) {
                 if (url == null || url.isEmpty()) return false;
                 if (url.startsWith("intent://") || url.startsWith("vnd.youtube:")) {
-                    String vid = extractVidFromUrl(url);
-                    if (!vid.isEmpty()) {
-                        view.loadUrl("https://m.youtube.com/watch?v=" + vid);
+                    long _now = System.currentTimeMillis();
+                    if ((_now - lastUserTapAtMs) <= 3500L || _now <= allowExternalNavUntilMs) {
+                        String vid = extractVidFromUrl(url);
+                        if (!vid.isEmpty()) { allowExternalNavUntilMs = _now + 4000L; view.loadUrl("https://m.youtube.com/watch?v=" + vid); }
                     }
                     return true;
                 }
@@ -1682,11 +1717,20 @@ public class YouTubeBetaController {
                 super.doUpdateVisitedHistory(view, url, isReload);
                 try { view.evaluateJavascript(INJECT_JS, null); } catch (Throwable ignored) {}
                 String vid = extractVidFromUrl(url);
-                if (vid.isEmpty()) {
-                    updateVideoContext("", "", "");
-                } else {
-                    updateVideoContext(vid, currentTitle, currentAuthor);
+                boolean atHome = isYtHomeRoot(url), atStub = isBareShortsStub(url);
+                long now = System.currentTimeMillis();
+                if (atHome) { lastVisitedPathKey = "home"; pauseWebViewVideo(); updateVideoContext("", "", ""); return; }
+                if ((atStub || !vid.isEmpty()) && "home".equals(lastVisitedPathKey) && (now - lastUserTapAtMs) > 3500L && now > allowExternalNavUntilMs) {
+                    if ((now - lastAutoBlockAtMs) > 800L) {
+                        lastAutoBlockAtMs = now; lastVisitedPathKey = "home";
+                        pauseWebViewVideo(); updateVideoContext("", "", "");
+                        try { view.stopLoading(); } catch (Throwable ignored) {}
+                        try { if (!goBackToNonWatchNoRefresh()) { clearHistoryOnNextHome = true; view.loadUrl("https://m.youtube.com"); } } catch (Throwable ignored) {}
+                    }
+                    return;
                 }
+                if (vid.isEmpty()) { lastVisitedPathKey = atStub ? "shorts_stub" : "other"; updateVideoContext("", "", ""); }
+                else { lastVisitedPathKey = "media:" + vid; updateVideoContext(vid, currentTitle, currentAuthor); }
             }
         });
 
@@ -1920,6 +1964,7 @@ public class YouTubeBetaController {
                 act.getSharedPreferences("mytube_yt_resume_v280", Context.MODE_PRIVATE).edit().remove("last_url").apply();
             }
         } catch (Throwable ignored) {}
+        if (isYtHomeRoot(startYtUrl)) resetHomeAutoGuard(); else allowExternalNavUntilMs = System.currentTimeMillis() + 8000L;
         webView.loadUrl(startYtUrl);
     }
 
@@ -2025,6 +2070,7 @@ public class YouTubeBetaController {
             String curU = (webView != null) ? webView.getUrl() : "";
             if (curU != null && !curU.isEmpty() && !isYtHomeRoot(curU)) {
                 clearHistoryOnNextHome = true;
+                resetHomeAutoGuard();
                 webView.loadUrl("https://m.youtube.com");
                 return;
             }

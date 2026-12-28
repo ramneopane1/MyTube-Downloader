@@ -127,73 +127,82 @@ public class MediaDeleteHelper {
         bumpChangeVersion();
     }
 
-    public static Result deleteFilesPermanently(Activity act, List<File> files, int reqCode) {
+    public static Result deleteFilesPermanently(final Activity act, List<File> files, int reqCode) {
         Result res = new Result();
         if (act == null || files == null || files.isEmpty()) return res;
-
         ContentResolver cr = act.getContentResolver();
-        LinkedHashSet<Uri> pendingSysDel = new LinkedHashSet<>();
+        LinkedHashSet<Uri> pendingSysDel = new LinkedHashSet<>(), strictMediaDel = new LinkedHashSet<>();
         LinkedHashSet<String> scanPaths = new LinkedHashSet<>();
+        android.content.IntentSender recSender = null;
+        int lockedApk = 0;
 
         for (File target : files) {
             if (target == null) continue;
+            String nm = target.getName().toLowerCase();
+            boolean nonMedia = nm.endsWith(".apk") || nm.endsWith(".zip") || nm.endsWith(".pdf") || nm.endsWith(".txt") || nm.endsWith(".bin");
             LinkedHashSet<Uri> matchedUris = new LinkedHashSet<>();
             LinkedHashSet<String> matchedPaths = new LinkedHashSet<>();
             collectMatches(cr, target, true, matchedUris, matchedPaths);
-
             boolean anyDeleted = false;
-
-            // Step A: Delete physical file(s) on disk
             for (String p : matchedPaths) {
                 File f = new File(p);
-                if (f.exists()) {
-                    try {
-                        if (f.delete()) anyDeleted = true;
-                    } catch (Throwable ignored) {}
-                }
+                if (f.exists()) { try { if (f.delete()) anyDeleted = true; } catch (Throwable ignored) {} }
             }
-
-            // Step B: ALWAYS remove matching MediaStore rows so Gallery & VLC update immediately
             for (Uri u : matchedUris) {
-                try {
-                    int rows = cr.delete(u, null, null);
-                    if (rows > 0) anyDeleted = true;
-                } catch (Throwable t) {
-                    if (isSystemDeleteEligible(u)) {
-                        pendingSysDel.add(u);
-                    }
-                }
+                boolean strictM = u != null && (u.toString().contains("/video/") || u.toString().contains("/images/") || u.toString().contains("/audio/"));
+                try { if (cr.delete(u, null, null) > 0) anyDeleted = true; }
+                catch (SecurityException se) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 29 && se instanceof android.app.RecoverableSecurityException && recSender == null) {
+                            recSender = ((android.app.RecoverableSecurityException) se).getUserAction().getActionIntent().getIntentSender();
+                        }
+                    } catch (Throwable ignored) {}
+                    if (!nonMedia && strictM) strictMediaDel.add(u);
+                    if (isSystemDeleteEligible(u)) pendingSysDel.add(u);
+                } catch (Throwable ignored) { if (!nonMedia && strictM) strictMediaDel.add(u); }
             }
-
-            // Step C: If file still exists on disk (Android 11-14 Scoped Storage owned by another app), queue system delete prompt
+            if (target.exists() && nonMedia) {
+                try {
+                    String abs = target.getAbsolutePath(), alt = altStoragePath(abs);
+                    cr.delete(MediaStore.Files.getContentUri("external"), MediaStore.MediaColumns.DATA + "=? OR " + MediaStore.MediaColumns.DATA + "=?", new String[]{abs, alt});
+                } catch (SecurityException se) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 29 && se instanceof android.app.RecoverableSecurityException && recSender == null) {
+                            recSender = ((android.app.RecoverableSecurityException) se).getUserAction().getActionIntent().getIntentSender();
+                        }
+                    } catch (Throwable ignored) {}
+                } catch (Throwable ignored) {}
+            }
             for (String p : matchedPaths) {
-                File f = new File(p);
-                if (f.exists()) {
+                if (new File(p).exists()) {
                     for (Uri u : matchedUris) {
+                        boolean strictM = u != null && (u.toString().contains("/video/") || u.toString().contains("/images/") || u.toString().contains("/audio/"));
+                        if (!nonMedia && strictM) strictMediaDel.add(u);
                         if (isSystemDeleteEligible(u)) pendingSysDel.add(u);
                     }
                 }
             }
-
-            if (anyDeleted || !target.exists()) {
-                res.deletedCount++;
-            }
+            if (anyDeleted || !target.exists()) res.deletedCount++;
+            else if (nonMedia && target.exists()) lockedApk++;
             scanPaths.addAll(matchedPaths);
         }
-
-        if (!scanPaths.isEmpty()) {
-            try {
-                MediaScannerConnection.scanFile(act, scanPaths.toArray(new String[0]), null, null);
-            } catch (Throwable ignored) {}
-        }
+        if (!scanPaths.isEmpty()) { try { MediaScannerConnection.scanFile(act, scanPaths.toArray(new String[0]), null, null); } catch (Throwable ignored) {} }
         bumpChangeVersion();
-
         if (!pendingSysDel.isEmpty() && Build.VERSION.SDK_INT >= 30) {
-            try {
-                PendingIntent pi = MediaStore.createDeleteRequest(cr, new ArrayList<>(pendingSysDel));
-                act.startIntentSenderForResult(pi.getIntentSender(), reqCode, null, 0, 0, 0);
-                res.awaitingSystemConfirm = true;
-            } catch (Throwable ignored) {}
+            boolean ok = false;
+            try { act.startIntentSenderForResult(MediaStore.createDeleteRequest(cr, new ArrayList<>(pendingSysDel)).getIntentSender(), reqCode, null, 0, 0, 0); res.awaitingSystemConfirm = true; ok = true; } catch (Throwable ignored) {}
+            if (!ok && !strictMediaDel.isEmpty()) {
+                try { act.startIntentSenderForResult(MediaStore.createDeleteRequest(cr, new ArrayList<>(strictMediaDel)).getIntentSender(), reqCode, null, 0, 0, 0); res.awaitingSystemConfirm = true; ok = true; } catch (Throwable ignored) {}
+            }
+            if (!ok && recSender != null) {
+                try { act.startIntentSenderForResult(recSender, reqCode, null, 0, 0, 0); res.awaitingSystemConfirm = true; } catch (Throwable ignored) {}
+            }
+        } else if (!res.awaitingSystemConfirm && recSender != null) {
+            try { act.startIntentSenderForResult(recSender, reqCode, null, 0, 0, 0); res.awaitingSystemConfirm = true; } catch (Throwable ignored) {}
+        }
+        if (!res.awaitingSystemConfirm && lockedApk > 0) {
+            final int lk = lockedApk;
+            try { act.runOnUiThread(() -> android.widget.Toast.makeText(act, lk + " APK/file doosri app ne save ki hai (Android lock). File Manager ya Termux se delete karein.", android.widget.Toast.LENGTH_LONG).show()); } catch (Throwable ignored) {}
         }
         return res;
     }

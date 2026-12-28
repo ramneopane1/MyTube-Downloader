@@ -43,6 +43,31 @@ signal.signal(signal.SIGINT, _handle_sig)
 signal.signal(signal.SIGTERM, _handle_sig)
 
 
+def _cleanup_dl(old_apks=False):
+    dl = pathlib.Path("/sdcard/Download")
+    for f in dl.glob("mt_*.txt"):
+        try: f.unlink()
+        except Exception: pass
+    if old_apks:
+        apks = sorted(dl.glob("MyTube_v*.apk"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for oa in apks[1:]:
+            try: oa.unlink(); print(f"[CLEAN] Deleted old {oa.name}", flush=True)
+            except Exception: pass
+
+def _show_failed_logs(run_id):
+    _cleanup_dl(False)
+    try:
+        r = subprocess.run(["gh", "run", "view", str(run_id), "--log-failed"], cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+        lns = ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines()
+        hits = [l for l in lns if any(k in l.lower() for k in (": error:", "traceback", "exception", "compilationfailed", "syntaxerror", "cannot find symbol", "anchor mismatch", "exit code", "failed"))]
+        txt = f"=== Run {run_id} Errors ({len(hits)} hits) ===\n" + "\n".join((hits[-35:] if hits else lns[-45:]))
+        ef = pathlib.Path("/sdcard/Download/mt_build_err.txt")
+        ef.write_text(txt + "\n", encoding="utf-8")
+        print("\n" + txt[-3200:], flush=True)
+        print(f"\n[SAVED] {ef}", flush=True)
+    except Exception as ex:
+        print(f"[WARN] Log fetch err: {ex} | gh run view {run_id} --log-failed", flush=True)
+
 _GH_TOKEN = None
 
 
@@ -141,10 +166,11 @@ def watch_build(target_sha=None):
 
                 if st == "completed":
                     if con == "success":
+                        _cleanup_dl(True)
                         print(f"\n[SUCCESS] Build {_fmt_elapsed(tick)} mein complete! Ab MyTube khol kar in-app popup se update kar lo.", flush=True)
                         return 0
                     print(f"\n[FAILED] Build fail ({con}) | Run ID: {run_id}", flush=True)
-                    print(f"Logs dekhne ke liye: gh run view {run_id} --log-failed", flush=True)
+                    _show_failed_logs(run_id)
                     return 1
             except Exception as ex:
                 print(f"[{_fmt_elapsed(tick):>6s}] retry | Network check ({ex})", flush=True)
