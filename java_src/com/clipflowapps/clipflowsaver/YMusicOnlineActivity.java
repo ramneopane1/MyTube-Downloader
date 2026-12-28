@@ -123,6 +123,10 @@ public class YMusicOnlineActivity extends Activity {
     private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(4);
     private static final LruCache<String, Bitmap> THUMB_CACHE = new LruCache<String, Bitmap>(140);
     private static final LruCache<String, Bitmap> RAW_THUMB_CACHE = new LruCache<String, Bitmap>(65);
+    public static void clearThumbCaches() {
+        try { THUMB_CACHE.evictAll(); } catch (Throwable ignored) {}
+        try { RAW_THUMB_CACHE.evictAll(); } catch (Throwable ignored) {}
+    }
     private static final Map<String, List<TrackItem>> FEED_MEM_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<String, String> FEED_CID_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<String, String> KNOWN_TITLE_VID_MAP = new java.util.concurrent.ConcurrentHashMap<>();
@@ -1756,6 +1760,12 @@ public class YMusicOnlineActivity extends Activity {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setDatabaseEnabled(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setGeolocationEnabled(false);
+        if (Build.VERSION.SDK_INT >= 21) ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         ws.setUserAgentString(CHROME_LOGIN_UA);
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);

@@ -447,8 +447,28 @@ def patch_android_manifests():
             if "</application>" not in txt:
                 continue
             new_txt = txt
-            if "<application" in new_txt and "usesCleartextTraffic" not in new_txt:
-                new_txt = re.sub(r"<application\b", '<application android:usesCleartextTraffic="true"', new_txt, count=1)
+            if "<application" in new_txt:
+                new_txt = re.sub(r'android:usesCleartextTraffic="true"', 'android:usesCleartextTraffic="false"', new_txt)
+                if "usesCleartextTraffic" not in new_txt:
+                    new_txt = re.sub(r"<application\b", '<application android:usesCleartextTraffic="false"', new_txt, count=1)
+                if mf.endswith("AndroidManifest.xml"):
+                    _nsc_dir = os.path.join(os.path.dirname(mf), "res", "xml")
+                    os.makedirs(_nsc_dir, exist_ok=True)
+                    _nsc_xml = (
+                        '<?xml version="1.0" encoding="utf-8"?>\n'
+                        '<network-security-config>\n'
+                        '    <base-config cleartextTrafficPermitted="false">\n'
+                        '        <trust-anchors><certificates src="system" /></trust-anchors>\n'
+                        '    </base-config>\n'
+                        '    <domain-config cleartextTrafficPermitted="true">\n'
+                        '        <domain includeSubdomains="false">127.0.0.1</domain>\n'
+                        '        <domain includeSubdomains="false">localhost</domain>\n'
+                        '    </domain-config>\n'
+                        '</network-security-config>\n'
+                    )
+                    open(os.path.join(_nsc_dir, "network_security_config.xml"), "w", encoding="utf-8").write(_nsc_xml)
+                    if "android:networkSecurityConfig=" not in new_txt:
+                        new_txt = new_txt.replace("<application ", '<application android:networkSecurityConfig="@xml/network_security_config" ', 1)
             if "MYTUBE_COMPONENTS_START" in new_txt:
                 new_txt = re.sub(
                     r"(?s)[ \t]*<!-- MYTUBE_COMPONENTS_START -->.*?<!-- MYTUBE_COMPONENTS_END -->",
@@ -486,8 +506,8 @@ def manifest_has_components():
         return False
     for mf in mfs:
         txt = open(mf, encoding="utf-8", errors="ignore").read()
-        if all(c in txt for c in REQUIRED_COMPONENTS) and 'usesCleartextTraffic="true"' in txt:
-            print(f"[PATCH] Verified all custom components + cleartext in {mf}", flush=True)
+        if all(c in txt for c in REQUIRED_COMPONENTS) and 'networkSecurityConfig="@xml/network_security_config"' in txt:
+            print(f"[PATCH] Verified all custom components + network_security_config in {mf}", flush=True)
             return True
     return False
 

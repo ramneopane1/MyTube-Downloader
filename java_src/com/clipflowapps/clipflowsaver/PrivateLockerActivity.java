@@ -391,6 +391,19 @@ public class PrivateLockerActivity extends Activity {
         }
     }
 
+    public static void cleanStaleVaultTempFiles(Context ctx) {
+        cleanVaultTempFiles(ctx);
+    }
+
+    private static void secureDeleteTempFile(File f) {
+        if (f == null || !f.exists() || !f.isFile()) return;
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "rw")) {
+            long sz = Math.min(raf.length(), 4096L);
+            if (sz > 0) raf.write(new byte[(int) sz]);
+        } catch (Throwable ignored) {}
+        try { f.delete(); } catch (Throwable ignored) {}
+    }
+
     private static void cleanVaultTempFiles(Context ctx) {
         if (ctx == null) return;
         try {
@@ -398,7 +411,7 @@ public class PrivateLockerActivity extends Activity {
             if (fs == null) return;
             for (File f : fs) {
                 if (f != null && f.isFile() && f.getName().startsWith("vplay_")) {
-                    try { f.delete(); } catch (Throwable ignored) {}
+                    secureDeleteTempFile(f);
                 }
             }
         } catch (Throwable ignored) {}
@@ -830,6 +843,7 @@ public class PrivateLockerActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        cleanVaultTempFiles(this);
         try { getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE); } catch (Throwable ignored) {}
         rootContainer = new LinearLayout(this);
         rootContainer.setOrientation(LinearLayout.VERTICAL);
@@ -2048,7 +2062,7 @@ public class PrivateLockerActivity extends Activity {
                     o2.inSampleSize = s;
                     b = BitmapFactory.decodeFile(tmp.getAbsolutePath(), o2);
                 } catch (Throwable ignored) {}
-                try { tmp.delete(); } catch (Throwable ignored) {}
+                secureDeleteTempFile(tmp);
                 final Bitmap finalBmp = b;
                 mainHandler.post(() -> {
                     if (isFinishing()) return;

@@ -167,8 +167,46 @@ if os.path.exists(byml_path):
     if ".sha256" not in byml_txt or "sha256sum" not in byml_txt:
         errors.append("[v29.5 CI] build.yml missing release .sha256 checksum generation/upload")
 
+# === v29.6 STUDIO LISTVIEW / NETWORK SECURITY CONFIG / WEBVIEW LOCKDOWN / TRIM MEMORY GUARDS ===
+for need, msg in [
+    ("staListView", "StudioToolsActivity recycled ListView missing"),
+    ("createStaAdapter(", "StudioToolsActivity ViewHolder adapter missing"),
+    ("STA_PAGE_SIZE", "StudioToolsActivity pagination missing"),
+]:
+    if need not in sta_txt:
+        errors.append(f"[v29.6 StudioToolsActivity] {msg}")
+
+for wfn in ("BrowserSnifferActivity.java", "HiddenIgExtractor.java", "YMusicOnlineActivity.java", "YouTubeBetaController.java"):
+    wtxt = read_f(wfn)
+    if "setAllowFileAccess(false)" not in wtxt or "setAllowUniversalAccessFromFileURLs(false)" not in wtxt:
+        errors.append(f"[v29.6 WebView] {wfn} missing file-access lockdown")
+
+ybc_txt = read_f("YouTubeBetaController.java")
+if "MIXED_CONTENT_COMPATIBILITY_MODE" in ybc_txt:
+    errors.append("[v29.6 WebView] YouTubeBetaController still allows MIXED_CONTENT_COMPATIBILITY_MODE")
+
+sip_txt = read_f("SplashInitProvider.java")
+if "registerComponentCallbacks(" not in sip_txt or "onTrimMemory(" not in sip_txt:
+    errors.append("[v29.6 Memory] SplashInitProvider missing global onTrimMemory cache eviction")
+
+if "clearThumbCaches(" not in ymo_txt:
+    errors.append("[v29.6 Memory] YMusicOnlineActivity missing clearThumbCaches()")
+
+if "secureDeleteTempFile(" not in pla_txt or "cleanStaleVaultTempFiles(" not in pla_txt:
+    errors.append("[v29.6 Vault] PrivateLockerActivity missing hardened vplay_* temp cleanup")
+
+cip_path = os.path.join(REPO, "ci_patch.py")
+if os.path.exists(cip_path):
+    cip_txt = open(cip_path, encoding="utf-8").read()
+    if "network_security_config" not in cip_txt or 'cleartextTrafficPermitted="false"' not in cip_txt:
+        errors.append("[v29.6 NetworkSec] ci_patch.py missing network_security_config.xml lockdown")
+
+if os.path.exists(byml_path):
+    if "network_security_config.xml" not in byml_txt:
+        errors.append("[v29.6 CI] build.yml missing network_security_config.xml enforcement")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.5 security, bridge-auth, encrypted-cache, SHA-256 updater & CI guards verified OK!")
+print("[PASS] All v29.6 perf, Studio ListView, NetworkSec, WebView lockdown, onTrimMemory & vault guards verified OK!")

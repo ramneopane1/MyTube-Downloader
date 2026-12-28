@@ -270,6 +270,16 @@ public class StudioToolsActivity extends Activity {
     private Button permBtn;
     private EditText searchEt;
     private TextView descTv, countTv;
+    private static final int STA_PAGE_SIZE = 60;
+    private int staVisibleLimit = STA_PAGE_SIZE;
+    private String staLastStateKey = "";
+    private android.widget.ListView staListView;
+    private android.widget.BaseAdapter staAdapter;
+    private TextView staEmptyTv;
+    private LinearLayout staFooterBox;
+    private Button staFooterBtn;
+    private final List<MediaEntry> staFullShown = new ArrayList<>();
+    private final List<MediaEntry> staVisibleRows = new ArrayList<>();
     private LinearLayout listLayout;
     private Dialog activeEditDialog = null;
 
@@ -421,12 +431,48 @@ public class StudioToolsActivity extends Activity {
         countTv.setPadding(dp(2), dp(2), dp(2), dp(4));
         root.addView(countTv);
 
-        ScrollView sv = new ScrollView(this);
-        listLayout = new LinearLayout(this);
-        listLayout.setOrientation(LinearLayout.VERTICAL);
-        listLayout.setPadding(0, dp(2), 0, dp(10));
-        sv.addView(listLayout);
-        root.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout listHost = new FrameLayout(this);
+        staListView = new android.widget.ListView(this);
+        staListView.setDivider(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        staListView.setDividerHeight(dp(7));
+        staListView.setPadding(0, dp(2), 0, dp(10));
+        staListView.setClipToPadding(false);
+
+        staFooterBox = new LinearLayout(this);
+        staFooterBox.setOrientation(LinearLayout.VERTICAL);
+        staFooterBox.setPadding(0, dp(4), 0, dp(10));
+        staFooterBox.setLayoutParams(new android.widget.AbsListView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        staFooterBtn = makeBtn("Aur Files Dikhao", "#1976D2");
+        staFooterBtn.setTextSize(12f);
+        staFooterBtn.setVisibility(View.GONE);
+        staFooterBtn.setOnClickListener(v -> loadMoreStaRows());
+        staFooterBox.addView(staFooterBtn, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(40)));
+        staListView.addFooterView(staFooterBox, null, false);
+
+        staAdapter = createStaAdapter();
+        staListView.setAdapter(staAdapter);
+        staListView.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(android.widget.AbsListView view, int state) {}
+            @Override public void onScroll(android.widget.AbsListView view, int first, int vis, int tot) {
+                if (tot > 0 && (first + vis) >= (tot - 3) && staVisibleLimit < staFullShown.size()) {
+                    staListView.post(() -> loadMoreStaRows());
+                }
+            }
+        });
+        listHost.addView(staListView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        staEmptyTv = new TextView(this);
+        staEmptyTv.setTextColor(Color.parseColor("#90A4AE"));
+        staEmptyTv.setGravity(Gravity.CENTER);
+        staEmptyTv.setPadding(dp(14), dp(36), dp(14), dp(14));
+        staEmptyTv.setVisibility(View.GONE);
+        listHost.addView(staEmptyTv, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(listHost, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         Button closeBtn = makeBtn("Band Karo", "#37474F");
         closeBtn.setOnClickListener(v -> confirmExitMediaTools());
@@ -457,6 +503,7 @@ public class StudioToolsActivity extends Activity {
         } catch (Throwable ignored) {}
         try { worker.shutdownNow(); } catch (Throwable ignored) {}
         try { scanPool.shutdownNow(); } catch (Throwable ignored) {}
+        try { thumbCache.evictAll(); } catch (Throwable ignored) {}
         try { thumbPool.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
     }
@@ -819,8 +866,133 @@ public class StudioToolsActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
+    private static class StaVH {
+        FrameLayout thumbBox;
+        ImageView thumbIv;
+        TextView iconOv, nm, meta;
+        Button actBtn;
+    }
+
+    private android.widget.BaseAdapter createStaAdapter() {
+        return new android.widget.BaseAdapter() {
+            @Override public int getCount() { return staVisibleRows.size(); }
+            @Override public Object getItem(int pos) { return staVisibleRows.get(pos); }
+            @Override public long getItemId(int pos) { return pos; }
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                final MediaEntry item = staVisibleRows.get(pos);
+                LinearLayout card;
+                StaVH vh;
+                if (cv instanceof LinearLayout && cv.getTag() instanceof StaVH) {
+                    card = (LinearLayout) cv;
+                    vh = (StaVH) cv.getTag();
+                } else {
+                    card = new LinearLayout(StudioToolsActivity.this);
+                    card.setOrientation(LinearLayout.HORIZONTAL);
+                    card.setGravity(Gravity.CENTER_VERTICAL);
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(Color.parseColor("#1C2331"));
+                    bg.setCornerRadius(dp(9));
+                    card.setBackground(bg);
+                    card.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+                    vh = new StaVH();
+                    vh.thumbBox = new FrameLayout(StudioToolsActivity.this);
+                    vh.thumbIv = new ImageView(StudioToolsActivity.this);
+                    vh.thumbIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    vh.thumbBox.addView(vh.thumbIv, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    vh.iconOv = new TextView(StudioToolsActivity.this);
+                    vh.iconOv.setTextColor(Color.WHITE);
+                    vh.iconOv.setGravity(Gravity.CENTER);
+                    vh.thumbBox.addView(vh.iconOv, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(52), dp(52));
+                    tlp.setMargins(0, 0, dp(10), 0);
+                    card.addView(vh.thumbBox, tlp);
+
+                    LinearLayout col = new LinearLayout(StudioToolsActivity.this);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    vh.nm = new TextView(StudioToolsActivity.this);
+                    vh.nm.setTextColor(Color.WHITE);
+                    vh.nm.setTextSize(13);
+                    vh.nm.setMaxLines(2);
+                    vh.nm.setEllipsize(TextUtils.TruncateAt.END);
+                    col.addView(vh.nm);
+                    vh.meta = new TextView(StudioToolsActivity.this);
+                    vh.meta.setTextColor(Color.parseColor("#90A4AE"));
+                    vh.meta.setTextSize(11);
+                    col.addView(vh.meta);
+                    card.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                    vh.actBtn = makeBtn("Trim", "#7B1FA2");
+                    vh.actBtn.setTextSize(11);
+                    vh.actBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+                    blp.setMargins(dp(6), 0, 0, 0);
+                    card.addView(vh.actBtn, blp);
+
+                    card.setTag(vh);
+                }
+
+                GradientDrawable tbg = new GradientDrawable();
+                tbg.setColor(Color.parseColor(item.isAudio ? "#311B47" : "#263244"));
+                tbg.setCornerRadius(dp(8));
+                vh.thumbBox.setBackground(tbg);
+
+                vh.thumbIv.setTag(item.cacheKey);
+                vh.thumbIv.setImageDrawable(null);
+                vh.iconOv.setText(item.isAudio ? "♪" : "▶");
+                vh.iconOv.setTextSize(16);
+                loadThumbnailAsync(item, vh.thumbIv, vh.iconOv);
+                vh.thumbBox.setOnClickListener(v -> openQuickPreview(item));
+
+                vh.nm.setText(item.name);
+                String szTxt = item.size < 1048576L
+                    ? String.format(Locale.US, "%.0f KB", item.size / 1024.0)
+                    : String.format(Locale.US, "%.1f MB", item.size / 1048576.0);
+                vh.meta.setText(item.folder + " • " + szTxt);
+
+                String actTxt = MODE_STATUS.equals(mode) ? "Cut 30s" : (MODE_MP3.equals(mode) ? "To MP3" : (MODE_FX.equals(mode) ? "Pro FX" : (MODE_VIZ.equals(mode) ? "Visualizer" : (MODE_MIX.equals(mode) ? "Audio Mix" : "Trim"))));
+                String actHex = MODE_STATUS.equals(mode) ? "#1976D2" : (MODE_MP3.equals(mode) ? "#2E7D32" : (MODE_FX.equals(mode) ? "#C2185B" : (MODE_VIZ.equals(mode) ? "#00838F" : (MODE_MIX.equals(mode) ? "#4527A0" : "#7B1FA2"))));
+                vh.actBtn.setText(actTxt);
+                GradientDrawable abg = new GradientDrawable();
+                abg.setColor(Color.parseColor(actHex));
+                abg.setCornerRadius(dp(8));
+                vh.actBtn.setBackground(abg);
+                vh.actBtn.setOnClickListener(v -> openEntryForAction(item));
+                card.setOnClickListener(v -> openEntryForAction(item));
+                return card;
+            }
+        };
+    }
+
+    private void loadMoreStaRows() {
+        if (staVisibleLimit >= staFullShown.size()) {
+            if (staFooterBtn != null) staFooterBtn.setVisibility(View.GONE);
+            return;
+        }
+        staVisibleLimit = Math.min(staFullShown.size(), staVisibleLimit + STA_PAGE_SIZE);
+        refreshStaPageSlice();
+    }
+
+    private void refreshStaPageSlice() {
+        staVisibleRows.clear();
+        int end = Math.min(staFullShown.size(), staVisibleLimit);
+        for (int i = 0; i < end; i++) staVisibleRows.add(staFullShown.get(i));
+        if (staFooterBtn != null) {
+            int rem = staFullShown.size() - end;
+            if (rem > 0) {
+                staFooterBtn.setText("Aur " + Math.min(STA_PAGE_SIZE, rem) + " files dikhao (" + rem + " baki)");
+                staFooterBtn.setVisibility(View.VISIBLE);
+            } else {
+                staFooterBtn.setVisibility(View.GONE);
+            }
+        }
+        if (staAdapter != null) staAdapter.notifyDataSetChanged();
+    }
+
     private void renderFilteredList() {
-        listLayout.removeAllViews();
+        long _t0 = android.os.SystemClock.elapsedRealtime();
         String q = searchQuery.toLowerCase(Locale.US);
         int audCount = 0;
         int vidCount = 0;
@@ -846,24 +1018,33 @@ public class StudioToolsActivity extends Activity {
             fltAll.setText("Sabhi (" + (audCount + vidCount) + ")");
         }
 
+        String stateKey = mode + "|" + trimFilter + "|" + q;
+        boolean resetPage = !stateKey.equals(staLastStateKey);
+        if (resetPage) {
+            staLastStateKey = stateKey;
+            staVisibleLimit = STA_PAGE_SIZE;
+        }
+
+        staFullShown.clear();
+        staFullShown.addAll(shown);
+
         if (shown.isEmpty()) {
             countTv.setText("0 files mili");
-            TextView tv = new TextView(this);
-            tv.setText(hasAllMediaPerms()
-                ? "Koi media file nahi mili. Upar '+ Gallery / Apps / File Manager Se Chuno' par tap karein."
-                : "Poore phone ki files dekhne ke liye upar laal 'Permission Allow Karo' button dabayein.");
-            tv.setTextColor(Color.parseColor("#90A4AE"));
-            tv.setGravity(Gravity.CENTER);
-            tv.setPadding(dp(14), dp(36), dp(14), dp(14));
-            listLayout.addView(tv);
+            if (staEmptyTv != null) {
+                staEmptyTv.setText(hasAllMediaPerms()
+                    ? "Koi media file nahi mili. Upar '+ Gallery / Apps / File Manager Se Chuno' par tap karein."
+                    : "Poore phone ki files dekhne ke liye upar laal 'Permission Allow Karo' button dabayein.");
+                staEmptyTv.setVisibility(View.VISIBLE);
+            }
+            refreshStaPageSlice();
             return;
         }
 
-        int lim = Math.min(shown.size(), 120);
+        if (staEmptyTv != null) staEmptyTv.setVisibility(View.GONE);
         countTv.setText("Total " + shown.size() + " files mili (Thumbnail tap = Preview)");
-        for (int i = 0; i < lim; i++) {
-            listLayout.addView(buildMediaCard(shown.get(i)));
-        }
+        refreshStaPageSlice();
+        if (resetPage && staListView != null) staListView.setSelection(0);
+        MyTubeLogger.recordLatency(this, "studio_render", android.os.SystemClock.elapsedRealtime() - _t0);
     }
 
     private LinearLayout buildMediaCard(final MediaEntry item) {

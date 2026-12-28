@@ -66,6 +66,12 @@ public class HiddenIgExtractor {
                     s.setDatabaseEnabled(true);
                     s.setLoadsImagesAutomatically(false);
                     s.setBlockNetworkImage(true);
+                    s.setAllowFileAccess(false);
+                    s.setAllowContentAccess(false);
+                    s.setAllowFileAccessFromFileURLs(false);
+                    s.setAllowUniversalAccessFromFileURLs(false);
+                    s.setGeolocationEnabled(false);
+                    if (android.os.Build.VERSION.SDK_INT >= 21) s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
                     s.setCacheMode(WebSettings.LOAD_DEFAULT);
                     s.setUserAgentString(
                         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"

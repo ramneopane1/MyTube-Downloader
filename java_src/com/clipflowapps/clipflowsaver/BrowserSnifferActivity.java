@@ -601,6 +601,7 @@ public class BrowserSnifferActivity extends Activity {
         ws.setSupportZoom(true); ws.setBuiltInZoomControls(true); ws.setDisplayZoomControls(false);
         ws.setMediaPlaybackRequiresUserGesture(false); ws.setJavaScriptCanOpenWindowsAutomatically(false);
         ws.setSupportMultipleWindows(false); ws.setAllowFileAccess(false); ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false); ws.setAllowUniversalAccessFromFileURLs(false); ws.setGeolocationEnabled(false);
         if (Build.VERSION.SDK_INT >= 21) ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         try {

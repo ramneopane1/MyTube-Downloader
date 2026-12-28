@@ -90,6 +90,27 @@ public class SplashInitProvider extends ContentProvider {
             if (appCtx instanceof Application) {
                 sRegistered = true;
                 AppLockManager.initForApplication((Application) appCtx);
+                try { PrivateLockerActivity.cleanStaleVaultTempFiles(appCtx); } catch (Throwable ignored) {}
+                ((Application) appCtx).registerComponentCallbacks(new android.content.ComponentCallbacks2() {
+                    @Override
+                    public void onTrimMemory(int level) {
+                        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+                            || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                            || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                            try { DownloadsLibraryActivity.clearLockedCaches(); } catch (Throwable ignored) {}
+                            try { DeviceMediaLibrariesActivity.clearLockedCaches(); } catch (Throwable ignored) {}
+                            try { DeviceAudioLibraryActivity.clearLockedCaches(); } catch (Throwable ignored) {}
+                            try { YMusicOnlineActivity.clearThumbCaches(); } catch (Throwable ignored) {}
+                            try { MyTubeLogger.log(appCtx, "PERF", "mem_trim", "evicted_caches_lvl_" + level, -1L); } catch (Throwable ignored) {}
+                        }
+                    }
+                    @Override
+                    public void onConfigurationChanged(android.content.res.Configuration newConfig) {}
+                    @Override
+                    public void onLowMemory() {
+                        onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+                    }
+                });
                 ((Application) appCtx).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
                     @Override
                     public void onActivityCreated(final Activity activity, Bundle savedInstanceState) {

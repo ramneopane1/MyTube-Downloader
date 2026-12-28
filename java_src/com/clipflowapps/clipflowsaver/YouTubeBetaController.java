@@ -1636,8 +1636,13 @@ public class YouTubeBetaController {
         ws.setSupportZoom(false);
         ws.setBuiltInZoomControls(false);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setGeolocationEnabled(false);
         if (Build.VERSION.SDK_INT >= 21) {
-            ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+            ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         }
 
         CookieManager cm = CookieManager.getInstance();
