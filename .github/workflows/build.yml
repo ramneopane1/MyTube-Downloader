@@ -24,6 +24,11 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Run Safety & Core Regression Guards
+        run: |
+          python3 scripts/verify_app_safety.py
+          python3 scripts/verify_core_guards.py
+
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
@@ -221,7 +226,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v29.3.apk"
+          OUT_APK="bin/MyTube_v29.4.apk"
           "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
           echo "$VERIFY_OUT"
@@ -238,7 +243,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v29.3"
+          TAG="v29.4"
           REL_APK="bin/MyTube_${TAG}.apk"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true

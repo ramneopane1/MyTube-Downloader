@@ -392,12 +392,23 @@ public class StudioToolsActivity extends Activity {
         searchEt.setBackground(sbg);
         searchEt.setPadding(dp(12), dp(8), dp(12), dp(8));
         searchEt.addTextChangedListener(new TextWatcher() {
+            private final android.os.Handler _staDebH = new android.os.Handler(android.os.Looper.getMainLooper());
+            private Runnable _staDebR;
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
                 searchQuery = s != null ? s.toString().trim() : "";
-                sp().edit().putString(K_SEARCH, searchQuery).apply();
-                renderFilteredList();
+                if (_staDebR != null) _staDebH.removeCallbacks(_staDebR);
+                if (searchQuery.isEmpty()) {
+                    sp().edit().putString(K_SEARCH, searchQuery).apply();
+                    renderFilteredList();
+                } else {
+                    _staDebR = () -> {
+                        sp().edit().putString(K_SEARCH, searchQuery).apply();
+                        renderFilteredList();
+                    };
+                    _staDebH.postDelayed(_staDebR, 160L);
+                }
             }
         });
         LinearLayout.LayoutParams selp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38));

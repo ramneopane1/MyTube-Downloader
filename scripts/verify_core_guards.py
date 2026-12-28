@@ -115,8 +115,30 @@ if os.path.exists(byml_path):
         if leak in byml_txt:
             errors.append(f"[Secrets] build.yml contains hardcoded password: {leak}")
 
+# === v29.4 SKELETON / STUDIO DEBOUNCE / CI FAIL-FAST / WATCHER GUARDS ===
+sta_txt = read_f("StudioToolsActivity.java")
+if "_staDebR" not in sta_txt:
+    errors.append("[StudioToolsActivity] search debounce missing")
+
+ymo_txt = read_f("YMusicOnlineActivity.java")
+for need, msg in [
+    ("buildSkeletonOverlay(", "YMusicOnlineActivity skeleton loader missing"),
+    ("setPageLoadingUi(", "YMusicOnlineActivity loading UI helper missing"),
+    ("MyTubeLogger.recordLatency(", "YMusicOnlineActivity P95 latency tracking missing"),
+]:
+    if need not in ymo_txt:
+        errors.append(f"[YMusicOnlineActivity] {msg}")
+
+if os.path.exists(byml_path):
+    for need, msg in [
+        ("python3 scripts/verify_app_safety.py", "build.yml missing fail-fast verify_app_safety.py gate"),
+        ("python3 scripts/verify_core_guards.py", "build.yml missing fail-fast verify_core_guards.py gate"),
+    ]:
+        if need not in byml_txt:
+            errors.append(f"[CI Gate] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.3 core playback, updater, TLS, crypto, logger, idempotency & secret guards verified OK!")
+print("[PASS] All v29.4 core, security, updater, skeleton, debounce & CI gate guards verified OK!")

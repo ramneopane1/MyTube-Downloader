@@ -59,7 +59,7 @@ def _show_failed_logs(run_id):
     try:
         r = subprocess.run(["gh", "run", "view", str(run_id), "--log-failed"], cwd=str(ROOT), capture_output=True, text=True, timeout=60)
         lns = ((r.stdout or "") + "\n" + (r.stderr or "")).splitlines()
-        hits = [l for l in lns if any(k in l.lower() for k in (": error:", "traceback", "exception", "compilationfailed", "syntaxerror", "cannot find symbol", "anchor mismatch", "exit code", "failed"))]
+        hits = [l for l in lns if any(k in l.lower() for k in ("error:", "traceback", "exception", "compilationfailed", "syntaxerror", "cannot find symbol", "anchor mismatch", "mismatch", "missing!", "exit code", "failed"))]
         txt = f"=== Run {run_id} Errors ({len(hits)} hits) ===\n" + "\n".join((hits[-35:] if hits else lns[-45:]))
         ef = pathlib.Path("/sdcard/Download/mt_build_err.txt")
         ef.write_text(txt + "\n", encoding="utf-8")

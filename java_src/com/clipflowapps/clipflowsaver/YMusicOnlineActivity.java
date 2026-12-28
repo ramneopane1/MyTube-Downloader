@@ -168,6 +168,8 @@ public class YMusicOnlineActivity extends Activity {
         FeedAdapter adapter;
         ScrollView signInPane;
         ProgressBar spinner;
+        LinearLayout skeletonOverlay;
+        long loadStartedMs = 0L;
         TextView tvEmpty;
         LinearLayout footerHost;
         LinearLayout showMoreBtn;
@@ -689,6 +691,7 @@ public class YMusicOnlineActivity extends Activity {
         }
         final List<TrackItem> snapshot = new ArrayList<>(page.items);
         NET_POOL.submit(() -> {
+            long _trT0 = android.os.SystemClock.elapsedRealtime();
             try {
                 String enc = URLEncoder.encode("New Music Videos official Bollywood 2026", "UTF-8");
                 HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/search?q=" + enc).openConnection();
@@ -714,6 +717,7 @@ public class YMusicOnlineActivity extends Activity {
                     }
                 }
                 c.disconnect();
+                MyTubeLogger.recordLatency(YMusicOnlineActivity.this, "ym_trending_fetch", android.os.SystemClock.elapsedRealtime() - _trT0);
             } catch (Throwable ignored) {}
 
             List<TrackItem> unresolved = new ArrayList<>();
@@ -802,7 +806,7 @@ public class YMusicOnlineActivity extends Activity {
         }
 
         final int seq = ++page.loadSeq;
-        page.spinner.setVisibility(View.VISIBLE);
+        setPageLoadingUi(page, true);
         page.tvEmpty.setVisibility(View.GONE);
         page.items.clear();
         updateShowMoreFooter(page);
@@ -855,7 +859,7 @@ public class YMusicOnlineActivity extends Activity {
         if (tvHeaderTitle != null && !searchMode && activeTab == 1) {
             tvHeaderTitle.setText(TAB_TITLES[1]);
         }
-        page.spinner.setVisibility(View.GONE);
+        setPageLoadingUi(page, false);
         page.tvEmpty.setVisibility(View.GONE);
         page.items.clear();
         page.items.addAll(buildTrendingMusicCatalog());
@@ -2471,7 +2475,7 @@ public class YMusicOnlineActivity extends Activity {
             }
         }
         if (!showedDisk && !fromPull) {
-            page.spinner.setVisibility(View.VISIBLE);
+            setPageLoadingUi(page, true);
             page.tvEmpty.setVisibility(View.GONE);
             page.items.clear();
             updateShowMoreFooter(page);
@@ -2561,7 +2565,7 @@ public class YMusicOnlineActivity extends Activity {
             }
         }
         if (!showedDiskCache && !fromPull) {
-            page.spinner.setVisibility(View.VISIBLE);
+            setPageLoadingUi(page, true);
             page.tvEmpty.setVisibility(View.GONE);
             page.items.clear();
             updateShowMoreFooter(page);
@@ -2587,7 +2591,7 @@ public class YMusicOnlineActivity extends Activity {
                     } else {
                         if (page.pullLayout != null) page.pullLayout.finishRefreshing();
                         if (!hasInstantUi) {
-                            page.spinner.setVisibility(View.GONE);
+                            setPageLoadingUi(page, false);
                             page.tvEmpty.setText("Bridge connect nahi ho paya — yahan tap karke retry karein");
                             page.tvEmpty.setVisibility(View.VISIBLE);
                         }
@@ -2690,11 +2694,115 @@ public class YMusicOnlineActivity extends Activity {
         }
     }
 
+    private LinearLayout buildSkeletonOverlay() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(BG_MAIN);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        box.setClickable(true);
+        for (int i = 0; i < 7; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(4), dp(8), dp(4), dp(8));
+
+            View thumb = new View(this);
+            android.graphics.drawable.GradientDrawable tb = new android.graphics.drawable.GradientDrawable();
+            tb.setColor(0xFF22252C);
+            tb.setCornerRadius(dp(8));
+            thumb.setBackground(tb);
+            row.addView(thumb, new LinearLayout.LayoutParams(dp(56), dp(56)));
+
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(dp(12), 0, dp(8), 0);
+
+            View l1 = new View(this);
+            android.graphics.drawable.GradientDrawable b1 = new android.graphics.drawable.GradientDrawable();
+            b1.setColor(0xFF272B33);
+            b1.setCornerRadius(dp(5));
+            l1.setBackground(b1);
+            col.addView(l1, new LinearLayout.LayoutParams(dp(i % 2 == 0 ? 195 : 165), dp(13)));
+
+            View l2 = new View(this);
+            android.graphics.drawable.GradientDrawable b2 = new android.graphics.drawable.GradientDrawable();
+            b2.setColor(0xFF1D2027);
+            b2.setCornerRadius(dp(4));
+            l2.setBackground(b2);
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(dp(i % 2 == 0 ? 125 : 140), dp(10));
+            lp2.topMargin = dp(8);
+            col.addView(l2, lp2);
+
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return box;
+    }
+
+    private void setPageLoadingUi(TabPage page, boolean show) {
+        if (page == null) return;
+        if (!show) {
+            if (page.spinner != null) page.spinner.setVisibility(View.GONE);
+            if (page.skeletonOverlay != null) {
+                try {
+                    Object tag = page.skeletonOverlay.getTag();
+                    if (tag instanceof android.animation.ObjectAnimator) {
+                        ((android.animation.ObjectAnimator) tag).cancel();
+                    }
+                } catch (Throwable ignored) {}
+                page.skeletonOverlay.setAlpha(1f);
+                page.skeletonOverlay.setVisibility(View.GONE);
+            }
+            return;
+        }
+        page.loadStartedMs = android.os.SystemClock.elapsedRealtime();
+        if (page.items != null && !page.items.isEmpty()) {
+            if (page.skeletonOverlay != null) page.skeletonOverlay.setVisibility(View.GONE);
+            if (page.spinner != null) page.spinner.setVisibility(View.GONE);
+            return;
+        }
+        if (page.skeletonOverlay == null && page.spinner != null && page.spinner.getParent() instanceof android.widget.FrameLayout) {
+            try {
+                android.widget.FrameLayout host = (android.widget.FrameLayout) page.spinner.getParent();
+                LinearLayout sk = buildSkeletonOverlay();
+                host.addView(sk, new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                page.skeletonOverlay = sk;
+            } catch (Throwable ignored) {}
+        }
+        if (page.skeletonOverlay != null) {
+            if (page.spinner != null) page.spinner.setVisibility(View.GONE);
+            page.skeletonOverlay.setVisibility(View.VISIBLE);
+            page.skeletonOverlay.bringToFront();
+            try {
+                Object tag = page.skeletonOverlay.getTag();
+                if (tag instanceof android.animation.ObjectAnimator) {
+                    ((android.animation.ObjectAnimator) tag).cancel();
+                }
+                android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(page.skeletonOverlay, "alpha", 0.45f, 1.0f);
+                pulse.setDuration(680L);
+                pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                page.skeletonOverlay.setTag(pulse);
+                pulse.start();
+            } catch (Throwable ignored) {}
+        } else if (page.spinner != null) {
+            page.spinner.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void showPageItems(final TabPage page, List<TrackItem> newItems, String emptyMsg, boolean isOnline) {
+        if (isOnline && page.loadStartedMs > 0L) {
+            long _ldMs = android.os.SystemClock.elapsedRealtime() - page.loadStartedMs;
+            page.loadStartedMs = 0L;
+            if (_ldMs >= 0L && _ldMs < 60000L) {
+                MyTubeLogger.recordLatency(this, page.pageIdx == -1 ? "ym_search_load" : "ym_feed_load", _ldMs);
+            }
+        }
         page.isOnline = isOnline;
         if (page.signInPane != null) page.signInPane.setVisibility(View.GONE);
         page.listView.setVisibility(View.VISIBLE);
-        page.spinner.setVisibility(View.GONE);
+        setPageLoadingUi(page, false);
         page.items.clear();
         if (newItems != null) page.items.addAll(newItems);
         updateShowMoreFooter(page);
@@ -2720,7 +2828,7 @@ public class YMusicOnlineActivity extends Activity {
         page.loadSeq++;
         page.isOnline = false;
         if (page.pullLayout != null) page.pullLayout.finishRefreshing();
-        page.spinner.setVisibility(View.GONE);
+        setPageLoadingUi(page, false);
         page.tvEmpty.setVisibility(View.GONE);
         page.listView.setVisibility(View.GONE);
         page.accountBar.setVisibility(View.GONE);
@@ -2787,7 +2895,7 @@ public class YMusicOnlineActivity extends Activity {
         page.localLimit = 20;
         if (page.signInPane != null) page.signInPane.setVisibility(View.GONE);
         page.listView.setVisibility(View.VISIBLE);
-        if (!fromPull) page.spinner.setVisibility(View.VISIBLE);
+        if (!fromPull) setPageLoadingUi(page, true);
         page.tvEmpty.setVisibility(View.GONE);
         updateShowMoreFooter(page);
 
@@ -3358,7 +3466,7 @@ public class YMusicOnlineActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 21) {
             page.spinner.setIndeterminateTintList(ColorStateList.valueOf(ORANGE));
         }
-        page.spinner.setVisibility(View.GONE);
+        setPageLoadingUi(page, false);
         page.pullLayout.addView(page.spinner, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
 
         page.tvEmpty = new TextView(this);
