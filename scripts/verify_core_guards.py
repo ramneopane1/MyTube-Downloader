@@ -228,8 +228,17 @@ dla_txt = read_f("DownloadsLibraryActivity.java")
 if "dlLoadMoreQueued" not in dla_txt:
     errors.append("[v29.7 DownloadsLibrary] onScroll pagination single-flight guard missing")
 
+# === v29.8 ZERO-BUFFERING LIVE-SWIPE PIP GUARDS ===
+for need, msg in [
+    ("enterLiveWebViewPip(", "YouTubeBetaController live zero-buffering PiP missing"),
+    ("ensureBrowseWebView(", "YouTubeBetaController background browse WebView missing"),
+    ("applyLivePipFraction(", "YouTubeBetaController live GPU clip-scale scrub missing"),
+    ("onVideoMetrics(", "YouTubeBetaController live video bounding-rect hook missing"),
+]:
+    if need not in ybc_txt: errors.append(f"[v29.8 LivePiP] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.7 Dynamic Island, YMusic skeleton, pagination & security guards verified OK!")
+print("[PASS] All v29.8 zero-buffering live-swipe PiP, Dynamic Island, security & perf guards verified OK!")
