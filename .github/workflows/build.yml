@@ -92,31 +92,31 @@ jobs:
       - name: Prepare Permanent Keystore & Security Cert
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: |
           set -e
           if [ -z "$KEYSTORE_B64" ]; then
             echo "ERROR: KEYSTORE_B64 secret missing!"
             exit 1
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/permanent.keystore"
-          test -s "$RUNNER_TEMP/permanent.keystore" || { echo "ERROR: Decoded keystore is empty!"; exit 1; }
-          KS_PASS=""
-          KS_ALIAS=""
-          CERT_SHA=""
-          for P in "ClipFlow@2026" "ClipFlow@2026" "clipflow123" "mytube123" "android" "123456" "clipflow"; do
-            [ -z "$P" ] && continue
-            if OUT=$(keytool -list -v -keystore "$RUNNER_TEMP/permanent.keystore" -storepass "$P" 2>/dev/null); then
-              KS_PASS="$P"
-              KS_ALIAS=$(echo "$OUT" | grep -i "^Alias name:" | head -n 1 | sed 's/.*:[[:space:]]*//')
-              CERT_SHA=$(echo "$OUT" | grep -i "SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//; s/://g' | tr '[:lower:]' '[:upper:]')
-              break
-            fi
-          done
-          if [ -z "$KS_PASS" ] || [ -z "$KS_ALIAS" ] || [ -z "$CERT_SHA" ]; then
-            echo "ERROR: Could not unlock permanent.keystore!"
+          if [ -z "$KEYSTORE_PASS" ]; then
+            echo "ERROR: KEYSTORE_PASS secret missing!"
             exit 1
           fi
-          echo "::add-mask::$KS_PASS"
+          echo "::add-mask::$KEYSTORE_PASS"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/permanent.keystore"
+          test -s "$RUNNER_TEMP/permanent.keystore" || { echo "ERROR: Decoded keystore is empty!"; exit 1; }
+          if ! OUT=$(keytool -list -v -keystore "$RUNNER_TEMP/permanent.keystore" -storepass "$KEYSTORE_PASS" 2>/dev/null); then
+            echo "ERROR: KEYSTORE_PASS secret could not unlock permanent.keystore! Update via: gh secret set KEYSTORE_PASS"
+            exit 1
+          fi
+          KS_PASS="$KEYSTORE_PASS"
+          KS_ALIAS=$(echo "$OUT" | grep -i "^Alias name:" | head -n 1 | sed 's/.*:[[:space:]]*//')
+          CERT_SHA=$(echo "$OUT" | grep -i "SHA256:" | head -n 1 | sed 's/.*SHA256:[[:space:]]*//; s/://g' | tr '[:lower:]' '[:upper:]')
+          if [ -z "$KS_ALIAS" ] || [ -z "$CERT_SHA" ]; then
+            echo "ERROR: Could not extract alias or SHA-256 cert from permanent.keystore!"
+            exit 1
+          fi
           echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
           echo "KS_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
           echo "CERT_SHA=$CERT_SHA" >> "$GITHUB_ENV"
@@ -221,14 +221,13 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v29.2.apk"
-          "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk || \
-            "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:ClipFlow@2026" --out "$OUT_APK" bin/aligned.apk
+          OUT_APK="bin/MyTube_v29.3.apk"
+          "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
           echo "$VERIFY_OUT"
           ACTUAL_SHA=$(echo "$VERIFY_OUT" | grep -i "certificate SHA-256 digest:" | head -n 1 | awk '{print toupper($NF)}')
-          if [ -n "$ACTUAL_SHA" ] && [ "$ACTUAL_SHA" != "$CERT_SHA" ]; then
-            echo "ERROR: Signed APK cert mismatch! Expected=$CERT_SHA Actual=$ACTUAL_SHA"
+          if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$CERT_SHA" ]; then
+            echo "ERROR: Signed APK cert mismatch or missing! Expected=$CERT_SHA Actual=$ACTUAL_SHA"
             exit 1
           fi
           rm -f clipflow.keystore bin/unsigned.apk bin/aligned.apk
@@ -239,7 +238,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v29.2"
+          TAG="v29.3"
           REL_APK="bin/MyTube_${TAG}.apk"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true

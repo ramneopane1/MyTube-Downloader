@@ -716,10 +716,14 @@ public class DeviceMediaLibrariesActivity extends Activity {
         etSearch.setSingleLine(true);
         etSearch.setBackground(null);
         etSearch.addTextChangedListener(new TextWatcher() {
+            private final android.os.Handler _dmlaDebH = new android.os.Handler(android.os.Looper.getMainLooper());
+            private Runnable _dmlaDebR;
             @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
             @Override public void onTextChanged(CharSequence s, int st, int b, int c) {
                 searchQuery = s != null ? s.toString().trim() : "";
-                rebuildFilteredData();
+                if (_dmlaDebR != null) _dmlaDebH.removeCallbacks(_dmlaDebR);
+                if (searchQuery.isEmpty()) { rebuildFilteredData(); }
+                else { _dmlaDebR = () -> rebuildFilteredData(); _dmlaDebH.postDelayed(_dmlaDebR, 160L); }
             }
             @Override public void afterTextChanged(Editable s) {}
         });

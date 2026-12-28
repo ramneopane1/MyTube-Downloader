@@ -4901,7 +4901,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.2"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="29.3"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4925,7 +4925,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.2")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "29.3")
         try:
             if os.path.exists(_AUTH_FILE):
                 _ad = json.loads(open(_AUTH_FILE, "r", encoding="utf-8").read())
@@ -8810,7 +8810,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v29.2"
+        self.title = "MyTube Downloader v29.3"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8833,7 +8833,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.2", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v29.3", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9005,7 +9005,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v29.2", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v29.3", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9587,7 +9587,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.2"
+                ver_s = "v29.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9764,7 +9764,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v29.2"
+                ver_s = "v29.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -11137,6 +11137,11 @@ class MyTubeApp(App):
         url = (override_url or self.url_input.text).strip()
         if not url: self.status_lbl.text = "Pehle koi link daalo ya Browser kholo!"; return
         if url.startswith("http://"): url = "https://" + url[7:]
+        _f_now = time.time()
+        _f_key = (url, bool(custom_headers))
+        if getattr(self, "_last_fetch_key", None) == _f_key and (_f_now - float(getattr(self, "_last_fetch_ts", 0.0))) < 1.8:
+            return
+        self._last_fetch_key = _f_key; self._last_fetch_ts = _f_now
         self.last_url = url; self.last_headers = custom_headers; self.save_app_state()
         if self.active_download_count() == 0: self.status_lbl.text = "Qualities load ho rahi hain..."
         self.fetch_btn.disabled = True
@@ -11968,9 +11973,27 @@ class MyTubeApp(App):
         if BRIDGE_READY and ShareBridge is not None:
             try: start_gen = int(ShareBridge.getCancelAllGen())
             except Exception: start_gen = 0
+        _idem_key = (str(url or "").strip(), str(kind or ""), str(fid or ""), str(audio_fid or ""), str(out_ext or ""), str(bitrate or ""))
+        _dl_now = time.time()
         with self._jobs_lock:
+            _imap = getattr(self, "_dl_idem_ts", None)
+            if _imap is None:
+                _imap = {}; self._dl_idem_ts = _imap
+            for _ok_k, _ok_t in list(_imap.items()):
+                if (_dl_now - _ok_t) > 10.0: _imap.pop(_ok_k, None)
+            _dup = (_dl_now - _imap.get(_idem_key, 0.0)) < 3.0
+            if not _dup:
+                for _aj in self.active_jobs.values():
+                    _cev = _aj.get("cancel_event")
+                    if _aj.get("idem_key") == _idem_key and not (_cev is not None and _cev.is_set()):
+                        _dup = True; break
+            if _dup:
+                try: show_toast("Yeh download pehle se chal raha hai!")
+                except Exception: pass
+                return
+            _imap[_idem_key] = _dl_now
             self._job_seq = (self._job_seq % 800) + 1; job_id = self._job_seq
-            self.active_jobs[job_id] = {"title": str(title or "Media"), "status": "Starting...", "cancel_event": cancel_ev, "start_gen": start_gen}
+            self.active_jobs[job_id] = {"title": str(title or "Media"), "status": "Starting...", "cancel_event": cancel_ev, "start_gen": start_gen, "idem_key": _idem_key}
         if BRIDGE_READY and ShareBridge is not None:
             try: ShareBridge.clearJob(int(job_id))
             except Exception: pass

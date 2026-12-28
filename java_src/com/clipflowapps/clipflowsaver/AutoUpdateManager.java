@@ -173,7 +173,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "29.2";
+        return "29.3";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -860,6 +860,85 @@ public class AutoUpdateManager {
         }).start();
     }
 
+    private static java.util.Set<String> extractCertDigests(android.content.pm.PackageInfo pi) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (pi == null) return out;
+        try {
+            android.content.pm.Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
+                sigs = pi.signingInfo.hasMultipleSigners()
+                    ? pi.signingInfo.getApkContentsSigners()
+                    : pi.signingInfo.getSigningCertificateHistory();
+                if (sigs == null || sigs.length == 0) sigs = pi.signingInfo.getApkContentsSigners();
+            }
+            if ((sigs == null || sigs.length == 0) && pi.signatures != null) sigs = pi.signatures;
+            if (sigs != null) {
+                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                for (android.content.pm.Signature sg : sigs) {
+                    if (sg == null) continue;
+                    md.reset();
+                    byte[] d = md.digest(sg.toByteArray());
+                    StringBuilder sb = new StringBuilder(d.length * 2);
+                    for (byte b : d) sb.append(String.format(java.util.Locale.US, "%02X", b));
+                    out.add(sb.toString());
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static String verifyDownloadedApk(Context ctx, File apkFile) {
+        long t0 = android.os.SystemClock.elapsedRealtime();
+        if (ctx == null || apkFile == null || !apkFile.exists()) return "APK file nahi mili";
+        if (apkFile.length() < 5000000L) return "APK file adhoori hai";
+        try (java.io.FileInputStream fis = new java.io.FileInputStream(apkFile)) {
+            byte[] mag = new byte[4];
+            if (fis.read(mag) != 4 || mag[0] != 0x50 || mag[1] != 0x4B || mag[2] != 0x03 || mag[3] != 0x04) {
+                return "APK archive corrupt hai";
+            }
+        } catch (Throwable t) {
+            return "APK read error";
+        }
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            String pkg = ctx.getPackageName();
+            android.content.pm.PackageInfo arch = null;
+            if (Build.VERSION.SDK_INT >= 28) {
+                arch = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            }
+            if (arch == null || (Build.VERSION.SDK_INT >= 28 && arch.signingInfo == null)) {
+                android.content.pm.PackageInfo archLeg = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), android.content.pm.PackageManager.GET_SIGNATURES);
+                if (archLeg != null) arch = archLeg;
+            }
+            if (arch == null || arch.packageName == null) return "APK manifest invalid hai";
+            if (!pkg.equals(arch.packageName)) return "APK package mismatch (" + arch.packageName + ")";
+
+            android.content.pm.PackageInfo cur = null;
+            if (Build.VERSION.SDK_INT >= 28) {
+                cur = pm.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+            }
+            if (cur == null || (Build.VERSION.SDK_INT >= 28 && cur.signingInfo == null)) {
+                cur = pm.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNATURES);
+            }
+            long archVc = (Build.VERSION.SDK_INT >= 28) ? arch.getLongVersionCode() : arch.versionCode;
+            long curVc = (Build.VERSION.SDK_INT >= 28) ? cur.getLongVersionCode() : cur.versionCode;
+            if (archVc < curVc) return "Downgrade blocked (vCode " + archVc + " < " + curVc + ")";
+
+            java.util.Set<String> archCerts = extractCertDigests(arch);
+            java.util.Set<String> curCerts = extractCertDigests(cur);
+            if (archCerts.isEmpty() || curCerts.isEmpty()) return "APK signature missing";
+            boolean matched = false;
+            for (String h : archCerts) {
+                if (curCerts.contains(h)) { matched = true; break; }
+            }
+            if (!matched) return "APK signature mismatch (tampered update blocked)";
+            MyTubeLogger.recordLatency(ctx, "updater_verify", android.os.SystemClock.elapsedRealtime() - t0);
+            return null;
+        } catch (Throwable t) {
+            return "APK verify failed: " + (t.getMessage() != null ? t.getMessage() : "error");
+        }
+    }
+
     private static void triggerInstallFromPopup(final Activity act, final File apkFile) {
         final Context appCtx = act.getApplicationContext();
         if (Build.VERSION.SDK_INT >= 26 && !appCtx.getPackageManager().canRequestPackageInstalls()) {
@@ -872,6 +951,14 @@ public class AutoUpdateManager {
             return;
         }
 
+        String verifyErr = verifyDownloadedApk(appCtx, apkFile);
+        if (verifyErr != null) {
+            try { if (apkFile != null && apkFile.exists()) apkFile.delete(); } catch (Throwable ignored) {}
+            MyTubeLogger.logError(appCtx, "updater_verify", verifyErr);
+            setUiState(false, false, 0, "Update blocked: " + verifyErr, "Install Update", false);
+            postToast(appCtx, "Update blocked: " + verifyErr);
+            return;
+        }
         setUiState(true, true, 100, "Installing update... Prompt par 'Update' dabayein.", "Installing...", false);
         new Thread(() -> {
             try {
@@ -889,6 +976,12 @@ public class AutoUpdateManager {
     }
 
     private static void installWithPackageInstaller(Context ctx, File apkFile) throws Exception {
+        String vErr = verifyDownloadedApk(ctx, apkFile);
+        if (vErr != null) {
+            try { if (apkFile != null && apkFile.exists()) apkFile.delete(); } catch (Throwable ignored) {}
+            MyTubeLogger.logError(ctx, "updater_verify", vErr);
+            throw new SecurityException(vErr);
+        }
         PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -921,6 +1014,13 @@ public class AutoUpdateManager {
         if (ctx == null) return;
         File f = UpdateApkProvider.getUpdateApkFile(ctx);
         if (!f.exists() || f.length() == 0) return;
+        String vErr = verifyDownloadedApk(ctx, f);
+        if (vErr != null) {
+            try { if (f.exists()) f.delete(); } catch (Throwable ignored) {}
+            MyTubeLogger.logError(ctx, "updater_verify", vErr);
+            postToast(ctx, "Update blocked: " + vErr);
+            return;
+        }
         try {
             Uri uri = UpdateApkProvider.getUpdateApkUri();
             Intent intent = new Intent(Intent.ACTION_VIEW);

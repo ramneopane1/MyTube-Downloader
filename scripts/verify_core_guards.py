@@ -85,8 +85,38 @@ for req_j in ("SecureStorageHelper.java", "MyTubeLogger.java"):
     elif "this::" in open(jp, encoding="utf-8").read():
         errors.append(f"[Compat] {req_j} contains unsupported this::")
 
+# === v29.3 UPDATER INTEGRITY / IDEMPOTENCY / SECRETS / DEBOUNCE GUARDS ===
+for need, msg in [
+    ("verifyDownloadedApk(", "AutoUpdateManager pre-install verifier missing"),
+    ("extractCertDigests(", "AutoUpdateManager cert digest checker missing"),
+    ("getPackageArchiveInfo(", "AutoUpdateManager package archive check missing"),
+]:
+    if need not in aum:
+        errors.append(f"[AutoUpdateManager] {msg}")
+
+if os.path.exists(mp_path):
+    for need, msg in [
+        ("_dl_idem_ts", "main.py start_download_bg idempotency guard missing"),
+        ("_last_fetch_ts", "main.py start_fetch_in_app duplicate-tap guard missing"),
+    ]:
+        if need not in mp_txt:
+            errors.append(f"[Idempotency] {msg}")
+
+dmla_txt = read_f("DeviceMediaLibrariesActivity.java")
+if "_dmlaDebR" not in dmla_txt:
+    errors.append("[DeviceMediaLibrariesActivity] search debounce missing")
+
+byml_path = os.path.join(REPO, ".github/workflows/build.yml")
+if os.path.exists(byml_path):
+    byml_txt = open(byml_path, encoding="utf-8").read()
+    if "secrets.KEYSTORE_PASS" not in byml_txt:
+        errors.append("[Secrets] build.yml missing secrets.KEYSTORE_PASS")
+    for leak in ("ClipFlow@2026", "mytube123", "clipflow123"):
+        if leak in byml_txt:
+            errors.append(f"[Secrets] build.yml contains hardcoded password: {leak}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.2 core playback, updater, TLS, crypto & logger guards verified OK!")
+print("[PASS] All v29.3 core playback, updater, TLS, crypto, logger, idempotency & secret guards verified OK!")
