@@ -278,8 +278,21 @@ if os.path.exists(cip_path):
     if "network_security_config.xml" not in _ct or "android:networkSecurityConfig=" not in _ct:
         errors.append("[v30.1 ci_patch] missing network_security_config in AndroidManifest.tmpl.xml + AndroidManifest.xml")
 
+# === v30.2 AUTHENTICATED YT-DLP BOT-CHECK RETRY + WEBVIEW COOKIE SYNC + DIRECT FAIL COOLDOWN ===
+_mp_v302 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+for need, msg in [
+    ("_install_yt_auth_bot_retry_v302", "main.py missing authenticated yt-dlp bot-check retry hook"),
+    ("_wipe_yt_cookiefile_v302", "main.py missing temp YouTube cookiefile zero-wipe cleanup"),
+]:
+    if need not in _mp_v302:
+        errors.append(f"[v30.2 main.py] {msg}")
+if "syncWebViewYtCookiesToBridgeAsync(" not in ybc_txt:
+    errors.append("[v30.2 YBC] YouTubeBetaController missing WebView -> bridge YouTube cookie sync")
+if "sSkipDirectUntilMs" not in pap:
+    errors.append("[v30.2 PAP] ProAudioPlayer missing bot-flagged direct InnerTube skip cooldown")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.1 localhost bridge, zero-flash keep-screen-on, LivePiP, Dynamic Island & security guards verified OK!")
+print("[PASS] All v30.2 authenticated yt-dlp bot-retry, cookie-wipe, WebView cookie sync & core guards verified OK!")

@@ -309,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "30.1";
+            String curVer = "30.2";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -2531,6 +2531,9 @@ public class ProAudioPlayer {
         } catch (Throwable ignored) {}
     }
 
+    private static volatile int sDirectFailStreak = 0;
+    private static volatile long sSkipDirectUntilMs = 0L;
+
     private static String[] resolveYouTubeAudioStream(String vid) {
         String[] cached = ONLINE_STREAM_CACHE.get(vid);
         if (cached != null && cached.length >= 4 && cached[0] != null && !cached[0].isEmpty()) {
@@ -2540,7 +2543,16 @@ public class ProAudioPlayer {
         String bridgeErr = "";
         if (appCtx != null) {
             int port = getYtmBridgePort();
-        String[] _fd = resolveDirectInnertubeFast(vid, port);
+        boolean _skipDir = (port > 0 && System.currentTimeMillis() < sSkipDirectUntilMs);
+        String[] _fd = _skipDir ? null : resolveDirectInnertubeFast(vid, port);
+        if (_fd != null && _fd.length >= 2 && _fd[0] != null && _fd[0].startsWith("http")) {
+            sDirectFailStreak = 0;
+        } else if (!_skipDir && port > 0) {
+            if (++sDirectFailStreak >= 2) {
+                sSkipDirectUntilMs = System.currentTimeMillis() + 600000L;
+                sDirectFailStreak = 0;
+            }
+        }
         // [MYTUBE_HOOK:POST_FAST_RESOLVE]
         if (_fd != null && _fd.length >= 2 && _fd[0] != null && _fd[0].startsWith("http")) {
             final String _wVid = vid;

@@ -49,6 +49,7 @@ def _extract_yt_fast_reused_v179(url, force=False):
             hit = _FYT_INFO_CACHE.get(vid)
             if hit and _fyt_time.time() < hit[1]:
                 return hit[0]
+        _install_yt_auth_bot_retry_v302()
         try:
             ydl = _fyt_get_warm_ydl()
             info = ydl.extract_info(url, download=False)
@@ -4909,6 +4910,129 @@ _YTM_DL_JOBS = {}
 _YTM_AUTH_COOKIE = ""
 _YTM_AUTH_NAME = ""
 _YTM_BRIDGE_TOKEN = ""
+_YTM_BOT_FLAGGED_UNTIL = 0.0
+_YTM_YDL_HOOKED_V302 = False
+_YTM_YDL_TLS_V302 = threading.local()
+
+def _write_yt_cookiefile_v302(raw_ck=None):
+    try:
+        import tempfile as _tf, time as _tm, uuid as _uu
+        ck = (raw_ck if raw_ck is not None else _YTM_AUTH_COOKIE) or ""
+        ck = ck.strip()
+        if not ck or not any(k in ck for k in ("SAPISID=", "__Secure-3PSID=", "APISID=", "SID=")):
+            return None
+        exp = int(_tm.time()) + 86400 * 180
+        lines = ["# Netscape HTTP Cookie File\n"]
+        seen = set()
+        for part in ck.split(";"):
+            part = part.strip()
+            if "=" not in part:
+                continue
+            k, v = part.split("=", 1)
+            k, v = k.strip(), v.strip()
+            if not k or not v or k in seen or "\n" in k or "\r" in k or "\n" in v or "\r" in v:
+                continue
+            seen.add(k)
+            lines.append(f".youtube.com\tTRUE\t/\tTRUE\t{exp}\t{k}\t{v}\n")
+        if len(lines) <= 1:
+            return None
+        cpath = os.path.join(_tf.gettempdir(), f"mt_yt_ck_{os.getpid()}_{_uu.uuid4().hex[:8]}.txt")
+        with open(cpath, "w", encoding="utf-8") as _f:
+            _f.writelines(lines)
+        try: os.chmod(cpath, 0o600)
+        except Exception: pass
+        return cpath
+    except Exception:
+        return None
+
+def _wipe_yt_cookiefile_v302(cpath):
+    try:
+        if cpath and os.path.isfile(cpath):
+            try:
+                sz = min(os.path.getsize(cpath), 131072)
+                with open(cpath, "wb") as _wf:
+                    if sz > 0: _wf.write(b"\x00" * sz)
+            except Exception: pass
+            os.remove(cpath)
+    except Exception:
+        pass
+
+def _is_yt_bot_err_v302(msg):
+    low = str(msg or "").lower()
+    return ("not a bot" in low) or ("sign in to confirm" in low) or ("confirm you" in low and "bot" in low) or ("login_required" in low)
+
+def _install_yt_auth_bot_retry_v302():
+    global _YTM_YDL_HOOKED_V302
+    if _YTM_YDL_HOOKED_V302:
+        return
+    try:
+        import time as _tm, yt_dlp as _ydlp
+        _orig_ei = _ydlp.YoutubeDL.extract_info
+        def _mt_extract_info_v302(self, url, download=True, *args, **kwargs):
+            global _YTM_BOT_FLAGGED_UNTIL
+            u_str = str(url or "")
+            is_yt = ("youtube.com" in u_str or "youtu.be" in u_str)
+            already = getattr(_YTM_YDL_TLS_V302, "active", False)
+            has_ck_param = bool((getattr(self, "params", None) or {}).get("cookiefile"))
+            if not is_yt or already or has_ck_param:
+                return _orig_ei(self, url, download=download, *args, **kwargs)
+
+            def _try_auth_clients():
+                ck_path = _write_yt_cookiefile_v302()
+                if not ck_path:
+                    return False, None, None
+                last_ex = None
+                _YTM_YDL_TLS_V302.active = True
+                try:
+                    base_p = dict(getattr(self, "params", None) or {})
+                    for _cl in (["mweb", "web"], ["tv", "web"], ["web_safari", "web"]):
+                        try:
+                            ap = dict(base_p)
+                            ea = dict(ap.get("extractor_args") or {})
+                            yea = dict(ea.get("youtube") or {})
+                            yea["player_client"] = list(_cl)
+                            ea["youtube"] = yea
+                            ap["extractor_args"] = ea
+                            ap["cookiefile"] = ck_path
+                            with _ydlp.YoutubeDL(ap) as _aydl:
+                                _res = _orig_ei(_aydl, url, download=download, *args, **kwargs)
+                            if download or (isinstance(_res, dict) and (_res.get("formats") or _res.get("url") or _res.get("entries"))):
+                                return True, _res, None
+                        except Exception as _ae:
+                            last_ex = _ae
+                    return False, None, last_ex
+                finally:
+                    _YTM_YDL_TLS_V302.active = False
+                    _wipe_yt_cookiefile_v302(ck_path)
+
+            if _YTM_AUTH_COOKIE and _tm.time() < _YTM_BOT_FLAGGED_UNTIL:
+                ok_a, res_a, _ = _try_auth_clients()
+                if ok_a:
+                    return res_a
+
+            try:
+                res0 = _orig_ei(self, url, download=download, *args, **kwargs)
+                if not download and _YTM_AUTH_COOKIE and (not isinstance(res0, dict) or (not res0.get("formats") and not res0.get("url") and not res0.get("entries"))):
+                    ok_a, res_a, _ = _try_auth_clients()
+                    if ok_a:
+                        _YTM_BOT_FLAGGED_UNTIL = _tm.time() + 1800.0
+                        return res_a
+                return res0
+            except Exception as ex0:
+                if _is_yt_bot_err_v302(ex0):
+                    _YTM_BOT_FLAGGED_UNTIL = _tm.time() + 1800.0
+                    if _YTM_AUTH_COOKIE:
+                        ok_a, res_a, ex_a = _try_auth_clients()
+                        if ok_a:
+                            return res_a
+                        if ex_a is not None:
+                            raise RuntimeError("YouTube bot-check: YT Music/YT Hub me Sign-In refresh karein (" + str(ex_a)[:120] + ")")
+                    raise RuntimeError("YouTube IP bot-check: YT Music Account ya YT Hub me Sign-In karein (ya 5s Airplane Mode ON/OFF karein)")
+                raise
+        _ydlp.YoutubeDL.extract_info = _mt_extract_info_v302
+        _YTM_YDL_HOOKED_V302 = True
+    except Exception:
+        pass
 
 def _start_ytm_socket_bridge():
     global _YTM_SOCK_PORT, _YTM_AUTH_COOKIE, _YTM_AUTH_NAME, _YTM_BRIDGE_TOKEN
@@ -4923,12 +5047,13 @@ def _start_ytm_socket_bridge():
             _YTM_BRIDGE_TOKEN = _tok_cand
         except Exception:
             _YTM_BRIDGE_TOKEN = ""
+        _install_yt_auth_bot_retry_v302()
         _SSL_CTX = _mt_verified_ssl_ctx()
         _YTDLP_CDIR = os.path.join(tempfile.gettempdir(), "ytdlp_cache")
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.1"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.2"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -4952,7 +5077,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.1")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.2")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -8878,7 +9003,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v30.1"
+        self.title = "MyTube Downloader v30.2"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -8901,7 +9026,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.1", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.2", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9073,7 +9198,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v30.1", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v30.2", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9655,7 +9780,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.1"
+                ver_s = "v30.2"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9832,7 +9957,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.1"
+                ver_s = "v30.2"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:

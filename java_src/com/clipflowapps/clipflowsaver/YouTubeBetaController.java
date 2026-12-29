@@ -1298,6 +1298,64 @@ public class YouTubeBetaController {
         ));
     }
 
+    private static volatile String sLastSyncedYtCkHash = "";
+
+    private void syncWebViewYtCookiesToBridgeAsync() {
+        new Thread(() -> {
+            java.net.HttpURLConnection c = null;
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                String c1 = cm.getCookie("https://m.youtube.com");
+                String c2 = cm.getCookie("https://www.youtube.com");
+                java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<>();
+                for (String src : new String[]{c2, c1}) {
+                    if (src == null || src.isEmpty()) continue;
+                    for (String p : src.split(";")) {
+                        int eq = p.indexOf('=');
+                        if (eq > 0) {
+                            String k = p.substring(0, eq).trim();
+                            String v = p.substring(eq + 1).trim();
+                            if (!k.isEmpty() && !v.isEmpty()) map.put(k, v);
+                        }
+                    }
+                }
+                StringBuilder sb = new StringBuilder();
+                for (java.util.Map.Entry<String, String> e : map.entrySet()) {
+                    if (sb.length() > 0) sb.append("; ");
+                    sb.append(e.getKey()).append('=').append(e.getValue());
+                }
+                String ck = sb.toString();
+                if (ck.isEmpty() || !(ck.contains("SAPISID=") || ck.contains("__Secure-3PSID=") || ck.contains("APISID="))) return;
+                String h = ck.hashCode() + ":" + ck.length();
+                if (h.equals(sLastSyncedYtCkHash)) return;
+                int port = getSafeBridgePort();
+                for (int w = 0; w < 10 && port <= 0; w++) {
+                    try { Thread.sleep(300L); } catch (Throwable ignored) {}
+                    port = getSafeBridgePort();
+                }
+                if (port <= 0) return;
+                org.json.JSONObject jo = new org.json.JSONObject();
+                jo.put("cookie", ck);
+                byte[] body = jo.toString().getBytes(StandardCharsets.UTF_8);
+                c = (java.net.HttpURLConnection) new java.net.URL("http://127.0.0.1:" + port + "/yt_auth").openConnection();
+                ProAudioPlayer.attachBridgeToken(c);
+                c.setRequestMethod("POST");
+                c.setDoOutput(true);
+                c.setConnectTimeout(4000);
+                c.setReadTimeout(6000);
+                c.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                java.io.OutputStream os = c.getOutputStream();
+                os.write(body);
+                os.flush();
+                os.close();
+                if (c.getResponseCode() == 200) sLastSyncedYtCkHash = h;
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) try { c.disconnect(); } catch (Throwable ignored) {}
+            }
+        }, "mt-yt-ck-sync").start();
+    }
+
     private int getSafeBridgePort() {
         int live = ProAudioPlayer.getLiveStaticBridgePort();
         if (live > 1024 && live < 65535) {
@@ -1832,6 +1890,7 @@ public class YouTubeBetaController {
                 }
                 String vid = extractVidFromUrl(url);
                 updateVideoContext(vid, currentTitle, currentAuthor);
+                syncWebViewYtCookiesToBridgeAsync();
             }
 
             @Override
