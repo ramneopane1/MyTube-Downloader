@@ -268,8 +268,18 @@ if "outline.setAlpha(0f)" not in ybc_txt:
 if not os.path.exists(os.path.join(REPO, "scripts/mt_memory.py")):
     errors.append("[v30.0 Memory] scripts/mt_memory.py missing")
 
+# === v30.1 LOCALHOST BRIDGE MANIFEST FIX + ZERO-FLASH VIEW KEEP-SCREEN-ON GUARDS ===
+if "vBox.setKeepScreenOn(" not in pap:
+    errors.append("[v30.1 PAP] ProAudioPlayer should use flicker-free vBox.setKeepScreenOn() instead of Window flag toggle")
+if "root.setKeepScreenOn(" not in ybc_txt:
+    errors.append("[v30.1 YBC] YouTubeBetaController should use flicker-free root.setKeepScreenOn()")
+if os.path.exists(cip_path):
+    _ct = open(cip_path, encoding="utf-8").read()
+    if "network_security_config.xml" not in _ct or "android:networkSecurityConfig=" not in _ct:
+        errors.append("[v30.1 ci_patch] missing network_security_config in AndroidManifest.tmpl.xml + AndroidManifest.xml")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.0 clean-edge LivePiP, anti-black-flash, keep-screen-on, Dynamic Island & security guards verified OK!")
+print("[PASS] All v30.1 localhost bridge, zero-flash keep-screen-on, LivePiP, Dynamic Island & security guards verified OK!")

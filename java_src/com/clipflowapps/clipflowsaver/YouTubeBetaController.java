@@ -1408,13 +1408,12 @@ public class YouTubeBetaController {
     private volatile boolean lastKeepScreenOn = false;
 
     private void syncKeepScreenOn(boolean forceClear) {
-        if (act == null || act.isFinishing() || act.getWindow() == null) return;
+        if (root == null) return;
         boolean want = !forceClear && (currentVideoPlaying || (pipActive && pipPlaying) || customView != null);
         if (want == lastKeepScreenOn && !forceClear) return;
         lastKeepScreenOn = want;
         try {
-            if (want) act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            else act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (root.getKeepScreenOn() != want) root.setKeepScreenOn(want);
         } catch (Throwable ignored) {}
     }
 

@@ -180,9 +180,9 @@ jobs:
                       orig = open(p, encoding="utf-8").read()
                       upd = re.sub(r"android:launchMode=\"(?:singleTask|singleTop)\"", "android:launchMode=\"standard\" android:alwaysRetainTaskState=\"true\"", orig)
                       upd = upd.replace("android:debuggable=\"true\"", "android:debuggable=\"false\"")
-                      upd = upd.replace("android:usesCleartextTraffic=\"true\"", "android:usesCleartextTraffic=\"false\"")
-                      if fn == "AndroidManifest.xml" and "android:networkSecurityConfig=" not in upd and "<application " in upd:
-                          upd = upd.replace("<application ", "<application android:networkSecurityConfig=\"@xml/network_security_config\" ", 1)
+                      upd = re.sub(r"\s*android:usesCleartextTraffic=\"(?:true|false)\"", "", upd)
+                      if fn in ("AndroidManifest.xml", "AndroidManifest.tmpl.xml") and "android:networkSecurityConfig=" not in upd and "<application" in upd:
+                          upd = re.sub(r"<application\b", "<application android:networkSecurityConfig=\"@xml/network_security_config\"", upd, count=1)
                       if upd != orig:
                           open(p, "w", encoding="utf-8").write(upd)
                           if fn == "AndroidManifest.xml":
@@ -234,7 +234,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v30.0.apk"
+          OUT_APK="bin/MyTube_v30.1.apk"
           "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
           echo "$VERIFY_OUT"
@@ -243,6 +243,7 @@ jobs:
             echo "ERROR: Signed APK cert mismatch or missing! Expected=$CERT_SHA Actual=$ACTUAL_SHA"
             exit 1
           fi
+          python3 -c 'import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); names=z.namelist(); assert "res/xml/network_security_config.xml" in names, "network_security_config.xml missing inside APK!"; print("[OK] Verified res/xml/network_security_config.xml packaged in APK")' "$OUT_APK"
           sha256sum "$OUT_APK" | awk '{print toupper($1)}' > "${OUT_APK}.sha256"
           echo "Release APK SHA-256: $(cat "${OUT_APK}.sha256")"
           rm -f clipflow.keystore bin/unsigned.apk bin/aligned.apk
@@ -253,7 +254,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v30.0"
+          TAG="v30.1"
           REL_APK="bin/MyTube_${TAG}.apk"
           REL_SHA="${REL_APK}.sha256"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
