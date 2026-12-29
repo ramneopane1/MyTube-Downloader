@@ -423,6 +423,36 @@ def patch_sdl_activity_npe():
                 patched += 1
         except Exception as e:
             print(f"[PATCH] Skipped SDLActivity {sf}: {e}", flush=True)
+    pa_targets = set(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/java/org/kivy/android/PythonActivity.java"))
+    pa_targets.update(glob.glob(".buildozer/android/platform/build-*/build/bootstrap_builds/*/src/main/java/org/kivy/android/PythonActivity.java"))
+    for pf in sorted(pa_targets):
+        try:
+            psrc = open(pf, encoding="utf-8", errors="ignore").read()
+            if "sMtPresplashBlocked" in psrc:
+                continue
+            pnew = psrc
+            pnew = re.sub(
+                r"(public\s+class\s+PythonActivity\b[^{]*\{)",
+                r"\1\n    private static volatile boolean sMtPresplashBlocked = false;",
+                pnew,
+                count=1,
+            )
+            pnew = re.sub(
+                r"((?:public|protected|private)\s+(?:static\s+)?void\s+showLoadingScreen\s*\([^)]*\)\s*\{)",
+                r"\1\n        if (sMtPresplashBlocked) return;",
+                pnew,
+            )
+            pnew = re.sub(
+                r"((?:public|protected|private)\s+(?:static\s+)?void\s+removeLoadingScreen\s*\([^)]*\)\s*\{)",
+                r"\1\n        sMtPresplashBlocked = true;",
+                pnew,
+            )
+            if pnew != psrc and "sMtPresplashBlocked" in pnew:
+                open(pf, "w", encoding="utf-8").write(pnew)
+                print(f"[PATCH] Locked one-time presplash in {pf}", flush=True)
+                patched += 1
+        except Exception as e:
+            print(f"[PATCH] Skipped PythonActivity {pf}: {e}", flush=True)
     return patched
 
 

@@ -29,9 +29,9 @@ import android.view.ViewParent;
 import android.widget.FrameLayout;
 
 public class SplashInitProvider extends ContentProvider {
-    private static final long MIN_SHOW_MS = 900L;
-    private static final long MAX_SHOW_MS = 7000L;
-    private static final long FADE_MS = 260L;
+    private static final long MIN_SHOW_MS = 350L;
+    private static final long MAX_SHOW_MS = 5000L;
+    private static final long FADE_MS = 160L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile boolean sRegistered = false;
@@ -146,10 +146,13 @@ public class SplashInitProvider extends ContentProvider {
                     @Override
                     public void onActivityResumed(Activity activity) {
                         if (activity == null) return;
+                        String rcls = activity.getClass().getName();
                         if (activity == sHostActivity) {
                             sHostResumed = true;
-                        } else if ("org.kivy.android.PythonActivity".equals(activity.getClass().getName()) && sSplashView != null) {
-                            dismissNow();
+                            if (sSplashView == null) stripNativePresplash(activity);
+                        } else if ("org.kivy.android.PythonActivity".equals(rcls)) {
+                            if (sSplashView != null) dismissNow();
+                            stripNativePresplash(activity);
                         }
                     }
 
@@ -291,6 +294,68 @@ public class SplashInitProvider extends ContentProvider {
         }
     }
 
+    private static void stripPresplashViewsRecursive(View v, int depth) {
+        if (!(v instanceof ViewGroup) || depth > 4) return;
+        ViewGroup vg = (ViewGroup) v;
+        for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+            View ch = vg.getChildAt(i);
+            if (ch == null || ch == sSplashView) continue;
+            if (ch instanceof android.widget.ImageView) {
+                try {
+                    ((android.widget.ImageView) ch).setImageDrawable(null);
+                    ch.setVisibility(View.GONE);
+                    vg.removeViewAt(i);
+                } catch (Throwable ignored) {}
+            } else if (ch instanceof ViewGroup) {
+                try {
+                    android.graphics.drawable.Drawable bg = ch.getBackground();
+                    if (bg != null && !(bg instanceof android.graphics.drawable.ColorDrawable)) {
+                        ch.setBackground(null);
+                    }
+                } catch (Throwable ignored) {}
+                stripPresplashViewsRecursive(ch, depth + 1);
+            }
+        }
+    }
+
+    public static void stripNativePresplash(final Activity activity) {
+        if (activity == null || activity.isFinishing()) return;
+        if (!"org.kivy.android.PythonActivity".equals(activity.getClass().getName())) return;
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                if (activity.isFinishing()) return;
+                try {
+                    java.lang.reflect.Method rm = activity.getClass().getMethod("removeLoadingScreen");
+                    rm.invoke(activity);
+                } catch (Throwable ignored) {}
+                try {
+                    boolean isLight = ThemeSyncManager.isLight(activity);
+                    int bgCol = isLight ? 0xFFF5F6FA : 0xFF141414;
+                    android.view.Window w = activity.getWindow();
+                    if (w != null) {
+                        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bgCol));
+                        if (Build.VERSION.SDK_INT >= 21) {
+                            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                            w.setStatusBarColor(bgCol);
+                            w.setNavigationBarColor(bgCol);
+                            if (Build.VERSION.SDK_INT >= 23) {
+                                int vis = w.getDecorView().getSystemUiVisibility();
+                                int lf = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                                    | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+                                w.getDecorView().setSystemUiVisibility(isLight ? (vis | lf) : (vis & ~lf));
+                            }
+                        }
+                        View content = w.findViewById(android.R.id.content);
+                        if (content != null) {
+                            content.setBackgroundColor(bgCol);
+                            stripPresplashViewsRecursive(content, 0);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
     private static void removeSplashImmediate() {
         MAIN.removeCallbacks(sPostLockCleanupRun);
         sSplashBlockingLock = false;
@@ -305,6 +370,7 @@ public class SplashInitProvider extends ContentProvider {
                 }
             } catch (Throwable ignored) {}
         }
+        if (sHostActivity != null) stripNativePresplash(sHostActivity);
     }
 
     @Override public Cursor query(Uri u, String[] p, String s, String[] sa, String so) { return null; }

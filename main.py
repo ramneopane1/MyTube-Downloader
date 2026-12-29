@@ -5053,7 +5053,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.2"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.3"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5077,7 +5077,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.2")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.3")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9003,7 +9003,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v30.2"
+        self.title = "MyTube Downloader v30.3"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9026,7 +9026,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.2", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.3", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9198,7 +9198,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v30.2", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v30.3", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9780,7 +9780,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.2"
+                ver_s = "v30.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9957,7 +9957,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.2"
+                ver_s = "v30.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -11020,6 +11020,9 @@ class MyTubeApp(App):
         try:
             if ANDROID_READY:
                 autoclass('com.clipflowapps.clipflowsaver.SplashInitProvider').dismissWhenReady()
+                if PythonActivity.mActivity is not None:
+                    try: PythonActivity.mActivity.removeLoadingScreen()
+                    except Exception: pass
         except Exception:
             pass
         _expected_cert = "__CERT_SHA256_PLACEHOLDER__"
@@ -11147,7 +11150,12 @@ class MyTubeApp(App):
 
     def on_pause(self):
         self._app_in_bg = True
-        self.clear_session_ui()
+        try:
+            _ui_txt = (self.url_input.text or "").strip() if getattr(self, "url_input", None) is not None else ""
+            if getattr(self, "last_url", "") or getattr(self, "last_items", None) or _ui_txt:
+                self.clear_session_ui()
+        except Exception:
+            pass
         self.save_app_state(); return True
 
 
@@ -11255,54 +11263,66 @@ class MyTubeApp(App):
             self.status_lbl.text = f"EQ Error: {ex}"
 
     def on_resume(self):
-        try:
-            if ANDROID_READY:
-                autoclass('com.clipflowapps.clipflowsaver.SplashInitProvider').dismissNow()
-        except Exception:
-            pass
-        if getattr(self, '_open_dl_pop_pending', False):
-            Clock.schedule_once(lambda *_: self._flush_open_dl_popup(), 0.15)
-        elif ANDROID_READY:
+        _pa_now = PythonActivity.mActivity if ANDROID_READY else None
+        if ANDROID_READY:
             try:
-                if PythonActivity.mActivity:
-                    self._consume_open_dl_intent(PythonActivity.mActivity.getIntent())
-            except Exception: pass
-        # REBIND_SHARE_V180
-        try:
-            if BRIDGE_READY and ShareBridge is not None and getattr(self, '_share_listener', None) is not None:
-                ShareBridge.setListener(self._share_listener)
-        except Exception: pass
-        Clock.schedule_once(self._sync_mini_player, 0.3)
-        Clock.schedule_once(lambda *_: self._refresh_system_theme_if_needed(True), 0.15)
+                _sip = autoclass('com.clipflowapps.clipflowsaver.SplashInitProvider')
+                _sip.dismissNow()
+                if _pa_now is not None:
+                    _sip.stripNativePresplash(_pa_now)
+            except Exception:
+                pass
         try:
             if getattr(self, 'root', None) is not None and self.root.opacity < 1:
                 self.root.opacity = 1
         except Exception:
             pass
-        try:
-            from jnius import autoclass as _au_ac
-            _PA = _au_ac('org.kivy.android.PythonActivity').mActivity
-            _au_ac('com.clipflowapps.clipflowsaver.AutoUpdateManager').onActivityResumed(_PA)
-        except Exception:
-            pass
-        if ANDROID_READY:
+        if ANDROID_READY and _pa_now is not None:
             try:
-                from jnius import autoclass as _alm_ac
-                _alm_ac('com.clipflowapps.clipflowsaver.AppLockManager').ensureLockedIfNeeded(
-                    _alm_ac('org.kivy.android.PythonActivity').mActivity
-                )
+                autoclass('com.clipflowapps.clipflowsaver.AppLockManager').ensureLockedIfNeeded(_pa_now)
             except Exception:
                 pass
+        try:
+            from kivy.core.window import Window as _rw
+            _rw.canvas.ask_update()
+        except Exception:
+            pass
+        def _post_resume_v303(*_):
+            _pa = PythonActivity.mActivity if ANDROID_READY else None
+            if getattr(self, '_open_dl_pop_pending', False):
+                Clock.schedule_once(lambda *__: self._flush_open_dl_popup(), 0.08)
+            elif _pa is not None:
+                try: self._consume_open_dl_intent(_pa.getIntent())
+                except Exception: pass
+            # REBIND_SHARE_V180
+            try:
+                if BRIDGE_READY and ShareBridge is not None and getattr(self, '_share_listener', None) is not None:
+                    ShareBridge.setListener(self._share_listener)
+            except Exception: pass
+            if _pa is not None:
+                try:
+                    autoclass('com.clipflowapps.clipflowsaver.AutoUpdateManager').onActivityResumed(_pa)
+                except Exception:
+                    pass
+            if getattr(self, '_app_in_bg', False):
+                self._app_in_bg = False
+                try:
+                    _ut = (self.url_input.text or "").strip() if getattr(self, "url_input", None) is not None else ""
+                    if getattr(self, "last_url", "") or getattr(self, "last_items", None) or _ut:
+                        self.clear_session_ui()
+                except Exception:
+                    pass
+            self.refresh_easy_setup()
+            self.update_overlay_button(); self.refresh_multi_dl_ui()
+            if self.check_pending_sniffed(): return
+            if _pa is not None:
+                try: self.handle_cold_intent(_pa.getIntent())
+                except Exception: pass
+        Clock.schedule_once(_post_resume_v303, 0.04)
+        Clock.schedule_once(self._sync_mini_player, 0.25)
+        Clock.schedule_once(lambda *_: self._refresh_system_theme_if_needed(True), 0.15)
         Clock.schedule_once(lambda *_: self.init_auto_updater(), 1.0)
         Clock.schedule_once(lambda *_: self.check_clipboard_banner(), 0.7)
-        if getattr(self, '_app_in_bg', False): self._app_in_bg = False; self.clear_session_ui()
-        self.refresh_easy_setup()
-        self.update_overlay_button(); self.refresh_multi_dl_ui()
-        if self.check_pending_sniffed(): return
-        if ANDROID_READY:
-            try:
-                if PythonActivity.mActivity: self.handle_cold_intent(PythonActivity.mActivity.getIntent())
-            except Exception: pass
 
     def on_stop(self):
         if BRIDGE_READY and ShareBridge is not None:

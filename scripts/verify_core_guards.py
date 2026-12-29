@@ -291,8 +291,19 @@ if "syncWebViewYtCookiesToBridgeAsync(" not in ybc_txt:
 if "sSkipDirectUntilMs" not in pap:
     errors.append("[v30.2 PAP] ProAudioPlayer missing bot-flagged direct InnerTube skip cooldown")
 
+# === v30.3 INSTANT HOME RETURN (ZERO PRESPLASH RE-APPEAR & NON-BLOCKING ON_RESUME) GUARDS ===
+sip_txt = read_f("SplashInitProvider.java")
+if "stripNativePresplash(" not in sip_txt:
+    errors.append("[v30.3 Splash] SplashInitProvider missing stripNativePresplash() presplash-removal hook")
+_mp_v303 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+if "_post_resume_v303" not in _mp_v303 or "stripNativePresplash(" not in _mp_v303:
+    errors.append("[v30.3 main.py] on_resume missing non-blocking _post_resume_v303 / stripNativePresplash")
+if os.path.exists(cip_path):
+    if "sMtPresplashBlocked" not in open(cip_path, encoding="utf-8").read():
+        errors.append("[v30.3 ci_patch] missing PythonActivity one-time presplash lock")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.2 authenticated yt-dlp bot-retry, cookie-wipe, WebView cookie sync & core guards verified OK!")
+print("[PASS] All v30.3 instant Home resume, zero-presplash, authenticated yt-dlp, LivePiP & security guards verified OK!")
