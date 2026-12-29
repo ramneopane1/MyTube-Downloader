@@ -302,8 +302,25 @@ if os.path.exists(cip_path):
     if "sMtPresplashBlocked" not in open(cip_path, encoding="utf-8").read():
         errors.append("[v30.3 ci_patch] missing PythonActivity one-time presplash lock")
 
+# === v30.4 FLAGSHIP NATIVE MEDIA LIBRARY BOTTOM SHEET GUARDS ===
+mls_path = os.path.join(REPO, "java_src/com/clipflowapps/clipflowsaver/MediaLibrarySheet.java")
+if not os.path.exists(mls_path):
+    errors.append("[v30.4 MediaLibrarySheet] MediaLibrarySheet.java missing")
+else:
+    mls_txt = open(mls_path, encoding="utf-8").read()
+    for need, msg in [
+        ("ThemeSyncManager.isLight(", "MediaLibrarySheet missing Light/Dark theme sync"),
+        ("VectorGlyphView", "MediaLibrarySheet missing custom vector icon badges"),
+        ("queryCountSafe(", "MediaLibrarySheet missing async MediaStore live file counts"),
+    ]:
+        if need not in mls_txt:
+            errors.append(f"[v30.4 MediaLibrarySheet] {msg}")
+_mp_v304 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+if "com.clipflowapps.clipflowsaver.MediaLibrarySheet" not in _mp_v304:
+    errors.append("[v30.4 main.py] open_media_library_popup missing native MediaLibrarySheet launch")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.3 instant Home resume, zero-presplash, authenticated yt-dlp, LivePiP & security guards verified OK!")
+print("[PASS] All v30.4 flagship MediaLibrarySheet UI, instant Home resume, yt-dlp auth, LivePiP & security guards verified OK!")
