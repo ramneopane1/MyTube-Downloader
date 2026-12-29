@@ -243,7 +243,21 @@ jobs:
             echo "ERROR: Signed APK cert mismatch or missing! Expected=$CERT_SHA Actual=$ACTUAL_SHA"
             exit 1
           fi
-          python3 -c 'import zipfile, sys; z=zipfile.ZipFile(sys.argv[1]); names=z.namelist(); assert "res/xml/network_security_config.xml" in names, "network_security_config.xml missing inside APK!"; print("[OK] Verified res/xml/network_security_config.xml packaged in APK")' "$OUT_APK"
+          AAPT2=$(find "$SDK_DIR/build-tools" -name aapt2 -type f | sort | tail -n 1)
+          python3 - "$AAPT2" "$OUT_APK" << 'NSC_CHK_EOF'
+          import re, subprocess, sys, zipfile
+          aapt2, apk = sys.argv[1], sys.argv[2]
+          mf = subprocess.check_output([aapt2, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], text=True)
+          assert "networkSecurityConfig" in mf, "networkSecurityConfig attribute missing in compiled AndroidManifest.xml!"
+          assert not re.search(r"usesCleartextTraffic[^\n]*=(?:\(type [^)]+\))?(?:false|0x0)\b", mf, re.I), "Conflicting usesCleartextTraffic=false found in AndroidManifest.xml!"
+          res = subprocess.check_output([aapt2, "dump", "resources", apk], text=True)
+          m = re.search(r"xml/network_security_config\b.{0,220}?(res/[^\s\x22\x27)]+?\.xml)", res, re.S)
+          assert m, "xml/network_security_config resource missing in resources.arsc!"
+          res_path = m.group(1)
+          with zipfile.ZipFile(apk) as z:
+              assert res_path in z.namelist(), f"{res_path} missing in APK zip!"
+          print(f"[OK] Verified AndroidManifest networkSecurityConfig + {res_path} inside APK")
+          NSC_CHK_EOF
           sha256sum "$OUT_APK" | awk '{print toupper($1)}' > "${OUT_APK}.sha256"
           echo "Release APK SHA-256: $(cat "${OUT_APK}.sha256")"
           rm -f clipflow.keystore bin/unsigned.apk bin/aligned.apk
