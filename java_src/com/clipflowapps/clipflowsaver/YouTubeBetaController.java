@@ -522,7 +522,7 @@ public class YouTubeBetaController {
     private void setWebViewPipCleanCss(boolean en) {
         if (webView == null || Build.VERSION.SDK_INT < 19) return;
         String js = en
-            ? "(function(){try{var s=document.getElementById('__mt_pip_css');if(!s){s=document.createElement('style');s.id='__mt_pip_css';s.textContent='.player-controls-content,.ytp-chrome-top,.ytp-chrome-bottom,.ytm-autonav-bar,.ytm-paid-content-overlay-renderer,.player-controls-background{opacity:0 !important;pointer-events:none !important;}';document.head.appendChild(s);}}catch(e){}})();"
+            ? "(function(){try{var s=document.getElementById('__mt_pip_css');if(!s){s=document.createElement('style');s.id='__mt_pip_css';s.textContent='.player-controls-content,.ytp-chrome-top,.ytp-chrome-bottom,.ytm-autonav-bar,.ytm-paid-content-overlay-renderer,.player-controls-background{opacity:0 !important;pointer-events:none !important;}#player-container-id,#movie_player,.html5-video-player{background:#000!important;border:0!important;box-shadow:none!important;}';document.head.appendChild(s);}}catch(e){}})();"
             : "(function(){try{var s=document.getElementById('__mt_pip_css');if(s&&s.parentNode)s.parentNode.removeChild(s);}catch(e){}})();";
         try { webView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
     }
@@ -550,7 +550,7 @@ public class YouTubeBetaController {
         pullContainer.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override public void getOutline(View v, android.graphics.Outline o) {
                 int w = v.getWidth(), h = v.getHeight();
-                if ((pipActive || pipLiveScrubbing) && pipClipBottom > pipClipTop && w > 0) o.setRoundRect(0, pipClipTop, w, Math.min(h, pipClipBottom), pipClipRadius);
+                if ((pipActive || pipLiveScrubbing) && pipClipBottom > pipClipTop && w > 0) { int ix = Math.max(2, dp(1)); o.setRoundRect(ix, pipClipTop + 1, Math.max(ix + 1, w - ix), Math.min(h, pipClipBottom - 1), pipClipRadius); }
                 else o.setRect(0, 0, w, h);
             }
         });
@@ -568,7 +568,7 @@ public class YouTubeBetaController {
         pullContainer.setScaleX(sc); pullContainer.setScaleY(sc);
         pullContainer.setTranslationX(destX * cl);
         pullContainer.setTranslationY(pipLiveVTop * (1f - sc) + (destY - pipLiveVTop) * cl);
-        if (Build.VERSION.SDK_INT >= 21) { pullContainer.setClipToOutline(cl > 0.005f); pullContainer.setElevation(dp(12) * cl); pullContainer.invalidateOutline(); }
+        if (Build.VERSION.SDK_INT >= 21) { pullContainer.setClipToOutline(cl > 0.005f); pullContainer.setElevation(dp(8) * cl); pullContainer.invalidateOutline(); }
     }
 
     private void syncLivePipPosition(float sx, float sy, float a) {
@@ -657,6 +657,7 @@ public class YouTubeBetaController {
                 @Override
                 public void getOutline(View view, android.graphics.Outline outline) {
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(14));
+                    outline.setAlpha(0f);
                 }
             });
             pipCard.setClipToOutline(true);
@@ -708,8 +709,9 @@ public class YouTubeBetaController {
         GradientDrawable rimBg = new GradientDrawable();
         rimBg.setColor(Color.TRANSPARENT);
         rimBg.setCornerRadius(dp(14));
-        rimBg.setStroke(dp(1), 0x38FFFFFF);
+        rimBg.setStroke(0, Color.TRANSPARENT);
         rim.setBackground(rimBg);
+        rim.setVisibility(View.GONE);
         pipCard.addView(rim, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
@@ -743,7 +745,7 @@ public class YouTubeBetaController {
         pipCard.addView(pipBtnClose, clLp);
 
         FrameLayout progTrack = new FrameLayout(act);
-        progTrack.setBackgroundColor(0x44FFFFFF);
+        progTrack.setBackgroundColor(0x22000000);
         pipProgFill = new View(act);
         pipProgFill.setBackgroundColor(0xFFFF0000);
         progTrack.addView(pipProgFill, new FrameLayout.LayoutParams(dp(2), ViewGroup.LayoutParams.MATCH_PARENT));

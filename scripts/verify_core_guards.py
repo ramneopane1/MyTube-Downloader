@@ -260,8 +260,16 @@ if os.path.exists(wl_path):
     if "start-foreground-service" not in wl_txt or "service_wake_unlock" not in wl_txt:
         errors.append("[v29.9 Watcher] mt_live_watch.py missing background-safe wake-unlock fallback")
 
+# === v30.0 PIP CLEAN EDGE (NO GRAY PATTI) & TERMUX MEMORY GUARD ===
+if "0x38FFFFFF" in ybc_txt:
+    errors.append("[v30.0 PiP] YouTubeBetaController still has gray 0x38FFFFFF rim stroke")
+if "outline.setAlpha(0f)" not in ybc_txt:
+    errors.append("[v30.0 PiP] YouTubeBetaController missing outline.setAlpha(0f) to remove transparent PiP gray halo")
+if not os.path.exists(os.path.join(REPO, "scripts/mt_memory.py")):
+    errors.append("[v30.0 Memory] scripts/mt_memory.py missing")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.9 anti-black-flash, video keep-screen-on, wake-unlock, LivePiP & security guards verified OK!")
+print("[PASS] All v30.0 clean-edge LivePiP, anti-black-flash, keep-screen-on, Dynamic Island & security guards verified OK!")
