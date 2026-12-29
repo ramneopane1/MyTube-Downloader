@@ -309,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "29.8";
+            String curVer = "29.9";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -1706,6 +1706,8 @@ public class ProAudioPlayer {
     private static void showFullscreenVideoDialog(final Activity act) {
         if (act == null || mp == null) return;
         final Dialog fs = new Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        fsVideoDlgRef = new WeakReference<>(fs);
+        if (fs.getWindow() != null) { try { fs.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); } catch (Throwable ignored) {} }
         final TextureView fsTv = new TextureView(act);
         final TextView fsZoomTv = new TextView(act);
         fsZoomTv.setTextColor(Color.WHITE);
@@ -1955,6 +1957,7 @@ public class ProAudioPlayer {
 
     private static Runnable uiRefreshCb;
     private static WeakReference<Dialog> activeDlgRef;
+    private static WeakReference<Dialog> fsVideoDlgRef;
     private static boolean replacingDlg = false;
 
     private static class TrackMeta {
@@ -2209,6 +2212,7 @@ public class ProAudioPlayer {
                     if (_pGen == playGeneration && !videoFirstFrameReady && !"Audio-only".equals(activeVideoQuality)) {
                         videoFirstFrameReady = true;
                         syncYMusicTopControls();
+                        syncPlayerKeepScreenOn();
                     }
                 }, 300);
             }
@@ -3802,8 +3806,29 @@ public class ProAudioPlayer {
         } catch (Throwable ignored) {}
     }
 
+    private static void applyDialogKeepScreenOn(Dialog d, boolean keepOn) {
+        if (d == null || !d.isShowing() || d.getWindow() == null) return;
+        try {
+            int cur = d.getWindow().getAttributes().flags;
+            boolean has = (cur & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0;
+            if (keepOn && !has) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else if (!keepOn && has) d.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void syncPlayerKeepScreenOn() {
+        boolean isVid = (mp != null && mp.isVideoMode())
+            || (activeVideoQuality != null && !"Audio-only".equals(activeVideoQuality));
+        boolean playing = (mp != null) && !sUserPausedFlag && !sSuppressedByExternal
+            && ((prepared && mp.isPlaying()) || sStartingOnline);
+        boolean keepOn = isVid && playing;
+        applyDialogKeepScreenOn(activeDlgRef != null ? activeDlgRef.get() : null, keepOn);
+        applyDialogKeepScreenOn(fsVideoDlgRef != null ? fsVideoDlgRef.get() : null, keepOn);
+    }
+
     private static void notifyUi() {
         syncYMusicTopControls();
+        MAIN.post(() -> syncPlayerKeepScreenOn());
         Runnable r = uiRefreshCb;
         if (r != null) MAIN.post(r);
     }
@@ -4336,6 +4361,7 @@ public class ProAudioPlayer {
         final Dialog dlg = new Dialog(act, android.R.style.Theme_Black_NoTitleBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         activeDlgRef = new WeakReference<>(dlg);
+        MAIN.postDelayed(() -> syncPlayerKeepScreenOn(), 140L);
 
         if (dlg.getWindow() != null && Build.VERSION.SDK_INT >= 21) {
             try {

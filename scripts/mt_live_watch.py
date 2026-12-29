@@ -6,14 +6,26 @@ TICK_SEC = 7
 _wake_locked = False
 
 
+def _run_cmd_ok(cmd, timeout_s=10):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+        comb = ((r.stdout or "") + "\n" + (r.stderr or "")).lower()
+        bad = ("not allowed" in comb) or ("exception" in comb) or ("error:" in comb) or ("failed" in comb)
+        return (r.returncode == 0) and (not bad)
+    except Exception:
+        return False
+
+
 def _wake_lock():
     global _wake_locked
     if _wake_locked:
         return
+    _wake_locked = True
     try:
-        subprocess.run(["termux-wake-lock"], capture_output=True, timeout=5)
-        _wake_locked = True
-        print("[WAKE-LOCK] ON (session chalne tak phone sleep nahi hoga)", flush=True)
+        if _run_cmd_ok(["termux-wake-lock"], 10) or _run_cmd_ok(
+            ["am", "startservice", "--user", "0", "-a", "com.termux.service_wake_lock", "com.termux/com.termux.app.TermuxService"], 10
+        ):
+            print("[WAKE-LOCK] ON (session chalne tak phone sleep nahi hoga)", flush=True)
     except Exception:
         pass
 
@@ -23,11 +35,21 @@ def _wake_unlock():
     if not _wake_locked:
         return
     _wake_locked = False
-    try:
-        subprocess.run(["termux-wake-unlock"], capture_output=True, timeout=5)
-        print("[WAKE-LOCK] OFF (session pura — wake-lock apne aap hat gaya)", flush=True)
-    except Exception:
-        pass
+    cmds = [
+        ["termux-wake-unlock"],
+        ["am", "start-foreground-service", "--user", "0", "-a", "com.termux.service_wake_unlock", "com.termux/com.termux.app.TermuxService"],
+        ["am", "startservice", "--user", "0", "-a", "com.termux.service_wake_unlock", "com.termux/com.termux.app.TermuxService"],
+    ]
+    for cmd in cmds:
+        if _run_cmd_ok(cmd, 10):
+            print("[WAKE-LOCK] OFF (session pura — wake-lock hat gaya)", flush=True)
+            return
+    time.sleep(0.4)
+    for cmd in cmds[:2]:
+        if _run_cmd_ok(cmd, 10):
+            print("[WAKE-LOCK] OFF (session pura — wake-lock hat gaya)", flush=True)
+            return
+    print("[WAKE-LOCK] WARN: Android background restriction se auto-unlock block hua — Termux notification me 'Release wakelock' tap kar dena", flush=True)
 
 
 atexit.register(_wake_unlock)
@@ -41,6 +63,7 @@ def _handle_sig(signum, frame):
 
 signal.signal(signal.SIGINT, _handle_sig)
 signal.signal(signal.SIGTERM, _handle_sig)
+if hasattr(signal, "SIGHUP"): signal.signal(signal.SIGHUP, _handle_sig)
 
 
 def _cleanup_dl(old_apks=False):

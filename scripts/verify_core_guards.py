@@ -237,8 +237,31 @@ for need, msg in [
 ]:
     if need not in ybc_txt: errors.append(f"[v29.8 LivePiP] {msg}")
 
+# === v29.9 YT-HUB NO BLACK-FLASH / VIDEO KEEP-SCREEN-ON / WATCHER WAKE-UNLOCK GUARDS ===
+if "setLayerType(View.LAYER_TYPE_HARDWARE" in ybc_txt:
+    errors.append("[v29.9 BlackFlash] YouTubeBetaController still forces LAYER_TYPE_HARDWARE (causes 1s black flash)")
+for need, msg in [
+    ("COLOR_MODE_DEFAULT", "YouTubeBetaController missing COLOR_MODE_DEFAULT anti-HDR-flash lock"),
+    ("syncKeepScreenOn(", "YouTubeBetaController missing FLAG_KEEP_SCREEN_ON video wake sync"),
+]:
+    if need not in ybc_txt:
+        errors.append(f"[v29.9 YBC] {msg}")
+
+for need, msg in [
+    ("syncPlayerKeepScreenOn(", "ProAudioPlayer missing video-mode FLAG_KEEP_SCREEN_ON sync"),
+    ("fsVideoDlgRef", "ProAudioPlayer missing fullscreen video dialog keep-screen-on tracking"),
+]:
+    if need not in pap:
+        errors.append(f"[v29.9 PAP] {msg}")
+
+wl_path = os.path.join(REPO, "scripts/mt_live_watch.py")
+if os.path.exists(wl_path):
+    wl_txt = open(wl_path, encoding="utf-8").read()
+    if "start-foreground-service" not in wl_txt or "service_wake_unlock" not in wl_txt:
+        errors.append("[v29.9 Watcher] mt_live_watch.py missing background-safe wake-unlock fallback")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v29.8 zero-buffering live-swipe PiP, Dynamic Island, security & perf guards verified OK!")
+print("[PASS] All v29.9 anti-black-flash, video keep-screen-on, wake-unlock, LivePiP & security guards verified OK!")

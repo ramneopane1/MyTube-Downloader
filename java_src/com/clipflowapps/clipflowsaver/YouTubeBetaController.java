@@ -1161,7 +1161,7 @@ public class YouTubeBetaController {
     private WebView acquireOrCreateWebView() {
         WebView wv = new WebView(act);
         try {
-            wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            wv.setLayerType(View.LAYER_TYPE_NONE, null);
             wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             wv.setVerticalScrollBarEnabled(false);
             wv.setHorizontalScrollBarEnabled(false);
@@ -1387,6 +1387,7 @@ public class YouTubeBetaController {
             currentVideoPlaying = playing;
             if (posMs >= 0) currentVideoPosMs = posMs;
             if (pipActive) { pipPlaying = playing; if (posMs >= 0) pipLastKnownPosMs = posMs; mainHandler.post(() -> { updatePipPlayPauseIcon(); updateLivePipProgressBar(posMs); }); }
+            mainHandler.post(() -> syncKeepScreenOn(false));
             if (playing && ProAudioPlayer.isPlayingOrPreparing()) {
                 final String vidNow = currentVid;
                 mainHandler.post(() -> {
@@ -1400,6 +1401,19 @@ public class YouTubeBetaController {
                 });
             }
         }
+    }
+
+    private volatile boolean lastKeepScreenOn = false;
+
+    private void syncKeepScreenOn(boolean forceClear) {
+        if (act == null || act.isFinishing() || act.getWindow() == null) return;
+        boolean want = !forceClear && (currentVideoPlaying || (pipActive && pipPlaying) || customView != null);
+        if (want == lastKeepScreenOn && !forceClear) return;
+        lastKeepScreenOn = want;
+        try {
+            if (want) act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {}
     }
 
     private void updateVideoContext(String vid, String title, String author) {
@@ -1417,6 +1431,7 @@ public class YouTubeBetaController {
         if (cleanVid.isEmpty()) {
             currentVideoPlaying = false;
             currentVideoPosMs = 0;
+            syncKeepScreenOn(false);
         } else {
             ensurePlayStateHookJs();
             if (pipActive && !cleanVid.equals(pipVid) && isWatchUrl()) {
@@ -1612,6 +1627,8 @@ public class YouTubeBetaController {
             Window w = act.getWindow();
             if (w != null && Build.VERSION.SDK_INT >= 21) {
                 w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(ytBgCol));
+                if (Build.VERSION.SDK_INT >= 26) { w.setColorMode(ActivityInfo.COLOR_MODE_DEFAULT); }
                 w.setStatusBarColor(ytBgCol);
                 w.setNavigationBarColor(ytBgCol);
                 if (Build.VERSION.SDK_INT >= 23) {
@@ -1889,6 +1906,7 @@ public class YouTubeBetaController {
                 try {
                     if (act.getWindow() != null) {
                         act.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        syncKeepScreenOn(false);
                         if (Build.VERSION.SDK_INT >= 28) {
                             android.view.WindowManager.LayoutParams wlp = act.getWindow().getAttributes();
                             wlp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
@@ -2127,6 +2145,7 @@ public class YouTubeBetaController {
             act.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             if (act.getWindow() != null) {
                 act.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                syncKeepScreenOn(false);
                 if (Build.VERSION.SDK_INT >= 23) {
                     int sbCol = act.getWindow().getStatusBarColor();
                     int lum = (Color.red(sbCol) * 299 + Color.green(sbCol) * 587 + Color.blue(sbCol) * 114) / 1000;
@@ -2273,11 +2292,13 @@ public class YouTubeBetaController {
                 );
             } catch (Throwable ignored) {}
         }
+        syncKeepScreenOn(true);
         try { if (webView != null) webView.onPause(); } catch (Throwable ignored) {}
         try { if (browseWebView != null) browseWebView.onPause(); } catch (Throwable ignored) {}
     }
 
     public void onDestroy() {
+        syncKeepScreenOn(true);
         try { closeInAppPip(false); } catch (Throwable ignored) {}
         try { if (browseWebView != null) { browseWebView.stopLoading(); browseWebView.loadUrl("about:blank"); if (browseWebView.getParent() instanceof ViewGroup) ((ViewGroup) browseWebView.getParent()).removeView(browseWebView); browseWebView.destroy(); browseWebView = null; } } catch (Throwable ignored) {}
         if (sActiveCtrlRef.get() == this) sActiveCtrlRef = new java.lang.ref.WeakReference<>(null);

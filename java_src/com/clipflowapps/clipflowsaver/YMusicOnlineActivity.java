@@ -3804,6 +3804,7 @@ public class YMusicOnlineActivity extends Activity {
         }
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
+            if (Build.VERSION.SDK_INT >= 26) { try { getWindow().setColorMode(android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT); } catch (Throwable ignored) {} }
             getWindow().setStatusBarColor(BG_BAR);
             getWindow().setNavigationBarColor(BG_MINI);
         }
