@@ -1577,14 +1577,14 @@ public class DownloadsLibraryActivity extends Activity {
 
     private void showItemActions(final MediaItem it) {
         String[] opts = new String[]{"Play / Open", "Open External App", "Share", "Rename", "Move to Private Locker", "Move to Recycle Bin", "Permanent Delete"};
-        new AlertDialog.Builder(this)
-            .setTitle(it.name)
-            .setItems(opts, (d, which) -> {
-                if (which == 0) openItem(it);
-                else if (which == 1) openExternal(it);
-                else if (which == 2) shareItem(it);
-                else if (which == 3) renameItem(it);
-                else if (which == 4) {
+        String[] tags = new String[]{"\u25B6", "\u2197", "\u21E8", "\u270E", "LK", "BN", "\u2715"};
+        int[] cols = new int[]{0xFF2563EB, 0xFF0EA5E9, 0xFF10B981, 0xFFF59E0B, 0xFF7C3AED, 0xFF78716C, 0xFFDC2626};
+        ActionBottomSheet.show(this, it.name, it.folderTag + " \u2022 " + formatSize(it.size), opts, tags, cols, which -> {
+            if (which == 0) openItem(it);
+            else if (which == 1) openExternal(it);
+            else if (which == 2) shareItem(it);
+            else if (which == 3) renameItem(it);
+            else if (which == 4) {
                 PrivateLockerActivity.verifyPinAndRun(this, "Locker Mein Move Karne Ke Liye PIN Dalein", () -> {
                     if (PrivateLockerActivity.moveFileToLocker(this, it.file, it.name, it.origPath, it.type, it.mime)) {
                         Toast.makeText(this, "Private Locker mein lock ho gaya!", Toast.LENGTH_SHORT).show();
@@ -1594,22 +1594,20 @@ public class DownloadsLibraryActivity extends Activity {
                     }
                 });
             }
-                else if (which == 5) confirmDelete(it);
+            else if (which == 5) confirmDelete(it);
             else if (which == 6) confirmPermanentDeleteItemV91(it);
-            })
-            .show();
+        });
     }
 
     private void showBinItemActions(final MediaItem it) {
         String[] opts = new String[]{"Restore (Wapis Lao)", "Preview / Play", "Permanent Delete"};
-        new AlertDialog.Builder(this)
-            .setTitle(it.name)
-            .setItems(opts, (d, which) -> {
-                if (which == 0) restoreFromBin(it);
-                else if (which == 1) openItem(it);
-                else if (which == 2) confirmPermanentDeleteBinItem(it);
-            })
-            .show();
+        String[] tags = new String[]{"\u21BA", "\u25B6", "\u2715"};
+        int[] cols = new int[]{0xFF10B981, 0xFF2563EB, 0xFFDC2626};
+        ActionBottomSheet.show(this, it.name, "Recycle Bin \u2022 " + formatSize(it.size), opts, tags, cols, which -> {
+            if (which == 0) restoreFromBin(it);
+            else if (which == 1) openItem(it);
+            else if (which == 2) confirmPermanentDeleteBinItem(it);
+        });
     }
 
     private boolean moveFileSafe(File src, File dst) {

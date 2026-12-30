@@ -4317,18 +4317,23 @@ def _turbo_range_dl_v26(
                     q_idx[0] += 1
 
                 exp_len = e_b - s_b + 1
+                chunk_done = 0
                 ok_chunk = False
-                for attempt in range(5):
+                for attempt in range(6):
                     if abort_ev.is_set():
                         return False
-                    chunk_got = 0
+                    cur_start = s_b + chunk_done
+                    rem_len = e_b - cur_start + 1
+                    if rem_len <= 0:
+                        ok_chunk = True
+                        break
                     try:
                         if check_ctrl:
                             check_ctrl()
                         ch_h = dict(base_h)
-                        ch_h["Range"] = f"bytes={s_b}-{e_b}"
+                        ch_h["Range"] = f"bytes={cur_start}-{e_b}"
 
-                        use_urllib = (attempt >= 2) or (not host)
+                        use_urllib = (attempt >= 3) or (not host)
                         if not use_urllib:
                             if conn is None:
                                 conn = _open_conn()
@@ -4346,73 +4351,77 @@ def _turbo_range_dl_v26(
                                 _close_conn(conn); conn = None
                                 abort_ev.set()
                                 return False
-                            elif st_c != 206 and not (st_c == 200 and s_b == 0):
+                            elif st_c != 206 and not (st_c == 200 and cur_start == 0):
                                 try: resp.read()
                                 except Exception: pass
                                 _close_conn(conn); conn = None
                                 raise RuntimeError(f"HTTP {st_c}")
                             else:
-                                fout.seek(s_b)
-                                while chunk_got < exp_len:
+                                fout.seek(cur_start)
+                                att_got = 0
+                                while att_got < rem_len:
                                     if abort_ev.is_set():
                                         _close_conn(conn); conn = None
                                         return False
                                     if check_ctrl:
                                         check_ctrl()
-                                    need = min(524288, exp_len - chunk_got)
+                                    need = min(524288, rem_len - att_got)
                                     buf = resp.read(need)
                                     if not buf:
                                         break
                                     fout.write(buf)
                                     n_b = len(buf)
-                                    chunk_got += n_b
+                                    att_got += n_b
+                                    chunk_done += n_b
                                     with done_lock:
                                         got_total[0] += n_b
                                     _emit_now(False)
-                                if chunk_got != exp_len or str(resp.getheader("Connection") or "").lower() == "close":
+                                if att_got != rem_len or str(resp.getheader("Connection") or "").lower() == "close":
                                     _close_conn(conn); conn = None
 
                         if use_urllib:
+                            cur_start = s_b + chunk_done
+                            rem_len = e_b - cur_start + 1
+                            ch_h["Range"] = f"bytes={cur_start}-{e_b}"
                             req_c = _ur_v26.Request(final_url, headers=ch_h)
                             with _ur_v26.urlopen(req_c, timeout=timeout, context=ctx) as rc:
                                 st_c = int(getattr(rc, "status", 200) or 200)
-                                if st_c != 206 and not (st_c == 200 and s_b == 0):
+                                if st_c in (403, 404, 410, 416):
+                                    abort_ev.set()
+                                    return False
+                                if st_c != 206 and not (st_c == 200 and cur_start == 0):
                                     raise RuntimeError(f"HTTP {st_c}")
-                                fout.seek(s_b)
-                                while chunk_got < exp_len:
+                                fout.seek(cur_start)
+                                att_got = 0
+                                while att_got < rem_len:
                                     if abort_ev.is_set():
                                         return False
                                     if check_ctrl:
                                         check_ctrl()
-                                    need = min(524288, exp_len - chunk_got)
+                                    need = min(524288, rem_len - att_got)
                                     buf = rc.read(need)
                                     if not buf:
                                         break
                                     fout.write(buf)
                                     n_b = len(buf)
-                                    chunk_got += n_b
+                                    att_got += n_b
+                                    chunk_done += n_b
                                     with done_lock:
                                         got_total[0] += n_b
                                     _emit_now(False)
 
-                        if chunk_got == exp_len:
+                        if chunk_done >= exp_len:
                             ok_chunk = True
                             break
-                        else:
-                            with done_lock:
-                                got_total[0] -= chunk_got
                     except Exception as ex:
                         _close_conn(conn); conn = None
-                        if chunk_got > 0:
-                            with done_lock:
-                                got_total[0] -= chunk_got
                         if "cancel" in str(ex).lower() or type(ex).__name__ == "DownloadCancelled":
                             abort_ev.set()
                             raise
-                        if attempt == 4:
+                        if attempt == 5:
                             abort_ev.set()
                             return False
-                        time.sleep(0.20 * (attempt + 1))
+                        time.sleep(0.18 * (attempt + 1))
                 if not ok_chunk:
                     abort_ev.set()
                     return False
@@ -5094,7 +5103,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.7"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.8"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5118,7 +5127,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.7")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.8")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9044,7 +9053,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v30.7"
+        self.title = "MyTube Downloader v30.8"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9067,7 +9076,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.7", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.8", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9239,7 +9248,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v30.7", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v30.8", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9829,7 +9838,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.7"
+                ver_s = "v30.8"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -10006,7 +10015,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.7"
+                ver_s = "v30.8"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -10628,57 +10637,84 @@ class MyTubeApp(App):
                 if already_attached:
                     root_ll = self._overlay_view; root_ll.removeAllViews()
                 else:
-                    root_ll = LinearLayout(ctx); root_ll.setOrientation(1); root_ll.setPadding(dpx(16), dpx(16), dpx(16), dpx(26))
-                    card_bg = GradientDrawable(); card_bg.setColor(Color.parseColor("#181B22")); card_bg.setCornerRadius(float(dpx(18)))
-                    root_ll.setBackground(card_bg)
-
-                hdr = AndroidTextView(ctx); hdr.setText(JString("MyTube Downloader")); hdr.setTextColor(Color.parseColor("#60B5FF"))
-                hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
-
-                t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
-                t_tv.setTextSize(2, 17.8); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
-                t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
-
-                if meta_text:
-                    m_tv = AndroidTextView(ctx); m_tv.setText(JString(str(meta_text))); m_tv.setTextColor(Color.parseColor("#B0B6C2"))
-                    m_tv.setTextSize(2, 13.0); m_tv.setGravity(1)
-                    m_lp = LinearLayoutParams(-1, -2); m_lp.setMargins(0, 0, 0, dpx(10)); m_tv.setLayoutParams(m_lp); root_ll.addView(m_tv)
+                    root_ll = LinearLayout(ctx); root_ll.setOrientation(1)
 
                 listeners = []
+                close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
+                listeners.append(close_lst)
+                _use_flagship_ov = False
+                try:
+                    _ov_ui = autoclass('com.clipflowapps.clipflowsaver.ShareOverlayUiHelper')
+                    _ov_ui.styleCardAndHeader(ctx, root_ll, JString(str(title_text)[:90]), JString(str(meta_text or "")), bool(is_loading), close_lst)
+                    _use_flagship_ov = True
+                except Exception:
+                    _ov_ui = None
+
+                if not _use_flagship_ov:
+                    root_ll.setPadding(dpx(16), dpx(16), dpx(16), dpx(26))
+                    card_bg = GradientDrawable(); card_bg.setColor(Color.parseColor("#181B22")); card_bg.setCornerRadius(float(dpx(18)))
+                    root_ll.setBackground(card_bg)
+                    hdr = AndroidTextView(ctx); hdr.setText(JString("MyTube Downloader")); hdr.setTextColor(Color.parseColor("#60B5FF"))
+                    hdr.setTextSize(2, 13.5); hdr.setTypeface(Typeface.DEFAULT_BOLD); hdr.setGravity(1); root_ll.addView(hdr)
+                    t_tv = AndroidTextView(ctx); t_tv.setText(JString(str(title_text)[:85])); t_tv.setTextColor(Color.WHITE)
+                    t_tv.setTextSize(2, 17.8); t_tv.setTypeface(Typeface.DEFAULT_BOLD); t_tv.setGravity(1)
+                    t_lp = LinearLayoutParams(-1, -2); t_lp.setMargins(0, dpx(6), 0, dpx(4)); t_tv.setLayoutParams(t_lp); root_ll.addView(t_tv)
+                    if meta_text:
+                        m_tv = AndroidTextView(ctx); m_tv.setText(JString(str(meta_text))); m_tv.setTextColor(Color.parseColor("#B0B6C2"))
+                        m_tv.setTextSize(2, 13.0); m_tv.setGravity(1)
+                        m_lp = LinearLayoutParams(-1, -2); m_lp.setMargins(0, 0, 0, dpx(10)); m_tv.setLayoutParams(m_lp); root_ll.addView(m_tv)
+
                 if (not is_loading) and items:
                     sv = AndroidScrollView(ctx); sv.setVerticalScrollBarEnabled(True)
-                    sv_lp = LinearLayoutParams(-1, min(int(screen_h * 0.46), dpx(390))); sv_lp.setMargins(0, 0, 0, dpx(10)); sv.setLayoutParams(sv_lp)
+                    sv_lp = LinearLayoutParams(-1, min(int(screen_h * 0.48), dpx(410))); sv_lp.setMargins(0, 0, 0, dpx(8)); sv.setLayoutParams(sv_lp)
                     list_ll = LinearLayout(ctx); list_ll.setOrientation(1)
+                    _last_sec_v308 = ""
                     for _raw_item_v78 in items:
                         _tup_v78 = tuple(_raw_item_v78)
                         if len(_tup_v78) < 7: _tup_v78 = _tup_v78 + (None,) * (7 - len(_tup_v78))
                         kind, label_text, fid, needs_merge, audio_fid, out_ext, bitrate = _tup_v78[:7]
-                        btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
-                        btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.8); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
-                        bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
-                        b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
                         def make_cb(k=kind, f_id=fid, nm=needs_merge, a_id=audio_fid, oe=out_ext, br=bitrate, u=url, t=title_text, uc=used_client, ch=custom_headers):
                             def _on_pick():
                                 self.start_download_bg(u, k, f_id, nm, a_id, oe, br, t, uc, from_overlay=True, custom_headers=ch)
-                                show_toast("Download shuru ho gaya..."); self.dismiss_native_overlay()
+                                show_toast("Turbo download shuru ho gaya..."); self.dismiss_native_overlay()
                             return _on_pick
-                        lst = OverlayClickListener(make_cb()); listeners.append(lst); btn.setOnClickListener(lst); list_ll.addView(btn)
+                        lst = OverlayClickListener(make_cb()); listeners.append(lst)
+                        if _use_flagship_ov and _ov_ui is not None:
+                            _ks = str(kind or "v").lower()
+                            _sec_lbl = "VIDEO QUALITIES" if _ks in ("v", "video") else ("PHOTOS & FILES" if _ks in ("photo", "batch", "image", "file", "pdf") else "AUDIO & MP3")
+                            if _sec_lbl != _last_sec_v308:
+                                _last_sec_v308 = _sec_lbl
+                                _ov_ui.addSectionLabel(ctx, list_ll, JString(_sec_lbl))
+                            _ov_ui.addQualityRow(ctx, list_ll, JString(_ks), JString(str(label_text)), lst)
+                        else:
+                            btn = AndroidButton(ctx); btn.setText(JString(str(label_text))); btn.setAllCaps(False)
+                            btn.setTextColor(Color.WHITE); btn.setTextSize(2, 17.8); btn.setTypeface(Typeface.DEFAULT_BOLD); btn.setPadding(dpx(12), dpx(12), dpx(12), dpx(12))
+                            bg = GradientDrawable(); bg.setColor(Color.parseColor("#1976D2" if kind == "v" else "#1E8E4B")); bg.setCornerRadius(float(dpx(10))); btn.setBackground(bg)
+                            b_lp = LinearLayoutParams(-1, -2); b_lp.setMargins(0, 0, 0, dpx(9)); btn.setLayoutParams(b_lp)
+                            btn.setOnClickListener(lst); list_ll.addView(btn)
                     sv.addView(list_ll); root_ll.addView(sv)
 
                 if retry_url:
-                    retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
-                    retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.8); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
-                    r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
-                    r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
                     retry_lst = OverlayClickListener(lambda ru=retry_url: self.start_overlay_fetch(ru, move_back=False))
-                    listeners.append(retry_lst); retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
+                    listeners.append(retry_lst)
+                    if _use_flagship_ov and _ov_ui is not None:
+                        _ov_ui.addActionPill(ctx, root_ll, JString("Dobara Try Karo"), True, retry_lst)
+                    else:
+                        retry_btn = AndroidButton(ctx); retry_btn.setText(JString("Dobara Try Karo")); retry_btn.setAllCaps(False)
+                        retry_btn.setTextColor(Color.WHITE); retry_btn.setTextSize(2, 17.8); retry_btn.setTypeface(Typeface.DEFAULT_BOLD); retry_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                        r_bg = GradientDrawable(); r_bg.setColor(Color.parseColor("#1976D2")); r_bg.setCornerRadius(float(dpx(10))); retry_btn.setBackground(r_bg)
+                        r_lp = LinearLayoutParams(-1, -2); r_lp.setMargins(0, dpx(4), 0, dpx(8)); retry_btn.setLayoutParams(r_lp)
+                        retry_btn.setOnClickListener(retry_lst); root_ll.addView(retry_btn)
 
-                close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
-                close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.8); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
-                c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
-                c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
-                close_lst = OverlayClickListener(lambda: self.dismiss_native_overlay())
-                listeners.append(close_lst); close_btn.setOnClickListener(close_lst); root_ll.addView(close_btn)
+                if _use_flagship_ov and _ov_ui is not None:
+                    _ov_ui.addActionPill(ctx, root_ll, JString("Band Karo"), False, close_lst)
+                    _ov_ui.animateEntrance(root_ll)
+                else:
+                    close_btn = AndroidButton(ctx); close_btn.setText(JString("Band Karo")); close_btn.setAllCaps(False)
+                    close_btn.setTextColor(Color.WHITE); close_btn.setTextSize(2, 17.8); close_btn.setTypeface(Typeface.DEFAULT_BOLD); close_btn.setPadding(dpx(10), dpx(11), dpx(10), dpx(11))
+                    c_bg = GradientDrawable(); c_bg.setColor(Color.parseColor("#444954")); c_bg.setCornerRadius(float(dpx(10))); close_btn.setBackground(c_bg)
+                    c_lp = LinearLayoutParams(-1, -2); c_lp.setMargins(0, dpx(4), 0, 0); close_btn.setLayoutParams(c_lp)
+                    close_btn.setOnClickListener(close_lst); root_ll.addView(close_btn)
                 self._overlay_listeners = listeners
 
                 if already_attached: wm.updateViewLayout(root_ll, self._overlay_lp)
@@ -12511,10 +12547,25 @@ class MyTubeApp(App):
 
             _is_yt_dl = ("youtube.com" in str(url or "").lower() or "youtu.be" in str(url or "").lower())
 
-            def _ytdl_dl_safe(fmt_str, out_prefix, stage_lbl, fallback_fmt=None):
+            def _ytdl_dl_safe(fmt_str, out_prefix, stage_lbl, fallback_fmt=None, on_prog_override=None, cancel_extra=None, max_conns_override=None):
+                def _chk_c_v308():
+                    check_cancelled()
+                    if cancel_extra is not None and cancel_extra.is_set():
+                        raise DownloadCancelled()
+                def _prog_v308(g, t, spd, _lbl=stage_lbl):
+                    if on_prog_override is not None:
+                        on_prog_override(g, t, spd)
+                    else:
+                        emit_progress(_lbl, g, t, spd)
+                def _hook_v308(d):
+                    _chk_c_v308()
+                    if d["status"] == "downloading":
+                        _prog_v308(d.get("downloaded_bytes") or 0, d.get("total_bytes") or d.get("total_bytes_estimate") or 0, d.get("speed") or 0, stage_lbl)
+                _mc_ny = int(max_conns_override) if max_conns_override else 16
+                _mc_yt = int(max_conns_override) if max_conns_override else 12
                 if not _is_yt_dl:
-                    _opts = {**common_opts, "format": fmt_str, "outtmpl": out_prefix + ".%(ext)s", "progress_hooks": [make_hook(stage_lbl)]}
-                    _tf_ny, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=check_cancelled, on_prog=lambda g, t, spd: emit_progress(f"Turbo {stage_lbl}", g, t, spd), max_conns=16)
+                    _opts = {**common_opts, "format": fmt_str, "outtmpl": out_prefix + ".%(ext)s", "progress_hooks": [_hook_v308]}
+                    _tf_ny, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=_chk_c_v308, on_prog=lambda g, t, spd: _prog_v308(g, t, spd, f"Turbo {stage_lbl}"), max_conns=_mc_ny)
                     if not _tf_ny:
                         with yt_dlp.YoutubeDL(_opts) as ydl:
                             ydl.download([url])
@@ -12547,7 +12598,7 @@ class MyTubeApp(App):
 
                 _last_ex = None
                 for _idx, (_pc, _drop_h, _fs) in enumerate(_plan):
-                    check_cancelled()
+                    _chk_c_v308()
                     for _old_p in glob.glob(out_prefix + ".*"):
                         try:
                             os.remove(_old_p)
@@ -12556,7 +12607,7 @@ class MyTubeApp(App):
                     _opts = dict(common_opts)
                     _opts["format"] = _fs
                     _opts["outtmpl"] = out_prefix + ".%(ext)s"
-                    _opts["progress_hooks"] = [make_hook(stage_lbl)]
+                    _opts["progress_hooks"] = [_hook_v308]
                     _opts["cachedir"] = False
                     if _drop_h:
                         _opts.pop("http_headers", None)
@@ -12568,7 +12619,7 @@ class MyTubeApp(App):
                         _opts["retries"] = 2
                         _opts["fragment_retries"] = 2
                     try:
-                        _tf_yt, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=check_cancelled, on_prog=lambda g, t, spd: emit_progress(f"Turbo {stage_lbl}", g, t, spd), max_conns=12)
+                        _tf_yt, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=_chk_c_v308, on_prog=lambda g, t, spd: _prog_v308(g, t, spd, f"Turbo {stage_lbl}"), max_conns=_mc_yt)
                         if not _tf_yt:
                             with yt_dlp.YoutubeDL(_opts) as ydl:
                                 ydl.download([url])
@@ -12666,12 +12717,45 @@ class MyTubeApp(App):
             elif needs_merge and audio_fid:
                 final_filename = f"{base_name}.{target_ext}"
                 v_prefix = os.path.join(wdir, f"v_{uid}"); a_prefix = os.path.join(wdir, f"a_{uid}")
-                set_job_stage("Video...", "Video Download...", -1)
+                set_job_stage("Turbo HD...", "Turbo Video + Audio...", -1)
                 _fb_done = False
                 try:
-                    _ytdl_dl_safe(fid, v_prefix, "Video Download", fallback_fmt="bestvideo[ext=mp4]/bestvideo/best")
-                    check_cancelled(); last_notify_t[0] = 0.0; set_job_stage("Audio...", "Audio Download...", -1)
-                    _ytdl_dl_safe(audio_fid, a_prefix, "Audio Download", fallback_fmt="bestaudio[format_note*=original][ext=m4a]/bestaudio[ext=m4a]/140/bestaudio/best")
+                    _par_abort_v308 = threading.Event()
+                    _par_lock_v308 = threading.Lock()
+                    _par_st_v308 = {"v": [0, 0, 0.0], "a": [0, 0, 0.0]}
+                    def _emit_par_v308():
+                        with _par_lock_v308:
+                            _vg, _vt, _vs = _par_st_v308["v"]
+                            _ag, _at, _as = _par_st_v308["a"]
+                        _got_p = _vg + _ag
+                        _spd_p = _vs + _as
+                        if _vt > 0:
+                            _tot_p = _vt + max(_at, _ag)
+                            emit_progress("Turbo HD", min(_tot_p, _got_p), _tot_p, _spd_p)
+                        else:
+                            emit_progress("Turbo HD", _got_p, 0, _spd_p)
+                    def _prog_v_v308(g, t, spd):
+                        with _par_lock_v308: _par_st_v308["v"] = [int(g or 0), int(t or 0), float(spd or 0.0)]
+                        _emit_par_v308()
+                    def _prog_a_v308(g, t, spd):
+                        with _par_lock_v308: _par_st_v308["a"] = [int(g or 0), int(t or 0), float(spd or 0.0)]
+                        _emit_par_v308()
+                    _par_errs = []
+                    def _run_par_stream(_kind_p, _fmt_p, _pref_p, _lbl_p, _fb_p, _cb_p, _mc_p):
+                        try:
+                            _ytdl_dl_safe(_fmt_p, _pref_p, _lbl_p, fallback_fmt=_fb_p, on_prog_override=_cb_p, cancel_extra=_par_abort_v308, max_conns_override=_mc_p)
+                        except Exception as _pex:
+                            _par_abort_v308.set()
+                            with _par_lock_v308:
+                                _par_errs.append((_kind_p, _pex))
+                    with _cf_v26.ThreadPoolExecutor(max_workers=2) as _par_ex:
+                        _fv = _par_ex.submit(_run_par_stream, "v", fid, v_prefix, "Video Download", "bestvideo[ext=mp4]/bestvideo/best", _prog_v_v308, 10)
+                        _fa = _par_ex.submit(_run_par_stream, "a", audio_fid, a_prefix, "Audio Download", "bestaudio[format_note*=original][ext=m4a]/bestaudio[ext=m4a]/140/bestaudio/best", _prog_a_v308, 4)
+                        _fv.result(); _fa.result()
+                    check_cancelled()
+                    if _par_errs:
+                        _real_err = next((_e for _, _e in _par_errs if not isinstance(_e, DownloadCancelled)), _par_errs[0][1])
+                        raise _real_err
                 except DownloadCancelled:
                     raise
                 except Exception as _vm_ex:

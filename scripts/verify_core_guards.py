@@ -359,8 +359,28 @@ for need, msg in [
     if need not in _mp_v307:
         errors.append(f"[v30.7 main.py] {msg}")
 
+# === v30.8 EXTREME FLAGSHIP SHARE OVERLAY + PARALLEL HD/4K + SUB-CHUNK RESUME + ACTION SHEET GUARDS ===
+for jf_name, marker in [
+    ("ShareOverlayUiHelper.java", "styleCardAndHeader("),
+    ("ActionBottomSheet.java", "public class ActionBottomSheet"),
+]:
+    jp = os.path.join(REPO, "java_src/com/clipflowapps/clipflowsaver", jf_name)
+    if not os.path.exists(jp) or marker not in open(jp, encoding="utf-8").read():
+        errors.append(f"[v30.8 UI] {jf_name} missing or incomplete")
+_mp_v308 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+for need, msg in [
+    ("ShareOverlayUiHelper", "main.py _orig_show_native_overlay missing ShareOverlayUiHelper flagship UI"),
+    ("_par_abort_v308", "main.py download_worker missing parallel Video+Audio HD/4K engine"),
+    ("cur_start = s_b + chunk_done", "main.py _turbo_range_dl_v26 missing zero-waste sub-chunk byte resume"),
+]:
+    if need not in _mp_v308:
+        errors.append(f"[v30.8 main.py] {msg}")
+dla_txt = read_f("DownloadsLibraryActivity.java")
+if "ActionBottomSheet.show(" not in dla_txt:
+    errors.append("[v30.8 Downloads] DownloadsLibraryActivity missing flagship ActionBottomSheet")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.7 cold-start zero-black, Turbo download cookie/chunk fix, Home resume veil, share routing & security guards verified OK!")
+print("[PASS] All v30.8 flagship ShareOverlay, parallel HD/4K, sub-chunk byte resume, ActionBottomSheet & core guards verified OK!")
