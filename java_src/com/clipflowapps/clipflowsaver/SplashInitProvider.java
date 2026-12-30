@@ -29,9 +29,9 @@ import android.view.ViewParent;
 import android.widget.FrameLayout;
 
 public class SplashInitProvider extends ContentProvider {
-    private static final long MIN_SHOW_MS = 350L;
-    private static final long MAX_SHOW_MS = 5000L;
-    private static final long FADE_MS = 160L;
+    private static final long MIN_SHOW_MS = 950L;
+    private static final long MAX_SHOW_MS = 6500L;
+    private static final long FADE_MS = 220L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile boolean sRegistered = false;

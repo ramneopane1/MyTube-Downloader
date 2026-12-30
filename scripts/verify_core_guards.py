@@ -346,8 +346,21 @@ _mp_v306 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore"
 if "dismissResumeVeil()" not in _mp_v306:
     errors.append("[v30.6 main.py] on_resume missing SplashInitProvider.dismissResumeVeil() after frame render")
 
+# === v30.7 ZERO COLD-START BLACK SCREEN + TURBO COOKIE/HEADER & FAST-START GUARDS ===
+if "MIN_SHOW_MS = 950L" not in sip_txt:
+    errors.append("[v30.7 Splash] SplashInitProvider MIN_SHOW_MS must hold >=950ms so first Kivy frame renders cleanly")
+_mp_v307 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+for need, msg in [
+    ("_on_first_draw_v307", "main.py on_start missing on_draw gate before dismissing cold splash"),
+    ("_first_frame_done_v307", "main.py on_resume missing cold-start guard around dismissNow()"),
+    ("_collect_ydl_cookies_hdr_v307", "main.py _ytdl_turbo_single_v26 missing cookiejar forwarding for Turbo Range downloads"),
+    ("is_gv_v307", "main.py _turbo_range_dl_v26 missing googlevideo chunk/socket tuning"),
+]:
+    if need not in _mp_v307:
+        errors.append(f"[v30.7 main.py] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.6 zero-black Home resume veil, share routing, MediaLibrarySheet UI, yt-dlp auth & security guards verified OK!")
+print("[PASS] All v30.7 cold-start zero-black, Turbo download cookie/chunk fix, Home resume veil, share routing & security guards verified OK!")

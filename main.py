@@ -4234,15 +4234,16 @@ def _turbo_range_dl_v26(
     except Exception:
         return False
 
+    is_gv_v307 = ("googlevideo.com" in u_low)
     if total <= 4 * 1024 * 1024:
         c_sz = 524288
         eff_conns = min(max_conns, 8)
     elif total <= 20 * 1024 * 1024:
         c_sz = 1048576
-        eff_conns = min(max_conns, 12)
+        eff_conns = min(max_conns, 10 if is_gv_v307 else 12)
     else:
-        c_sz = 4194304
-        eff_conns = min(16, max(12, int(max_conns)))
+        c_sz = 2097152
+        eff_conns = min(12 if is_gv_v307 else 16, max(8, int(max_conns)))
 
     chunks = []
     pos = 0
@@ -4339,6 +4340,12 @@ def _turbo_range_dl_v26(
                                 except Exception: pass
                                 _close_conn(conn); conn = None
                                 use_urllib = True
+                            elif st_c in (403, 404, 410, 416):
+                                try: resp.read()
+                                except Exception: pass
+                                _close_conn(conn); conn = None
+                                abort_ev.set()
+                                return False
                             elif st_c != 206 and not (st_c == 200 and s_b == 0):
                                 try: resp.read()
                                 except Exception: pass
@@ -4442,13 +4449,40 @@ def _turbo_range_dl_v26(
     return False
 
 
+def _collect_ydl_cookies_hdr_v307(ydl_obj, target_url):
+    try:
+        p = _up_v26.urlsplit(str(target_url or ""))
+        host = (p.hostname or "").lower()
+        if not host:
+            return ""
+        pairs = []
+        seen = set()
+        cj = getattr(ydl_obj, "cookiejar", None)
+        if cj is not None:
+            for ck in cj:
+                dom = str(getattr(ck, "domain", "") or "").lstrip(".").lower()
+                nm = str(getattr(ck, "name", "") or "").strip()
+                val = str(getattr(ck, "value", "") or "").strip()
+                if not nm or not val or nm in seen:
+                    continue
+                if dom and (host == dom or host.endswith("." + dom)):
+                    seen.add(nm)
+                    pairs.append(f"{nm}={val}")
+        return "; ".join(pairs)
+    except Exception:
+        return ""
+
 def _ytdl_turbo_single_v26(yt_dlp_mod, opts, url, out_prefix, check_ctrl=None, on_prog=None, max_conns=16):
     info = {}
     try:
         m_opts = dict(opts)
         m_opts["progress_hooks"] = []
+        ck_hdr_jar = ""
         with yt_dlp_mod.YoutubeDL(m_opts) as ydl_m:
             info = ydl_m.extract_info(url, download=False) or {}
+            s_cand = info.get("url")
+            if s_cand:
+                ck_hdr_jar = _collect_ydl_cookies_hdr_v307(ydl_m, s_cand)
         if info.get("requested_formats"):
             return None, info
         s_url = info.get("url")
@@ -4458,7 +4492,14 @@ def _ytdl_turbo_single_v26(yt_dlp_mod, opts, url, out_prefix, check_ctrl=None, o
         if "m3u8" in proto or "dash" in proto:
             return None, info
         ext = str(info.get("ext") or "mp4").strip().lstrip(".") or "mp4"
-        hdrs = dict(info.get("http_headers") or opts.get("http_headers") or {})
+        hdrs = dict(opts.get("http_headers") or {})
+        hdrs.update(dict(info.get("http_headers") or {}))
+        has_ck = any(str(k).lower() == "cookie" and v for k, v in hdrs.items())
+        if not has_ck:
+            if ck_hdr_jar:
+                hdrs["Cookie"] = ck_hdr_jar
+            elif str(info.get("cookies") or "").strip():
+                hdrs["Cookie"] = str(info.get("cookies")).strip()
         dst = f"{out_prefix}.{ext}"
         ok = _turbo_range_dl_v26(s_url, hdrs, dst, check_ctrl=check_ctrl, on_prog=on_prog, max_conns=max_conns)
         if ok and os.path.exists(dst) and os.path.getsize(dst) > 1024:
@@ -5053,7 +5094,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.6"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.7"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5077,7 +5118,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.6")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.7")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9003,7 +9044,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v30.6"
+        self.title = "MyTube Downloader v30.7"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9026,7 +9067,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.6", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.7", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9198,7 +9239,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v30.6", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v30.7", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9788,7 +9829,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.6"
+                ver_s = "v30.7"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -9965,7 +10006,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.6"
+                ver_s = "v30.7"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -11031,14 +11072,32 @@ class MyTubeApp(App):
         except Exception: pass
 
     def on_start(self):
-        try:
-            if ANDROID_READY:
-                autoclass('com.clipflowapps.clipflowsaver.SplashInitProvider').dismissWhenReady()
-                if PythonActivity.mActivity is not None:
-                    try: PythonActivity.mActivity.removeLoadingScreen()
-                    except Exception: pass
-        except Exception:
-            pass
+        self._first_frame_done_v307 = False
+        self._splash_dismissed_v307 = False
+        if ANDROID_READY:
+            def _dismiss_cold_splash_v307(*_):
+                self._first_frame_done_v307 = True
+                if getattr(self, '_splash_dismissed_v307', False):
+                    return
+                self._splash_dismissed_v307 = True
+                try:
+                    autoclass('com.clipflowapps.clipflowsaver.SplashInitProvider').dismissWhenReady()
+                except Exception:
+                    pass
+            try:
+                from kivy.core.window import Window as _SWin
+                _draw_cnt = [0]
+                def _on_first_draw_v307(*_):
+                    _draw_cnt[0] += 1
+                    if _draw_cnt[0] >= 2:
+                        self._first_frame_done_v307 = True
+                        try: _SWin.unbind(on_draw=_on_first_draw_v307)
+                        except Exception: pass
+                        Clock.schedule_once(_dismiss_cold_splash_v307, 0.08)
+                _SWin.bind(on_draw=_on_first_draw_v307)
+                Clock.schedule_once(_dismiss_cold_splash_v307, 1.9)
+            except Exception:
+                Clock.schedule_once(_dismiss_cold_splash_v307, 1.2)
         _expected_cert = "__CERT_SHA256_PLACEHOLDER__"
         if ANDROID_READY and not _expected_cert.startswith("__") and len(_expected_cert) == 64:
             try:
@@ -11290,9 +11349,10 @@ class MyTubeApp(App):
         if ANDROID_READY:
             try:
                 _sip = autoclass('com.clipflowapps.clipflowsaver.SplashInitProvider')
-                _sip.dismissNow()
-                if _pa_now is not None:
-                    _sip.stripNativePresplash(_pa_now)
+                if getattr(self, '_first_frame_done_v307', False) or getattr(self, '_app_in_bg', False):
+                    _sip.dismissNow()
+                    if _pa_now is not None:
+                        _sip.stripNativePresplash(_pa_now)
             except Exception:
                 pass
         try:
@@ -12454,7 +12514,7 @@ class MyTubeApp(App):
             def _ytdl_dl_safe(fmt_str, out_prefix, stage_lbl, fallback_fmt=None):
                 if not _is_yt_dl:
                     _opts = {**common_opts, "format": fmt_str, "outtmpl": out_prefix + ".%(ext)s", "progress_hooks": [make_hook(stage_lbl)]}
-                    _tf_ny, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=check_cancelled, on_prog=lambda g, t, spd: emit_progress(stage_lbl, g, t, spd), max_conns=16)
+                    _tf_ny, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=check_cancelled, on_prog=lambda g, t, spd: emit_progress(f"Turbo {stage_lbl}", g, t, spd), max_conns=16)
                     if not _tf_ny:
                         with yt_dlp.YoutubeDL(_opts) as ydl:
                             ydl.download([url])
@@ -12508,7 +12568,7 @@ class MyTubeApp(App):
                         _opts["retries"] = 2
                         _opts["fragment_retries"] = 2
                     try:
-                        _tf_yt, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=check_cancelled, on_prog=lambda g, t, spd: emit_progress(stage_lbl, g, t, spd), max_conns=16)
+                        _tf_yt, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=check_cancelled, on_prog=lambda g, t, spd: emit_progress(f"Turbo {stage_lbl}", g, t, spd), max_conns=12)
                         if not _tf_yt:
                             with yt_dlp.YoutubeDL(_opts) as ydl:
                                 ydl.download([url])

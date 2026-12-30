@@ -173,7 +173,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "30.6";
+        return "30.7";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -636,13 +636,21 @@ public class AutoUpdateManager {
 
     private static String[] resolveDirectAssetInfo(String urlStr) throws Exception {
         String cur = urlStr;
+        boolean useGet = false;
         for (int hop = 0; hop < 8; hop++) {
             HttpURLConnection c = (HttpURLConnection) new URL(cur).openConnection();
+            c.setRequestMethod(useGet ? "GET" : "HEAD");
             c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(20000);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
             c.setRequestProperty("User-Agent", "MyTube-Updater");
             int code = c.getResponseCode();
+            if (!useGet && (code == 400 || code == 403 || code == 405 || code == 501)) {
+                c.disconnect();
+                useGet = true;
+                hop--;
+                continue;
+            }
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = c.getHeaderField("Location");
                 c.disconnect();
@@ -751,7 +759,7 @@ public class AutoUpdateManager {
                                     raf = new java.io.RandomAccessFile(tmpApk, "rw");
                                     raf.seek(sByte);
                                     try (InputStream in = c.getInputStream()) {
-                                        byte[] buf = new byte[65536];
+                                        byte[] buf = new byte[131072];
                                         int n;
                                         while ((n = in.read(buf)) > 0) {
                                             if (aborted.get()) throw new Exception("Aborted");
