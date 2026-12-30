@@ -333,8 +333,21 @@ _mp_v305 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore"
 if "ShareBridge.hasPendingSilentShare()" not in _mp_v305:
     errors.append("[v30.5 main.py] on_resume missing immediate pending silent-share consumption")
 
+# === v30.6 ZERO BLACK-SCREEN FLASH ON HOME RETURN (PIXELCOPY SNAPSHOT VEIL + API 30+ SYSTEM BARS) GUARDS ===
+for need, msg in [
+    ("captureHomeSnapshotAsync(", "SplashInitProvider missing PixelCopy Home snapshot capture"),
+    ("attachResumeVeilIfNeeded(", "SplashInitProvider missing zero-black resume veil attach"),
+    ("dismissResumeVeil()", "SplashInitProvider missing dismissResumeVeil() hook"),
+    ("ch == sResumeVeil", "SplashInitProvider stripPresplashViewsRecursive must preserve sResumeVeil"),
+]:
+    if need not in sip_txt:
+        errors.append(f"[v30.6 Splash] {msg}")
+_mp_v306 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+if "dismissResumeVeil()" not in _mp_v306:
+    errors.append("[v30.6 main.py] on_resume missing SplashInitProvider.dismissResumeVeil() after frame render")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.5 zero-stuck share routing, MediaLibrarySheet UI, instant Home resume, yt-dlp auth & security guards verified OK!")
+print("[PASS] All v30.6 zero-black Home resume veil, share routing, MediaLibrarySheet UI, yt-dlp auth & security guards verified OK!")

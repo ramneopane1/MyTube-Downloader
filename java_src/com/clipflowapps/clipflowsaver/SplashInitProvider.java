@@ -42,6 +42,15 @@ public class SplashInitProvider extends ContentProvider {
     private static volatile long sShownAtMs = 0L;
     private static volatile Activity sHostActivity = null;
     private static volatile GoogleSplashView sSplashView = null;
+    private static volatile android.widget.ImageView sResumeVeil = null;
+    private static volatile android.graphics.Bitmap sResumeSnapBmp = null;
+    private static volatile boolean sResumeSnapLight = false;
+    private static volatile boolean sResumeVeilFading = false;
+    private static final Runnable sHideResumeVeilRun = new Runnable() {
+        @Override public void run() {
+            dismissResumeVeilInternal(true);
+        }
+    };
 
     private static final Runnable sForceTimeoutRun = new Runnable() {
         @Override public void run() {
@@ -101,6 +110,7 @@ public class SplashInitProvider extends ContentProvider {
                             try { DeviceMediaLibrariesActivity.clearLockedCaches(); } catch (Throwable ignored) {}
                             try { DeviceAudioLibraryActivity.clearLockedCaches(); } catch (Throwable ignored) {}
                             try { YMusicOnlineActivity.clearThumbCaches(); } catch (Throwable ignored) {}
+                            try { clearResumeSnapBitmap(); } catch (Throwable ignored) {}
                             try { MyTubeLogger.log(appCtx, "PERF", "mem_trim", "evicted_caches_lvl_" + level, -1L); } catch (Throwable ignored) {}
                         }
                     }
@@ -138,8 +148,11 @@ public class SplashInitProvider extends ContentProvider {
                     @Override
                     public void onActivityStarted(Activity activity) {
                         if (activity == null) return;
-                        if (activity.getClass().getName().endsWith(".AppLockActivity")) {
+                        String scls = activity.getClass().getName();
+                        if (scls.endsWith(".AppLockActivity")) {
                             dismissNow();
+                        } else if ("org.kivy.android.PythonActivity".equals(scls)) {
+                            syncResumeVeilThemeAndArmTimeout(activity);
                         }
                     }
 
@@ -150,9 +163,11 @@ public class SplashInitProvider extends ContentProvider {
                         if (activity == sHostActivity) {
                             sHostResumed = true;
                             if (sSplashView == null) stripNativePresplash(activity);
+                            syncResumeVeilThemeAndArmTimeout(activity);
                         } else if ("org.kivy.android.PythonActivity".equals(rcls)) {
                             if (sSplashView != null) dismissNow();
                             stripNativePresplash(activity);
+                            syncResumeVeilThemeAndArmTimeout(activity);
                         } else if (!rcls.endsWith(".ShareProxyActivity")
                                 && !rcls.endsWith(".AppLockActivity")
                                 && ShareBridge.hasPendingSilentShare()) {
@@ -180,16 +195,24 @@ public class SplashInitProvider extends ContentProvider {
 
                     @Override
                     public void onActivityPaused(Activity activity) {
-                        if (activity != null && activity == sHostActivity) {
+                        if (activity == null) return;
+                        if (activity == sHostActivity) {
                             sHostResumed = false;
+                        }
+                        if ("org.kivy.android.PythonActivity".equals(activity.getClass().getName())) {
+                            captureHomeSnapshotAsync(activity);
                         }
                     }
 
                     @Override
                     public void onActivityStopped(Activity activity) {
-                        if (activity != null && activity == sHostActivity && sSplashBlockingLock) {
+                        if (activity == null) return;
+                        if (activity == sHostActivity && sSplashBlockingLock) {
                             sSplashBlockingLock = false;
                             dismissNow();
+                        }
+                        if ("org.kivy.android.PythonActivity".equals(activity.getClass().getName())) {
+                            attachResumeVeilIfNeeded(activity);
                         }
                     }
 
@@ -201,6 +224,8 @@ public class SplashInitProvider extends ContentProvider {
                             sHostActivity = null;
                             sSplashBlockingLock = false;
                             dismissNow();
+                            dismissResumeVeilInternal(false);
+                            clearResumeSnapBitmap();
                         }
                     }
                 });
@@ -321,7 +346,7 @@ public class SplashInitProvider extends ContentProvider {
         ViewGroup vg = (ViewGroup) v;
         for (int i = vg.getChildCount() - 1; i >= 0; i--) {
             View ch = vg.getChildAt(i);
-            if (ch == null || ch == sSplashView) continue;
+            if (ch == null || ch == sSplashView || ch == sResumeVeil) continue;
             if (ch instanceof android.widget.ImageView) {
                 try {
                     ((android.widget.ImageView) ch).setImageDrawable(null);
@@ -356,17 +381,7 @@ public class SplashInitProvider extends ContentProvider {
                     android.view.Window w = activity.getWindow();
                     if (w != null) {
                         w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bgCol));
-                        if (Build.VERSION.SDK_INT >= 21) {
-                            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                            w.setStatusBarColor(bgCol);
-                            w.setNavigationBarColor(bgCol);
-                            if (Build.VERSION.SDK_INT >= 23) {
-                                int vis = w.getDecorView().getSystemUiVisibility();
-                                int lf = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                                    | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
-                                w.getDecorView().setSystemUiVisibility(isLight ? (vis | lf) : (vis & ~lf));
-                            }
-                        }
+                        ThemeSyncManager.syncSystemBars(activity);
                         View content = w.findViewById(android.R.id.content);
                         if (content != null) {
                             content.setBackgroundColor(bgCol);
@@ -376,6 +391,169 @@ public class SplashInitProvider extends ContentProvider {
                 } catch (Throwable ignored) {}
             }
         });
+    }
+
+    private static android.view.SurfaceView findSurfaceView(View v, int depth) {
+        if (v == null || depth > 5) return null;
+        if (v instanceof android.view.SurfaceView) return (android.view.SurfaceView) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                android.view.SurfaceView sv = findSurfaceView(vg.getChildAt(i), depth + 1);
+                if (sv != null) return sv;
+            }
+        }
+        return null;
+    }
+
+    public static void clearResumeSnapBitmap() {
+        android.graphics.Bitmap old = sResumeSnapBmp;
+        sResumeSnapBmp = null;
+        if (old != null && !old.isRecycled()) {
+            try { old.recycle(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void captureHomeSnapshotAsync(final Activity act) {
+        if (act == null || act.isFinishing() || Build.VERSION.SDK_INT < 24) return;
+        if (sSplashView != null || sResumeVeil != null) return;
+        try {
+            android.view.Window w = act.getWindow();
+            if (w == null) return;
+            View content = w.findViewById(android.R.id.content);
+            final android.view.SurfaceView sv = findSurfaceView(content, 0);
+            if (sv == null || sv.getWidth() < 32 || sv.getHeight() < 32) return;
+            if (sv.getHolder() == null || sv.getHolder().getSurface() == null || !sv.getHolder().getSurface().isValid()) return;
+            final int bw = Math.max(1, sv.getWidth() / 2);
+            final int bh = Math.max(1, sv.getHeight() / 2);
+            final android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(bw, bh, android.graphics.Bitmap.Config.RGB_565);
+            final boolean lightNow = ThemeSyncManager.isLight(act);
+            android.view.PixelCopy.request(sv, bmp, new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                @Override
+                public void onPixelCopyFinished(int copyResult) {
+                    if (copyResult == android.view.PixelCopy.SUCCESS) {
+                        android.graphics.Bitmap prev = sResumeSnapBmp;
+                        sResumeSnapBmp = bmp;
+                        sResumeSnapLight = lightNow;
+                        android.widget.ImageView iv = sResumeVeil;
+                        if (iv != null && sResumeSnapLight == ThemeSyncManager.isLight(act)) {
+                            try { iv.setImageBitmap(bmp); } catch (Throwable ignored) {}
+                        }
+                        if (prev != null && prev != bmp && !prev.isRecycled()) {
+                            try { prev.recycle(); } catch (Throwable ignored) {}
+                        }
+                    } else {
+                        try { bmp.recycle(); } catch (Throwable ignored) {}
+                    }
+                }
+            }, MAIN);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void attachResumeVeilIfNeeded(final Activity act) {
+        if (act == null || act.isFinishing() || act.isChangingConfigurations()) return;
+        if (sSplashView != null || ShareBridge.hasPendingSilentShare()) return;
+        try {
+            android.view.Window w = act.getWindow();
+            if (w == null) return;
+            View content = w.findViewById(android.R.id.content);
+            if (!(content instanceof ViewGroup)) return;
+            ViewGroup vg = (ViewGroup) content;
+            boolean isLight = ThemeSyncManager.isLight(act);
+            int bgCol = isLight ? 0xFFF5F6FA : 0xFF141414;
+            android.widget.ImageView iv = sResumeVeil;
+            if (iv == null) {
+                iv = new android.widget.ImageView(act);
+                iv.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
+                iv.setClickable(false);
+                iv.setFocusable(false);
+                if (Build.VERSION.SDK_INT >= 21) iv.setElevation(24f);
+                sResumeVeil = iv;
+            }
+            sResumeVeilFading = false;
+            iv.animate().cancel();
+            iv.setAlpha(1f);
+            iv.setVisibility(View.VISIBLE);
+            iv.setBackgroundColor(bgCol);
+            android.graphics.Bitmap snap = sResumeSnapBmp;
+            if (snap != null && !snap.isRecycled() && sResumeSnapLight == isLight) {
+                iv.setImageBitmap(snap);
+            } else {
+                iv.setImageDrawable(null);
+            }
+            if (iv.getParent() != vg) {
+                try {
+                    ViewParent p = iv.getParent();
+                    if (p instanceof ViewGroup) ((ViewGroup) p).removeView(iv);
+                } catch (Throwable ignored) {}
+                vg.addView(iv, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+            }
+            iv.bringToFront();
+        } catch (Throwable ignored) {}
+    }
+
+    private static void syncResumeVeilThemeAndArmTimeout(final Activity act) {
+        if (act == null || act.isFinishing()) return;
+        ThemeSyncManager.syncSystemBars(act);
+        final android.widget.ImageView iv = sResumeVeil;
+        if (iv == null) return;
+        try {
+            boolean isLight = ThemeSyncManager.isLight(act);
+            int bgCol = isLight ? 0xFFF5F6FA : 0xFF141414;
+            iv.setBackgroundColor(bgCol);
+            if (sResumeSnapLight != isLight) iv.setImageDrawable(null);
+            MAIN.removeCallbacks(sHideResumeVeilRun);
+            MAIN.postDelayed(sHideResumeVeilRun, 650L);
+        } catch (Throwable ignored) {}
+    }
+
+    public static void dismissResumeVeil() {
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                dismissResumeVeilInternal(true);
+            }
+        });
+    }
+
+    private static void dismissResumeVeilInternal(boolean animate) {
+        MAIN.removeCallbacks(sHideResumeVeilRun);
+        final android.widget.ImageView iv = sResumeVeil;
+        if (iv == null) return;
+        if (!animate) {
+            sResumeVeil = null;
+            sResumeVeilFading = false;
+            try {
+                iv.animate().cancel();
+                iv.setImageDrawable(null);
+                ViewParent p = iv.getParent();
+                if (p instanceof ViewGroup) ((ViewGroup) p).removeView(iv);
+            } catch (Throwable ignored) {}
+            return;
+        }
+        if (sResumeVeilFading) return;
+        sResumeVeilFading = true;
+        try {
+            iv.animate()
+                .alpha(0f)
+                .setDuration(110L)
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        sResumeVeilFading = false;
+                        if (sResumeVeil == iv) sResumeVeil = null;
+                        try {
+                            iv.setImageDrawable(null);
+                            ViewParent p = iv.getParent();
+                            if (p instanceof ViewGroup) ((ViewGroup) p).removeView(iv);
+                        } catch (Throwable ignored) {}
+                    }
+                })
+                .start();
+        } catch (Throwable ignored) {
+            dismissResumeVeilInternal(false);
+        }
     }
 
     private static void removeSplashImmediate() {
