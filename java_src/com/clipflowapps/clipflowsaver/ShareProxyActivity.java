@@ -47,6 +47,11 @@ public class ShareProxyActivity extends Activity {
             boolean handled = ShareBridge.dispatch(url, _shareNonce, _shareTs);
             if (!handled) {
                 try {
+                    if (EasySetupHelper.isOverlayOk(this)) {
+                        android.widget.Toast.makeText(getApplicationContext(), "MyTube: Link mil gaya, qualities load ho rahi hain...", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Throwable ignored) {}
+                try {
                     Intent launch = new Intent();
                     launch.setClassName(getPackageName(), "org.kivy.android.PythonActivity");
                     launch.setAction(Intent.ACTION_SEND);

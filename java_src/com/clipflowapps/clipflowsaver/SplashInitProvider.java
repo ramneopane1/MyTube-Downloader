@@ -153,6 +153,28 @@ public class SplashInitProvider extends ContentProvider {
                         } else if ("org.kivy.android.PythonActivity".equals(rcls)) {
                             if (sSplashView != null) dismissNow();
                             stripNativePresplash(activity);
+                        } else if (!rcls.endsWith(".ShareProxyActivity")
+                                && !rcls.endsWith(".AppLockActivity")
+                                && ShareBridge.hasPendingSilentShare()) {
+                            if (ShareBridge.retryDispatchPending()) {
+                                try {
+                                    activity.moveTaskToBack(true);
+                                    activity.overridePendingTransition(0, 0);
+                                } catch (Throwable ignored) {}
+                            } else {
+                                String[] p = ShareBridge.claimSilentShareRelaunch();
+                                if (p != null) {
+                                    try {
+                                        Intent py = new Intent();
+                                        py.setClassName(activity.getPackageName(), "org.kivy.android.PythonActivity");
+                                        py.putExtra("mytube_silent_cold", true);
+                                        py.putExtra("mytube_reorder_pending", true);
+                                        py.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                                        activity.startActivity(py);
+                                        activity.overridePendingTransition(0, 0);
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
                         }
                     }
 

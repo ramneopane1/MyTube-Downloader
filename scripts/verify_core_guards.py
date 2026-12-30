@@ -319,8 +319,22 @@ _mp_v304 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore"
 if "com.clipflowapps.clipflowsaver.MediaLibrarySheet" not in _mp_v304:
     errors.append("[v30.4 main.py] open_media_library_popup missing native MediaLibrarySheet launch")
 
+# === v30.5 ZERO-STUCK SHARE ROUTING (WHEN DOWNLOADS / SUB-ACTIVITY IS OPEN) GUARDS ===
+sb_txt = read_f("ShareBridge.java")
+for need, msg in [
+    ("hasPendingSilentShare(", "ShareBridge missing hasPendingSilentShare()"),
+    ("claimSilentShareRelaunch(", "ShareBridge missing claimSilentShareRelaunch()"),
+]:
+    if need not in sb_txt:
+        errors.append(f"[v30.5 ShareBridge] {msg}")
+if "claimSilentShareRelaunch(" not in sip_txt or "FLAG_ACTIVITY_REORDER_TO_FRONT" not in sip_txt:
+    errors.append("[v30.5 Splash] SplashInitProvider missing sub-activity silent-share redirect to PythonActivity")
+_mp_v305 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+if "ShareBridge.hasPendingSilentShare()" not in _mp_v305:
+    errors.append("[v30.5 main.py] on_resume missing immediate pending silent-share consumption")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.4 flagship MediaLibrarySheet UI, instant Home resume, yt-dlp auth, LivePiP & security guards verified OK!")
+print("[PASS] All v30.5 zero-stuck share routing, MediaLibrarySheet UI, instant Home resume, yt-dlp auth & security guards verified OK!")

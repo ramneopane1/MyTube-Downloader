@@ -22,12 +22,53 @@ public class ShareBridge {
         return dispatch(url, now + "_s", now);
     }
 
+    private static volatile boolean sSilentSharePending = false;
+    private static volatile long sSilentSharePendingTs = 0L;
+    private static String sSilentShareRelaunchedNonce = "";
+
+    public static synchronized boolean hasPendingSilentShare() {
+        if (!sSilentSharePending || sPendingUrl == null) return false;
+        long age = System.currentTimeMillis() - sSilentSharePendingTs;
+        if (age < 0L || age > 15000L) {
+            sSilentSharePending = false;
+            return false;
+        }
+        return true;
+    }
+
+    public static synchronized boolean retryDispatchPending() {
+        if (!hasPendingSilentShare() || sListener == null) return false;
+        String u = sPendingUrl;
+        try {
+            sPendingUrl = null;
+            sPendingNonce = null;
+            sPendingTs = 0L;
+            sSilentSharePending = false;
+            sListener.onShareUrl(u);
+            return true;
+        } catch (Throwable t) {
+            android.util.Log.e("MyTubeShare", "retryDispatch err: " + t);
+            sPendingUrl = u;
+            sSilentSharePending = true;
+            return false;
+        }
+    }
+
+    public static synchronized String[] claimSilentShareRelaunch() {
+        if (!hasPendingSilentShare()) return null;
+        String n = (sPendingNonce != null) ? sPendingNonce : "";
+        if (!n.isEmpty() && n.equals(sSilentShareRelaunchedNonce)) return null;
+        sSilentShareRelaunchedNonce = n;
+        return new String[]{sPendingUrl, n, String.valueOf(sPendingTs)};
+    }
+
     public static synchronized boolean dispatch(String url, String nonce, long ts) {
         if (sListener != null) {
             try {
                 sPendingUrl = null;
                 sPendingNonce = null;
                 sPendingTs = 0L;
+                sSilentSharePending = false;
                 sListener.onShareUrl(url);
                 return true;
             } catch (Throwable t) {
@@ -37,6 +78,9 @@ public class ShareBridge {
         sPendingUrl = url;
         sPendingNonce = nonce;
         sPendingTs = ts;
+        sSilentSharePending = true;
+        sSilentSharePendingTs = System.currentTimeMillis();
+        sSilentShareRelaunchedNonce = "";
         return false;
     }
 
@@ -44,6 +88,7 @@ public class ShareBridge {
         sPendingUrl = null;
         sPendingNonce = null;
         sPendingTs = 0L;
+        sSilentSharePending = false;
     }
 
     public static synchronized String consumePendingWithMeta() {
@@ -53,6 +98,7 @@ public class ShareBridge {
         sPendingUrl = null;
         sPendingNonce = null;
         sPendingTs = 0L;
+        sSilentSharePending = false;
         if (u == null) return null;
         if (t > 0L && (System.currentTimeMillis() - t) > 25000L) return null;
         return (n != null ? n : "") + "|" + t + "|" + u;
@@ -70,6 +116,7 @@ public class ShareBridge {
         sPendingUrl = null;
         sPendingNonce = null;
         sPendingTs = 0L;
+        sSilentSharePending = false;
         if (u == null) return null;
         if (t > 0L && (System.currentTimeMillis() - t) > 25000L) return null;
         return u;
