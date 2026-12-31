@@ -309,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "31.3";
+            String curVer = "31.4";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -4678,10 +4678,13 @@ public class ProAudioPlayer {
                 rowMore.setFocusable(false);
                 rowMore.setFocusableInTouchMode(false);
                 rowMore.setOnClickListener(v -> {
-                    String[] opts = queue.size() > 1
+                    boolean multi = queue.size() > 1;
+                    String[] opts = multi
                         ? new String[]{"Play now", "Play next (Current ke baad)", "Remove from queue"}
                         : new String[]{"Play now"};
-                    new AlertDialog.Builder(act).setItems(opts, (di, w) -> {
+                    String[] tags = multi ? new String[]{"\u25B6", "\u23ED", "\u2715"} : new String[]{"\u25B6"};
+                    int[] cols = multi ? new int[]{0xFF2563EB, 0xFF10B981, 0xFFDC2626} : new int[]{0xFF2563EB};
+                    ActionBottomSheet.show(act, "Queue Options", "Track #" + (i + 1) + " of " + queue.size(), opts, tags, cols, w -> {
                         if (w == 0) playAt(i, null);
                         else if (w == 1 && queue.size() > 1) moveQueueItemToNext(i);
                         else if (w == 2 && queue.size() > 1) {
@@ -4691,7 +4694,7 @@ public class ProAudioPlayer {
                             artSyncVer++;
                             notifyUi();
                         }
-                    }).show();
+                    });
                 });
                 row.addView(rowMore, new LinearLayout.LayoutParams(dp(act, 30), dp(act, 36)));
 

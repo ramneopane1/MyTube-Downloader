@@ -173,7 +173,7 @@ public class AutoUpdateManager {
                 return pi.versionName.trim();
             }
         } catch (Throwable ignored) {}
-        return "31.3";
+        return "31.4";
     }
 
     private static List<Integer> parseNums(String s) {
@@ -1108,11 +1108,7 @@ public class AutoUpdateManager {
             final String finalNotes = saved;
             MAIN.postDelayed(() -> {
                 if (act.isFinishing()) return;
-                new AlertDialog.Builder(act)
-                    .setTitle("MyTube " + tag + " — Kya Naya Update Hua")
-                    .setMessage(finalNotes)
-                    .setPositiveButton("Badhiya (OK)", null)
-                    .show();
+                ModernDialogSheet.showInfo(act, "MyTube " + tag + " \u2014 Kya Naya Update Hua", finalNotes, "Badhiya (OK)");
             }, 900);
         } catch (Throwable ignored) {}
     }

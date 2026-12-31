@@ -381,32 +381,32 @@ public class YMusicDownloadSheet {
         tabVideo.setOnClickListener(v -> { isVideoTab[0] = true; refreshUi[0].run(); });
 
         btnEdit.setOnClickListener(v -> {
-            final EditText et = new EditText(act);
-            et.setText(curTitle[0]);
-            et.setSelection(et.getText().length());
-            new AlertDialog.Builder(act)
-                .setTitle("Rename file")
-                .setView(et)
-                .setPositiveButton("Save", (d, w) -> {
-                    String nv = et.getText().toString().trim();
+            ModernDialogSheet.showInput(
+                act, "Rename file", "Download hone wali file ka naam badlein",
+                curTitle[0], "Naya naam likhein", "Save",
+                raw -> {
+                    String nv = raw.trim();
                     if (!nv.isEmpty()) {
                         curTitle[0] = nv;
                         refreshUi[0].run();
                     }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                }
+            );
         });
 
         rowQual.setOnClickListener(v -> {
             if (!isVideoTab[0] && "mp3".equals(audioFmt[0])) {
                 final String[] brs = {"320", "192", "128"};
-                new AlertDialog.Builder(act)
-                    .setTitle("MP3 Quality")
-                    .setItems(new String[]{"320 kbps (High)", "192 kbps (Fast)", "128 kbps (Compact)"}, (d, w) -> {
+                ActionBottomSheet.show(
+                    act, "MP3 Quality", "Audio bitrate chuno",
+                    new String[]{"320 kbps (High)", "192 kbps (Fast)", "128 kbps (Compact)"},
+                    new String[]{"320", "192", "128"},
+                    new int[]{0xFF10B981, 0xFF2563EB, 0xFF7C3AED},
+                    w -> {
                         audioBitrate[0] = brs[w];
                         refreshUi[0].run();
-                    }).show();
+                    }
+                );
             } else if (isVideoTab[0]) {
                 Toast.makeText(act, "Upar list se Video Quality select karein", Toast.LENGTH_SHORT).show();
             } else {

@@ -423,6 +423,30 @@ def patch_sdl_activity_npe():
                 patched += 1
         except Exception as e:
             print(f"[PATCH] Skipped SDLActivity {sf}: {e}", flush=True)
+    hid_targets = set(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/java/org/libsdl/app/HIDDeviceManager.java"))
+    hid_targets.update(glob.glob(".buildozer/android/platform/build-*/build/bootstrap_builds/*/src/main/java/org/libsdl/app/HIDDeviceManager.java"))
+    for hf in sorted(hid_targets):
+        try:
+            hsrc = open(hf, encoding="utf-8", errors="ignore").read()
+            if "mtRegisterReceiverSafe" in hsrc:
+                continue
+            hnew = re.sub(
+                r"(public\s+class\s+HIDDeviceManager\b[^{]*\{)",
+                r"\1\n    private static void mtRegisterReceiverSafe(android.content.Context ctx, android.content.BroadcastReceiver r, android.content.IntentFilter f) {\n        if (android.os.Build.VERSION.SDK_INT >= 33) { ctx.registerReceiver(r, f, android.content.Context.RECEIVER_NOT_EXPORTED); }\n        else { ctx.registerReceiver(r, f); }\n    }",
+                hsrc,
+                count=1,
+            )
+            hnew = re.sub(
+                r"\b([A-Za-z0-9_.]+)\.registerReceiver\(\s*([^,\n;()]+?)\s*,\s*([^,\n;()]+?)\s*\)\s*;",
+                r"mtRegisterReceiverSafe(\1, \2, \3);",
+                hnew,
+            )
+            if hnew != hsrc and "mtRegisterReceiverSafe(" in hnew:
+                open(hf, "w", encoding="utf-8").write(hnew)
+                print(f"[PATCH] Fixed Android 14/16 RECEIVER_NOT_EXPORTED in {hf}", flush=True)
+                patched += 1
+        except Exception as e:
+            print(f"[PATCH] Skipped HIDDeviceManager {hf}: {e}", flush=True)
     pa_targets = set(glob.glob(".buildozer/android/platform/build-*/dists/*/src/main/java/org/kivy/android/PythonActivity.java"))
     pa_targets.update(glob.glob(".buildozer/android/platform/build-*/build/bootstrap_builds/*/src/main/java/org/kivy/android/PythonActivity.java"))
     for pf in sorted(pa_targets):

@@ -1201,29 +1201,26 @@ public class ProVideoPlayer {
                         bOpt.setFocusableInTouchMode(false);
                         bOpt.setOnClickListener(v -> {
                             String[] opts = {"Play now", "Play next (Current ke baad)", "Remove from queue"};
-                            new AlertDialog.Builder(act)
-                                .setTitle(qTitles.get(pos))
-                                .setItems(opts, (di, w) -> {
-                                    if (w == 0) {
-                                        loadVideoAt.accept(pos);
-                                        tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
-                                        if (qAdRef[0] != null) qAdRef[0].notifyDataSetChanged();
-                                    } else if (w == 1 && pos != curIdx[0]) {
-                                        int target = (pos < curIdx[0]) ? curIdx[0] : Math.min(qFiles.size() - 1, curIdx[0] + 1);
-                                        moveItem.accept(pos, target);
-                                        flashOsd.accept("Agla video set ho gaya!");
-                                    } else if (w == 2 && qFiles.size() > 1) {
-                                        qFiles.remove(pos);
-                                        qTitles.remove(pos);
-                                        if (pos < curIdx[0]) curIdx[0]--;
-                                        else if (pos == curIdx[0]) loadVideoAt.accept(Math.min(curIdx[0], qFiles.size() - 1));
-                                        if (!isPrivateTemp) sQueueIdx = curIdx[0];
-                                        syncQueueNavVis.run();
-                                        tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
-                                        if (qAdRef[0] != null) qAdRef[0].notifyDataSetChanged();
-                                    }
-                                })
-                                .show();
+                            ActionBottomSheet.show(act, qTitles.get(pos), "Video Queue Options", opts, new String[]{"\u25B6", "\u23ED", "\u2715"}, new int[]{0xFF2563EB, 0xFF10B981, 0xFFDC2626}, w -> {
+                                if (w == 0) {
+                                    loadVideoAt.accept(pos);
+                                    tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
+                                    if (qAdRef[0] != null) qAdRef[0].notifyDataSetChanged();
+                                } else if (w == 1 && pos != curIdx[0]) {
+                                    int target = (pos < curIdx[0]) ? curIdx[0] : Math.min(qFiles.size() - 1, curIdx[0] + 1);
+                                    moveItem.accept(pos, target);
+                                    flashOsd.accept("Agla video set ho gaya!");
+                                } else if (w == 2 && qFiles.size() > 1) {
+                                    qFiles.remove(pos);
+                                    qTitles.remove(pos);
+                                    if (pos < curIdx[0]) curIdx[0]--;
+                                    else if (pos == curIdx[0]) loadVideoAt.accept(Math.min(curIdx[0], qFiles.size() - 1));
+                                    if (!isPrivateTemp) sQueueIdx = curIdx[0];
+                                    syncQueueNavVis.run();
+                                    tvQHdr.setText("Play Queue (" + (curIdx[0] + 1) + " / " + qFiles.size() + ")");
+                                    if (qAdRef[0] != null) qAdRef[0].notifyDataSetChanged();
+                                }
+                            });
                         });
                         row.addView(bOpt, new LinearLayout.LayoutParams(dp(act, 28), dp(act, 34)));
                         DragQueueListView.DragHandleView vDragH = new DragQueueListView.DragHandleView(act, active ? VLC_ORANGE : 0xFF9CA3AF);
@@ -1430,30 +1427,27 @@ public class ProVideoPlayer {
                     items.add(o.optString("n", "Bookmark") + "  •  " + fmtTime(o.optLong("t", 0L)));
                 }
                 if (arr.length() > 0) items.add("Clear all bookmarks");
-                new AlertDialog.Builder(act)
-                    .setTitle("Bookmarks")
-                    .setItems(items.toArray(new String[0]), (d, which) -> {
-                        try {
-                            if (which == 0) {
-                                long nowMs = Math.max(0L, vlcPlayer.getTime());
-                                JSONObject nb = new JSONObject();
-                                nb.put("t", nowMs);
-                                nb.put("n", "Bookmark " + (arr.length() + 1));
-                                arr.put(nb);
-                                bmSp.edit().putString(rk, arr.toString()).apply();
-                                flashOsd.accept("Bookmark saved: " + fmtTime(nowMs));
-                            } else if (arr.length() > 0 && which == items.size() - 1) {
-                                bmSp.edit().remove(rk).apply();
-                                flashOsd.accept("Bookmarks cleared");
-                            } else {
-                                long targetMs = arr.getJSONObject(which - 1).optLong("t", 0L);
-                                vlcPlayer.setTime(targetMs);
-                                flashOsd.accept("Jumped to " + fmtTime(targetMs));
-                            }
-                        } catch (Throwable ignored) {}
-                    })
-                    .setNegativeButton("Close", null)
-                    .show();
+                String[] bTags = new String[items.size()]; int[] bCols = new int[items.size()];
+                for (int bi = 0; bi < items.size(); bi++) {
+                    if (bi == 0) { bTags[bi] = "+"; bCols[bi] = 0xFF10B981; }
+                    else if (arr.length() > 0 && bi == items.size() - 1) { bTags[bi] = "\u2715"; bCols[bi] = 0xFFDC2626; }
+                    else { bTags[bi] = "BM"; bCols[bi] = 0xFF2563EB; }
+                }
+                ActionBottomSheet.show(act, "Bookmarks", arr.length() + " saved bookmark(s)", items.toArray(new String[0]), bTags, bCols, which -> {
+                    try {
+                        if (which == 0) {
+                            long nowMs = Math.max(0L, vlcPlayer.getTime());
+                            JSONObject nb = new JSONObject(); nb.put("t", nowMs); nb.put("n", "Bookmark " + (arr.length() + 1));
+                            arr.put(nb); bmSp.edit().putString(rk, arr.toString()).apply();
+                            flashOsd.accept("Bookmark saved: " + fmtTime(nowMs));
+                        } else if (arr.length() > 0 && which == items.size() - 1) {
+                            bmSp.edit().remove(rk).apply(); flashOsd.accept("Bookmarks cleared");
+                        } else {
+                            long targetMs = arr.getJSONObject(which - 1).optLong("t", 0L);
+                            vlcPlayer.setTime(targetMs); flashOsd.accept("Jumped to " + fmtTime(targetMs));
+                        }
+                    } catch (Throwable ignored) {}
+                });
             } catch (Throwable ignored) {}
         };
 
@@ -1564,11 +1558,7 @@ public class ProVideoPlayer {
                 + "• Double-tap Center: Play / Pause\n"
                 + "• Press & Hold screen: 2.0x Fast Forward\n"
                 + "• Top Queue icon: Reorder upcoming videos (▲ ▼)";
-            new AlertDialog.Builder(act)
-                .setTitle("Video player tips")
-                .setMessage(tips)
-                .setPositiveButton("Got it", null)
-                .show();
+            ModernDialogSheet.showInfo(act, "Video Player Tips", tips, "Got it");
         };
 
         final java.util.function.Consumer<Object[]> addDrawerRow = args -> {
@@ -1642,50 +1632,33 @@ public class ProVideoPlayer {
             addDrawerRow.accept(new Object[]{"sleep", "Sleep timer", sleepBadge, (Runnable) () -> {
                 final String[] sOpts = {"Off", "10 Minutes", "15 Minutes", "30 Minutes", "45 Minutes", "60 Minutes", "End of Video"};
                 final int[] sMins = {0, 10, 15, 30, 45, 60, -1};
-                new AlertDialog.Builder(act)
-                    .setTitle("Sleep timer")
-                    .setItems(sOpts, (d2, swIdx) -> {
-                        h.removeCallbacks(sleepPauseTask);
-                        sleepEndOfVid[0] = false;
-                        int m = sMins[swIdx];
-                        sleepMinsActive[0] = m;
-                        if (m == 0) {
-                            flashOsd.accept("Sleep timer Off");
-                        } else if (m == -1) {
-                            sleepEndOfVid[0] = true;
-                            flashOsd.accept("Pause at end of video");
-                        } else {
-                            h.postDelayed(sleepPauseTask, m * 60000L);
-                            flashOsd.accept("Sleep timer: " + m + " min");
-                        }
-                    })
-                    .show();
+                String[] slTags = {"OFF", "10", "15", "30", "45", "60", "END"};
+                int[] slCols = {0xFF64748B, 0xFF2563EB, 0xFF2563EB, 0xFF0EA5E9, 0xFF7C3AED, 0xFF7C3AED, 0xFF10B981};
+                ActionBottomSheet.show(act, "Sleep Timer", "Auto-pause playback timer", sOpts, slTags, slCols, swIdx -> {
+                    h.removeCallbacks(sleepPauseTask);
+                    sleepEndOfVid[0] = false;
+                    int m = sMins[swIdx];
+                    sleepMinsActive[0] = m;
+                    if (m == 0) flashOsd.accept("Sleep timer Off");
+                    else if (m == -1) { sleepEndOfVid[0] = true; flashOsd.accept("Pause at end of video"); }
+                    else { h.postDelayed(sleepPauseTask, m * 60000L); flashOsd.accept("Sleep timer: " + m + " min"); }
+                });
             }});
 
             addDrawerRow.accept(new Object[]{"speed", "Playback speed", spdBadge, showSpeedDialog});
 
             addDrawerRow.accept(new Object[]{"jump", "Jump to Time", "", (Runnable) () -> {
-                final EditText et = new EditText(act);
-                et.setHint("MM:SS (jaise 02:30)");
-                et.setInputType(InputType.TYPE_CLASS_TEXT);
-                et.setText(fmtTime(vlcPlayer.getTime()));
-                et.setPadding(dp(act, 18), dp(act, 12), dp(act, 18), dp(act, 12));
-                new AlertDialog.Builder(act)
-                    .setTitle("Jump to Time")
-                    .setView(et)
-                    .setPositiveButton("Go", (d2, gw) -> {
-                        long ms = parseTimeToMs(et.getText().toString());
-                        long dur = Math.max(0L, vlcPlayer.getLength());
-                        if (ms >= 0L && dur > 0L) {
-                            long clamped = Math.min(dur, ms);
-                            vlcPlayer.setTime(clamped);
-                            flashOsd.accept("Jumped to " + fmtTime(clamped));
-                        } else {
-                            flashOsd.accept("Sahi format dalein (MM:SS)");
-                        }
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+                ModernDialogSheet.showInput(act, "Jump to Time", "Format: MM:SS ya HH:MM:SS", fmtTime(vlcPlayer.getTime()), "MM:SS (jaise 02:30)", "Go", raw -> {
+                    long ms = parseTimeToMs(raw);
+                    long dur = Math.max(0L, vlcPlayer.getLength());
+                    if (ms >= 0L && dur > 0L) {
+                        long clamped = Math.min(dur, ms);
+                        vlcPlayer.setTime(clamped);
+                        flashOsd.accept("Jumped to " + fmtTime(clamped));
+                    } else {
+                        flashOsd.accept("Sahi format dalein (MM:SS)");
+                    }
+                });
             }});
 
             addDrawerRow.accept(new Object[]{"eq", "Equalizer", eqBadge, (Runnable) () -> {
@@ -1695,22 +1668,22 @@ public class ProVideoPlayer {
                 for (int i = 0; i < cnt; i++) {
                     eqLabels[i + 1] = org.videolan.libvlc.MediaPlayer.Equalizer.getPresetName(i) + (eqPreset[0] == i ? "  ✓" : "");
                 }
-                new AlertDialog.Builder(act)
-                    .setTitle("VLC 10-Band Equalizer")
-                    .setItems(eqLabels, (d2, ew) -> {
-                        if (ew == 0) {
-                            eqPreset[0] = -1;
-                            vlcPlayer.setEqualizer(null);
-                            flashOsd.accept("Equalizer Off");
-                        } else {
-                            eqPreset[0] = ew - 1;
-                            org.videolan.libvlc.MediaPlayer.Equalizer eq =
-                                org.videolan.libvlc.MediaPlayer.Equalizer.createFromPreset(eqPreset[0]);
-                            vlcPlayer.setEqualizer(eq);
-                            flashOsd.accept("EQ: " + org.videolan.libvlc.MediaPlayer.Equalizer.getPresetName(eqPreset[0]));
-                        }
-                    })
-                    .show();
+                String[] eqTags = new String[eqLabels.length]; int[] eqCols = new int[eqLabels.length];
+                for (int ei = 0; ei < eqLabels.length; ei++) {
+                    boolean activeEq = (ei == 0 && eqPreset[0] < 0) || (ei > 0 && eqPreset[0] == ei - 1);
+                    eqTags[ei] = (ei == 0) ? "OFF" : (activeEq ? "\u2713" : "EQ");
+                    eqCols[ei] = activeEq ? 0xFF10B981 : (ei == 0 ? 0xFF64748B : 0xFF2563EB);
+                }
+                ActionBottomSheet.show(act, "VLC 10-Band Equalizer", "Audio preset chuno", eqLabels, eqTags, eqCols, ew -> {
+                    if (ew == 0) {
+                        eqPreset[0] = -1; vlcPlayer.setEqualizer(null); flashOsd.accept("Equalizer Off");
+                    } else {
+                        eqPreset[0] = ew - 1;
+                        org.videolan.libvlc.MediaPlayer.Equalizer eq = org.videolan.libvlc.MediaPlayer.Equalizer.createFromPreset(eqPreset[0]);
+                        vlcPlayer.setEqualizer(eq);
+                        flashOsd.accept("EQ: " + org.videolan.libvlc.MediaPlayer.Equalizer.getPresetName(eqPreset[0]));
+                    }
+                });
             }});
 
             addDrawerRow.accept(new Object[]{"audio", "Play as audio", "", (Runnable) () -> {
@@ -1737,11 +1710,7 @@ public class ProVideoPlayer {
                     + "\nDuration: " + fmtTime(lastDurCache[0])
                     + "\nSize: " + fmtSize(fNow.length())
                     + "\nPath: " + fNow.getAbsolutePath();
-                new AlertDialog.Builder(act)
-                    .setTitle("Video information")
-                    .setMessage(infoMsg)
-                    .setPositiveButton("OK", null)
-                    .show();
+                ModernDialogSheet.showInfo(act, "Video Information", infoMsg, "OK");
             }});
 
             addDrawerRow.accept(new Object[]{"bookmark", "Bookmarks", "", showBookmarksDialog});
@@ -1897,23 +1866,19 @@ public class ProVideoPlayer {
                     flashOsd.accept("No extra audio/subtitle tracks");
                     return;
                 }
-                new AlertDialog.Builder(act)
-                    .setTitle("Audio & Subtitles")
-                    .setItems(labels.toArray(new String[0]), (di, which) -> {
-                        int k = kinds.get(which);
-                        int tid = ids.get(which);
-                        try {
-                            if (k == 1) {
-                                vlcPlayer.setAudioTrack(tid);
-                                flashOsd.accept("Audio track changed");
-                            } else {
-                                vlcPlayer.setSpuTrack(tid);
-                                flashOsd.accept(tid < 0 ? "Subtitles OFF" : "Subtitle ON");
-                            }
-                        } catch (Throwable ignored) {}
-                    })
-                    .setNegativeButton("Close", null)
-                    .show();
+                String[] trTags = new String[labels.size()]; int[] trCols = new int[labels.size()];
+                for (int ti = 0; ti < labels.size(); ti++) {
+                    boolean isAudT = (kinds.get(ti) == 1);
+                    trTags[ti] = isAudT ? "AU" : "CC";
+                    trCols[ti] = isAudT ? 0xFF2563EB : 0xFF10B981;
+                }
+                ActionBottomSheet.show(act, "Audio & Subtitles", "Playback track select karein", labels.toArray(new String[0]), trTags, trCols, which -> {
+                    int k = kinds.get(which); int tid = ids.get(which);
+                    try {
+                        if (k == 1) { vlcPlayer.setAudioTrack(tid); flashOsd.accept("Audio track changed"); }
+                        else { vlcPlayer.setSpuTrack(tid); flashOsd.accept(tid < 0 ? "Subtitles OFF" : "Subtitle ON"); }
+                    } catch (Throwable ignored) {}
+                });
             } catch (Throwable t) {
                 flashOsd.accept("Tracks unavailable");
             }

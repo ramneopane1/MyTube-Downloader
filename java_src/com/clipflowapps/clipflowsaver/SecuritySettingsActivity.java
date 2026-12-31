@@ -777,23 +777,12 @@ public class SecuritySettingsActivity extends Activity {
     }
 
     private void showPersonalTypeChooser(final boolean activateNow) {
-        String[] opts = {
-            "6-Digit PIN (sirf numbers)",
-            "Password (letters, numbers ya symbols)",
-            "Pattern Lock (3x3 dots)"
-        };
-        new AlertDialog.Builder(this)
-            .setTitle("Personal Lock Type Chuno")
-            .setItems(opts, new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(DialogInterface dialog, int which) {
-                    if (which == 0) openPersonalSetup(AppLockManager.PERSONAL_PIN, activateNow);
-                    else if (which == 1) openPersonalSetup(AppLockManager.PERSONAL_PASSWORD, activateNow);
-                    else openPersonalSetup(AppLockManager.PERSONAL_PATTERN, activateNow);
-                }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+        String[] opts = {"6-Digit PIN (sirf numbers)", "Password (letters, numbers ya symbols)", "Pattern Lock (3x3 dots)"};
+        ActionBottomSheet.show(this, "Personal Lock Type Chuno", "App security method select karein", opts, new String[]{"PIN", "PWD", "PTN"}, new int[]{0xFF2563EB, 0xFF7C3AED, 0xFF10B981}, which -> {
+            if (which == 0) openPersonalSetup(AppLockManager.PERSONAL_PIN, activateNow);
+            else if (which == 1) openPersonalSetup(AppLockManager.PERSONAL_PASSWORD, activateNow);
+            else openPersonalSetup(AppLockManager.PERSONAL_PATTERN, activateNow);
+        });
     }
 
     private void openPersonalSetup(int type, boolean activateNow) {
@@ -1245,16 +1234,14 @@ public class SecuritySettingsActivity extends Activity {
     }
 
     private void showNoPhoneLockDialog() {
-        new AlertDialog.Builder(this)
-            .setTitle("Phone Lock Set Nahi Hai")
-            .setMessage("System Lock ke liye phone Settings mein Fingerprint ya PIN/Pattern set karein — ya Personal Security Lock chunein.")
-            .setPositiveButton("Open Settings", new DialogInterface.OnClickListener() {
-                @Override public void onClick(DialogInterface d, int w) {
-                    AppLockManager.openBiometricSettings(SecuritySettingsActivity.this);
-                }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+        ModernDialogSheet.showConfirm(
+            this,
+            "Phone Lock Set Nahi Hai",
+            "System Lock ke liye phone Settings mein Fingerprint ya PIN/Pattern set karein \u2014 ya Personal Security Lock chunein.",
+            "Open Settings",
+            false,
+            () -> AppLockManager.openBiometricSettings(SecuritySettingsActivity.this)
+        );
     }
 
     private void onCredRowTapped() {
@@ -1290,18 +1277,18 @@ public class SecuritySettingsActivity extends Activity {
         for (int i = 0; i < secs.length; i++) {
             if (secs[i] == cur) { checked = i; break; }
         }
-        new AlertDialog.Builder(this)
-            .setTitle("Auto-Lock Timing Chuno")
-            .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(DialogInterface dialog, int which) {
-                    AppLockManager.setTimeoutSeconds(SecuritySettingsActivity.this, secs[which]);
-                    dialog.dismiss();
-                    refreshUiState();
-                }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+        String[] disp = new String[labels.length];
+        String[] tTags = new String[labels.length];
+        int[] tCols = new int[labels.length];
+        for (int ti = 0; ti < labels.length; ti++) {
+            disp[ti] = labels[ti] + (ti == checked ? "  \u2713" : "");
+            tTags[ti] = (ti == checked) ? "\u2713" : "TM";
+            tCols[ti] = (ti == checked) ? 0xFF10B981 : 0xFF2563EB;
+        }
+        ActionBottomSheet.show(this, "Auto-Lock Timing Chuno", "App background mein jaane ke baad lock timing", disp, tTags, tCols, which -> {
+            AppLockManager.setTimeoutSeconds(SecuritySettingsActivity.this, secs[which]);
+            refreshUiState();
+        });
     }
 
     private void runSystemVerification(final int action, String title, String subtitle) {

@@ -515,16 +515,11 @@ public class StudioToolsActivity extends Activity {
         String msg = hasEdit
             ? "Aapki editing abhi chalu hai.\n\n'Exit' dabane par hi Media Tools band hoga aur last editing hat jayegi."
             : "Kya aap Media Tools ko poori tarah band karna chahte hain?";
-        new AlertDialog.Builder(this)
-            .setTitle("Media Tools Exit Warning")
-            .setMessage(msg)
-            .setPositiveButton("Exit", (d, w) -> {
-                clearActiveEditSession(true);
-                sp().edit().remove(K_SEARCH).apply();
-                finish();
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+        ModernDialogSheet.showConfirm(this, "Media Tools Exit Warning", msg, "Exit", true, () -> {
+            clearActiveEditSession(true);
+            sp().edit().remove(K_SEARCH).apply();
+            finish();
+        });
     }
 
     private void saveActiveEditSession(String editMode, File srcFile, String dispName, boolean delAfter, long startMs, long endMs) {
@@ -2934,11 +2929,7 @@ private void showVisualTrimDialog(final File src, final String dispName, final b
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
                 if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 if (finalCount > 0) {
-                    new AlertDialog.Builder(this)
-                        .setTitle("Status Clips Ready!")
-                        .setMessage(finalCount + " clips 'Download/MyTube/StatusClips' aur Gallery mein save ho gaye hain!")
-                        .setPositiveButton("OK", null)
-                        .show();
+                    ModernDialogSheet.showInfo(this, "Status Clips Ready!", finalCount + " clips 'Download/MyTube/StatusClips' aur Gallery mein save ho gaye hain!", "OK");
                 } else {
                     Toast.makeText(this, "Status cut fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
                 }
@@ -3077,11 +3068,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
             try { dlg.dismiss(); } catch (Throwable ignored) {}
             if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
             if (fSaved != null) {
-                new AlertDialog.Builder(this)
-                    .setTitle(isAud ? "Audio Trim Ready!" : "Video Trim Ready!")
-                    .setMessage("Clip safely save ho gaya hai:\n" + fSaved + "\n\nDuration: " + fmtTimePro(lenMs))
-                    .setPositiveButton("OK", null)
-                    .show();
+                ModernDialogSheet.showInfo(this, isAud ? "Audio Trim Ready!" : "Video Trim Ready!", "Clip safely save ho gaya hai:\n" + fSaved + "\n\nDuration: " + fmtTimePro(lenMs), "OK");
             } else {
                 Toast.makeText(this, "Trim fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
             }
@@ -3942,11 +3929,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
                 if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 if (fSaved != null) {
-                    new AlertDialog.Builder(this)
-                        .setTitle("Hi-Fi Pro FX Ready!")
-                        .setMessage("Mastered file safely save ho gayi hai:\n" + fSaved)
-                        .setPositiveButton("OK", null)
-                        .show();
+                    ModernDialogSheet.showInfo(this, "Hi-Fi Pro FX Ready!", "Mastered file safely save ho gayi hai:\n" + fSaved, "OK");
                 } else {
                     Toast.makeText(this, "Pro FX fail: " + (fErr.isEmpty() ? "Audio track nahi mila" : fErr), Toast.LENGTH_LONG).show();
                 }
@@ -4877,11 +4860,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
                 if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 if (fSaved != null) {
-                    new AlertDialog.Builder(this)
-                        .setTitle("HD Visualizer Video Ready!")
-                        .setMessage("Video safely Gallery & MyTube mein save ho gaya hai:\n" + fSaved)
-                        .setPositiveButton("OK", null)
-                        .show();
+                    ModernDialogSheet.showInfo(this, "HD Visualizer Video Ready!", "Video safely Gallery & MyTube mein save ho gaya hai:\n" + fSaved, "OK");
                 } else {
                     Toast.makeText(this, "Visualizer render fail: " + (fErr.isEmpty() ? "Audio track nahi mila" : fErr), Toast.LENGTH_LONG).show();
                 }
@@ -5687,11 +5666,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 try { dlg.dismiss(); } catch (Throwable ignored) {}
                 if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
                 if (fSaved != null) {
-                    new AlertDialog.Builder(this)
-                        .setTitle("Audio Mix Video Ready!")
-                        .setMessage("HD Video naye BGM mix ke saath safely save ho gaya hai:\n" + fSaved)
-                        .setPositiveButton("OK", null)
-                        .show();
+                    ModernDialogSheet.showInfo(this, "Audio Mix Video Ready!", "HD Video naye BGM mix ke saath safely save ho gaya hai:\n" + fSaved, "OK");
                 } else {
                     Toast.makeText(this, "Audio mix fail: " + (fErr.isEmpty() ? "Unsupported format" : fErr), Toast.LENGTH_LONG).show();
                 }

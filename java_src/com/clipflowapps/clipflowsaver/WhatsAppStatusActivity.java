@@ -560,25 +560,23 @@ public class WhatsAppStatusActivity extends Activity {
     }
 
     private void showRenameSaveDialog(StatusItem it, Button cardSaveBtn) {
-        EditText et = new EditText(this);
-        et.setHint("Naam likho (jaise: Rahul)");
-        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
-        et.setPadding(dp(16), dp(12), dp(16), dp(12));
-
-        new AlertDialog.Builder(this)
-            .setTitle("Naam se Status Save Karo")
-            .setView(et)
-            .setPositiveButton("Save", (d, w) -> {
-                String raw = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_\\- ]", "").replaceAll("\\s+", "_");
+        ModernDialogSheet.showInput(
+            this,
+            "Naam se Status Save Karo",
+            "Blank chhodne par default naam se save hoga",
+            "",
+            "Naam likho (jaise: Rahul)",
+            "Save",
+            input -> {
+                String raw = input.trim().replaceAll("[^a-zA-Z0-9_\\- ]", "").replaceAll("\\s+", "_");
                 if (raw.isEmpty()) {
                     saveStatusFile(it, makeDefaultSaveName(it), cardSaveBtn);
                 } else {
                     String dt = new SimpleDateFormat("ddMMM_hh-mm", Locale.US).format(new Date(it.lastModified > 0 ? it.lastModified : System.currentTimeMillis()));
                     saveStatusFile(it, raw + "_" + dt + "." + it.ext, cardSaveBtn);
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     private Bitmap decodeThumbnail(Uri uri, boolean isVideo, int maxSide) {
