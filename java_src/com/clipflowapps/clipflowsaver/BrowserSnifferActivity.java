@@ -1329,6 +1329,7 @@ else if (kind == null && cloudMode) {
                 "terasharelink.com", "teraboxlink.com", "teraboxurl.com",
                 "nephobox.com", "freeterabox.com", "mirrobox.com", "4funbox.com",
                 "momerybox.com", "tibibox.com", "terafileshare.com", "dubox.com",
+                "terabox.app", "1024terabox.app", "terabox.club", "terabox.fun", "teraboxshare.com", "terasharefile.com",
                 "diskwala.com", "diskwala.app", "dwala.app"
             };
             for (String d : doms) {
