@@ -58,11 +58,87 @@ public class SplashInitProvider extends ContentProvider {
         }
     };
 
+    private static volatile int sColdProbeGen = 0;
     private static final Runnable sDelayedFadeRun = new Runnable() {
         @Override public void run() {
-            dismissInternal(true);
+            waitForNonBlackSurfaceAndDismiss(++sColdProbeGen, 0);
         }
     };
+
+    private static void syncHostWindowBgBeforeFade(Activity host) {
+        if (host == null || host.isFinishing()) return;
+        try {
+            android.view.Window w = host.getWindow();
+            if (w != null) {
+                boolean isLight = ThemeSyncManager.isLight(host);
+                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(isLight ? 0xFFF5F6FA : 0xFF141414));
+            }
+            ThemeSyncManager.syncSystemBars(host);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void waitForNonBlackSurfaceAndDismiss(final int gen, final int attempt) {
+        if (gen != sColdProbeGen || sDismissing || (sSplashView == null && !sSplashBlockingLock)) return;
+        final Activity host = sHostActivity;
+        if (host == null || host.isFinishing() || Build.VERSION.SDK_INT < 24 || attempt >= 38) {
+            syncHostWindowBgBeforeFade(host);
+            dismissInternal(true);
+            return;
+        }
+        try {
+            android.view.Window w = host.getWindow();
+            View content = (w != null) ? w.findViewById(android.R.id.content) : null;
+            final android.view.SurfaceView sv = findSurfaceView(content, 0);
+            if (sv == null || sv.getWidth() < 32 || sv.getHeight() < 32
+                || sv.getHolder() == null || sv.getHolder().getSurface() == null || !sv.getHolder().getSurface().isValid()) {
+                MAIN.postDelayed(new Runnable() {
+                    @Override public void run() { waitForNonBlackSurfaceAndDismiss(gen, attempt + 1); }
+                }, 38L);
+                return;
+            }
+            final android.graphics.Bitmap probe = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888);
+            android.view.PixelCopy.request(sv, probe, new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                @Override
+                public void onPixelCopyFinished(int copyResult) {
+                    boolean ready = false;
+                    try {
+                        if (copyResult == android.view.PixelCopy.SUCCESS) {
+                            int nonBlack = 0;
+                            int[] px = new int[256];
+                            probe.getPixels(px, 0, 16, 0, 0, 16, 16);
+                            for (int i = 0; i < px.length; i++) {
+                                int c = px[i];
+                                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                                if (r > 10 || g > 10 || b > 10) {
+                                    nonBlack++;
+                                    if (nonBlack >= 10) { ready = true; break; }
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        try { probe.recycle(); } catch (Throwable ignored) {}
+                    }
+                    if (gen != sColdProbeGen || sDismissing || (sSplashView == null && !sSplashBlockingLock)) return;
+                    if (ready) {
+                        syncHostWindowBgBeforeFade(host);
+                        sv.postOnAnimation(new Runnable() {
+                            @Override public void run() {
+                                if (gen == sColdProbeGen) dismissInternal(true);
+                            }
+                        });
+                    } else {
+                        MAIN.postDelayed(new Runnable() {
+                            @Override public void run() { waitForNonBlackSurfaceAndDismiss(gen, attempt + 1); }
+                        }, 35L);
+                    }
+                }
+            }, MAIN);
+        } catch (Throwable ignored) {
+            syncHostWindowBgBeforeFade(host);
+            dismissInternal(true);
+        }
+    }
 
     private static final Runnable sPostLockCleanupRun = new Runnable() {
         @Override public void run() {
@@ -281,7 +357,7 @@ public class SplashInitProvider extends ContentProvider {
                 long rem = MIN_SHOW_MS - elapsed;
                 MAIN.removeCallbacks(sDelayedFadeRun);
                 if (rem <= 0L) {
-                    dismissInternal(true);
+                    waitForNonBlackSurfaceAndDismiss(++sColdProbeGen, 0);
                 } else {
                     MAIN.postDelayed(sDelayedFadeRun, rem);
                 }

@@ -110,6 +110,8 @@ public class PrivateLockerActivity extends Activity {
     private static final String KEY_PIN_SALT_V3 = "pin_salt_v3", KEY_PIN_HASH_V3 = "pin_pbkdf2_v3";
     private static final String KEY_WRAPPED_MK = "wrapped_mk_v2", KEY_WRAPPED_MK_V3 = "wrapped_mk_v3";
     private static final String KEY_FAIL_CNT = "pin_fail_count", KEY_LOCK_UNTIL = "pin_lock_until";
+    private static final String KEY_BIO_ENABLED_V310 = "locker_bio_enabled_v310", KEY_BIO_MK_V310 = "locker_bio_mk_v310";
+    private android.os.CancellationSignal activeLockerBioSig = null;
     private static final int PBKDF2_ITERS = 20000, REQ_EXPORT_BACKUP = 8823, REQ_IMPORT_BACKUP = 8824;
     private static final byte[] VAULT_MAGIC = {'M', 'T', 'V', '2'}, VAULT_MAGIC_V3 = {'M', 'T', 'V', '3'}, BACKUP_MAGIC = {'M', 'T', 'B', 'K'};
     private static volatile byte[] sMasterKey = null;
@@ -273,6 +275,49 @@ public class PrivateLockerActivity extends Activity {
     private static void wipeMasterKey() {
         byte[] k = sMasterKey; sMasterKey = null;
         if (k != null) java.util.Arrays.fill(k, (byte) 0);
+    }
+
+    public static boolean isLockerBioEnabled(Context ctx) {
+        if (ctx == null) return false;
+        SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE);
+        if (!sp.getBoolean(KEY_BIO_ENABLED_V310, false)) return false;
+        if (AppLockManager.getBiometricStatus(ctx) != AppLockManager.BIO_READY) return false;
+        String enc = sp.getString(KEY_BIO_MK_V310, "");
+        return enc != null && !enc.isEmpty();
+    }
+
+    private static boolean saveBioMasterKey(Context ctx, byte[] mk) {
+        if (ctx == null || mk == null || mk.length != 32) return false;
+        try {
+            String b64 = android.util.Base64.encodeToString(mk, android.util.Base64.NO_WRAP);
+            SecureStorageHelper.putSecretString(ctx, PREF_LOCKER, KEY_BIO_MK_V310, b64);
+            String verify = SecureStorageHelper.getSecretString(ctx, PREF_LOCKER, KEY_BIO_MK_V310);
+            if (verify != null && verify.equals(b64)) {
+                ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE).edit().putBoolean(KEY_BIO_ENABLED_V310, true).apply();
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static void clearBioMasterKey(Context ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.getSharedPreferences(PREF_LOCKER, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_BIO_ENABLED_V310, false)
+                .remove(KEY_BIO_MK_V310)
+                .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static byte[] unwrapBioMasterKey(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            String b64 = SecureStorageHelper.getSecretString(ctx, PREF_LOCKER, KEY_BIO_MK_V310);
+            if (b64 == null || b64.isEmpty()) return null;
+            byte[] mk = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP);
+            return (mk != null && mk.length == 32) ? mk : null;
+        } catch (Throwable ignored) { return null; }
     }
 
     private static boolean hasMagic(File f, byte[] magic, long minLen) {
@@ -853,8 +898,73 @@ public class PrivateLockerActivity extends Activity {
         showPinScreen(false);
     }
 
+    private void cancelLockerBioPrompt() {
+        android.os.CancellationSignal sig = activeLockerBioSig;
+        activeLockerBioSig = null;
+        if (sig != null) { try { sig.cancel(); } catch (Throwable ignored) {} }
+    }
+
+    private void launchLockerBiometricUnlock(final boolean userTapped) {
+        if (isFinishing() || changingPin || isVaultUnlockedV92) return;
+        if (!isLockerBioEnabled(this)) return;
+        SharedPreferences sp = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE);
+        long nowMs = System.currentTimeMillis();
+        long lockUntil = sp.getLong(KEY_LOCK_UNTIL, 0L);
+        if (nowMs < lockUntil) {
+            if (userTapped && pinHintTv != null) {
+                long secLeft = Math.max(1L, (lockUntil - nowMs + 999L) / 1000L);
+                pinHintTv.setText("Locker locked! " + secLeft + " sec baad try karein.");
+                pinHintTv.setTextColor(Color.parseColor("#EF5350"));
+            }
+            return;
+        }
+        cancelLockerBioPrompt();
+        activeLockerBioSig = AppLockManager.authenticate(
+            this,
+            "Private Locker Unlock",
+            "Fingerprint se apna encrypted vault kholein",
+            "Use PIN",
+            false,
+            new AppLockManager.AuthListener() {
+                @Override public void onSuccess() {
+                    activeLockerBioSig = null;
+                    if (isFinishing() || isVaultUnlockedV92) return;
+                    byte[] mk = unwrapBioMasterKey(PrivateLockerActivity.this);
+                    if (mk != null && mk.length == 32) {
+                        getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit()
+                            .putInt(KEY_FAIL_CNT, 0).putLong(KEY_LOCK_UNTIL, 0L).apply();
+                        sMasterKey = mk;
+                        enteredPin = "";
+                        migrateLegacyLockerIfNeeded();
+                        showVaultScreen();
+                    } else {
+                        clearBioMasterKey(PrivateLockerActivity.this);
+                        Toast.makeText(PrivateLockerActivity.this, "Fingerprint key reset hui — 4-digit PIN dalein", Toast.LENGTH_SHORT).show();
+                    }
+                }
+                @Override public void onFailedAttempt() {
+                    if (pinHintTv != null) pinHintTv.setText("Fingerprint match nahi hua — dobara touch karein ya PIN dalein");
+                }
+                @Override public void onError(int code, String message) {
+                    activeLockerBioSig = null;
+                    if (userTapped && code != 10 && code != 13 && pinHintTv != null && message != null) {
+                        pinHintTv.setText(message);
+                    }
+                }
+                @Override public void onRequestLegacyDeviceCred() { activeLockerBioSig = null; }
+            }
+        );
+    }
+
+    @Override
+    protected void onPause() {
+        cancelLockerBioPrompt();
+        super.onPause();
+    }
+
     @Override
     protected void onDestroy() {
+        cancelLockerBioPrompt();
         isVaultUnlockedV92 = false;
         wipeMasterKey();
         cleanVaultTempFiles(this);
@@ -935,8 +1045,19 @@ public class PrivateLockerActivity extends Activity {
         }
         rootContainer.addView(pad, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        if (!isChange && hasPin && isLockerBioEnabled(this)) {
+            Button bioBtn = makeBtn("Fingerprint Se Unlock Karein", "#00897B");
+            bioBtn.setTextSize(14);
+            bioBtn.setOnClickListener(v -> launchLockerBiometricUnlock(true));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+            blp.setMargins(0, 0, 0, dp(8));
+            rootContainer.addView(bioBtn, blp);
+            mainHandler.postDelayed(() -> launchLockerBiometricUnlock(false), 180L);
+        }
+
         Button backBtn = makeBtn("Band Karo", "#37474F");
         backBtn.setOnClickListener(v -> {
+            cancelLockerBioPrompt();
             if (changingPin) showVaultScreen();
             else finish();
         });
@@ -983,8 +1104,12 @@ public class PrivateLockerActivity extends Activity {
                 } else {
                     if (firstSetupPin.equals(enteredPin)) {
                         savePinV3(this, enteredPin);
-                        if (changingPin && sMasterKey != null) wrapAndSaveMasterKey(this, sMasterKey, enteredPin);
-                        else sMasterKey = unwrapOrCreateMasterKey(this, enteredPin);
+                        if (changingPin && sMasterKey != null) {
+                            wrapAndSaveMasterKey(this, sMasterKey, enteredPin);
+                            if (isLockerBioEnabled(this)) saveBioMasterKey(this, sMasterKey);
+                        } else {
+                            sMasterKey = unwrapOrCreateMasterKey(this, enteredPin);
+                        }
                         firstSetupPin = ""; enteredPin = ""; changingPin = false;
                         Toast.makeText(this, "PIN save ho gaya!", Toast.LENGTH_SHORT).show();
                         showVaultScreen();
@@ -1060,7 +1185,56 @@ public class PrivateLockerActivity extends Activity {
         slp.setMargins(0, 0, dp(6), 0);
         vaultHeadBar.addView(selBtn, slp);
 
-        Button pinBtn = makeBtn("Change PIN", "#263238");
+        if (AppLockManager.getBiometricStatus(this) == AppLockManager.BIO_READY) {
+            final Button fpBtn = makeBtn(isLockerBioEnabled(this) ? "FP: ON" : "FP: OFF", isLockerBioEnabled(this) ? "#00897B" : "#37474F");
+            fpBtn.setTextSize(11);
+            fpBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+            fpBtn.setOnClickListener(v -> {
+                if (isLockerBioEnabled(this)) {
+                    clearBioMasterKey(this);
+                    fpBtn.setText("FP: OFF");
+                    GradientDrawable gd = new GradientDrawable(); gd.setColor(Color.parseColor("#37474F")); gd.setCornerRadius(dp(10));
+                    fpBtn.setBackground(gd);
+                    Toast.makeText(this, "Locker Fingerprint OFF ho gaya", Toast.LENGTH_SHORT).show();
+                } else {
+                    if (sMasterKey == null || sMasterKey.length != 32) {
+                        Toast.makeText(this, "Pehle PIN se unlock karein", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    cancelLockerBioPrompt();
+                    activeLockerBioSig = AppLockManager.authenticate(
+                        this,
+                        "Enable Locker Fingerprint",
+                        "Apna fingerprint confirm karke 1-tap vault unlock ON karein",
+                        "Cancel",
+                        false,
+                        new AppLockManager.AuthListener() {
+                            @Override public void onSuccess() {
+                                activeLockerBioSig = null;
+                                if (saveBioMasterKey(PrivateLockerActivity.this, sMasterKey)) {
+                                    fpBtn.setText("FP: ON");
+                                    GradientDrawable gd = new GradientDrawable(); gd.setColor(Color.parseColor("#00897B")); gd.setCornerRadius(dp(10));
+                                    fpBtn.setBackground(gd);
+                                    Toast.makeText(PrivateLockerActivity.this, "Locker Fingerprint ON ho gaya!", Toast.LENGTH_SHORT).show();
+                                } else {
+                                    Toast.makeText(PrivateLockerActivity.this, "Keystore error — PIN se continue karein", Toast.LENGTH_SHORT).show();
+                                }
+                            }
+                            @Override public void onFailedAttempt() {
+                                Toast.makeText(PrivateLockerActivity.this, "Fingerprint match nahi hua", Toast.LENGTH_SHORT).show();
+                            }
+                            @Override public void onError(int code, String message) { activeLockerBioSig = null; }
+                            @Override public void onRequestLegacyDeviceCred() { activeLockerBioSig = null; }
+                        }
+                    );
+                }
+            });
+            LinearLayout.LayoutParams fplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+            fplp.setMargins(0, 0, dp(6), 0);
+            vaultHeadBar.addView(fpBtn, fplp);
+        }
+
+        Button pinBtn = makeBtn("PIN", "#263238");
         pinBtn.setTextSize(11);
         pinBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
         pinBtn.setOnClickListener(v -> showPinScreen(true));
@@ -2161,6 +2335,42 @@ public class PrivateLockerActivity extends Activity {
                 .show();
             return;
         }
+        long nowMs = System.currentTimeMillis(), lockUntil = sp.getLong(KEY_LOCK_UNTIL, 0L);
+        if (nowMs >= lockUntil && (ctx instanceof Activity) && !((Activity) ctx).isFinishing() && isLockerBioEnabled(ctx)) {
+            AppLockManager.authenticate(
+                (Activity) ctx,
+                title != null ? title : "Private Locker Verify",
+                "Fingerprint se verify karein (ya Use PIN dabayein)",
+                "Use PIN",
+                false,
+                new AppLockManager.AuthListener() {
+                    @Override public void onSuccess() {
+                        byte[] mk = unwrapBioMasterKey(ctx);
+                        if (mk != null && mk.length == 32) {
+                            sp.edit().putInt(KEY_FAIL_CNT, 0).putLong(KEY_LOCK_UNTIL, 0L).apply();
+                            boolean alreadyOpen = (sMasterKey != null);
+                            if (!alreadyOpen) sMasterKey = mk;
+                            try { onOk.run(); } finally { if (!alreadyOpen) wipeMasterKey(); }
+                        } else {
+                            clearBioMasterKey(ctx);
+                            showPinVerifyDialogOnly(ctx, title, onOk);
+                        }
+                    }
+                    @Override public void onFailedAttempt() {}
+                    @Override public void onError(int code, String message) {
+                        if (code == 13 || code == 10) showPinVerifyDialogOnly(ctx, title, onOk);
+                        else if (code != 5) showPinVerifyDialogOnly(ctx, title, onOk);
+                    }
+                    @Override public void onRequestLegacyDeviceCred() { showPinVerifyDialogOnly(ctx, title, onOk); }
+                }
+            );
+            return;
+        }
+        showPinVerifyDialogOnly(ctx, title, onOk);
+    }
+
+    private static void showPinVerifyDialogOnly(final android.content.Context ctx, final String title, final Runnable onOk) {
+        final android.content.SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, android.content.Context.MODE_PRIVATE);
         final android.widget.EditText et = new android.widget.EditText(ctx);
         et.setHint("Apna Private Locker PIN dalein");
         et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);

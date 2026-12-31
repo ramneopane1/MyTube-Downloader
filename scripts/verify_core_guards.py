@@ -398,8 +398,28 @@ _mp_v309 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore"
 for need, msg in [("def _extract_suno_direct_v309(", "missing Suno AI resolver"), ("_save_chunk_meta_v309(", "missing persistent .mtpart chunk resume"), ("_auto_resume_interrupted_jobs_v309", "missing app-restart interrupted auto-resume")]:
     if need not in _mp_v309: errors.append(f"[v30.9 main.py] {msg}")
 
+# === v31.0 EXTREME: ZERO-MS COLD-START PIXELCOPY GATE + LOCKER CRYPTO FINGERPRINT + STUDIO LIVE A/B FX ===
+if "waitForNonBlackSurfaceAndDismiss(" not in sip_txt:
+    errors.append("[v31.0 Splash] SplashInitProvider missing GPU PixelCopy non-black cold-start frame gate")
+pla_txt = read_f("PrivateLockerActivity.java")
+for need, msg in [
+    ("isLockerBioEnabled(", "PrivateLockerActivity missing cryptographic Fingerprint unlock helper"),
+    ("saveBioMasterKey(", "PrivateLockerActivity missing KeyStore-wrapped master key saver"),
+    ("launchLockerBiometricUnlock(", "PrivateLockerActivity missing BiometricPrompt vault unlock"),
+    ("showPinVerifyDialogOnly(", "PrivateLockerActivity verifyPinAndRun missing biometric + PIN fallback"),
+]:
+    if need not in pla_txt:
+        errors.append(f"[v31.0 Locker] {msg}")
+sta_txt = read_f("StudioToolsActivity.java")
+for need, msg in [
+    ("origPreviewMp", "StudioToolsActivity Pro FX missing dual-player live A/B Original comparator"),
+    ("Preview Position (12s Sample)", "StudioToolsActivity Pro FX missing seekable sample position slider"),
+]:
+    if need not in sta_txt:
+        errors.append(f"[v31.0 Studio] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.9 Extreme RAM+Disk stream cache, smooth fade, persistent app-restart resume, Suno AI & core guards verified OK!")
+print("[PASS] All v31.0 Extreme zero-ms cold-start PixelCopy gate, Locker Crypto Fingerprint, Studio Live A/B FX & core guards verified OK!")

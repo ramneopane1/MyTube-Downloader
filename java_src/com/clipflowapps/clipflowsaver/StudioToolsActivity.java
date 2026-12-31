@@ -3326,7 +3326,13 @@ private void runTrimPro(final File src, final String dispName, final long startM
         final boolean[] optMaster = new boolean[]{true};
         final boolean[] previewing = new boolean[]{false};
         final boolean[] renderingPreview = new boolean[]{false};
+        final boolean[] abOriginal = new boolean[]{false};
+        final float[] activePreviewSpd = new float[]{1.0f};
+        final int[] previewTickSeq = new int[]{0};
+        final long maxPreviewStartSec = Math.max(0L, (durMs - 12000L) / 1000L);
+        final long[] previewStartSec = new long[]{maxPreviewStartSec >= 6L ? Math.min(maxPreviewStartSec, durMs / 4000L) : 0L};
         final MediaPlayer[] previewMp = new MediaPlayer[1];
+        final MediaPlayer[] origPreviewMp = new MediaPlayer[1];
         final File[] previewFile = new File[1];
 
         final Dialog dlg = new Dialog(this);
@@ -3492,28 +3498,111 @@ private void runTrimPro(final File src, final String dispName, final long startM
         sclp.setMargins(0, 0, 0, dp(10));
         root.addView(sliderCard, sclp);
 
+        LinearLayout prevCard = new LinearLayout(this);
+        prevCard.setOrientation(LinearLayout.VERTICAL);
+        prevCard.setPadding(dp(11), dp(9), dp(11), dp(10));
+        GradientDrawable pcBg = new GradientDrawable();
+        pcBg.setColor(cardCol); pcBg.setCornerRadius(dp(12)); pcBg.setStroke(dp(1), borderCol);
+        prevCard.setBackground(pcBg);
+
+        final TextView prevPosValTv = new TextView(this);
+        if (maxPreviewStartSec >= 4L) {
+            LinearLayout posHead = new LinearLayout(this);
+            posHead.setOrientation(LinearLayout.HORIZONTAL);
+            TextView posLbl = new TextView(this);
+            posLbl.setText("Preview Position (12s Sample)");
+            posLbl.setTextColor(priCol); posLbl.setTextSize(11.5f); posLbl.setTypeface(null, android.graphics.Typeface.BOLD);
+            posHead.addView(posLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            prevPosValTv.setText(fmtTimePro(previewStartSec[0] * 1000L));
+            prevPosValTv.setTextColor(accCol); prevPosValTv.setTextSize(11.5f); prevPosValTv.setTypeface(null, android.graphics.Typeface.BOLD);
+            posHead.addView(prevPosValTv);
+            prevCard.addView(posHead);
+
+            int initStep = (int) Math.max(0L, Math.min(20L, Math.round((previewStartSec[0] * 20.0) / Math.max(1L, maxPreviewStartSec))));
+            final ProSlimSliderView posSeek = new ProSlimSliderView(this, 20, initStep, 0);
+            posSeek.setListener(new ProSlimSliderView.Listener() {
+                @Override public void onChanged(int p, boolean fromUser) {
+                    if (fromUser) {
+                        previewStartSec[0] = Math.max(0L, Math.min(maxPreviewStartSec, Math.round((p * (double) maxPreviewStartSec) / 20.0)));
+                        prevPosValTv.setText(fmtTimePro(previewStartSec[0] * 1000L));
+                    }
+                }
+                @Override public void onStartDrag() {}
+            });
+            prevCard.addView(posSeek, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
+        }
+
         final TextView previewStatusTv = new TextView(this);
-        previewStatusTv.setText("Live Preview: 10s FX sample render karke sun sakte hain");
+        previewStatusTv.setText("Live A/B Preview: 12s Hi-Fi FX aur Original side-by-side compare karein");
         previewStatusTv.setTextColor(secCol);
         previewStatusTv.setTextSize(11);
         previewStatusTv.setGravity(Gravity.CENTER);
-        previewStatusTv.setPadding(0, 0, 0, dp(6));
-        root.addView(previewStatusTv);
+        previewStatusTv.setPadding(0, dp(2), 0, dp(7));
+        prevCard.addView(previewStatusTv);
 
-        final Button previewBtn = makeBtn("▶ 10s Live FX Preview Suno", "#00897B");
-        previewBtn.setTextSize(12.5f);
-        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
-        pblp.setMargins(0, 0, 0, dp(10));
-        root.addView(previewBtn, pblp);
+        LinearLayout prevBtnRow = new LinearLayout(this);
+        prevBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        final Button previewBtn = makeBtn("▶ 12s Live FX Preview", "#00897B");
+        previewBtn.setTextSize(12.2f);
+        prevBtnRow.addView(previewBtn, new LinearLayout.LayoutParams(0, dp(40), 1.35f));
+
+        final Button abBtn = makeBtn("A/B: FX ON", "#1565C0");
+        abBtn.setTextSize(11.8f);
+        abBtn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(0, dp(40), 0.95f);
+        ablp.setMargins(dp(6), 0, 0, 0);
+        prevBtnRow.addView(abBtn, ablp);
+        prevCard.addView(prevBtnRow);
+
+        LinearLayout.LayoutParams pclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pclp.setMargins(0, 0, 0, dp(10));
+        root.addView(prevCard, pclp);
 
         final Runnable stopPreview = () -> {
             previewing[0] = false;
+            abOriginal[0] = false;
+            previewTickSeq[0]++;
             if (previewMp[0] != null) {
                 try { previewMp[0].stop(); previewMp[0].release(); } catch (Throwable ignored) {}
                 previewMp[0] = null;
             }
-            if (!renderingPreview[0]) previewBtn.setText("▶ 10s Live FX Preview Suno");
+            if (origPreviewMp[0] != null) {
+                try { origPreviewMp[0].stop(); origPreviewMp[0].release(); } catch (Throwable ignored) {}
+                origPreviewMp[0] = null;
+            }
+            abBtn.setVisibility(View.GONE);
+            if (!renderingPreview[0]) previewBtn.setText("▶ 12s Live FX Preview");
         };
+
+        abBtn.setOnClickListener(v -> {
+            if (!previewing[0] || previewMp[0] == null) return;
+            if (origPreviewMp[0] == null) {
+                Toast.makeText(this, "Original compare track load nahi ho paya", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            abOriginal[0] = !abOriginal[0];
+            try {
+                if (abOriginal[0]) {
+                    int fxPos = Math.max(0, previewMp[0].getCurrentPosition());
+                    int targetOrig = (int) Math.min(Math.max(0L, durMs - 600L), previewStartSec[0] * 1000L + Math.round(fxPos * activePreviewSpd[0]));
+                    origPreviewMp[0].seekTo(targetOrig);
+                    previewMp[0].setVolume(0f, 0f);
+                    origPreviewMp[0].setVolume(1f, 1f);
+                    if (!origPreviewMp[0].isPlaying()) origPreviewMp[0].start();
+                    abBtn.setText("A/B: Original");
+                    GradientDrawable gd = new GradientDrawable(); gd.setColor(Color.parseColor("#E65100")); gd.setCornerRadius(dp(10));
+                    abBtn.setBackground(gd);
+                } else {
+                    origPreviewMp[0].setVolume(0f, 0f);
+                    previewMp[0].setVolume(1f, 1f);
+                    if (!previewMp[0].isPlaying()) previewMp[0].start();
+                    abBtn.setText("A/B: FX ON");
+                    GradientDrawable gd = new GradientDrawable(); gd.setColor(Color.parseColor("#1565C0")); gd.setCornerRadius(dp(10));
+                    abBtn.setBackground(gd);
+                }
+            } catch (Throwable ignored) {}
+        });
 
         final Runnable refreshUi = () -> {
             for (int i = 0; i < presetKeys.length; i++) {
@@ -3614,27 +3703,27 @@ private void runTrimPro(final File src, final String dispName, final long startM
                 return;
             }
             renderingPreview[0] = true;
-            previewBtn.setText("⏳ 10s Sample Render Ho Raha Hai...");
-            previewStatusTv.setText("FFmpeg Hi-Fi DSP apply kar raha hai...");
+            previewBtn.setText("⏳ 12s Sample Render...");
+            previewStatusTv.setText("FFmpeg Hi-Fi DSP apply kar raha hai (" + fmtTimePro(previewStartSec[0] * 1000L) + ")...");
 
             final String pKey = curPreset[0];
             final int pSemi = pitchSemi[0];
             final float spd = speedPct[0] / 100.0f;
             final boolean fBass = optBass[0], fRev = optReverb[0], f8d = opt8d[0], fMast = optMaster[0];
-            final long startSec = durMs > 28000L ? (durMs / 4000L) : 0L;
+            final long startSec = previewStartSec[0];
 
             worker.execute(() -> {
                 File outTmp = new File(getCacheDir(), "mt_fx_prev_" + System.currentTimeMillis() + ".m4a");
                 String af = buildProFxFilterChain(sampleRate, pKey, pSemi, spd, fBass, fRev, f8d, fMast, false);
                 List<String> args = new ArrayList<>();
-                Collections.addAll(args, "-ss", String.valueOf(startSec), "-t", "10", "-i", src.getAbsolutePath(), "-vn");
+                Collections.addAll(args, "-ss", String.valueOf(startSec), "-t", "12", "-i", src.getAbsolutePath(), "-vn");
                 if (!af.isEmpty()) Collections.addAll(args, "-af", af);
                 Collections.addAll(args, "-c:a", "aac", "-b:a", "192k", outTmp.getAbsolutePath());
                 boolean ok = runFfmpeg(args) && outTmp.exists() && outTmp.length() > 512;
                 if (!ok) {
                     String afSafe = buildProFxFilterChain(sampleRate, pKey, pSemi, spd, fBass, fRev, f8d, fMast, true);
                     List<String> fb = new ArrayList<>();
-                    Collections.addAll(fb, "-ss", String.valueOf(startSec), "-t", "10", "-i", src.getAbsolutePath(), "-vn");
+                    Collections.addAll(fb, "-ss", String.valueOf(startSec), "-t", "12", "-i", src.getAbsolutePath(), "-vn");
                     if (!afSafe.isEmpty()) Collections.addAll(fb, "-af", afSafe);
                     Collections.addAll(fb, "-c:a", "aac", "-b:a", "192k", outTmp.getAbsolutePath());
                     ok = runFfmpeg(fb) && outTmp.exists() && outTmp.length() > 512;
@@ -3648,7 +3737,7 @@ private void runTrimPro(final File src, final String dispName, final long startM
                         return;
                     }
                     if (!fOk) {
-                        previewBtn.setText("▶ 10s Live FX Preview Suno");
+                        previewBtn.setText("▶ 12s Live FX Preview");
                         previewStatusTv.setText("Preview error: " + (fErr.isEmpty() ? "Audio track nahi mila" : fErr));
                         try { if (outTmp.exists()) outTmp.delete(); } catch (Throwable ignored) {}
                         return;
@@ -3662,13 +3751,52 @@ private void runTrimPro(final File src, final String dispName, final long startM
                         mp.setDataSource(outTmp.getAbsolutePath());
                         mp.setLooping(true);
                         mp.prepare();
+                        mp.setVolume(1f, 1f);
                         mp.start();
                         previewMp[0] = mp;
+                        activePreviewSpd[0] = spd;
+                        abOriginal[0] = false;
+
+                        try {
+                            MediaPlayer omp = new MediaPlayer();
+                            omp.setDataSource(src.getAbsolutePath());
+                            omp.setLooping(true);
+                            omp.prepare();
+                            omp.seekTo((int) (startSec * 1000L));
+                            omp.setVolume(0f, 0f);
+                            omp.start();
+                            origPreviewMp[0] = omp;
+                            abBtn.setText("A/B: FX ON");
+                            GradientDrawable gd = new GradientDrawable(); gd.setColor(Color.parseColor("#1565C0")); gd.setCornerRadius(dp(10));
+                            abBtn.setBackground(gd);
+                            abBtn.setVisibility(View.VISIBLE);
+                        } catch (Throwable ignored) {
+                            origPreviewMp[0] = null;
+                            abBtn.setVisibility(View.GONE);
+                        }
+
                         previewing[0] = true;
-                        previewBtn.setText("⏹ Stop Live Preview");
-                        previewStatusTv.setText("♪ Playing 10s Hi-Fi FX Preview (from " + fmtTimePro(startSec * 1000L) + ")");
+                        previewBtn.setText("⏹ Stop Preview");
+                        final int myTick = ++previewTickSeq[0];
+                        final int fxDur = Math.max(1000, mp.getDuration());
+                        final Runnable[] tickRef = new Runnable[1];
+                        tickRef[0] = () -> {
+                            if (previewTickSeq[0] != myTick || !previewing[0] || previewMp[0] == null || !dlg.isShowing()) return;
+                            try {
+                                int cp = Math.max(0, previewMp[0].getCurrentPosition());
+                                if (abOriginal[0] && origPreviewMp[0] != null) {
+                                    int op = origPreviewMp[0].getCurrentPosition();
+                                    if (op >= (int) ((startSec + 12L) * 1000L)) origPreviewMp[0].seekTo((int) (startSec * 1000L));
+                                    previewStatusTv.setText("🎵 ORIGINAL · " + fmtTimePro(Math.max(0L, op - startSec * 1000L)) + " / 00:12 (from " + fmtTimePro(startSec * 1000L) + ")");
+                                } else {
+                                    previewStatusTv.setText("🎧 FX ON · " + fmtTimePro(cp) + " / " + fmtTimePro(fxDur) + " (from " + fmtTimePro(startSec * 1000L) + ")");
+                                }
+                            } catch (Throwable ignored) {}
+                            mainHandler.postDelayed(tickRef[0], 220L);
+                        };
+                        mainHandler.post(tickRef[0]);
                     } catch (Throwable t) {
-                        previewBtn.setText("▶ 10s Live FX Preview Suno");
+                        stopPreview.run();
                         previewStatusTv.setText("Preview play nahi ho paya");
                     }
                 });
