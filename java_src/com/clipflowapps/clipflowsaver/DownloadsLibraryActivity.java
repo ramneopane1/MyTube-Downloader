@@ -487,6 +487,7 @@ public class DownloadsLibraryActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        updateTabColors();
         if (listLayout != null) scanAndRender();
         if (TAB_DOWNLOADING.equals(currentTab) && !inBinMode) startLiveDlTicker();
     }
@@ -632,10 +633,13 @@ public class DownloadsLibraryActivity extends Activity {
                 Toast.makeText(this, okCnt + " file(s) restore ho gayi!", Toast.LENGTH_SHORT).show();
                 scanAndRender();
             } else if (actIdx == 4) {
-                new AlertDialog.Builder(this)
-                    .setTitle("Delete " + sel.size() + " file(s) forever?")
-                    .setMessage("Yeh selected files Recycle Bin se hamesha ke liye delete ho jayengi.")
-                    .setPositiveButton("Delete Forever", (d, w) -> {
+                ModernDialogSheet.showConfirm(
+                    this,
+                    "Delete " + sel.size() + " file(s) forever?",
+                    "Yeh selected files Recycle Bin se hamesha ke liye delete ho jayengi.",
+                    "Delete Forever",
+                    true,
+                    () -> {
                         int del = 0;
                         SharedPreferences.Editor ed = getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit();
                         for (MediaItem it : sel) {
@@ -648,9 +652,8 @@ public class DownloadsLibraryActivity extends Activity {
                         exitSelectionMode();
                         Toast.makeText(this, del + " file(s) permanently delete ho gayi!", Toast.LENGTH_SHORT).show();
                         scanAndRender();
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+                    }
+                );
             }
             return;
         }
@@ -697,15 +700,15 @@ public class DownloadsLibraryActivity extends Activity {
                 exitSelectionMode();
                 renameItem(one);
             } else {
-                final EditText et = new EditText(this);
-                et.setHint("Batch prefix dalein (jaise Trip_)");
-                et.setInputType(InputType.TYPE_CLASS_TEXT);
-                et.setPadding(dp(16), dp(12), dp(16), dp(12));
-                new AlertDialog.Builder(this)
-                    .setTitle("Batch Rename (" + sel.size() + " files)")
-                    .setView(et)
-                    .setPositiveButton("Rename All", (d, w) -> {
-                        String pref = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
+                ModernDialogSheet.showInput(
+                    this,
+                    "Batch Rename (" + sel.size() + " files)",
+                    "Sabhi selected files ko ek common prefix se rename karein",
+                    "",
+                    "Batch prefix dalein (jaise Trip_)",
+                    "Rename All",
+                    rawText -> {
+                        String pref = rawText.trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
                         if (pref.isEmpty()) return;
                         int okCnt = 0;
                         int idx = 1;
@@ -723,9 +726,8 @@ public class DownloadsLibraryActivity extends Activity {
                         exitSelectionMode();
                         Toast.makeText(this, okCnt + " file(s) rename ho gayi!", Toast.LENGTH_SHORT).show();
                         scanAndRender();
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+                    }
+                );
             }
         } else if (actIdx == 2) {
             // Move selected to Private Locker
@@ -743,9 +745,13 @@ public class DownloadsLibraryActivity extends Activity {
             });
         } else if (actIdx == 3) {
             // Move selected to Recycle Bin
-            new AlertDialog.Builder(this)
-                .setTitle(sel.size() + " file(s) Recycle Bin mein bhejein?")
-                .setPositiveButton("Move to Bin", (d, w) -> {
+            ModernDialogSheet.showConfirm(
+                this,
+                sel.size() + " file(s) Recycle Bin mein bhejein?",
+                "Aap inhe Recycle Bin se kabhi bhi wapis Restore kar sakte hain.",
+                "Move to Bin",
+                false,
+                () -> {
                     File bin = getBinDir();
                     SharedPreferences.Editor ed = getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit();
                     int moved = 0;
@@ -773,15 +779,17 @@ public class DownloadsLibraryActivity extends Activity {
                     exitSelectionMode();
                     Toast.makeText(this, moved + " file(s) Recycle Bin mein move ho gayi!", Toast.LENGTH_SHORT).show();
                     scanAndRender();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                }
+            );
         } else if (actIdx == 4) {
             // Permanent Delete selected
-            new AlertDialog.Builder(this)
-                .setTitle("Permanent Delete " + sel.size() + " file(s)?")
-                .setMessage("Yeh selected files Gallery, VLC aur My Downloads sab jagah se hamesha ke liye delete ho jayengi.")
-                .setPositiveButton("Delete Forever", (d, w) -> {
+            ModernDialogSheet.showConfirm(
+                this,
+                "Permanent Delete " + sel.size() + " file(s)?",
+                "Yeh selected files Gallery, VLC aur My Downloads sab jagah se hamesha ke liye delete ho jayengi.",
+                "Delete Forever",
+                true,
+                () -> {
                     List<File> toDel = new ArrayList<>(sel.size());
                     for (MediaItem it : sel) toDel.add(it.file);
                     exitSelectionMode();
@@ -789,9 +797,8 @@ public class DownloadsLibraryActivity extends Activity {
                     if (r.awaitingSystemConfirm) return;
                     Toast.makeText(this, r.deletedCount + " file(s) sab jagah se delete ho gayi!", Toast.LENGTH_SHORT).show();
                     scanAndRender();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                }
+            );
         }
     }
 
@@ -863,12 +870,29 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private void updateTabColors() {
-        if (btnDownloading != null) setBtnColor(btnDownloading, TAB_DOWNLOADING.equals(currentTab) ? ThemeSyncManager.getAccentHex(this) : "#1C2331");
-        setBtnColor(btnAll, TAB_ALL.equals(currentTab) ? "#1976D2" : "#1C2331");
-        setBtnColor(btnVid, TAB_VIDEO.equals(currentTab) ? "#1976D2" : "#1C2331");
-        setBtnColor(btnAud, TAB_AUDIO.equals(currentTab) ? "#2E7D32" : "#1C2331");
-        setBtnColor(btnPho, TAB_PHOTO.equals(currentTab) ? "#7B1FA2" : "#1C2331");
-        setBtnColor(btnPdf, TAB_PDF.equals(currentTab) ? "#C62828" : "#1C2331");
+        boolean light = ThemeSyncManager.isLight(this);
+        int acc = ThemeSyncManager.getAccentColor(this);
+        int inactiveBg = light ? Color.parseColor("#FFFFFF") : Color.parseColor("#161B26");
+        int inactiveBrd = light ? Color.parseColor("#CBD5E1") : Color.parseColor("#2A3548");
+        int inactiveTxt = light ? Color.parseColor("#0F172A") : Color.parseColor("#CBD5E1");
+        Button[] btns = new Button[]{btnDownloading, btnAll, btnVid, btnAud, btnPho, btnPdf};
+        String[] keys = new String[]{TAB_DOWNLOADING, TAB_ALL, TAB_VIDEO, TAB_AUDIO, TAB_PHOTO, TAB_PDF};
+        for (int i = 0; i < btns.length; i++) {
+            Button b = btns[i];
+            if (b == null) continue;
+            boolean active = keys[i].equals(currentTab);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setCornerRadius(dp(11));
+            if (active) {
+                gd.setColor(acc);
+                b.setTextColor(Color.WHITE);
+            } else {
+                gd.setColor(inactiveBg);
+                gd.setStroke(dp(1), inactiveBrd);
+                b.setTextColor(inactiveTxt);
+            }
+            b.setBackground(gd);
+        }
     }
 
     private String[] classifyName(String name) {
@@ -1679,10 +1703,13 @@ public class DownloadsLibraryActivity extends Activity {
     }
 
     private void confirmPermanentDeleteBinItem(final MediaItem it) {
-        new AlertDialog.Builder(this)
-            .setTitle("Permanent Delete?")
-            .setMessage(it.name + "\n\nYeh file hamesha ke liye delete ho jayegi.")
-            .setPositiveButton("Delete Forever", (d, w) -> {
+        ModernDialogSheet.showConfirm(
+            this,
+            "Permanent Delete?",
+            it.name + "\n\nYeh file hamesha ke liye delete ho jayegi.",
+            "Delete Forever",
+            true,
+            () -> {
                 if (it.file.delete()) {
                     getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit().remove(it.file.getName()).apply();
                     Toast.makeText(this, "Permanently deleted!", Toast.LENGTH_SHORT).show();
@@ -1690,9 +1717,8 @@ public class DownloadsLibraryActivity extends Activity {
                 } else {
                     Toast.makeText(this, "Delete nahi ho paya", Toast.LENGTH_SHORT).show();
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     private void confirmEmptyBin() {
@@ -1700,10 +1726,13 @@ public class DownloadsLibraryActivity extends Activity {
             Toast.makeText(this, "Recycle Bin pehle se khali hai", Toast.LENGTH_SHORT).show();
             return;
         }
-        new AlertDialog.Builder(this)
-            .setTitle("Empty Recycle Bin?")
-            .setMessage("Sabhi " + binItems.size() + " files hamesha ke liye delete ho jayengi.")
-            .setPositiveButton("Empty All", (d, w) -> {
+        ModernDialogSheet.showConfirm(
+            this,
+            "Empty Recycle Bin?",
+            "Sabhi " + binItems.size() + " files hamesha ke liye delete ho jayengi.",
+            "Empty All",
+            true,
+            () -> {
                 File bin = getBinDir();
                 File[] list = bin.listFiles();
                 if (list != null) {
@@ -1716,9 +1745,8 @@ public class DownloadsLibraryActivity extends Activity {
                 getSharedPreferences(PREF_BIN, MODE_PRIVATE).edit().clear().apply();
                 Toast.makeText(this, "Recycle Bin khali ho gaya!", Toast.LENGTH_SHORT).show();
                 scanAndRender();
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     private void showVideoPlayer(final MediaItem it) {
@@ -1846,17 +1874,15 @@ public class DownloadsLibraryActivity extends Activity {
         int dot = oldName.lastIndexOf('.');
         final String base = dot > 0 ? oldName.substring(0, dot) : oldName;
         final String ext = dot > 0 ? oldName.substring(dot) : "";
-
-        final EditText et = new EditText(this);
-        et.setText(base);
-        et.setInputType(InputType.TYPE_CLASS_TEXT);
-        et.setPadding(dp(16), dp(12), dp(16), dp(12));
-
-        new AlertDialog.Builder(this)
-            .setTitle("Rename File")
-            .setView(et)
-            .setPositiveButton("Save", (d, w) -> {
-                String clean = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_\\- .]", "");
+        ModernDialogSheet.showInput(
+            this,
+            "Rename File",
+            (ext.isEmpty() ? "" : ("Extension " + ext + " safe rahega")),
+            base,
+            "Naya file naam likhein",
+            "Save",
+            rawText -> {
+                String clean = rawText.trim().replaceAll("[^a-zA-Z0-9_\\- .]", "");
                 if (clean.isEmpty()) return;
                 File target = new File(it.file.getParentFile(), clean + ext);
                 if (target.exists()) {
@@ -1870,17 +1896,21 @@ public class DownloadsLibraryActivity extends Activity {
                 } else {
                     Toast.makeText(this, "Rename nahi ho paya", Toast.LENGTH_SHORT).show();
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     private void confirmDelete(final MediaItem it) {
-        new AlertDialog.Builder(this)
-            .setTitle("Recycle Bin mein bhejein?")
-            .setMessage(it.name + "\n\nRecycle Bin se aap ise kabhi bhi wapis Restore kar sakte hain.")
-            .setPositiveButton("Recycle Bin", (d, w) -> moveToRecycleBin(it))
-            .setNeutralButton("Permanent Delete", (d, w) -> {
+        ModernDialogSheet.showConfirm3(
+            this,
+            "Recycle Bin mein bhejein?",
+            it.name + "\n\nRecycle Bin se aap ise kabhi bhi wapis Restore kar sakte hain.",
+            "Move to Recycle Bin",
+            false,
+            () -> moveToRecycleBin(it),
+            "Permanent Delete",
+            true,
+            () -> {
                 MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(
                     this, Collections.singletonList(it.file), REQ_DL_MULTI_DEL
                 );
@@ -1891,17 +1921,19 @@ public class DownloadsLibraryActivity extends Activity {
                 } else {
                     Toast.makeText(this, "Delete nahi ho paya", Toast.LENGTH_SHORT).show();
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     private void confirmPermanentDeleteItemV91(final MediaItem it) {
         if (it == null || it.file == null) return;
-        new android.app.AlertDialog.Builder(this)
-            .setTitle("Permanent Delete?")
-            .setMessage("Kya aap \"" + it.name + "\" ko hamesha ke liye delete karna chahte hain?\n\nYeh Gallery, VLC aur My Downloads sab jagah se delete ho jayega.")
-            .setPositiveButton("Confirm Delete", (d, w) -> {
+        ModernDialogSheet.showConfirm(
+            this,
+            "Permanent Delete?",
+            "Kya aap \"" + it.name + "\" ko hamesha ke liye delete karna chahte hain?\n\nYeh Gallery, VLC aur My Downloads sab jagah se delete ho jayega.",
+            "Confirm Delete",
+            true,
+            () -> {
                 MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(
                     this, Collections.singletonList(it.file), REQ_DL_MULTI_DEL
                 );
@@ -1912,9 +1944,8 @@ public class DownloadsLibraryActivity extends Activity {
                 } else {
                     android.widget.Toast.makeText(this, "File delete nahi ho payi", android.widget.Toast.LENGTH_SHORT).show();
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
 

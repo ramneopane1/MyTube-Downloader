@@ -418,8 +418,24 @@ for need, msg in [
     if need not in sta_txt:
         errors.append(f"[v31.0 Studio] {msg}")
 
+# === v31.1 EXTREME: FLAGSHIP MODERN DIALOG SHEET + LIGHT TAB CONTRAST + CI SECURITY SCANNER ===
+mds_path = os.path.join(REPO, "java_src/com/clipflowapps/clipflowsaver/ModernDialogSheet.java")
+if not os.path.exists(mds_path) or "showInput(" not in open(mds_path, encoding="utf-8").read():
+    errors.append("[v31.1 UI] ModernDialogSheet.java missing or incomplete")
+dla_v311 = read_f("DownloadsLibraryActivity.java")
+if "AlertDialog.Builder" in dla_v311:
+    errors.append("[v31.1 Downloads] Legacy AlertDialog.Builder still present in DownloadsLibraryActivity.java")
+if "ModernDialogSheet.showInput(" not in dla_v311:
+    errors.append("[v31.1 Downloads] DownloadsLibraryActivity missing ModernDialogSheet.showInput")
+if "Color.parseColor(\"#FFFFFF\") : Color.parseColor(\"#161B26\")" not in dla_v311:
+    errors.append("[v31.1 Downloads] Light-mode filter tab contrast fix missing in updateTabColors()")
+vsec_p = os.path.join(REPO, "scripts/verify_security_scan.py")
+byml_txt = open(os.path.join(REPO, ".github/workflows/build.yml"), encoding="utf-8").read()
+if not os.path.exists(vsec_p) or "verify_security_scan.py" not in byml_txt:
+    errors.append("[v31.1 Security] scripts/verify_security_scan.py missing or not wired into build.yml")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v31.0 Extreme zero-ms cold-start PixelCopy gate, Locker Crypto Fingerprint, Studio Live A/B FX & core guards verified OK!")
+print("[PASS] All v31.1 Extreme ModernDialogSheet, Light tab contrast, CI Security Scanner & core guards verified OK!")

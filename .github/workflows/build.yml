@@ -28,6 +28,7 @@ jobs:
         run: |
           python3 scripts/verify_app_safety.py
           python3 scripts/verify_core_guards.py
+          python3 scripts/verify_security_scan.py
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -234,7 +235,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v31.0.apk"
+          OUT_APK="bin/MyTube_v31.1.apk"
           "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
           echo "$VERIFY_OUT"
@@ -268,7 +269,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v31.0"
+          TAG="v31.1"
           REL_APK="bin/MyTube_${TAG}.apk"
           REL_SHA="${REL_APK}.sha256"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
