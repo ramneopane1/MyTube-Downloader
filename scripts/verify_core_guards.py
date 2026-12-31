@@ -379,8 +379,27 @@ dla_txt = read_f("DownloadsLibraryActivity.java")
 if "ActionBottomSheet.show(" not in dla_txt:
     errors.append("[v30.8 Downloads] DownloadsLibraryActivity missing flagship ActionBottomSheet")
 
+# === v30.9 EXTREME: DUAL-TIER RAM+DISK STREAM CACHE + SMOOTH FADE + PERSISTENT DISK RESUME + SUNO AI ===
+sdc_path = os.path.join(REPO, "java_src/com/clipflowapps/clipflowsaver/StreamDiskCache.java")
+if not os.path.exists(sdc_path):
+    errors.append("[v30.9 Cache] StreamDiskCache.java missing")
+else:
+    sdc_txt = open(sdc_path, encoding="utf-8").read()
+    for need, msg in [("RAM_BLOCKS", "missing 16MB RAM LruCache"), ("prefetchBlockAsync(", "missing 2-thread lookahead"), ("clearRamCache()", "missing low-RAM eviction")]:
+        if need not in sdc_txt: errors.append(f"[v30.9 Cache] {msg}")
+fmp_txt = read_f("FastMediaPlayer.java")
+for need, msg in [("StreamDiskCache.openBlockSlice(", "missing RAM+Disk hit"), ("StreamDiskCache.prefetchBlockAsync(", "missing lookahead"), ("startSmoothAudioFadeIn(", "missing smooth audio fade"), ("setBackBuffer(45000, true)", "missing 45s back-buffer")]:
+    if need not in fmp_txt: errors.append(f"[v30.9 FastMediaPlayer] {msg}")
+if "fetchAndCacheFormatsSync(nextVid)" not in read_f("ProAudioPlayer.java"):
+    errors.append("[v30.9 ProAudioPlayer] missing next-track format cache prewarm")
+if "v27.0" in read_f("YMusicOnlineActivity.java"):
+    errors.append("[v30.9 YMusicOnlineActivity] stale v27.0 drawer label still present")
+_mp_v309 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+for need, msg in [("def _extract_suno_direct_v309(", "missing Suno AI resolver"), ("_save_chunk_meta_v309(", "missing persistent .mtpart chunk resume"), ("_auto_resume_interrupted_jobs_v309", "missing app-restart interrupted auto-resume")]:
+    if need not in _mp_v309: errors.append(f"[v30.9 main.py] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v30.8 flagship ShareOverlay, parallel HD/4K, sub-chunk byte resume, ActionBottomSheet & core guards verified OK!")
+print("[PASS] All v30.9 Extreme RAM+Disk stream cache, smooth fade, persistent app-restart resume, Suno AI & core guards verified OK!")

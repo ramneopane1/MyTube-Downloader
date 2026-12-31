@@ -309,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "30.8";
+            String curVer = "30.9";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -539,16 +539,16 @@ public class ProAudioPlayer {
         final int port = getYtmBridgePort();
         if (port <= 0 || queue.isEmpty()) return;
         final String curVid = (idx >= 0 && idx < queue.size() && isOnlineFile(queue.get(idx))) ? extractOnlineVid(queue.get(idx)) : "";
+        int nxtPos = idx + 1;
+        if (nxtPos >= queue.size() && repeatMode == 1 && !queue.isEmpty()) nxtPos = 0;
+        final String nextVid = (nxtPos >= 0 && nxtPos < queue.size() && nxtPos != idx && isOnlineFile(queue.get(nxtPos))) ? extractOnlineVid(queue.get(nxtPos)) : "";
         final StringBuilder sb = new StringBuilder();
         for (int k = idx; k <= idx + 2 && k < queue.size(); k++) {
             if (k < 0) continue;
             File qf = queue.get(k);
             if (isOnlineFile(qf)) {
                 String v = extractOnlineVid(qf);
-                if (v.length() == 11) {
-                    if (sb.length() > 0) sb.append(",");
-                    sb.append(v);
-                }
+                if (v.length() == 11) { if (sb.length() > 0) sb.append(","); sb.append(v); }
             }
         }
         STREAM_POOL.submit(() -> {
@@ -557,14 +557,13 @@ public class ProAudioPlayer {
                 HttpURLConnection c = null;
                 try {
                     c = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/prewarm?ids=" + sb.toString()).openConnection();
-                    ProAudioPlayer.attachBridgeToken(c);
-                    c.setConnectTimeout(3000);
-                    c.setReadTimeout(4000);
+                    ProAudioPlayer.attachBridgeToken(c); c.setConnectTimeout(3000); c.setReadTimeout(4000);
                     c.getResponseCode();
                 } catch (Throwable ignored) {
-                } finally {
-                    if (c != null) c.disconnect();
-                }
+                } finally { if (c != null) c.disconnect(); }
+            }
+            if (nextVid.length() == 11 && !nextVid.equals(curVid)) {
+                try { fetchAndCacheFormatsSync(nextVid); } catch (Throwable ignored) {}
             }
         });
     }

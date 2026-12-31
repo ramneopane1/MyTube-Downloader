@@ -4043,7 +4043,12 @@ public class YMusicOnlineActivity extends Activity {
         drawerPanel.addView(dBrand);
 
         TextView dSub = new TextView(this);
-        dSub.setText("Audio & Video Hub  ·  v27.0");
+        String _ymVer = "30.9";
+        try {
+            String _vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (_vn != null && !_vn.trim().isEmpty()) _ymVer = _vn.trim();
+        } catch (Throwable ignored) {}
+        dSub.setText("Audio & Video Hub  ·  v" + _ymVer);
         dSub.setTextColor(ORANGE);
         dSub.setTextSize(12.5f);
         LinearLayout.LayoutParams dslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

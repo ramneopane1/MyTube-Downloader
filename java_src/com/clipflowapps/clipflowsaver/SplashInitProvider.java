@@ -111,6 +111,7 @@ public class SplashInitProvider extends ContentProvider {
                             try { DeviceAudioLibraryActivity.clearLockedCaches(); } catch (Throwable ignored) {}
                             try { YMusicOnlineActivity.clearThumbCaches(); } catch (Throwable ignored) {}
                             try { clearResumeSnapBitmap(); } catch (Throwable ignored) {}
+                            try { StreamDiskCache.clearRamCache(); } catch (Throwable ignored) {}
                             try { MyTubeLogger.log(appCtx, "PERF", "mem_trim", "evicted_caches_lvl_" + level, -1L); } catch (Throwable ignored) {}
                         }
                     }

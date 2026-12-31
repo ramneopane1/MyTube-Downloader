@@ -78,6 +78,27 @@ public class FastMediaPlayer {
     // [MYTUBE_HOOK:FMP_V159_STALL_WATCHDOG_FIELDS]
     public volatile boolean fastStallFailover = false;
     private final java.util.concurrent.atomic.AtomicInteger fmpBufSeq = new java.util.concurrent.atomic.AtomicInteger(0);
+    private final java.util.concurrent.atomic.AtomicInteger fmpFadeSeq = new java.util.concurrent.atomic.AtomicInteger(0);
+
+    private void startSmoothAudioFadeIn(final ExoPlayer targetExo, final int steps, final long stepMs) {
+        if (targetExo == null || videoMode) return;
+        final int seq = fmpFadeSeq.incrementAndGet(), totalSteps = Math.max(2, steps);
+        try {
+            float full = Math.max(0.05f, Math.min(1.0f, (volLeft + volRight) * 0.5f));
+            targetExo.setVolume(Math.min(0.08f, full * 0.15f));
+        } catch (Throwable ignored) {}
+        for (int i = 1; i <= totalSteps; i++) {
+            final int si = i;
+            mainHandler.postDelayed(() -> {
+                if (fmpFadeSeq.get() != seq || !useExo || exo == null || exo != targetExo || videoMode) return;
+                try {
+                    float full = Math.max(0.0f, Math.min(1.0f, (volLeft + volRight) * 0.5f));
+                    float t = (float) si / (float) totalSteps;
+                    targetExo.setVolume(full * (t * t * (3f - 2f * t)));
+                } catch (Throwable ignored) {}
+            }, si * stepMs);
+        }
+    }
 
     public void updatePendingStartPos(long ms) {
         long v = Math.max(0L, ms);
@@ -162,11 +183,13 @@ public class FastMediaPlayer {
     private ExoPlayer buildSharedExo(boolean forVideo) {
         DefaultLoadControl lc = forVideo
             ? new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15000, 50000, 150, 450)
+                .setBufferDurationsMs(15000, 55000, 150, 450)
+                .setBackBuffer(25000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             : new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(15000, 45000, 100, 300)
+                .setBufferDurationsMs(20000, 60000, 100, 300)
+                .setBackBuffer(45000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         ExoPlayer p = new ExoPlayer.Builder(appCtx)
@@ -215,6 +238,7 @@ public class FastMediaPlayer {
                         if (!exoPreparedFired) {
                             exoPreparedFired = true;
                             cachedPlaying = exo.getPlayWhenReady();
+                            if (!videoMode && cachedPlaying) startSmoothAudioFadeIn(exo, 8, 30L);
                             OnPreparedListener l = preparedListener;
                             if (l != null) l.onPrepared(FastMediaPlayer.this);
                         }
@@ -518,7 +542,7 @@ public class FastMediaPlayer {
                     .setConnectTimeoutMs(4000)
                     .setReadTimeoutMs(15000);
                 if (!extra.isEmpty()) hf.setDefaultRequestProperties(extra);
-                final androidx.media3.datasource.DataSource.Factory dsf = new YoutubeRangeDataSourceFactory(hf, ua, extra);
+                final androidx.media3.datasource.DataSource.Factory dsf = new YoutubeRangeDataSourceFactory(hf, ua, extra, appCtx);
 
                 MediaSource primary = new ProgressiveMediaSource.Factory(dsf).setLoadErrorHandlingPolicy(new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() { @Override public long getRetryDelayMsFor(androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo info) { String m = (info != null && info.exception != null && info.exception.getMessage() != null) ? info.exception.getMessage() : ""; if ((m.contains("HTTP 403") || m.contains("Response code: 403")) || m.contains("HTTP 404") || m.contains("HTTP 410")) return androidx.media3.common.C.TIME_UNSET; return super.getRetryDelayMsFor(info); } })
                     .createMediaSource(MediaItem.fromUri(pUri));
@@ -539,7 +563,7 @@ public class FastMediaPlayer {
                     exo.setMediaSource(finalSrc, true);
                 }
                 exo.setRepeatMode(looping ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
-                exo.setVolume((volLeft + volRight) * 0.5f);
+                exo.setVolume(isVid ? ((volLeft + volRight) * 0.5f) : Math.min(0.08f, ((volLeft + volRight) * 0.5f) * 0.15f));
                 if (Math.abs(curSpeed - 1.0f) > 0.005f || Math.abs(curPitch - 1.0f) > 0.005f
                     || Math.abs(appliedExoSpeed - 1.0f) > 0.005f || Math.abs(appliedExoPitch - 1.0f) > 0.005f) {
                     exo.setPlaybackParameters(new PlaybackParameters(curSpeed, curPitch));
@@ -559,6 +583,7 @@ public class FastMediaPlayer {
             cachedPlaying = true;
             runOnMain(() -> {
                 if (exo != null && !exo.getPlayWhenReady()) {
+                    if (!videoMode) startSmoothAudioFadeIn(exo, 4, 28L);
                     exo.play();
                 }
             });
@@ -569,6 +594,7 @@ public class FastMediaPlayer {
 
     public void pause() {
         fmpBufSeq.incrementAndGet();
+        fmpFadeSeq.incrementAndGet();
         if (useExo) {
             cachedPlaying = false;
             runOnMain(() -> {
@@ -592,6 +618,7 @@ public class FastMediaPlayer {
 
     public void reset() {
         fmpBufSeq.incrementAndGet();
+        fmpFadeSeq.incrementAndGet();
         fmpSeekSeq.incrementAndGet();
         fmpTransientRetries = 0;
         preparedListener = null;
@@ -792,20 +819,16 @@ public class FastMediaPlayer {
         private final androidx.media3.datasource.DataSource.Factory fallback;
         private final String userAgent;
         private final java.util.Map<String, String> extraHeaders;
+        private final android.content.Context appCtx;
 
-        YoutubeRangeDataSourceFactory(
-            androidx.media3.datasource.DataSource.Factory fallback,
-            String userAgent,
-            java.util.Map<String, String> extraHeaders
-        ) {
-            this.fallback = fallback;
-            this.userAgent = userAgent;
-            this.extraHeaders = extraHeaders;
+        YoutubeRangeDataSourceFactory(androidx.media3.datasource.DataSource.Factory fb, String ua, java.util.Map<String, String> eh) { this(fb, ua, eh, null); }
+        YoutubeRangeDataSourceFactory(androidx.media3.datasource.DataSource.Factory fb, String ua, java.util.Map<String, String> eh, android.content.Context ctx) {
+            this.fallback = fb; this.userAgent = ua; this.extraHeaders = eh;
+            this.appCtx = (ctx != null) ? ctx.getApplicationContext() : null;
         }
 
-        @Override
-        public androidx.media3.datasource.DataSource createDataSource() {
-            return new YoutubeRangeDataSource(fallback, userAgent, extraHeaders);
+        @Override public androidx.media3.datasource.DataSource createDataSource() {
+            return new YoutubeRangeDataSource(fallback, userAgent, extraHeaders, appCtx);
         }
     }
 
@@ -813,26 +836,21 @@ public class FastMediaPlayer {
         private final androidx.media3.datasource.DataSource.Factory fallbackFactory;
         private final String userAgent;
         private final java.util.Map<String, String> extraHeaders;
+        private final android.content.Context appCtx;
         private androidx.media3.datasource.TransferListener listener;
         private androidx.media3.datasource.DataSource delegate;
 
         private android.net.Uri uri;
+        private String cacheKey;
         private java.net.HttpURLConnection conn;
         private java.io.InputStream chunkIn;
-        private long curPos;
-        private long reqRem;
-        private long totalLen;
-        private boolean isFirstChunk;
-        private boolean fullStreamMode;
+        private java.io.ByteArrayOutputStream teeBuf;
+        private long teeBlockIdx = -1L, teeExpectedLen = -1L, curPos, reqRem, totalLen;
+        private boolean isFirstChunk, fullStreamMode;
 
-        YoutubeRangeDataSource(
-            androidx.media3.datasource.DataSource.Factory fallbackFactory,
-            String userAgent,
-            java.util.Map<String, String> extraHeaders
-        ) {
-            this.fallbackFactory = fallbackFactory;
-            this.userAgent = userAgent;
-            this.extraHeaders = extraHeaders;
+        YoutubeRangeDataSource(androidx.media3.datasource.DataSource.Factory fb, String ua, java.util.Map<String, String> eh, android.content.Context ctx) {
+            this.fallbackFactory = fb; this.userAgent = ua; this.extraHeaders = eh;
+            this.appCtx = (ctx != null) ? ctx.getApplicationContext() : null;
         }
 
         @Override
@@ -849,7 +867,7 @@ public class FastMediaPlayer {
             this.uri = dataSpec.uri;
             String host = (uri != null && uri.getHost() != null) ? uri.getHost().toLowerCase() : "";
             String rPath = (uri != null && uri.getPath() != null) ? uri.getPath() : "";
-            boolean isRangeTarget = host.contains("googlevideo.com") || (("127.0.0.1".equals(host) || "localhost".equals(host)) && rPath.startsWith("/proxy"));
+            boolean isRangeTarget = host.contains("googlevideo.com") || host.contains("suno.ai") || (("127.0.0.1".equals(host) || "localhost".equals(host)) && rPath.startsWith("/proxy"));
             if (!isRangeTarget) {
                 delegate = fallbackFactory.createDataSource();
                 if (listener != null) delegate.addTransferListener(listener);
@@ -857,7 +875,8 @@ public class FastMediaPlayer {
             }
             this.curPos = dataSpec.position;
             this.reqRem = dataSpec.length;
-            this.totalLen = -1L;
+            this.cacheKey = (appCtx != null) ? StreamDiskCache.computeStableKey(uri) : null;
+            this.totalLen = (cacheKey != null) ? StreamDiskCache.getKnownTotalLen(appCtx, cacheKey) : -1L;
             this.isFirstChunk = true;
             this.fullStreamMode = false;
 
@@ -884,9 +903,26 @@ public class FastMediaPlayer {
 
             // [MYTUBE_HOOK:FMP_CHUNK_SIZE]
             long chunkSize = (isFirstChunk && curPos == 0L) ? 262144L : 1048576L;
+            boolean wasFirst = isFirstChunk;
             isFirstChunk = false;
+            if (cacheKey != null && appCtx != null && totalLen > 0L) {
+                java.io.InputStream cachedIn = StreamDiskCache.openBlockSlice(appCtx, cacheKey, curPos, totalLen);
+                if (cachedIn != null) {
+                    this.chunkIn = cachedIn;
+                    long cb = curPos / StreamDiskCache.BLOCK_SIZE;
+                    StreamDiskCache.prefetchBlockAsync(appCtx, cacheKey, uri, userAgent, extraHeaders, cb + 1L, totalLen);
+                    StreamDiskCache.prefetchBlockAsync(appCtx, cacheKey, uri, userAgent, extraHeaders, cb + 2L, totalLen);
+                    return true;
+                }
+            }
+            long alignedEnd = -1L, blkIdxNow = curPos / StreamDiskCache.BLOCK_SIZE, blkStartNow = blkIdxNow * StreamDiskCache.BLOCK_SIZE;
+            boolean canTeeBlock = false;
+            if (cacheKey != null && appCtx != null && !(wasFirst && curPos == 0L)) {
+                alignedEnd = blkStartNow + StreamDiskCache.BLOCK_SIZE - 1L;
+                if ((reqRem <= 0L || (curPos + reqRem - 1L) >= alignedEnd) && curPos == blkStartNow) canTeeBlock = true;
+            }
             if (reqRem > 0L && reqRem < chunkSize) chunkSize = reqRem;
-            long endByte = curPos + chunkSize - 1L;
+            long endByte = (alignedEnd >= curPos) ? Math.min(curPos + chunkSize - 1L, alignedEnd) : (curPos + chunkSize - 1L);
             if (totalLen > 0L && endByte >= totalLen) endByte = totalLen - 1L;
             if (endByte < curPos) return false;
 
@@ -948,6 +984,17 @@ public class FastMediaPlayer {
             }
             this.conn = c;
             this.chunkIn = c.getInputStream();
+            if (cacheKey != null && appCtx != null && !fullStreamMode && StreamDiskCache.isCacheableLength(totalLen)) {
+                StreamDiskCache.saveTotalLen(appCtx, cacheKey, totalLen);
+                long expBlkLen = Math.min(StreamDiskCache.BLOCK_SIZE, totalLen - blkStartNow);
+                if (canTeeBlock && expBlkLen > 0L && (endByte - curPos + 1L) == expBlkLen) {
+                    this.teeBlockIdx = blkIdxNow; this.teeExpectedLen = expBlkLen;
+                    this.teeBuf = new java.io.ByteArrayOutputStream((int) expBlkLen);
+                }
+                long p1 = (wasFirst && curPos == 0L) ? 0L : (blkIdxNow + 1L);
+                StreamDiskCache.prefetchBlockAsync(appCtx, cacheKey, uri, userAgent, extraHeaders, p1, totalLen);
+                StreamDiskCache.prefetchBlockAsync(appCtx, cacheKey, uri, userAgent, extraHeaders, p1 + 1L, totalLen);
+            }
             return true;
         }
 
@@ -966,6 +1013,14 @@ public class FastMediaPlayer {
                 if (reqRem > 0L && toRead > reqRem) toRead = (int) reqRem;
                 int n = chunkIn.read(buffer, offset, toRead);
                 if (n > 0) {
+                    if (teeBuf != null) {
+                        teeBuf.write(buffer, offset, n);
+                        if (teeBuf.size() == (int) teeExpectedLen && cacheKey != null && appCtx != null) {
+                            byte[] doneB = teeBuf.toByteArray(); long doneI = teeBlockIdx;
+                            teeBuf = null; teeBlockIdx = -1L; teeExpectedLen = -1L;
+                            StreamDiskCache.writeBlockAtomic(appCtx, cacheKey, doneI, doneB, doneB.length, totalLen);
+                        }
+                    }
                     curPos += n;
                     if (reqRem > 0L) reqRem -= n;
                     return n;
@@ -990,6 +1045,7 @@ public class FastMediaPlayer {
         }
 
         private void closeChunk() {
+            teeBuf = null; teeBlockIdx = -1L; teeExpectedLen = -1L;
             if (chunkIn != null) {
                 try { chunkIn.close(); } catch (Throwable ignored) {}
                 chunkIn = null;

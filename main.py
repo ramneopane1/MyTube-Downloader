@@ -3644,6 +3644,121 @@ DIRECT_MEDIA_EXTS = (
     ".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf",
 )
 
+import hashlib as _hl_v309
+import shutil as _shutil_v309
+
+_MT_RESUME_PRUNE_AT_V309 = [0.0]
+
+def _mt_resume_cache_dir_v309(fallback_path=""):
+    for cand in ("/sdcard/Download/MyTube/.resume_cache", os.path.join(os.path.dirname(str(fallback_path or "")), ".mt_resume_cache")):
+        if not cand or cand == ".mt_resume_cache": continue
+        try:
+            os.makedirs(cand, exist_ok=True)
+            nm = os.path.join(cand, ".nomedia")
+            if not os.path.exists(nm):
+                try: open(nm, "wb").close()
+                except Exception: pass
+            return cand
+        except Exception: continue
+    return ""
+
+def _mt_prune_resume_cache_v309(rc_dir):
+    now = time.time()
+    if (not rc_dir) or (now - _MT_RESUME_PRUNE_AT_V309[0]) < 600.0: return
+    _MT_RESUME_PRUNE_AT_V309[0] = now
+    try:
+        cut = now - (72.0 * 3600.0)
+        for fn in os.listdir(rc_dir):
+            if fn.endswith((".mtpart", ".mtpart.json", ".tmp")):
+                fp = os.path.join(rc_dir, fn)
+                try:
+                    if os.path.getmtime(fp) < cut: os.remove(fp)
+                except Exception: pass
+    except Exception: pass
+
+def _is_suno_url_v309(url):
+    try:
+        from urllib.parse import urlparse
+        h = (urlparse(str(url or "").strip()).hostname or "").lower().strip(".")
+        return h in ("suno.com", "www.suno.com", "suno.ai", "www.suno.ai", "app.suno.ai") or h.endswith(".suno.com") or h.endswith(".suno.ai")
+    except Exception: return False
+
+def _extract_suno_direct_v309(url, custom_headers=None):
+    import html as _shtml
+    if not _is_suno_url_v309(url): return None
+    ua = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    hdrs = {"User-Agent": ua, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9"}
+    if custom_headers:
+        for _k, _v in dict(custom_headers).items():
+            if _k and _v: hdrs[_k] = str(_v)
+    ctx = _make_tls_ctx_v26()
+    final_url, html_s = str(url).strip(), ""
+    try:
+        with _ur_v26.urlopen(_ur_v26.Request(final_url, headers=hdrs), timeout=12, context=ctx) as pr:
+            final_url = str(pr.geturl() or final_url)
+            html_s = pr.read(655360).decode("utf-8", errors="ignore")
+    except Exception: pass
+
+    uuid_rx = re.compile(r"\b([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\b")
+    song_id = ""
+    m_u = uuid_rx.search(final_url)
+    if m_u: song_id = m_u.group(1).lower()
+    elif html_s:
+        for pat in (r"cdn[12]\.suno\.ai/([0-9a-fA-F-]{36})\.(?:mp3|mp4)", r"suno\.(?:com|ai)/song/([0-9a-fA-F-]{36})", r'"id"\s*:\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"'):
+            m2 = re.search(pat, html_s, re.I)
+            if m2: song_id = m2.group(1).lower(); break
+
+    def _unesc(s):
+        return _shtml.unescape(str(s or "")).replace("\\/", "/").replace("\\u002F", "/").replace("\\u002f", "/").replace("\\u0026", "&").strip()
+    def _meta(prop):
+        if not html_s: return ""
+        for pat in (rf'<meta[^>]+(?:property|name)=["\']{re.escape(prop)}["\'][^>]+content=["\']([^"\']+)["\']', rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']{re.escape(prop)}["\']'):
+            mm = re.search(pat, html_s, re.I)
+            if mm and mm.group(1).strip(): return _unesc(mm.group(1))
+        return ""
+    def _jstr(key):
+        if not html_s: return ""
+        m = re.search(rf'\\?"{re.escape(key)}\\?"\s*:\s*\\?"(https?:[^"\\]+)\\?"', html_s)
+        return _unesc(m.group(1)) if m else ""
+
+    title = _meta("og:title") or _meta("twitter:title")
+    if not title and html_s:
+        mt = re.search(r"<title[^>]*>([^<]+)</title>", html_s, re.I)
+        if mt: title = _unesc(mt.group(1))
+    if title: title = re.sub(r"\s*\|\s*Suno\b.*$", "", title, flags=re.I).strip()
+    if not title or title.lower() in ("suno", "suno ai"): title = f"Suno AI Song {song_id[:8]}" if song_id else "Suno AI Song"
+    thumb = _meta("og:image") or _jstr("image_large_url") or _jstr("image_url") or (f"https://cdn2.suno.ai/image_{song_id}.jpeg" if song_id else "")
+
+    aud_cands = [c for c in (_meta("og:audio"), _jstr("audio_url"), (f"https://cdn1.suno.ai/{song_id}.mp3" if song_id else "")) if c and c.startswith("http")]
+    vid_cands = [c for c in (_meta("og:video"), _meta("og:video:secure_url"), _jstr("video_url"), (f"https://cdn1.suno.ai/{song_id}.mp4" if song_id else "")) if c and c.startswith("http")]
+
+    def _probe_cdn(c_url):
+        try:
+            rq = _ur_v26.Request(c_url, headers={"User-Agent": ua, "Referer": "https://suno.com/", "Range": "bytes=0-0"})
+            with _ur_v26.urlopen(rq, timeout=7, context=ctx) as pr:
+                if int(getattr(pr, "status", 200) or 200) not in (200, 206) or str(pr.headers.get("Content-Type") or "").lower().startswith("text/html"):
+                    return False, 0, c_url
+                sz = 0
+                cr = str(pr.headers.get("Content-Range") or "")
+                if "/" in cr and cr.rsplit("/", 1)[-1].strip().isdigit(): sz = int(cr.rsplit("/", 1)[-1].strip())
+                elif str(pr.headers.get("Content-Length") or "").strip().isdigit(): sz = int(str(pr.headers.get("Content-Length")).strip())
+                return True, sz, str(pr.geturl() or c_url)
+        except Exception: return False, 0, c_url
+
+    v_items, mp3_items = [], []
+    for au in dict.fromkeys(aud_cands):
+        ok, sz, res_u = _probe_cdn(au)
+        if ok:
+            a_ext = "m4a" if ".m4a" in res_u.lower().split("?", 1)[0] else ("wav" if ".wav" in res_u.lower().split("?", 1)[0] else "mp3")
+            mp3_items.append(("audio", f"Suno Original {a_ext.upper()}{fmt_size(sz)}", f"__file__|{a_ext}|{res_u}", False, None, a_ext, 0)); break
+    for vu in dict.fromkeys(vid_cands):
+        ok, sz, res_u = _probe_cdn(vu)
+        if ok:
+            v_items.append(("video", f"Suno Music Video MP4{fmt_size(sz)}", f"__file__|mp4|{res_u}", False, None, "mp4", 0)); break
+    if not mp3_items and not v_items: return None
+    return title, thumb, v_items, mp3_items, {"User-Agent": ua, "Referer": "https://suno.com/"}
+
+
 def is_supported_media_url(url):
     try:
         from urllib.parse import urlparse
@@ -3663,6 +3778,8 @@ def is_supported_media_url(url):
             if path_low.endswith((".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac")):
                 return True, "Audio"
             return True, "Direct Video"
+        if _is_suno_url_v309(u) and (path_low not in ("", "/") or (p.query or "").strip()):
+            return True, "Suno AI"
         for dom, label in SUPPORTED_MEDIA_DOMAINS:
             if host == dom or host.endswith("." + dom):
                 if path_low in ("", "/") and not (p.query or "").strip():
@@ -4179,6 +4296,7 @@ def _turbo_range_dl_v26(
     max_conns=16,
     timeout=20,
     reject_html=False,
+    resume_key=None,
 ):
     if not stream_url or not str(stream_url).startswith(("https://", "http://")):
         return False
@@ -4228,45 +4346,71 @@ def _turbo_range_dl_v26(
     if not supports_range or total < 262144:
         return False
 
-    try:
-        with open(out_path, "wb") as pf:
-            pf.truncate(total)
-    except Exception:
-        return False
-
     is_gv_v307 = ("googlevideo.com" in u_low)
     if total <= 4 * 1024 * 1024:
-        c_sz = 524288
-        eff_conns = min(max_conns, 8)
+        c_sz = 524288; eff_conns = min(max_conns, 8)
     elif total <= 20 * 1024 * 1024:
-        c_sz = 1048576
-        eff_conns = min(max_conns, 10 if is_gv_v307 else 12)
+        c_sz = 1048576; eff_conns = min(max_conns, 10 if is_gv_v307 else 12)
     else:
-        c_sz = 2097152
-        eff_conns = min(12 if is_gv_v307 else 16, max(8, int(max_conns)))
+        c_sz = 2097152; eff_conns = min(12 if is_gv_v307 else 16, max(8, int(max_conns)))
 
-    chunks = []
+    all_chunks_v309 = []
     pos = 0
     while pos < total:
         end = min(total - 1, pos + c_sz - 1)
-        chunks.append((pos, end))
-        pos = end + 1
+        all_chunks_v309.append((pos, end)); pos = end + 1
 
-    workers = max(2, min(int(eff_conns), len(chunks)))
+    use_disk_resume_v309 = bool(resume_key) and total >= (2 * 1024 * 1024)
+    work_path_v309, meta_path_v309, done_set_v309, resumed_bytes_v309 = out_path, "", set(), 0
+    if use_disk_resume_v309:
+        rc_dir = _mt_resume_cache_dir_v309(out_path)
+        if rc_dir:
+            _mt_prune_resume_cache_v309(rc_dir)
+            r_id = _hl_v309.sha1(f"{resume_key}|{total}|{c_sz}".encode("utf-8", "ignore")).hexdigest()[:20]
+            work_path_v309 = os.path.join(rc_dir, f"{r_id}.mtpart")
+            meta_path_v309 = work_path_v309 + ".json"
+            try:
+                if os.path.exists(work_path_v309) and os.path.getsize(work_path_v309) == total and os.path.exists(meta_path_v309):
+                    with open(meta_path_v309, "r", encoding="utf-8") as mf: md = json.load(mf)
+                    if int(md.get("total") or 0) == total and int(md.get("c_sz") or 0) == c_sz:
+                        for ci in md.get("done") or []:
+                            ci_i = int(ci)
+                            if 0 <= ci_i < len(all_chunks_v309): done_set_v309.add(ci_i)
+            except Exception: done_set_v309.clear()
+        else: use_disk_resume_v309 = False
+
+    if not done_set_v309:
+        try:
+            with open(work_path_v309, "wb") as pf: pf.truncate(total)
+        except Exception: return False
+    else:
+        for ci_i in done_set_v309:
+            s_i, e_i = all_chunks_v309[ci_i]; resumed_bytes_v309 += (e_i - s_i + 1)
+
+    chunks = [(ci_i, s_i, e_i) for ci_i, (s_i, e_i) in enumerate(all_chunks_v309) if ci_i not in done_set_v309]
+    workers = max(1, min(int(eff_conns), len(chunks))) if chunks else 1
     parsed = _up_v26.urlsplit(final_url)
     scheme = (parsed.scheme or "https").lower()
     host = parsed.hostname or ""
     port = parsed.port or (443 if scheme == "https" else 80)
     req_target = (parsed.path or "/") + (("?" + parsed.query) if parsed.query else "")
 
-    q_lock = threading.Lock()
-    q_idx = [0]
-    done_lock = threading.Lock()
-    got_total = [0]
-    abort_ev = threading.Event()
-    t0 = time.monotonic()
-    last_emit = [0.0]
-    win_hist = [(t0, 0)]
+    q_lock, q_idx, done_lock, meta_lock_v309 = threading.Lock(), [0], threading.Lock(), threading.Lock()
+    got_total, abort_ev, t0, last_emit, win_hist = [resumed_bytes_v309], threading.Event(), time.monotonic(), [0.0], [(time.monotonic(), resumed_bytes_v309)]
+
+    def _save_chunk_meta_v309(c_idx):
+        if not use_disk_resume_v309 or not meta_path_v309: return
+        with meta_lock_v309:
+            done_set_v309.add(c_idx)
+            tmp_m = meta_path_v309 + ".tmp"
+            try:
+                with open(tmp_m, "w", encoding="utf-8") as mf:
+                    json.dump({"total": total, "c_sz": c_sz, "done": sorted(done_set_v309), "ts": int(time.time())}, mf)
+                os.replace(tmp_m, meta_path_v309)
+            except Exception:
+                try:
+                    if os.path.exists(tmp_m): os.remove(tmp_m)
+                except Exception: pass
 
     def _emit_now(force=False):
         now = time.monotonic()
@@ -4302,19 +4446,14 @@ def _turbo_range_dl_v26(
         conn = None
         fout = None
         try:
-            fout = open(out_path, "r+b", buffering=0)
+            fout = open(work_path_v309, "r+b", buffering=0)
             while not abort_ev.is_set():
                 if check_ctrl:
-                    try:
-                        check_ctrl()
-                    except Exception:
-                        abort_ev.set()
-                        raise
+                    try: check_ctrl()
+                    except Exception: abort_ev.set(); raise
                 with q_lock:
-                    if q_idx[0] >= len(chunks):
-                        return True
-                    s_b, e_b = chunks[q_idx[0]]
-                    q_idx[0] += 1
+                    if q_idx[0] >= len(chunks): return True
+                    c_idx_v309, s_b, e_b = chunks[q_idx[0]]; q_idx[0] += 1
 
                 exp_len = e_b - s_b + 1
                 chunk_done = 0
@@ -4411,6 +4550,7 @@ def _turbo_range_dl_v26(
                                     _emit_now(False)
 
                         if chunk_done >= exp_len:
+                            _save_chunk_meta_v309(c_idx_v309)
                             ok_chunk = True
                             break
                     except Exception as ex:
@@ -4432,29 +4572,32 @@ def _turbo_range_dl_v26(
                 try: fout.close()
                 except Exception: pass
 
+    if resumed_bytes_v309 > 0: _emit_now(True)
     try:
-        with _cf_v26.ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = [ex.submit(_worker) for _ in range(workers)]
-            results = [f.result() for f in futs]
-        if all(results) and not abort_ev.is_set() and os.path.exists(out_path) and os.path.getsize(out_path) == total:
-            _emit_now(True)
-            return True
+        if chunks:
+            with _cf_v26.ThreadPoolExecutor(max_workers=workers) as ex:
+                results = [f.result() for f in [ex.submit(_worker) for _ in range(workers)]]
+        else: results = [True]
+        if all(results) and not abort_ev.is_set() and os.path.exists(work_path_v309) and os.path.getsize(work_path_v309) == total:
+            if work_path_v309 != out_path:
+                try: os.replace(work_path_v309, out_path)
+                except Exception: _shutil_v309.move(work_path_v309, out_path)
+            if meta_path_v309 and os.path.exists(meta_path_v309):
+                try: os.remove(meta_path_v309)
+                except Exception: pass
+            _emit_now(True); return True
     except Exception as ex_all:
         abort_ev.set()
         if "cancel" in str(ex_all).lower() or type(ex_all).__name__ == "DownloadCancelled":
-            try:
-                if os.path.exists(out_path):
-                    os.remove(out_path)
-            except Exception:
-                pass
+            for _cp in (out_path, work_path_v309, meta_path_v309):
+                if _cp and os.path.exists(_cp):
+                    try: os.remove(_cp)
+                    except Exception: pass
             raise
-    if check_ctrl:
-        check_ctrl()
-    try:
-        if os.path.exists(out_path):
-            os.remove(out_path)
-    except Exception:
-        pass
+    if check_ctrl: check_ctrl()
+    if not use_disk_resume_v309 and os.path.exists(out_path):
+        try: os.remove(out_path)
+        except Exception: pass
     return False
 
 
@@ -4481,7 +4624,7 @@ def _collect_ydl_cookies_hdr_v307(ydl_obj, target_url):
     except Exception:
         return ""
 
-def _ytdl_turbo_single_v26(yt_dlp_mod, opts, url, out_prefix, check_ctrl=None, on_prog=None, max_conns=16):
+def _ytdl_turbo_single_v26(yt_dlp_mod, opts, url, out_prefix, check_ctrl=None, on_prog=None, max_conns=16, resume_key=None):
     info = {}
     try:
         m_opts = dict(opts)
@@ -4510,7 +4653,8 @@ def _ytdl_turbo_single_v26(yt_dlp_mod, opts, url, out_prefix, check_ctrl=None, o
             elif str(info.get("cookies") or "").strip():
                 hdrs["Cookie"] = str(info.get("cookies")).strip()
         dst = f"{out_prefix}.{ext}"
-        ok = _turbo_range_dl_v26(s_url, hdrs, dst, check_ctrl=check_ctrl, on_prog=on_prog, max_conns=max_conns)
+        rk_eff = resume_key or f"ytdl|{url}|{opts.get('format') or ''}|{ext}"
+        ok = _turbo_range_dl_v26(s_url, hdrs, dst, check_ctrl=check_ctrl, on_prog=on_prog, max_conns=max_conns, resume_key=rk_eff)
         if ok and os.path.exists(dst) and os.path.getsize(dst) > 1024:
             return dst, info
     except Exception as ex:
@@ -5103,7 +5247,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.8"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="30.9"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5127,7 +5271,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.8")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "30.9")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9053,7 +9197,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v30.8"
+        self.title = "MyTube Downloader v30.9"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9076,7 +9220,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.8", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v30.9", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9248,7 +9392,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v30.8", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v30.9", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9838,7 +9982,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.8"
+                ver_s = "v30.9"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -10015,7 +10159,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v30.8"
+                ver_s = "v30.9"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -11134,6 +11278,7 @@ class MyTubeApp(App):
                 Clock.schedule_once(_dismiss_cold_splash_v307, 1.9)
             except Exception:
                 Clock.schedule_once(_dismiss_cold_splash_v307, 1.2)
+            Clock.schedule_once(self._auto_resume_interrupted_jobs_v309, 3.8)
         _expected_cert = "__CERT_SHA256_PLACEHOLDER__"
         if ANDROID_READY and not _expected_cert.startswith("__") and len(_expected_cert) == 64:
             try:
@@ -12102,6 +12247,14 @@ class MyTubeApp(App):
                     custom_headers = dict(_chdrs_v)
                 best_result = ((1 if len(_ca_v) > 0 else 0, len(_cv_v), len(_ca_v)), _ct_v, _cth_v, _cv_v, _ca_v, None)
 
+        if (not best_result) and _is_suno_url_v309(url) and target_ui != "browser":
+            try: _suno_fast = _extract_suno_direct_v309(url, custom_headers)
+            except Exception: _suno_fast = None
+            if _suno_fast:
+                _st_v, _sth_v, _sv_v, _sa_v, _shdrs_v = _suno_fast
+                if _shdrs_v: custom_headers = dict(_shdrs_v)
+                best_result = ((1 if len(_sa_v) > 0 else 0, len(_sv_v), len(_sa_v)), _st_v, _sth_v, _sv_v, _sa_v, None)
+
         for idx, client in enumerate([] if best_result else candidates):
             try:
                 opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "nocheckcertificate": True, "skip_download": True, "ignore_no_formats_error": True, "socket_timeout": 8, "retries": 0, "extractor_retries": 0, "logger": SilentLogger()}
@@ -12308,6 +12461,60 @@ class MyTubeApp(App):
         close_btn = Button(text="Band Karo", size_hint_y=None, height=dp(50), font_size="15sp")
         close_btn.bind(on_release=popup.dismiss); box.add_widget(close_btn); popup.open()
 
+    def _resume_jobs_path_v309(self):
+        return os.path.join(self.get_safe_data_dir(), "pending_dl_resume_v309.json")
+
+    def _persist_resume_job_v309(self, idem_id, rec=None, remove=False):
+        try:
+            fp = self._resume_jobs_path_v309()
+            with self._jobs_lock:
+                data = {}
+                if os.path.exists(fp):
+                    try:
+                        raw = json.load(open(fp, "r", encoding="utf-8"))
+                        if isinstance(raw, dict): data = raw
+                    except Exception: data = {}
+                if remove: data.pop(idem_id, None)
+                elif isinstance(rec, dict):
+                    prev = data.get(idem_id)
+                    if isinstance(prev, dict) and prev.get("auto_retried") and (time.time() - float(prev.get("ts") or 0)) < 180.0:
+                        rec["auto_retried"] = True
+                    data[idem_id] = rec
+                    if len(data) > 12:
+                        for ok in sorted(data.keys(), key=lambda k: float(data[k].get("ts") or 0))[:-8]: data.pop(ok, None)
+                tmp = fp + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f: json.dump(data, f)
+                os.replace(tmp, fp)
+        except Exception: pass
+
+    def _auto_resume_interrupted_jobs_v309(self, *_):
+        try:
+            fp = self._resume_jobs_path_v309()
+            if not os.path.exists(fp): return
+            now, to_run = time.time(), []
+            with self._jobs_lock:
+                data = json.load(open(fp, "r", encoding="utf-8")) or {}
+                if not isinstance(data, dict) or not data: return
+                kept = {}
+                for k, rec in data.items():
+                    if not isinstance(rec, dict): continue
+                    if (now - float(rec.get("ts") or 0)) > (24.0 * 3600.0) or rec.get("auto_retried"): continue
+                    rec["auto_retried"] = True; rec["ts"] = now
+                    kept[k] = rec; to_run.append(rec)
+                tmp = fp + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f: json.dump(kept, f)
+                os.replace(tmp, fp)
+            if to_run:
+                show_toast(f"{len(to_run)} interrupted download wahin se resume ho raha hai!")
+                for rec in to_run[:3]:
+                    self.start_download_bg(
+                        rec.get("url", ""), rec.get("kind", "v"), rec.get("fid", "best"),
+                        bool(rec.get("needs_merge", False)), rec.get("audio_fid"),
+                        rec.get("out_ext", "mp4"), int(rec.get("bitrate") or 0),
+                        rec.get("title", "Media"), rec.get("used_client"), from_overlay=True, custom_headers=None,
+                    )
+        except Exception: pass
+
     def start_download_bg(self, url, kind, fid, needs_merge, audio_fid, out_ext, bitrate, title, used_client, from_overlay=False, custom_headers=None):
         cancel_ev = threading.Event(); start_gen = 0
         if BRIDGE_READY and ShareBridge is not None:
@@ -12333,7 +12540,17 @@ class MyTubeApp(App):
                 return
             _imap[_idem_key] = _dl_now
             self._job_seq = (self._job_seq % 800) + 1; job_id = self._job_seq
-            self.active_jobs[job_id] = {"title": str(title or "Media"), "status": "Starting...", "cancel_event": cancel_ev, "start_gen": start_gen, "idem_key": _idem_key}
+            _r_id_v309 = _hl_v309.sha1("|".join(str(x) for x in _idem_key).encode("utf-8", "ignore")).hexdigest()[:16]
+            self.active_jobs[job_id] = {"title": str(title or "Media"), "status": "Starting...", "cancel_event": cancel_ev, "start_gen": start_gen, "idem_key": _idem_key, "resume_id": _r_id_v309}
+        _has_ck_hdr = bool(custom_headers and any(str(k).lower() == "cookie" for k in custom_headers.keys()))
+        if (not _has_ck_hdr) and str(kind or "") != "batch" and not str(fid or "").startswith(("__batch__|", "__hls__|")):
+            self._persist_resume_job_v309(_r_id_v309, {
+                "url": str(url or ""), "kind": str(kind or "v"), "fid": str(fid or ""),
+                "needs_merge": bool(needs_merge), "audio_fid": audio_fid, "out_ext": str(out_ext or "mp4"),
+                "bitrate": int(bitrate or 0), "title": str(title or "Media")[:90],
+                "used_client": list(used_client) if isinstance(used_client, (list, tuple)) else None,
+                "ts": time.time(), "auto_retried": False,
+            })
         if BRIDGE_READY and ShareBridge is not None:
             try: ShareBridge.clearJob(int(job_id))
             except Exception: pass
@@ -12447,7 +12664,7 @@ class MyTubeApp(App):
                     _pct = int((_g * 100) / _t) if _t > 0 else -1
                     _lbl = (f"Turbo {_pct}%" if _pct >= 0 else "Downloading...") + (f" · {_sp_s}" if _sp_s else "")
                     set_job_stage(_lbl, _lbl, _pct)
-                _turbo_ok_f = _turbo_range_dl_v26(_furl, _hdrs, _out_path, check_ctrl=check_cancelled, on_prog=_on_direct_prog, max_conns=16, reject_html=(_fext not in ("html", "htm")))
+                _turbo_ok_f = _turbo_range_dl_v26(_furl, _hdrs, _out_path, check_ctrl=check_cancelled, on_prog=_on_direct_prog, max_conns=16, reject_html=(_fext not in ("html", "htm")), resume_key=f"direct|{_furl}|{_fext}")
                 if not _turbo_ok_f:
                     with urlopen_media_safe(_req, timeout=25) as _resp, open(_out_path, "wb") as _fp:
                         _ct_f = str(_resp.headers.get('Content-Type') or '').lower()
@@ -12505,6 +12722,8 @@ class MyTubeApp(App):
                     Clock.schedule_once(lambda _dt, _j=job_id, _cf=(_rem_f == 0): _clear_progress_v89(_j, _cf), 0.45)
                 except Exception:
                     pass
+                _rid_d = (self.active_jobs.get(job_id) or {}).get("resume_id") or _hl_v309.sha1("|".join(str(x) for x in (str(url or "").strip(), str(kind or ""), str(fid or ""), str(audio_fid or ""), str(out_ext or ""), str(bitrate or ""))).encode("utf-8", "ignore")).hexdigest()[:16]
+                self._persist_resume_job_v309(_rid_d, remove=True)
                 _post_done_notif_v87("Download Complete!", f"{_fname} MyTube folder mein save ho gaya", _out_path)
                 return
             ff_log = os.path.join(wdir, f"ff_{uid}.log"); last_notify_t = [0.0]
@@ -12565,7 +12784,7 @@ class MyTubeApp(App):
                 _mc_yt = int(max_conns_override) if max_conns_override else 12
                 if not _is_yt_dl:
                     _opts = {**common_opts, "format": fmt_str, "outtmpl": out_prefix + ".%(ext)s", "progress_hooks": [_hook_v308]}
-                    _tf_ny, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=_chk_c_v308, on_prog=lambda g, t, spd: _prog_v308(g, t, spd, f"Turbo {stage_lbl}"), max_conns=_mc_ny)
+                    _tf_ny, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=_chk_c_v308, on_prog=lambda g, t, spd: _prog_v308(g, t, spd, f"Turbo {stage_lbl}"), max_conns=_mc_ny, resume_key=f"ny|{url}|{fmt_str}")
                     if not _tf_ny:
                         with yt_dlp.YoutubeDL(_opts) as ydl:
                             ydl.download([url])
@@ -12619,7 +12838,7 @@ class MyTubeApp(App):
                         _opts["retries"] = 2
                         _opts["fragment_retries"] = 2
                     try:
-                        _tf_yt, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=_chk_c_v308, on_prog=lambda g, t, spd: _prog_v308(g, t, spd, f"Turbo {stage_lbl}"), max_conns=_mc_yt)
+                        _tf_yt, _ = _ytdl_turbo_single_v26(yt_dlp, _opts, url, out_prefix, check_ctrl=_chk_c_v308, on_prog=lambda g, t, spd: _prog_v308(g, t, spd, f"Turbo {stage_lbl}"), max_conns=_mc_yt, resume_key=f"yt|{url}|{fmt_str}")
                         if not _tf_yt:
                             with yt_dlp.YoutubeDL(_opts) as ydl:
                                 ydl.download([url])
@@ -12843,8 +13062,12 @@ class MyTubeApp(App):
             cancel_job_notif(job_id)
             if from_overlay: show_toast("Download complete!")
             else: Clock.schedule_once(lambda *_, sp=saved_path, mu=media_uri, mm=media_mime: self.show_complete_popup(sp, mu, mm), 0)
+            _rid_ok = (self.active_jobs.get(job_id) or {}).get("resume_id")
+            if _rid_ok: self._persist_resume_job_v309(_rid_ok, remove=True)
             final_ui_msg = "Ready! Link paste karo, Share karo, ya Google Browser kholo."
         except DownloadCancelled:
+            _rid_cn = (self.active_jobs.get(job_id) or {}).get("resume_id")
+            if _rid_cn: self._persist_resume_job_v309(_rid_cn, remove=True)
             if wdir: self.cleanup_job_files(wdir, uid)
             cancel_job_notif(job_id); show_toast(f"Stopped: {str(title)[:28]}"); final_ui_msg = "Download stop kar diya gaya."
         except Exception as e:
