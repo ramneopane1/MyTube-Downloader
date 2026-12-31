@@ -1123,7 +1123,9 @@ def _cloud_ext_from_name_v217(name, fallback="mp4"):
     s = str(name or "").lower().split("?", 1)[0].strip()
     if "." in s:
         e = re.sub(r"[^a-z0-9]", "", s.rsplit(".", 1)[-1])[:8]
-        if e in ("mp4", "mkv", "webm", "mov", "m4v", "avi", "mp3", "m4a", "aac", "opus", "wav", "ogg", "flac", "jpg", "jpeg", "png", "webp", "gif", "pdf", "zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "tar", "gz"):
+        if e in ("m4", "m4b", "m4r"):
+            return "m4a"
+        if e in ("mp4", "mkv", "webm", "mov", "m4v", "avi", "mp3", "m4a", "aac", "opus", "wav", "ogg", "flac", "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "pdf", "zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "tar", "gz"):
             return e
     return fallback
 
@@ -1131,9 +1133,9 @@ def _cloud_kind_for_ext_v217(ext):
     e = str(ext or "").lower()
     if e in ("mp4", "mkv", "webm", "mov", "m4v", "avi"):
         return "video"
-    if e in ("mp3", "m4a", "aac", "opus", "wav", "ogg", "flac"):
+    if e in ("mp3", "m4a", "m4", "m4b", "m4r", "aac", "opus", "wav", "ogg", "flac"):
         return "audio"
-    if e in ("jpg", "jpeg", "png", "webp", "gif"):
+    if e in ("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"):
         return "photo"
     return "file"
 
@@ -1310,21 +1312,26 @@ def _extract_terabox_public_v217(url, base_hdrs):
             p["num"] = "20"
         else:
             p["root"] = "1"
-        api_url = f"https://{host}/share/list?" + urlencode(p)
-        try:
-            r_obj = urllib.request.Request(api_url, headers=api_hdrs, method="GET")
-            with opener.open(r_obj, timeout=7) as rr:
-                raw_j = rr.read(500000).decode("utf-8", "ignore")
-            data = json.loads(raw_j)
-            if isinstance(data, dict) and int(data.get("errno", -1)) == 0:
-                return data
-        except Exception:
-            pass
+        api_hosts = [host]
+        for _fh in ("www.1024terabox.com", "www.terabox.com"):
+            if _fh not in api_hosts:
+                api_hosts.append(_fh)
+        for _ah in api_hosts:
+            api_url = f"https://{_ah}/share/list?" + urlencode(p)
+            try:
+                r_obj = urllib.request.Request(api_url, headers=api_hdrs, method="GET")
+                with opener.open(r_obj, timeout=7) as rr:
+                    raw_j = rr.read(500000).decode("utf-8", "ignore")
+                data = json.loads(raw_j)
+                if isinstance(data, dict) and int(data.get("errno", -1)) == 0:
+                    return data
+            except Exception:
+                continue
         return None
 
     jdata = None
     used_surl = ""
-    for sc in seen_s[:2]:
+    for sc in seen_s[:4]:
         jdata = _call_list(sc, None)
         if jdata and jdata.get("list"):
             used_surl = sc
@@ -1369,28 +1376,39 @@ def _extract_terabox_public_v217(url, base_hdrs):
     need_cookie_out = False
     thumb = ""
     title_out = str(files[0].get("server_filename") or "TeraBox File")
-    for fobj in files[:8]:
+    for fobj in files[:16]:
         fname = str(fobj.get("server_filename") or "TeraBox_File").strip()
         short_nm = fname[:34] + ("..." if len(fname) > 34 else "")
         fsize = int(fobj.get("size") or 0) if str(fobj.get("size") or "0").isdigit() else 0
         fext = _cloud_ext_from_name_v217(fname, "mp4")
         fkind = _cloud_kind_for_ext_v217(fext)
-        if not thumb and isinstance(fobj.get("thumbs"), dict):
-            thumb = str(fobj["thumbs"].get("url3") or fobj["thumbs"].get("url2") or fobj["thumbs"].get("url1") or "")
+        f_thumb = ""
+        if isinstance(fobj.get("thumbs"), dict):
+            f_thumb = str(fobj["thumbs"].get("url3") or fobj["thumbs"].get("url2") or fobj["thumbs"].get("url1") or "").strip()
+        if not thumb and f_thumb:
+            thumb = f_thumb
         dlink = str(fobj.get("dlink") or "").strip()
+        added_this = False
         if dlink.startswith("http"):
             ok_u, is_hls_p, p_sz, n_ck = _probe_cloud_media_v217(dlink, probe_hdrs, want_hls=False, timeout=5)
-            if ok_u and not is_hls_p:
-                if n_ck:
+            cand_u = ok_u if (ok_u and not is_hls_p) else (dlink if fkind in ("audio", "photo", "file") else "")
+            if cand_u:
+                if n_ck or (cand_u == dlink and latest_ck):
                     need_cookie_out = True
                 sz_lbl = fmt_size(fsize or p_sz)
                 lbl = f"{short_nm} ({fext.upper()}){sz_lbl}" if len(files) > 1 else f"Download {fext.upper()}{sz_lbl}"
-                entry = (fkind, lbl, f"__file__|{fext}|{ok_u}", False, None, fext, 0)
+                entry = (fkind, lbl, f"__file__|{fext}|{cand_u}", False, None, fext, 0)
                 if fkind == "audio":
                     a_items.append(entry)
                 else:
                     v_items.append(entry)
-                continue
+                added_this = True
+        if added_this:
+            continue
+        if fkind == "photo" and f_thumb.startswith("http"):
+            lbl = f"{short_nm} ({fext.upper()})" if len(files) > 1 else f"Download Photo ({fext.upper()})"
+            v_items.append(("photo", lbl, f"__file__|{fext}|{f_thumb}", False, None, fext, 0))
+            continue
         fs_id = str(fobj.get("fs_id") or "")
         if fkind == "video" and shareid and uk and fs_id and sign and ts_val:
             for q_tag, q_lbl in (("M3U8_AUTO_720", "720p HD"), ("M3U8_AUTO_480", "480p"), ("M3U8_AUTO_360", "360p")):
@@ -1408,7 +1426,18 @@ def _extract_terabox_public_v217(url, base_hdrs):
                         need_cookie_out = True
                     lbl = f"{short_nm} • {q_lbl}" if len(files) > 1 else f"Video {q_lbl} (Stream MP4)"
                     v_items.append(("v", lbl, f"__hls__|{ok_s}", False, None, "mp4", 0))
+                    added_this = True
                     break
+        if (not added_this) and dlink.startswith("http"):
+            if latest_ck:
+                need_cookie_out = True
+            sz_lbl = fmt_size(fsize)
+            lbl = f"{short_nm} ({fext.upper()}){sz_lbl}" if len(files) > 1 else f"Download {fext.upper()}{sz_lbl}"
+            entry = (fkind, lbl, f"__file__|{fext}|{dlink}", False, None, fext, 0)
+            if fkind == "audio":
+                a_items.append(entry)
+            else:
+                v_items.append(entry)
 
     if not v_items and not a_items:
         return None
@@ -1889,9 +1918,17 @@ def _cloud_share_kind(url):
         "nephobox.com", "freeterabox.com", "mirrobox.com", "4funbox.com",
         "momerybox.com", "tibibox.com", "terafileshare.com", "dubox.com",
         "terabox.app", "1024terabox.app", "terabox.club", "terabox.fun", "teraboxshare.com", "terasharefile.com",
+        "terashareus.com", "terabox.to", "terabox.me", "terabox.cc", "terabox.xyz",
+        "terabox.online", "terabox.live", "terabox.site", "terabox.pro", "terabox.vip",
+        "terabox.co", "terabox.net", "terabox.org", "1024terabox.net", "1024tera.app",
+        "1024tera.co", "teraboxapp.net", "teraboxlink.net", "terasharelink.net",
+        "teraboxurl.net", "teraboxshare.net", "teraboxfile.com", "teraboxfast.com",
+        "terashare.com", "terabox1024.com", "teraboxdl.com", "teralink.me",
     ):
         if h == d or h.endswith("." + d):
             return "TeraBox"
+    if any(tok in h for tok in ("terabox", "1024tera", "terashare", "terafileshare", "nephobox", "mirrobox", "4funbox", "momerybox", "tibibox", "dubox")):
+        return "TeraBox"
     for d in ("diskwala.com", "diskwala.app", "dwala.app"):
         if h == d or h.endswith("." + d):
             return "DiskWala"
@@ -3143,14 +3180,14 @@ def _build_media_meta_v84(v_items, mp3_items):
             ext = str(it[5] or "").lower() if len(it) > 5 else ""
         except Exception:
             continue
-        if k == "photo" or ext in ("jpg", "jpeg", "png", "webp", "gif") or "photo" in lbl:
-            n_pho += 1
-        elif k == "audio" or ext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") or "song" in lbl:
+        if k in ("audio", "mp3") or ext in ("mp3", "m4a", "m4", "m4b", "m4r", "aac", "opus", "wav", "ogg", "flac") or "song" in lbl:
             n_aud += 1
             if "song" in lbl:
                 has_song_lbl = True
-        elif k == "video" or ext in ("mp4", "mkv", "webm", "mov"):
+        elif k in ("v", "video") or ext in ("mp4", "mkv", "webm", "mov", "m4v"):
             n_vid += 1
+        elif k in ("photo", "image") or ext in ("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic"):
+            n_pho += 1
         else:
             n_oth += 1
     parts = []
@@ -3641,6 +3678,33 @@ SUPPORTED_MEDIA_DOMAINS = (
     ("terabox.fun", "TeraBox"),
     ("teraboxshare.com", "TeraBox"),
     ("terasharefile.com", "TeraBox"),
+    ("terashareus.com", "TeraBox"),
+    ("terabox.to", "TeraBox"),
+    ("terabox.me", "TeraBox"),
+    ("terabox.cc", "TeraBox"),
+    ("terabox.xyz", "TeraBox"),
+    ("terabox.online", "TeraBox"),
+    ("terabox.live", "TeraBox"),
+    ("terabox.site", "TeraBox"),
+    ("terabox.pro", "TeraBox"),
+    ("terabox.vip", "TeraBox"),
+    ("terabox.co", "TeraBox"),
+    ("terabox.net", "TeraBox"),
+    ("terabox.org", "TeraBox"),
+    ("1024terabox.net", "TeraBox"),
+    ("1024tera.app", "TeraBox"),
+    ("1024tera.co", "TeraBox"),
+    ("teraboxapp.net", "TeraBox"),
+    ("teraboxlink.net", "TeraBox"),
+    ("terasharelink.net", "TeraBox"),
+    ("teraboxurl.net", "TeraBox"),
+    ("teraboxshare.net", "TeraBox"),
+    ("teraboxfile.com", "TeraBox"),
+    ("teraboxfast.com", "TeraBox"),
+    ("terashare.com", "TeraBox"),
+    ("terabox1024.com", "TeraBox"),
+    ("teraboxdl.com", "TeraBox"),
+    ("teralink.me", "TeraBox"),
     ("diskwala.com", "DiskWala"),
     ("diskwala.app", "DiskWala"),
     ("dwala.app", "DiskWala"),
@@ -3648,7 +3712,7 @@ SUPPORTED_MEDIA_DOMAINS = (
 
 DIRECT_MEDIA_EXTS = (
     ".mp4", ".mkv", ".webm", ".mov", ".m4v", ".m3u8",
-    ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac",
+    ".mp3", ".m4a", ".m4", ".m4b", ".m4r", ".aac", ".wav", ".ogg", ".opus", ".flac",
     ".jpg", ".jpeg", ".png", ".webp", ".gif", ".pdf",
 )
 
@@ -3783,11 +3847,14 @@ def is_supported_media_url(url):
                 return True, "PDF File"
             if path_low.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
                 return True, "Photo"
-            if path_low.endswith((".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".flac")):
+            if path_low.endswith((".mp3", ".m4a", ".m4", ".m4b", ".m4r", ".aac", ".wav", ".ogg", ".opus", ".flac")):
                 return True, "Audio"
             return True, "Direct Video"
         if _is_suno_url_v309(u) and (path_low not in ("", "/") or (p.query or "").strip()):
             return True, "Suno AI"
+        _ck_lbl = _cloud_share_kind(u)
+        if _ck_lbl and (path_low not in ("", "/") or (p.query or "").strip()):
+            return True, _ck_lbl
         for dom, label in SUPPORTED_MEDIA_DOMAINS:
             if host == dom or host.endswith("." + dom):
                 if path_low in ("", "/") and not (p.query or "").strip():
@@ -5029,6 +5096,13 @@ def probe_photo_or_pdf(url, custom_headers=None):
     if custom_headers:
         hdrs.update(custom_headers)
     low_path = urllib.parse.urlparse(url).path.lower()
+    # Direct Audio link (M4A/M4/MP3/AAC/WAV/OGG/OPUS/FLAC)
+    for ext, lbl in ((".m4a", "Audio (M4A)"), (".m4", "Audio (M4A)"), (".m4b", "Audio (M4A)"), (".m4r", "Audio (M4A)"), (".mp3", "Audio (MP3)"), (".aac", "Audio (AAC)"), (".wav", "Audio (WAV)"), (".ogg", "Audio (OGG)"), (".opus", "Audio (OPUS)"), (".flac", "Audio (FLAC)")):
+        if low_path.endswith(ext):
+            clean_ext = "m4a" if ext in (".m4", ".m4b", ".m4r") else ext.lstrip(".")
+            name = os.path.basename(urllib.parse.urlparse(url).path) or f"Audio.{clean_ext}"
+            return name, [(lbl, url, clean_ext)]
+
     # Direct PDF or Image link
     for ext, lbl in ((".pdf", "PDF Document"), (".jpg", "Photo (JPG)"), (".jpeg", "Photo (JPG)"), (".png", "Photo (PNG)"), (".webp", "Photo (WEBP)"), (".gif", "Photo (GIF)")):
         if low_path.endswith(ext):
@@ -5037,12 +5111,26 @@ def probe_photo_or_pdf(url, custom_headers=None):
             name = os.path.basename(urllib.parse.urlparse(url).path) or f"Download.{clean_ext}"
             return name, [(lbl, url, clean_ext)]
 
-    # Fetch page to check Content-Type or extract HD photos / PDF links
+    # Fetch page to check Content-Type or extract audio / HD photos / PDF links
     try:
         req = urllib.request.Request(url, headers=hdrs)
         with urllib.request.urlopen(req, timeout=12) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
             final_url = resp.geturl()
+            if ctype.startswith("audio/") or "audio/mp4" in ctype or "x-m4a" in ctype:
+                if "mpeg" in ctype or "mp3" in ctype: ext = "mp3"
+                elif "ogg" in ctype: ext = "ogg"
+                elif "opus" in ctype: ext = "opus"
+                elif "wav" in ctype: ext = "wav"
+                elif "flac" in ctype: ext = "flac"
+                elif "aac" in ctype: ext = "aac"
+                else: ext = "m4a"
+                nm = os.path.basename(urllib.parse.urlparse(final_url).path) or f"Audio.{ext}"
+                return nm, [(f"Audio ({ext.upper()})", final_url, ext)]
+            if ctype.startswith("video/"):
+                ext = "webm" if "webm" in ctype else "mp4"
+                nm = os.path.basename(urllib.parse.urlparse(final_url).path) or f"Video.{ext}"
+                return nm, [(f"Video ({ext.upper()})", final_url, ext)]
             if "application/pdf" in ctype:
                 return "Document.pdf", [("PDF Document", final_url, "pdf")]
             if ctype.startswith("image/"):
@@ -5068,6 +5156,28 @@ def probe_photo_or_pdf(url, custom_headers=None):
         if u in seen: return
         seen.add(u)
         found.append((lbl, u, ext))
+
+    audio_found = []
+    for pat in (
+        r'<meta[^>]+property=["\']og:audio(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:audio(?::secure_url)?["\']',
+        r'<(?:audio|source)[^>]+src=["\']([^"\']+\.(?:m4a|mp3|aac|wav|ogg|opus|flac)(?:\?[^"\']*)?)["\']',
+    ):
+        for m in re.finditer(pat, raw, re.I):
+            au = _html.unescape(m.group(1)).strip()
+            if au and not au.startswith("data:"):
+                au = urllib.parse.urljoin(url, au)
+                aext = "mp3"
+                au_low = au.lower().split("?", 1)[0]
+                for _ae in ("m4a", "mp3", "aac", "wav", "ogg", "opus", "flac"):
+                    if au_low.endswith("." + _ae):
+                        aext = _ae
+                        break
+                if au not in seen:
+                    seen.add(au)
+                    audio_found.append((f"Audio ({aext.upper()})", au, aext))
+    if audio_found:
+        return title, audio_found[:4]
 
     for pat in (
         r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
@@ -5255,7 +5365,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="31.7"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="31.8"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5279,7 +5389,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "31.7")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "31.8")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9205,7 +9315,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v31.7"
+        self.title = "MyTube Downloader v31.8"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9228,7 +9338,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v31.7", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v31.8", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9299,13 +9409,13 @@ class MyTubeApp(App):
         btn_row.add_widget(clear_btn)
         self._hero_card.add_widget(btn_row)
 
-        self.clip_banner = BoxLayout(orientation='horizontal', spacing=dp(6), size_hint_y=None, height=0, opacity=0)
+        self.clip_banner = BoxLayout(orientation='horizontal', padding=[0, 0, 0, 0], spacing=dp(8), size_hint_y=None, height=0, opacity=0)
         self.clip_banner.disabled = True
-        self.clip_lbl = Label(text='', halign='left', valign='middle', font_size='12sp', color=(0.75, 0.96, 0.88, 1))
+        self.clip_lbl = Label(text='', halign='left', valign='middle', shorten=True, shorten_from='right', font_size='12sp', color=(0.75, 0.96, 0.88, 1))
         self.clip_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-        self.clip_go_btn = Button(text='Dekho', size_hint_x=None, width=dp(74), background_color=(0.08, 0.55, 0.42, 1), font_size='12sp', bold=True)
+        self.clip_go_btn = Button(text='Dekho', size_hint=(None, None), width=dp(74), height=dp(32), pos_hint={'center_y': 0.5}, background_color=(0.08, 0.55, 0.42, 1), font_size='12sp', bold=True)
         self.clip_go_btn.bind(on_release=lambda *_: self.use_clipboard_banner())
-        self.clip_x_btn = Button(text='X', size_hint_x=None, width=dp(36), background_color=(0.35, 0.22, 0.22, 1), font_size='12sp', bold=True)
+        self.clip_x_btn = Button(text='X', size_hint=(None, None), width=dp(34), height=dp(32), pos_hint={'center_y': 0.5}, background_color=(0.35, 0.22, 0.22, 1), font_size='12sp', bold=True)
         self.clip_x_btn.bind(on_release=lambda *_: self.dismiss_clipboard_banner())
         self.clip_banner.add_widget(self.clip_lbl)
         self.clip_banner.add_widget(self.clip_go_btn)
@@ -9400,7 +9510,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v31.7", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v31.8", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9990,7 +10100,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v31.7"
+                ver_s = "v31.8"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -10167,7 +10277,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v31.7"
+                ver_s = "v31.8"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -10231,6 +10341,8 @@ class MyTubeApp(App):
                         self.clip_lbl.color = (0.20, 0.14, 0.10, 1)
                     self._ym_style_btn(getattr(self, "clip_go_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=32, radius_dp=14, f_sp=12)
                     self._ym_style_btn(getattr(self, "clip_x_btn", None), (0.90, 0.91, 0.94, 1), None, (0.25, 0.27, 0.32, 1), h_dp=32, radius_dp=14, f_sp=12)
+                    if getattr(self, "clip_go_btn", None) is not None: self.clip_go_btn.pos_hint = {"center_y": 0.5}
+                    if getattr(self, "clip_x_btn", None) is not None: self.clip_x_btn.pos_hint = {"center_y": 0.5}
 
                 self._ym_style_btn(getattr(self, "fetch_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
                 self._ym_style_btn(getattr(self, "ym_online_btn", None), orange_soft, (acc_rgba[0], acc_rgba[1], acc_rgba[2], 0.78), orange_tx, h_dp=45, radius_dp=14, f_sp=14)
@@ -10279,6 +10391,8 @@ class MyTubeApp(App):
                         self.clip_lbl.color = (0.75, 0.96, 0.88, 1)
                     self._ym_style_btn(getattr(self, "clip_go_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=32, radius_dp=14, f_sp=12)
                     self._ym_style_btn(getattr(self, "clip_x_btn", None), (0.22, 0.22, 0.22, 1), None, (0.85, 0.85, 0.85, 1), h_dp=32, radius_dp=14, f_sp=12)
+                    if getattr(self, "clip_go_btn", None) is not None: self.clip_go_btn.pos_hint = {"center_y": 0.5}
+                    if getattr(self, "clip_x_btn", None) is not None: self.clip_x_btn.pos_hint = {"center_y": 0.5}
 
                 self._ym_style_btn(getattr(self, "fetch_btn", None), orange_bg, None, (1, 1, 1, 1), h_dp=46, radius_dp=14, f_sp=15)
                 self._ym_style_btn(getattr(self, "ym_online_btn", None), acc_soft_d, (acc_rgba[0], acc_rgba[1], acc_rgba[2], 0.75), acc_rgba, h_dp=45, radius_dp=14, f_sp=14)
@@ -10908,7 +11022,11 @@ class MyTubeApp(App):
         _show()
         return True
 
-    def clear_link(self): self.url_input.text = ""; self.last_url = ""; self.last_headers = None; self.save_app_state()
+    def clear_link(self):
+        _old_u = (self.url_input.text if getattr(self, "url_input", None) is not None else "") or getattr(self, "last_url", "")
+        if _old_u and hasattr(self, "_mark_clip_url_handled"):
+            self._mark_clip_url_handled(_old_u)
+        self.url_input.text = ""; self.last_url = ""; self.last_headers = None; self.save_app_state()
 
     def reopen_last_popup(self):
         if self.last_items and self.last_url:
@@ -11651,6 +11769,8 @@ class MyTubeApp(App):
         if getattr(self, "_last_fetch_key", None) == _f_key and (_f_now - float(getattr(self, "_last_fetch_ts", 0.0))) < 1.8:
             return
         self._last_fetch_key = _f_key; self._last_fetch_ts = _f_now
+        if hasattr(self, "_mark_clip_url_handled"):
+            self._mark_clip_url_handled(url)
         self.last_url = url; self.last_headers = custom_headers; self.save_app_state()
         if self.active_download_count() == 0: self.status_lbl.text = "Qualities load ho rahi hain..."
         self.fetch_btn.disabled = True
@@ -11720,38 +11840,102 @@ class MyTubeApp(App):
         m = re.search(r"https?://[^\s\]\)\"'<>]+", txt)
         return m.group(0).strip() if m else ""
 
+    def _norm_clip_url(self, u):
+        s = str(u or "").strip()
+        if s.startswith("http://"):
+            s = "https://" + s[7:]
+        return s.rstrip("/")
+
+    def _clip_state_paths(self):
+        paths = []
+        try:
+            dd = self.get_safe_data_dir() if hasattr(self, "get_safe_data_dir") else ""
+            if dd:
+                paths.append(os.path.join(dd, ".mytube_clip_once.json"))
+        except Exception:
+            pass
+        sf = getattr(self, "_clip_state_file", "")
+        if sf and sf not in paths:
+            paths.append(sf)
+        return paths
+
+    def _ensure_clip_history(self):
+        if getattr(self, "_handled_clip_loaded", False):
+            return
+        self._handled_clip_loaded = True
+        hist = []
+        for fp in self._clip_state_paths():
+            try:
+                if os.path.exists(fp):
+                    d = json.loads(open(fp, "r", encoding="utf-8").read())
+                    for k in ("last_popup", "dismissed"):
+                        v = self._norm_clip_url(d.get(k, ""))
+                        if v and v not in hist:
+                            hist.append(v)
+                    for item in (d.get("handled") or []):
+                        v = self._norm_clip_url(item)
+                        if v and v not in hist:
+                            hist.append(v)
+            except Exception:
+                pass
+        for v in (getattr(self, "_last_popup_clip_url", ""), getattr(self, "_dismissed_clip_url", "")):
+            nv = self._norm_clip_url(v)
+            if nv and nv not in hist:
+                hist.append(nv)
+        self._handled_clip_urls = hist[-60:]
+
+    def _mark_clip_url_handled(self, u):
+        nu = self._norm_clip_url(u)
+        if not nu:
+            return
+        self._ensure_clip_history()
+        self._dismissed_clip_url = str(u or "").strip()
+        self._last_popup_clip_url = str(u or "").strip()
+        if nu in self._handled_clip_urls:
+            self._handled_clip_urls.remove(nu)
+        self._handled_clip_urls.append(nu)
+        self._handled_clip_urls = self._handled_clip_urls[-60:]
+        payload = json.dumps({
+            "last_popup": self._last_popup_clip_url,
+            "dismissed": self._dismissed_clip_url,
+            "handled": self._handled_clip_urls,
+        })
+        for fp in self._clip_state_paths():
+            try:
+                open(fp, "w", encoding="utf-8").write(payload)
+            except Exception:
+                pass
+
     def check_clipboard_banner(self):
         try:
             if not getattr(self, "clip_banner", None):
                 return
+            self._ensure_clip_history()
             u = self._read_clipboard_url()
+            nu = self._norm_clip_url(u)
             ok, platform = is_supported_media_url(u) if u else (False, "")
-            cur = (self.url_input.text or "").strip() if getattr(self, "url_input", None) else ""
-            if (not u) or (not ok) or (u == cur) or (u == getattr(self, "_dismissed_clip_url", "")):
+            cur = self._norm_clip_url((self.url_input.text or "").strip() if getattr(self, "url_input", None) else "")
+            if (not u) or (not ok) or (nu == cur) or (nu in getattr(self, "_handled_clip_urls", [])) or (u == getattr(self, "_dismissed_clip_url", "")):
                 self.clip_banner.height = 0
+                self.clip_banner.padding = [0, 0, 0, 0]
                 self.clip_banner.opacity = 0
                 self.clip_banner.disabled = True
                 return
             self._clip_detected_url = u
             short = re.sub(r"^https?://(www\.)?", "", u)[:30]
             self.clip_lbl.text = f"{platform}: {short}..."
-            self.clip_banner.height = dp(42)
+            self.clip_banner.padding = [dp(10), dp(6), dp(8), dp(6)]
+            self.clip_banner.height = dp(46)
             self.clip_banner.opacity = 1
             self.clip_banner.disabled = False
-            if u != getattr(self, "_last_popup_clip_url", ""):
-                self._last_popup_clip_url = u
-                self._dismissed_clip_url = u
-                try:
-                    open(self._clip_state_file, "w", encoding="utf-8").write(json.dumps({"last_popup": u, "dismissed": u}))
-                except Exception:
-                    pass
-                self._show_clipboard_detect_popup(u, platform)
+            self._mark_clip_url_handled(u)
+            self._show_clipboard_detect_popup(u, platform)
         except Exception:
             pass
 
     def use_clipboard_banner(self):
         u = getattr(self, "_clip_detected_url", "")
-        self.dismiss_clipboard_banner()
+        self.dismiss_clipboard_banner(u)
         if u and getattr(self, "url_input", None):
             self.url_input.text = u
             try:
@@ -11759,16 +11943,15 @@ class MyTubeApp(App):
             except Exception:
                 pass
 
-    def dismiss_clipboard_banner(self):
+    def dismiss_clipboard_banner(self, url=None):
         try:
-            if getattr(self, "_clip_detected_url", ""):
-                self._dismissed_clip_url = self._clip_detected_url
-            try:
-                open(self._clip_state_file, "w", encoding="utf-8").write(json.dumps({"last_popup": getattr(self, "_last_popup_clip_url", ""), "dismissed": self._dismissed_clip_url}))
-            except Exception:
-                pass
+            target_u = url or getattr(self, "_clip_detected_url", "") or getattr(self, "_dismissed_clip_url", "")
+            if target_u:
+                self._mark_clip_url_handled(target_u)
+            self._clip_detected_url = ""
             if getattr(self, "clip_banner", None):
                 self.clip_banner.height = 0
+                self.clip_banner.padding = [0, 0, 0, 0]
                 self.clip_banner.opacity = 0
                 self.clip_banner.disabled = True
         except Exception:
@@ -11783,14 +11966,12 @@ class MyTubeApp(App):
             return
         ok, platform = is_supported_media_url(u)
         if not ok:
-            try: show_toast("Unsupported link! Sirf YouTube, Insta, FB ya media link paste karein.")
+            try: show_toast("Unsupported link! Sirf YouTube, Insta, FB, TeraBox ya media link paste karein.")
             except Exception: pass
             return
         if getattr(self, "url_input", None) is not None:
             self.url_input.text = u
-        self._dismissed_clip_url = u
-        self._last_popup_clip_url = u
-        self.dismiss_clipboard_banner()
+        self.dismiss_clipboard_banner(u)
         try: show_toast(f"{platform} link paste ho gaya!")
         except Exception: pass
 
@@ -11809,15 +11990,13 @@ class MyTubeApp(App):
                     if _act is not None:
                         _hsb = autoclass('com.clipflowapps.clipflowsaver.HomeSheetBridge')
                         def _go_dl_nat(*_):
-                            self._dismissed_clip_url = u
-                            self.dismiss_clipboard_banner()
+                            self.dismiss_clipboard_banner(u)
                             if getattr(self, "url_input", None) is not None:
                                 self.url_input.text = u
                             try: self.start_fetch_in_app(override_url=u)
                             except Exception: pass
                         def _dismiss_nat(*_):
-                            self._dismissed_clip_url = u
-                            self.dismiss_clipboard_banner()
+                            self.dismiss_clipboard_banner(u)
                         _l1 = OverlayClickListener(lambda: Clock.schedule_once(_go_dl_nat, 0))
                         _l2 = OverlayClickListener(lambda: Clock.schedule_once(_dismiss_nat, 0))
                         self._home_sheet_listeners = [_l1, _l2]
@@ -11863,8 +12042,7 @@ class MyTubeApp(App):
 
             def _go_dl(*_):
                 pop.dismiss()
-                self._dismissed_clip_url = u
-                self.dismiss_clipboard_banner()
+                self.dismiss_clipboard_banner(u)
                 if getattr(self, "url_input", None) is not None:
                     self.url_input.text = u
                 try:
@@ -11874,8 +12052,7 @@ class MyTubeApp(App):
 
             def _dismiss_pop(*_):
                 pop.dismiss()
-                self._dismissed_clip_url = u
-                self.dismiss_clipboard_banner()
+                self.dismiss_clipboard_banner(u)
 
             dl_btn.bind(on_release=_go_dl)
             cancel_btn.bind(on_release=_dismiss_pop)
@@ -12378,8 +12555,18 @@ class MyTubeApp(App):
         if not best_result:
             _pt, _pitems = (('', []) if ('instagram.com' in str(url).lower() or 'instagr.am' in str(url).lower() or (bool(_cloud_share_kind(url)) and not any(str(url).lower().split('?', 1)[0].endswith(_e) for _e in DIRECT_MEDIA_EXTS)) or _looks_like_video_page_v218(url)) else probe_photo_or_pdf(url, custom_headers))
             if _pitems:
-                _v_photo = [('file', lbl, f'__file__|{ext}|{u}', False, None, ext, 0) for (lbl, u, ext) in _pitems]
-                best_result = ((len(_v_photo), 0), _pt or 'Media', '', _v_photo, [], custom_headers or {})
+                _v_photo, _a_probe = [], []
+                for (lbl, u, ext) in _pitems:
+                    _el = str(ext or '').lower()
+                    if _el in ('mp3', 'm4a', 'm4', 'm4b', 'm4r', 'aac', 'wav', 'ogg', 'opus', 'flac'):
+                        _a_probe.append(('audio', lbl, f'__file__|{_el}|{u}', False, None, _el, 0))
+                    elif _el in ('mp4', 'mkv', 'webm', 'mov', 'm4v'):
+                        _v_photo.append(('video', lbl, f'__file__|{_el}|{u}', False, None, _el, 0))
+                    elif _el in ('jpg', 'jpeg', 'png', 'webp', 'gif'):
+                        _v_photo.append(('photo', lbl, f'__file__|{_el}|{u}', False, None, _el, 0))
+                    else:
+                        _v_photo.append(('file', lbl, f'__file__|{_el}|{u}', False, None, _el, 0))
+                best_result = ((1 if len(_a_probe) > 0 else 0, len(_v_photo), len(_a_probe)), _pt or 'Media', '', _v_photo, _a_probe, custom_headers or {})
         _ig_ok = False
         _keep_ig_ytdlp = bool(
             best_result
