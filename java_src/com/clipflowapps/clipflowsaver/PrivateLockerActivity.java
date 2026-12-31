@@ -1413,26 +1413,25 @@ public class PrivateLockerActivity extends Activity {
     private void deleteSelectedVaultItems() {
         final List<LockedItem> sel = getSelectedVaultItems();
         if (sel.isEmpty()) { Toast.makeText(this, "Pehle files select karein", Toast.LENGTH_SHORT).show(); return; }
-        new AlertDialog.Builder(this)
-            .setTitle("Delete " + sel.size() + " locked file(s)?")
-            .setMessage("Yeh selected files Private Locker se hamesha ke liye delete ho jayengi.")
-            .setPositiveButton("Delete Forever", (d, w) -> {
+        ModernDialogSheet.showConfirm(
+            this,
+            "Delete " + sel.size() + " locked file(s)?",
+            "Yeh selected files Private Locker se hamesha ke liye delete ho jayengi.",
+            "Delete Forever",
+            true,
+            () -> {
                 int del = 0;
                 SharedPreferences.Editor ed = getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit();
                 for (LockedItem it : sel) {
-                    if (it.file.delete() || !it.file.exists()) {
-                        ed.remove("item_" + it.file.getName());
-                        del++;
-                    }
+                    if (it.file.delete() || !it.file.exists()) { ed.remove("item_" + it.file.getName()); del++; }
                 }
                 ed.apply();
                 vaultSelectMode = false;
                 selectedVaultNames.clear();
                 Toast.makeText(this, del + " file(s) delete ho gayi!", Toast.LENGTH_SHORT).show();
                 scanAndRenderVault();
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     private void pickFromMyTubeToLock() {
@@ -1691,74 +1690,45 @@ public class PrivateLockerActivity extends Activity {
 
     private void pickFromGalleryToLock() {
         if (!isVaultUnlockedV92) { Toast.makeText(this, "Pehle Private Locker PIN daal kar unlock karein!", Toast.LENGTH_SHORT).show(); return; }
-        String[] opts = new String[]{
-            "Gallery (Photos & Videos)",
-            "Audio / Music Apps",
-            "File Manager (Home Page)"
-        };
-        new AlertDialog.Builder(this)
-            .setTitle("Lock Karne Ke Liye Kahan Se Chunein?")
-            .setItems(opts, (d, which) -> {
-                if (which == 0) {
-                    try {
-                        Intent i = new Intent(Intent.ACTION_PICK);
-                        i.setType("*/*");
-                        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
-                        startActivityForResult(Intent.createChooser(i, "Gallery Chunein"), REQ_PICK_FILE);
-                    } catch (Throwable t) {
-                        Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
-                        fb.addCategory(Intent.CATEGORY_OPENABLE);
-                        fb.setType("image/*");
-                        startActivityForResult(Intent.createChooser(fb, "Gallery Chunein"), REQ_PICK_FILE);
-                    }
-                } else if (which == 1) {
-                    try {
-                        Intent i = new Intent(Intent.ACTION_PICK, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
-                        if (i.resolveActivity(getPackageManager()) != null) {
-                            startActivityForResult(Intent.createChooser(i, "Audio App Chunein"), REQ_PICK_FILE);
-                            return;
-                        }
-                    } catch (Throwable ignored) {}
-                    Intent fb = new Intent(Intent.ACTION_GET_CONTENT);
-                    fb.addCategory(Intent.CATEGORY_OPENABLE);
-                    fb.setType("audio/*");
-                    startActivityForResult(Intent.createChooser(fb, "Audio App Chunein"), REQ_PICK_FILE);
-                } else {
-                    PackageManager pm = getPackageManager();
-                    String[] fmPkgs = new String[]{
-                        "com.mi.android.globalFileexplorer",
-                        "com.android.fileexplorer",
-                        "com.google.android.apps.nbu.files"
-                    };
-                    for (String pkg : fmPkgs) {
-                        try {
-                            Intent fm = new Intent(Intent.ACTION_GET_CONTENT);
-                            fm.addCategory(Intent.CATEGORY_OPENABLE);
-                            fm.setType("*/*");
-                            fm.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
-                            fm.setPackage(pkg);
-                            if (fm.resolveActivity(pm) != null) {
-                                startActivityForResult(fm, REQ_PICK_FILE);
-                                return;
-                            }
-                        } catch (Throwable ignored) {}
-                    }
-                    try {
-                        Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                        doc.addCategory(Intent.CATEGORY_OPENABLE);
-                        doc.setType("*/*");
-                        doc.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
-                        if (Build.VERSION.SDK_INT >= 26) {
-                            doc.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
-                        }
-                        startActivityForResult(doc, REQ_PICK_FILE);
-                    } catch (Throwable t) {
-                        Toast.makeText(this, "File Manager open nahi ho paya", Toast.LENGTH_SHORT).show();
-                    }
+        String[] opts = new String[]{"Gallery (Photos & Videos)", "Audio / Music Apps", "File Manager (Home Page)"};
+        String[] tags = new String[]{"GL", "AU", "FM"};
+        int[] cols = new int[]{0xFF2563EB, 0xFF10B981, 0xFFF59E0B};
+        ActionBottomSheet.show(this, "Lock Karne Ke Liye Kahan Se Chunein?", "Encrypted AES-256 Vault mein add karein", opts, tags, cols, which -> {
+            if (which == 0) {
+                try {
+                    Intent i = new Intent(Intent.ACTION_PICK); i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+                    startActivityForResult(Intent.createChooser(i, "Gallery Chunein"), REQ_PICK_FILE);
+                } catch (Throwable t) {
+                    Intent fb = new Intent(Intent.ACTION_GET_CONTENT); fb.addCategory(Intent.CATEGORY_OPENABLE); fb.setType("image/*");
+                    startActivityForResult(Intent.createChooser(fb, "Gallery Chunein"), REQ_PICK_FILE);
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            } else if (which == 1) {
+                try {
+                    Intent i = new Intent(Intent.ACTION_PICK, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
+                    if (i.resolveActivity(getPackageManager()) != null) { startActivityForResult(Intent.createChooser(i, "Audio App Chunein"), REQ_PICK_FILE); return; }
+                } catch (Throwable ignored) {}
+                Intent fb = new Intent(Intent.ACTION_GET_CONTENT); fb.addCategory(Intent.CATEGORY_OPENABLE); fb.setType("audio/*");
+                startActivityForResult(Intent.createChooser(fb, "Audio App Chunein"), REQ_PICK_FILE);
+            } else {
+                PackageManager pm = getPackageManager();
+                String[] fmPkgs = new String[]{"com.mi.android.globalFileexplorer", "com.android.fileexplorer", "com.google.android.apps.nbu.files"};
+                for (String pkg : fmPkgs) {
+                    try {
+                        Intent fm = new Intent(Intent.ACTION_GET_CONTENT); fm.addCategory(Intent.CATEGORY_OPENABLE);
+                        fm.setType("*/*"); fm.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
+                        fm.setPackage(pkg);
+                        if (fm.resolveActivity(pm) != null) { startActivityForResult(fm, REQ_PICK_FILE); return; }
+                    } catch (Throwable ignored) {}
+                }
+                try {
+                    Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT); doc.addCategory(Intent.CATEGORY_OPENABLE);
+                    doc.setType("*/*"); doc.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*", "audio/*", "application/pdf"});
+                    if (Build.VERSION.SDK_INT >= 26) doc.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3A"));
+                    startActivityForResult(doc, REQ_PICK_FILE);
+                } catch (Throwable t) { Toast.makeText(this, "File Manager open nahi ho paya", Toast.LENGTH_SHORT).show(); }
+            }
+        });
     }
 
     @Override
@@ -2003,15 +1973,14 @@ public class PrivateLockerActivity extends Activity {
     private void promptBackupExport() {
         if (sMasterKey == null) { Toast.makeText(this, "Pehle unlock karein", Toast.LENGTH_SHORT).show(); return; }
         if (lockedItems.isEmpty()) { Toast.makeText(this, "Locker khali hai", Toast.LENGTH_SHORT).show(); return; }
-        LinearLayout wrap = new LinearLayout(this); wrap.setOrientation(LinearLayout.VERTICAL); wrap.setPadding(dp(18), dp(10), dp(18), 0);
-        android.widget.EditText et1 = new android.widget.EditText(this), et2 = new android.widget.EditText(this);
-        et1.setHint("Backup Password (min 4 chars)"); et1.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        et2.setHint("Confirm Password"); et2.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        wrap.addView(et1); wrap.addView(et2);
-        new AlertDialog.Builder(this).setTitle("Encrypted Locker Backup")
-            .setMessage("Yeh password yaad rakhein — restore ke liye yahi lagega.")
-            .setView(wrap).setPositiveButton("Save", (d, w) -> {
-                String p1 = et1.getText() != null ? et1.getText().toString() : "", p2 = et2.getText() != null ? et2.getText().toString() : "";
+        ModernDialogSheet.showDualPasswordInput(
+            this,
+            "Encrypted Locker Backup",
+            "Yeh password yaad rakhein — restore ke liye yahi lagega.",
+            "Backup Password (min 4 chars)",
+            "Confirm Password",
+            "Save Backup",
+            (p1, p2) -> {
                 if (p1.length() < 4) { Toast.makeText(this, "Min 4 character password dalein", Toast.LENGTH_SHORT).show(); return; }
                 if (!p1.equals(p2)) { Toast.makeText(this, "Passwords match nahi hue!", Toast.LENGTH_SHORT).show(); return; }
                 pendingExportPwd = p1;
@@ -2021,7 +1990,8 @@ public class PrivateLockerActivity extends Activity {
                     it.putExtra(Intent.EXTRA_TITLE, "MyTube_Locker_" + new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date()) + ".mtbak");
                     startActivityForResult(it, REQ_EXPORT_BACKUP);
                 } catch (Throwable t) { pendingExportPwd = null; Toast.makeText(this, "Picker nahi khul paya", Toast.LENGTH_SHORT).show(); }
-            }).setNegativeButton("Cancel", null).show();
+            }
+        );
     }
 
     private void promptBackupImportPicker() {
@@ -2093,17 +2063,19 @@ public class PrivateLockerActivity extends Activity {
 
     private void promptBackupImportPassword(final Uri srcUri) {
         if (srcUri == null) return;
-        android.widget.EditText et = new android.widget.EditText(this);
-        et.setHint("Backup Password Dalein");
-        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        LinearLayout wrap = new LinearLayout(this); wrap.setPadding(dp(18), dp(10), dp(18), 0);
-        wrap.addView(et, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        new AlertDialog.Builder(this).setTitle("Backup Restore Karein").setView(wrap)
-            .setPositiveButton("Restore", (d, w) -> {
-                String p = et.getText() != null ? et.getText().toString() : "";
-                if (p.isEmpty()) Toast.makeText(this, "Password zaroori hai", Toast.LENGTH_SHORT).show();
+        ModernDialogSheet.showSecretInput(
+            this,
+            "Backup Restore Karein",
+            "Encrypted .mtbak backup file ka password dalein",
+            "Backup Password Dalein",
+            false,
+            64,
+            "Restore",
+            p -> {
+                if (p == null || p.isEmpty()) Toast.makeText(this, "Password zaroori hai", Toast.LENGTH_SHORT).show();
                 else performEncryptedBackupImport(srcUri, p);
-            }).setNegativeButton("Cancel", null).show();
+            }
+        );
     }
 
     private void performEncryptedBackupImport(final Uri srcUri, final String pwd) {
@@ -2190,14 +2162,13 @@ public class PrivateLockerActivity extends Activity {
 
     private void showLockedActions(final LockedItem it) {
         String[] opts = new String[]{"View / Play Inside Locker", "Unhide (Gallery Mein Wapis)", "Delete Forever"};
-        new AlertDialog.Builder(this)
-            .setTitle(it.origName)
-            .setItems(opts, (d, which) -> {
-                if (which == 0) viewLockedItem(it);
-                else if (which == 1) unhideItem(it);
-                else confirmDeleteLocked(it);
-            })
-            .show();
+        String[] tags = new String[]{"\u25B6", "\u21BA", "\u2715"};
+        int[] cols = new int[]{0xFF2563EB, 0xFF10B981, 0xFFDC2626};
+        ActionBottomSheet.show(this, it.origName, "Private Locker \u2022 AES-256 Encrypted", opts, tags, cols, which -> {
+            if (which == 0) viewLockedItem(it);
+            else if (which == 1) unhideItem(it);
+            else confirmDeleteLocked(it);
+        });
     }
 
     private void viewLockedItem(final LockedItem it) {
@@ -2305,18 +2276,20 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private void confirmDeleteLocked(final LockedItem it) {
-        new AlertDialog.Builder(this)
-            .setTitle("Delete Forever?")
-            .setMessage(it.origName + "\n\nYeh file hamesha ke liye delete ho jayegi.")
-            .setPositiveButton("Delete", (d, w) -> {
+        ModernDialogSheet.showConfirm(
+            this,
+            "Delete Forever?",
+            it.origName + "\n\nYeh file hamesha ke liye delete ho jayegi.",
+            "Delete",
+            true,
+            () -> {
                 if (it.file.delete()) {
                     getSharedPreferences(PREF_LOCKER, MODE_PRIVATE).edit().remove("item_" + it.file.getName()).apply();
                     Toast.makeText(this, "Deleted!", Toast.LENGTH_SHORT).show();
                     scanAndRenderVault();
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     public static String hashPinStatic(String pin) {
@@ -2328,11 +2301,11 @@ public class PrivateLockerActivity extends Activity {
         if (ctx == null || onOk == null) return;
         final android.content.SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, android.content.Context.MODE_PRIVATE);
         if (!hasConfiguredPin(sp)) {
-            new android.app.AlertDialog.Builder(ctx)
-                .setTitle("PIN Set Nahi Hai")
-                .setMessage("Bina PIN dale Private Locker mein file add nahi kar sakte. Pehle Private Locker khol kar apna PIN set karein.")
-                .setPositiveButton("OK", null)
-                .show();
+            if (ctx instanceof Activity && !((Activity) ctx).isFinishing()) {
+                ModernDialogSheet.showInfo((Activity) ctx, "PIN Set Nahi Hai", "Bina PIN dale Private Locker mein file add nahi kar sakte. Pehle Private Locker khol kar apna PIN set karein.", "OK");
+            } else {
+                Toast.makeText(ctx, "Pehle Private Locker khol kar apna PIN set karein.", Toast.LENGTH_LONG).show();
+            }
             return;
         }
         long nowMs = System.currentTimeMillis(), lockUntil = sp.getLong(KEY_LOCK_UNTIL, 0L);
@@ -2370,27 +2343,23 @@ public class PrivateLockerActivity extends Activity {
     }
 
     private static void showPinVerifyDialogOnly(final android.content.Context ctx, final String title, final Runnable onOk) {
+        if (!(ctx instanceof Activity) || ((Activity) ctx).isFinishing()) return;
         final android.content.SharedPreferences sp = ctx.getSharedPreferences(PREF_LOCKER, android.content.Context.MODE_PRIVATE);
-        final android.widget.EditText et = new android.widget.EditText(ctx);
-        et.setHint("Apna Private Locker PIN dalein");
-        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        et.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
-        android.widget.LinearLayout wrap = new android.widget.LinearLayout(ctx);
-        int p = Math.round(18 * ctx.getResources().getDisplayMetrics().density);
-        wrap.setPadding(p, p / 2, p, 0);
-        wrap.addView(et, new android.widget.LinearLayout.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-        ));
-        new android.app.AlertDialog.Builder(ctx)
-            .setTitle(title != null ? title : "Private Locker PIN Dalein")
-            .setView(wrap)
-            .setPositiveButton("Confirm", (d, w) -> {
+        ModernDialogSheet.showSecretInput(
+            (Activity) ctx,
+            title != null ? title : "Private Locker PIN Dalein",
+            "Verify karne ke liye apna Private Locker PIN dalein",
+            "Apna Private Locker PIN dalein",
+            true,
+            6,
+            "Confirm",
+            rawPin -> {
                 long nowMs = System.currentTimeMillis(), lockUntil = sp.getLong(KEY_LOCK_UNTIL, 0L);
                 if (nowMs < lockUntil) {
                     android.widget.Toast.makeText(ctx, "Locker locked! " + Math.max(1L, (lockUntil - nowMs + 999L) / 1000L) + " sec baad try karein.", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
-                String pin = et.getText() != null ? et.getText().toString().trim() : "";
+                String pin = rawPin != null ? rawPin.trim() : "";
                 if (!pin.isEmpty() && verifyPinConstantTime(ctx, pin)) {
                     sp.edit().putInt(KEY_FAIL_CNT, 0).putLong(KEY_LOCK_UNTIL, 0L).apply();
                     boolean alreadyOpen = (sMasterKey != null);
@@ -2406,9 +2375,8 @@ public class PrivateLockerActivity extends Activity {
                         android.widget.Toast.makeText(ctx, "Galat PIN! (" + (5 - fails) + " attempts bache)", android.widget.Toast.LENGTH_SHORT).show();
                     }
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
 }

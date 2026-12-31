@@ -380,4 +380,238 @@ public class ModernDialogSheet {
         sheet.animate().translationY(0f).alpha(1f).setDuration(200L)
             .setInterpolator(new DecelerateInterpolator(2.1f)).start();
     }
+
+    public interface OnDualTextListener {
+        void onSubmit(String first, String second);
+    }
+
+    public static void showInfo(final Activity act, final String title, final String message, final String okLabel) {
+        if (act == null || act.isFinishing()) return;
+        final boolean light = ThemeSyncManager.isLight(act);
+        final int acc = ThemeSyncManager.getAccentColor(act);
+        final int pri = light ? 0xFF0F172A : 0xFFF8FAFC;
+        final int sec = light ? 0xFF475569 : 0xFF94A3B8;
+        final int boxBg = light ? 0xFFF8FAFC : 0xFF182030;
+        final int boxBrd = light ? 0xFFE2E8F0 : 0xFF253147;
+
+        final LinearLayout[] sheetRef = new LinearLayout[1];
+        final Runnable[] dismissRef = new Runnable[1];
+        final Dialog dlg = createSheetShell(act, light, sheetRef, dismissRef, false);
+        final LinearLayout sheet = sheetRef[0];
+
+        TextView badge = new TextView(act);
+        badge.setText("INFO");
+        badge.setTextColor(acc);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        badge.setPadding(dp(act, 10), dp(act, 4), dp(act, 10), dp(act, 4));
+        badge.setBackground(pill(act, ThemeSyncManager.getAccentSoftBg(act), 0, 0, 10f));
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.bottomMargin = dp(act, 10);
+        sheet.addView(badge, bLp);
+
+        TextView tvT = new TextView(act);
+        tvT.setText(title != null ? title : "Details");
+        tvT.setTextColor(pri);
+        tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        sheet.addView(tvT);
+
+        ScrollView sv = new ScrollView(act);
+        sv.setVerticalScrollBarEnabled(false);
+        TextView tvM = new TextView(act);
+        tvM.setText(message != null ? message : "");
+        tvM.setTextColor(sec);
+        tvM.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.4f);
+        tvM.setLineSpacing(dp(act, 4), 1f);
+        tvM.setPadding(dp(act, 14), dp(act, 12), dp(act, 14), dp(act, 12));
+        tvM.setBackground(pill(act, boxBg, boxBrd, 0, 14f));
+        tvM.setTextIsSelectable(true);
+        sv.addView(tvM);
+        int maxH = Math.round(act.getResources().getDisplayMetrics().heightPixels * 0.42f);
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        svLp.topMargin = dp(act, 12); svLp.bottomMargin = dp(act, 16);
+        if (message != null && message.length() > 260) svLp.height = maxH;
+        sheet.addView(sv, svLp);
+
+        TextView btnOk = makeBtn(act, okLabel != null ? okLabel : "OK", acc, 0, Color.WHITE, 0x33FFFFFF);
+        btnOk.setOnClickListener(v -> dismissRef[0].run());
+        sheet.addView(btnOk, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(act, 45)));
+
+        sheet.setTranslationY(dp(act, 110)); sheet.setAlpha(0f); dlg.show();
+        sheet.animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(new DecelerateInterpolator(2.1f)).start();
+    }
+
+    public static void showSecretInput(
+        final Activity act, final String title, final String subtitle, final String hint,
+        final boolean numericPin, final int maxLen, final String positiveLabel, final OnTextListener listener
+    ) {
+        if (act == null || act.isFinishing()) return;
+        final boolean light = ThemeSyncManager.isLight(act);
+        final int acc = ThemeSyncManager.getAccentColor(act);
+        final int pri = light ? 0xFF0F172A : 0xFFF8FAFC;
+        final int sec = light ? 0xFF64748B : 0xFF94A3B8;
+        final int inBg = light ? 0xFFF8FAFC : 0xFF182030;
+        final int inBrd = light ? 0xFFCBD5E1 : 0xFF2E3B52;
+        final int secBtnBg = light ? 0xFFF1F5F9 : 0xFF1E2738;
+        final int secBtnBrd = light ? 0xFFE2E8F0 : 0xFF2E3A50;
+        final int ripN = light ? 0x180F172A : 0x26FFFFFF;
+
+        final LinearLayout[] sheetRef = new LinearLayout[1];
+        final Runnable[] dismissRef = new Runnable[1];
+        final Dialog dlg = createSheetShell(act, light, sheetRef, dismissRef, true);
+        final LinearLayout sheet = sheetRef[0];
+
+        TextView tvT = new TextView(act);
+        tvT.setText(title != null ? title : "Verify");
+        tvT.setTextColor(pri); tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        sheet.addView(tvT);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView tvS = new TextView(act);
+            tvS.setText(subtitle); tvS.setTextColor(sec); tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.topMargin = dp(act, 3); sheet.addView(tvS, sLp);
+        }
+
+        final LinearLayout inputWrap = new LinearLayout(act);
+        inputWrap.setOrientation(LinearLayout.HORIZONTAL); inputWrap.setGravity(Gravity.CENTER_VERTICAL);
+        inputWrap.setPadding(dp(act, 14), dp(act, 4), dp(act, 10), dp(act, 4));
+        GradientDrawable focusBg = new GradientDrawable(); focusBg.setColor(inBg); focusBg.setCornerRadius(dp(act, 14)); focusBg.setStroke(dp(act, 1.6f), acc);
+        GradientDrawable normalBg = new GradientDrawable(); normalBg.setColor(inBg); normalBg.setCornerRadius(dp(act, 14)); normalBg.setStroke(dp(act, 1f), inBrd);
+        inputWrap.setBackground(focusBg);
+
+        final int maskedType = numericPin
+            ? (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+            : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        final int plainType = numericPin
+            ? InputType.TYPE_CLASS_NUMBER
+            : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        final boolean[] shown = new boolean[]{false};
+
+        final EditText et = new EditText(act);
+        et.setBackground(null); et.setTextColor(pri); et.setHintTextColor(sec);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f); et.setSingleLine(true);
+        et.setInputType(maskedType); et.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        et.setPadding(0, dp(act, 10), 0, dp(act, 10));
+        if (hint != null) et.setHint(hint);
+        if (maxLen > 0) et.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(maxLen)});
+        et.setOnFocusChangeListener((v, hasFocus) -> inputWrap.setBackground(hasFocus ? focusBg : normalBg));
+        inputWrap.addView(et, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView eyeBtn = new TextView(act);
+        eyeBtn.setText("Show"); eyeBtn.setTextColor(acc); eyeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        eyeBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        eyeBtn.setPadding(dp(act, 10), dp(act, 6), dp(act, 10), dp(act, 6));
+        eyeBtn.setBackground(pill(act, secBtnBg, 0, ripN, 10f));
+        eyeBtn.setOnClickListener(v -> {
+            shown[0] = !shown[0];
+            int pos = et.getSelectionEnd();
+            et.setInputType(shown[0] ? plainType : maskedType);
+            eyeBtn.setText(shown[0] ? "Hide" : "Show");
+            try { if (pos >= 0) et.setSelection(pos); } catch (Throwable ignored) {}
+        });
+        inputWrap.addView(eyeBtn);
+
+        LinearLayout.LayoutParams iwLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        iwLp.topMargin = dp(act, 14); iwLp.bottomMargin = dp(act, 16);
+        sheet.addView(inputWrap, iwLp);
+
+        final Runnable doSubmit = () -> {
+            String val = (et.getText() != null) ? et.getText().toString() : "";
+            try { if (dlg.isShowing()) dlg.dismiss(); } catch (Throwable ignored) {}
+            if (listener != null) listener.onSubmit(val);
+        };
+        et.setOnEditorActionListener((v, actionId, ev) -> { if (actionId == EditorInfo.IME_ACTION_DONE) { doSubmit.run(); return true; } return false; });
+
+        LinearLayout btnRow = new LinearLayout(act); btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnCancel = makeBtn(act, "Cancel", secBtnBg, secBtnBrd, pri, ripN);
+        btnCancel.setOnClickListener(v -> dismissRef[0].run());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(act, 45), 1f); cLp.rightMargin = dp(act, 8);
+        btnRow.addView(btnCancel, cLp);
+        TextView btnOk = makeBtn(act, positiveLabel != null ? positiveLabel : "Confirm", acc, 0, Color.WHITE, 0x33FFFFFF);
+        btnOk.setOnClickListener(v -> doSubmit.run());
+        btnRow.addView(btnOk, new LinearLayout.LayoutParams(0, dp(act, 45), 1.25f));
+        sheet.addView(btnRow);
+
+        sheet.setTranslationY(dp(act, 110)); sheet.setAlpha(0f); dlg.show();
+        sheet.animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(new DecelerateInterpolator(2.1f)).start();
+        et.postDelayed(() -> {
+            try { et.requestFocus(); InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE); if (imm != null) imm.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT); } catch (Throwable ignored) {}
+        }, 120L);
+    }
+
+    public static void showDualPasswordInput(
+        final Activity act, final String title, final String subtitle,
+        final String hint1, final String hint2, final String positiveLabel, final OnDualTextListener listener
+    ) {
+        if (act == null || act.isFinishing()) return;
+        final boolean light = ThemeSyncManager.isLight(act);
+        final int acc = ThemeSyncManager.getAccentColor(act);
+        final int pri = light ? 0xFF0F172A : 0xFFF8FAFC;
+        final int sec = light ? 0xFF64748B : 0xFF94A3B8;
+        final int inBg = light ? 0xFFF8FAFC : 0xFF182030;
+        final int inBrd = light ? 0xFFCBD5E1 : 0xFF2E3B52;
+        final int secBtnBg = light ? 0xFFF1F5F9 : 0xFF1E2738;
+        final int secBtnBrd = light ? 0xFFE2E8F0 : 0xFF2E3A50;
+        final int ripN = light ? 0x180F172A : 0x26FFFFFF;
+
+        final LinearLayout[] sheetRef = new LinearLayout[1];
+        final Runnable[] dismissRef = new Runnable[1];
+        final Dialog dlg = createSheetShell(act, light, sheetRef, dismissRef, true);
+        final LinearLayout sheet = sheetRef[0];
+
+        TextView tvT = new TextView(act);
+        tvT.setText(title != null ? title : "Set Password"); tvT.setTextColor(pri);
+        tvT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f); tvT.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        sheet.addView(tvT);
+
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView tvS = new TextView(act); tvS.setText(subtitle); tvS.setTextColor(sec); tvS.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.topMargin = dp(act, 3); sheet.addView(tvS, sLp);
+        }
+
+        final int masked = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+        final EditText et1 = new EditText(act), et2 = new EditText(act);
+        EditText[] ets = new EditText[]{et1, et2};
+        String[] hints = new String[]{hint1, hint2};
+        for (int i = 0; i < 2; i++) {
+            EditText e = ets[i];
+            e.setTextColor(pri); e.setHintTextColor(sec); e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            e.setSingleLine(true); e.setInputType(masked); e.setHint(hints[i]);
+            e.setPadding(dp(act, 14), dp(act, 12), dp(act, 14), dp(act, 12));
+            e.setBackground(pill(act, inBg, i == 0 ? acc : inBrd, 0, 14f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(act, i == 0 ? 14 : 10);
+            if (i == 1) lp.bottomMargin = dp(act, 16);
+            sheet.addView(e, lp);
+        }
+
+        final Runnable doSubmit = () -> {
+            String p1 = et1.getText() != null ? et1.getText().toString() : "";
+            String p2 = et2.getText() != null ? et2.getText().toString() : "";
+            try { if (dlg.isShowing()) dlg.dismiss(); } catch (Throwable ignored) {}
+            if (listener != null) listener.onSubmit(p1, p2);
+        };
+        et2.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        et2.setOnEditorActionListener((v, actionId, ev) -> { if (actionId == EditorInfo.IME_ACTION_DONE) { doSubmit.run(); return true; } return false; });
+
+        LinearLayout btnRow = new LinearLayout(act); btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnCancel = makeBtn(act, "Cancel", secBtnBg, secBtnBrd, pri, ripN);
+        btnCancel.setOnClickListener(v -> dismissRef[0].run());
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, dp(act, 45), 1f); cLp.rightMargin = dp(act, 8);
+        btnRow.addView(btnCancel, cLp);
+        TextView btnOk = makeBtn(act, positiveLabel != null ? positiveLabel : "Save", acc, 0, Color.WHITE, 0x33FFFFFF);
+        btnOk.setOnClickListener(v -> doSubmit.run());
+        btnRow.addView(btnOk, new LinearLayout.LayoutParams(0, dp(act, 45), 1.25f));
+        sheet.addView(btnRow);
+
+        sheet.setTranslationY(dp(act, 110)); sheet.setAlpha(0f); dlg.show();
+        sheet.animate().translationY(0f).alpha(1f).setDuration(200L).setInterpolator(new DecelerateInterpolator(2.1f)).start();
+        et1.postDelayed(() -> {
+            try { et1.requestFocus(); InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE); if (imm != null) imm.showSoftInput(et1, InputMethodManager.SHOW_IMPLICIT); } catch (Throwable ignored) {}
+        }, 120L);
+    }
 }

@@ -200,22 +200,21 @@ public class BrowserSnifferActivity extends Activity {
                     if (arr.length() == 0) { Toast.makeText(act, "Koi quality nahi mili.", Toast.LENGTH_SHORT).show(); return; }
                     String[] labels = new String[arr.length()];
                     for (int i = 0; i < arr.length(); i++) labels[i] = arr.getString(i);
-                    String dlgTitle = (title != null && !title.isEmpty()) ? (title.length() > 42 ? title.substring(0, 42) + "..." : title) : "Quality Chuno";
-                    AlertDialog.Builder b = new AlertDialog.Builder(act);
-                    b.setTitle(dlgTitle + (meta != null && !meta.isEmpty() ? (" (" + meta + ")") : ""));
-                    b.setItems(labels, new DialogInterface.OnClickListener() {
-                        @Override public void onClick(DialogInterface dialog, int which) {
-                            try {
-                                JSONObject cmd = new JSONObject();
-                                cmd.put("mode", "download_cached");
-                                cmd.put("index", which);
-                                ShareBridge.dispatchBrowserCommand(cmd.toString());
-                                Toast.makeText(act, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
-                            } catch (Exception ignored) {}
-                        }
+                    String dlgTitle = (title != null && !title.isEmpty()) ? (title.length() > 46 ? title.substring(0, 46) + "..." : title) : "Quality Chuno";
+                    String[] qTags = new String[labels.length]; int[] qCols = new int[labels.length];
+                    for (int qi = 0; qi < labels.length; qi++) {
+                        String llow = labels[qi] != null ? labels[qi].toLowerCase(Locale.US) : "";
+                        if (llow.contains("mp3") || llow.contains("audio") || llow.contains("m4a")) { qTags[qi] = "\u266A"; qCols[qi] = 0xFF10B981; }
+                        else if (llow.contains("photo") || llow.contains("image")) { qTags[qi] = "IM"; qCols[qi] = 0xFF7C3AED; }
+                        else { qTags[qi] = "HD"; qCols[qi] = 0xFF2563EB; }
+                    }
+                    ActionBottomSheet.show(act, dlgTitle, (meta != null && !meta.isEmpty()) ? meta : "Turbo Download Quality Chuno", labels, qTags, qCols, which -> {
+                        try {
+                            JSONObject cmd = new JSONObject(); cmd.put("mode", "download_cached"); cmd.put("index", which);
+                            ShareBridge.dispatchBrowserCommand(cmd.toString());
+                            Toast.makeText(act, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
+                        } catch (Exception ignored) {}
                     });
-                    b.setNegativeButton("Band Karo", null);
-                    b.show();
                 } catch (Exception e) { Toast.makeText(act, "Qualities error: " + e.getMessage(), Toast.LENGTH_SHORT).show(); }
             }
         });
@@ -412,25 +411,16 @@ public class BrowserSnifferActivity extends Activity {
 
     private void showPrivacyDialog() {
         int blocked = blockedAdsCount.get();
-        String[] opts = new String[] {
-            "Clear Cookies, Cache & History",
-            "Ad-Blocker: " + (adBlockEnabled ? "ON" : "OFF") + " (" + blocked + " ads blocked)"
-        };
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Browser Privacy & Ad-Blocker");
-        b.setItems(opts, new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface dialog, int which) {
-                if (which == 0) clearBrowserData();
-                else if (which == 1) {
-                    adBlockEnabled = !adBlockEnabled;
-                    try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_ADBLOCK, adBlockEnabled).apply(); } catch (Exception ignored) {}
-                    Toast.makeText(BrowserSnifferActivity.this, adBlockEnabled ? "Ad-Blocker ON kar diya gaya" : "Ad-Blocker OFF kar diya gaya", Toast.LENGTH_SHORT).show();
-                    if (webView != null) webView.reload();
-                }
+        String[] opts = new String[]{"Clear Cookies, Cache & History", "Ad-Blocker: " + (adBlockEnabled ? "ON" : "OFF") + " (" + blocked + " ads blocked)"};
+        ActionBottomSheet.show(this, "Browser Privacy & Ad-Blocker", "Session privacy controls", opts, new String[]{"CL", "AD"}, new int[]{0xFFDC2626, adBlockEnabled ? 0xFF10B981 : 0xFF64748B}, which -> {
+            if (which == 0) clearBrowserData();
+            else if (which == 1) {
+                adBlockEnabled = !adBlockEnabled;
+                try { getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putBoolean(KEY_ADBLOCK, adBlockEnabled).apply(); } catch (Exception ignored) {}
+                Toast.makeText(BrowserSnifferActivity.this, adBlockEnabled ? "Ad-Blocker ON kar diya gaya" : "Ad-Blocker OFF kar diya gaya", Toast.LENGTH_SHORT).show();
+                if (webView != null) webView.reload();
             }
         });
-        b.setNegativeButton("Band Karo", null);
-        b.show();
     }
 
     @Override
@@ -1048,53 +1038,45 @@ else if (kind == null && cloudMode) {
         for (int i = 0; i < list.size(); i++) labels[i] = formatMediaChoice(i + 1, list.get(i));
         labels[list.size()] = "Page Link se Qualities Dekho";
 
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("Download ke liye Video Chuno");
-        b.setItems(labels, new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface dialog, int which) {
-                if (which == list.size()) fetchPageInBrowser();
-                else {
-                    SniffedMedia m = list.get(which);
-                    if (m.isStream) fetchStreamInBrowser(m);
-                    else if (isNonMediaFileExt(m.ext)) dispatchDirectFileFromSniffer(m);
-                    else showDirectFormatDialog(m);
-                }
+        String[] sTags = new String[labels.length]; int[] sCols = new int[labels.length];
+        for (int si = 0; si < list.size(); si++) {
+            SniffedMedia sm = list.get(si);
+            sTags[si] = sm.isStream ? "ST" : (isNonMediaFileExt(sm.ext) ? "FL" : "HD");
+            sCols[si] = sm.isStream ? 0xFF7C3AED : (isNonMediaFileExt(sm.ext) ? 0xFFF43F5E : 0xFF2563EB);
+        }
+        sTags[list.size()] = "LN"; sCols[list.size()] = 0xFF10B981;
+        ActionBottomSheet.show(this, "Download ke liye Video Chuno", list.size() + " media detected on this page", labels, sTags, sCols, which -> {
+            if (which == list.size()) fetchPageInBrowser();
+            else {
+                SniffedMedia m = list.get(which);
+                if (m.isStream) fetchStreamInBrowser(m);
+                else if (isNonMediaFileExt(m.ext)) dispatchDirectFileFromSniffer(m);
+                else showDirectFormatDialog(m);
             }
         });
-        b.setNegativeButton("Band Karo", null);
-        b.show();
     }
 
     private void showDirectFormatDialog(final SniffedMedia m) {
         String sizePart = m.sizeBytes > 0 ? (" (" + formatBytes(m.sizeBytes) + ")") : "";
         String resPart = (m.resHint != null && !m.resHint.isEmpty()) ? (" " + m.resHint) : "";
-        final String[] opts = new String[] {
-            "Download Video" + resPart + " " + m.ext.toUpperCase(Locale.US) + sizePart,
-            "Download MP3 320k", "Download MP3 256k", "Download MP3 192k", "Download MP3 128k"
-        };
-        final int[] bitrates = new int[] { 0, 320, 256, 192, 128 };
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        String t = currentPageTitle != null && !currentPageTitle.isEmpty() ? (currentPageTitle.length() > 42 ? currentPageTitle.substring(0, 42) + "..." : currentPageTitle) : "Format Chuno";
-        b.setTitle(t);
-        b.setItems(opts, new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface dialog, int which) {
-                boolean isMp3 = (which > 0);
-                try {
-                    JSONObject obj = new JSONObject();
-                    obj.put("mode", "direct_download"); obj.put("url", m.url);
-                    obj.put("title", currentPageTitle != null ? currentPageTitle : "Web Video");
-                    obj.put("kind", isMp3 ? "mp3" : "v"); obj.put("ext", isMp3 ? "mp3" : m.ext);
-                    obj.put("bitrate", bitrates[which]);
-                    obj.put("referer", m.referer != null ? m.referer : currentPageUrl);
-                    obj.put("user_agent", m.userAgent != null ? m.userAgent : browserUserAgent);
-                    obj.put("cookie", m.cookie != null ? m.cookie : "");
-                    if (ShareBridge.dispatchBrowserCommand(obj.toString())) Toast.makeText(BrowserSnifferActivity.this, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
-                    else finish();
-                } catch (Exception ignored) {}
-            }
+        final String[] opts = new String[]{"Download Video" + resPart + " " + m.ext.toUpperCase(Locale.US) + sizePart, "Download MP3 320k", "Download MP3 256k", "Download MP3 192k", "Download MP3 128k"};
+        final int[] bitrates = new int[]{0, 320, 256, 192, 128};
+        String t = currentPageTitle != null && !currentPageTitle.isEmpty() ? (currentPageTitle.length() > 46 ? currentPageTitle.substring(0, 46) + "..." : currentPageTitle) : "Format Chuno";
+        ActionBottomSheet.show(this, t, "Video ya MP3 format chuno", opts, new String[]{"HD", "320", "256", "192", "128"}, new int[]{0xFF2563EB, 0xFF10B981, 0xFF10B981, 0xFF059669, 0xFF059669}, which -> {
+            boolean isMp3 = (which > 0);
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("mode", "direct_download"); obj.put("url", m.url);
+                obj.put("title", currentPageTitle != null ? currentPageTitle : "Web Video");
+                obj.put("kind", isMp3 ? "mp3" : "v"); obj.put("ext", isMp3 ? "mp3" : m.ext);
+                obj.put("bitrate", bitrates[which]);
+                obj.put("referer", m.referer != null ? m.referer : currentPageUrl);
+                obj.put("user_agent", m.userAgent != null ? m.userAgent : browserUserAgent);
+                obj.put("cookie", m.cookie != null ? m.cookie : "");
+                if (ShareBridge.dispatchBrowserCommand(obj.toString())) Toast.makeText(BrowserSnifferActivity.this, "Download shuru ho gaya! Notification check karo.", Toast.LENGTH_SHORT).show();
+                else finish();
+            } catch (Exception ignored) {}
         });
-        b.setNegativeButton("Wapas", null);
-        b.show();
     }
 
     private void fetchStreamInBrowser(SniffedMedia m) {

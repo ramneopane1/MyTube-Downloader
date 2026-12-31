@@ -1205,39 +1205,33 @@ public class DeviceAudioLibraryActivity extends Activity {
         } else if (actIdx == 3) {
             confirmDeleteSongs(sel);
         } else if (actIdx == 4) {
-            List<String> mOpts = new ArrayList<>();
-            mOpts.add("Add to Queue (End)");
-            mOpts.add("Move to Private Locker");
-            if (sel.size() == 1) mOpts.add("Rename / Edit");
-            new AlertDialog.Builder(this)
-                .setTitle(sel.size() + " song(s) selected")
-                .setItems(mOpts.toArray(new String[0]), (d, w) -> {
-                    if (w == 0) {
-                        exitSelectionMode();
-                        ProAudioPlayer.enqueueEndList(this, files);
-                        updateMiniPlayer();
-                    } else if (w == 1) {
-                        PrivateLockerActivity.verifyPinAndRun(this, sel.size() + " Song(s) Lock Karne Ke Liye PIN Dalein", () -> {
-                            int moved = 0;
-                            HashSet<String> removed = new HashSet<>();
-                            for (SongItem s : sel) {
-                                if (PrivateLockerActivity.moveFileToLocker(this, s.file, s.file.getName(), s.file.getAbsolutePath(), "audio", "audio/*")) {
-                                    moved++;
-                                    removed.add(s.file.getAbsolutePath());
-                                }
+            String[] mOpts = (sel.size() == 1)
+                ? new String[]{"Add to Queue (End)", "Move to Private Locker", "Rename / Edit"}
+                : new String[]{"Add to Queue (End)", "Move to Private Locker"};
+            String[] mTags = (sel.size() == 1) ? new String[]{"+Q", "LK", "\u270E"} : new String[]{"+Q", "LK"};
+            int[] mCols = (sel.size() == 1) ? new int[]{0xFF2563EB, 0xFF7C3AED, 0xFFF59E0B} : new int[]{0xFF2563EB, 0xFF7C3AED};
+            ActionBottomSheet.show(this, sel.size() + " song(s) selected", "Audio Library Actions", mOpts, mTags, mCols, w -> {
+                if (w == 0) {
+                    exitSelectionMode();
+                    ProAudioPlayer.enqueueEndList(this, files);
+                    updateMiniPlayer();
+                } else if (w == 1) {
+                    PrivateLockerActivity.verifyPinAndRun(this, sel.size() + " Song(s) Lock Karne Ke Liye PIN Dalein", () -> {
+                        int moved = 0;
+                        HashSet<String> removed = new HashSet<>();
+                        for (SongItem s : sel) {
+                            if (PrivateLockerActivity.moveFileToLocker(this, s.file, s.file.getName(), s.file.getAbsolutePath(), "audio", "audio/*")) {
+                                moved++; removed.add(s.file.getAbsolutePath());
                             }
-                            if (!removed.isEmpty()) allSongs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
-                            exitSelectionMode();
-                            rebuildFilteredData();
-                            clearLockedCaches();
-                            Toast.makeText(this, moved + " song(s) Private Locker mein lock ho gaye!", Toast.LENGTH_SHORT).show();
-                        });
-                    } else if (w == 2 && sel.size() == 1) {
-                        renameAudioSong(sel.get(0));
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                        }
+                        if (!removed.isEmpty()) allSongs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                        exitSelectionMode(); rebuildFilteredData(); clearLockedCaches();
+                        Toast.makeText(this, moved + " song(s) Private Locker mein lock ho gaye!", Toast.LENGTH_SHORT).show();
+                    });
+                } else if (w == 2 && sel.size() == 1) {
+                    renameAudioSong(sel.get(0));
+                }
+            });
         }
     }
 
@@ -1246,28 +1240,27 @@ public class DeviceAudioLibraryActivity extends Activity {
         int dot = oldName.lastIndexOf('.');
         String stem = dot > 0 ? oldName.substring(0, dot) : oldName;
         final String ext = dot > 0 ? oldName.substring(dot) : "";
-        final EditText et = new EditText(this);
-        et.setText(stem);
-        et.setPadding(dp(16), dp(12), dp(16), dp(12));
-        new AlertDialog.Builder(this)
-            .setTitle("Rename Audio")
-            .setView(et)
-            .setPositiveButton("Save", (d, w) -> {
-                String clean = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
+        ModernDialogSheet.showInput(
+            this,
+            "Rename Audio",
+            ext.isEmpty() ? "" : ("Extension " + ext + " safe rahega"),
+            stem,
+            "Naya audio naam likhein",
+            "Save",
+            raw -> {
+                String clean = raw.trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
                 if (clean.isEmpty()) return;
                 File dst = new File(s.file.getParentFile(), clean + ext);
                 if (dst.exists()) { Toast.makeText(this, "Is naam ki file pehle se hai", Toast.LENGTH_SHORT).show(); return; }
                 if (s.file.renameTo(dst)) {
                     android.media.MediaScannerConnection.scanFile(this, new String[]{s.file.getAbsolutePath(), dst.getAbsolutePath()}, null, null);
-                    exitSelectionMode();
-                    scanDeviceAudio();
+                    exitSelectionMode(); scanDeviceAudio();
                     Toast.makeText(this, "Renamed!", Toast.LENGTH_SHORT).show();
                 } else {
                     Toast.makeText(this, "Rename nahi ho paya", Toast.LENGTH_SHORT).show();
                 }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     private Uri resolveAudioUri(File f) {
@@ -1317,16 +1310,16 @@ public class DeviceAudioLibraryActivity extends Activity {
     }
 
     private void confirmDeleteSongs(final List<SongItem> sel) {
-        new AlertDialog.Builder(this)
-            .setTitle("Delete " + sel.size() + " song(s)?")
-            .setMessage("Yeh selected audio files sab jagah se permanently delete ho jayengi.")
-            .setPositiveButton("Delete", (d, w) -> {
+        ModernDialogSheet.showConfirm(
+            this,
+            "Delete " + sel.size() + " song(s)?",
+            "Yeh selected audio files sab jagah se permanently delete ho jayengi.",
+            "Delete",
+            true,
+            () -> {
                 List<File> files = new ArrayList<>(sel.size());
                 HashSet<String> removed = new HashSet<>();
-                for (SongItem s : sel) {
-                    files.add(s.file);
-                    removed.add(s.file.getAbsolutePath());
-                }
+                for (SongItem s : sel) { files.add(s.file); removed.add(s.file.getAbsolutePath()); }
                 exitSelectionMode();
                 MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(this, files, REQ_AUD_DEL);
                 if (r.awaitingSystemConfirm) return;
@@ -1334,9 +1327,8 @@ public class DeviceAudioLibraryActivity extends Activity {
                 lastMediaSyncVer = MediaDeleteHelper.getChangeVersion();
                 rebuildFilteredData();
                 Toast.makeText(this, r.deletedCount + " song(s) sab jagah se delete ho gaye!", Toast.LENGTH_SHORT).show();
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     @Override
@@ -1350,40 +1342,23 @@ public class DeviceAudioLibraryActivity extends Activity {
 
     private void showSongMenu(final SongItem s, final int pos) {
         String[] opts = {"Play now", "Play next", "Add to queue", "Select multiple", "Share", "Delete", "Song details"};
-        new AlertDialog.Builder(this)
-            .setTitle(s.title)
-            .setItems(opts, (d, w) -> {
-                if (w == 0) {
-                    playSongFromVisible(pos);
-                } else if (w == 1) {
-                    ProAudioPlayer.enqueueNext(this, s.file);
-                    updateMiniPlayer();
-                } else if (w == 2) {
-                    ProAudioPlayer.enqueueEndList(this, Collections.singletonList(s.file));
-                    updateMiniPlayer();
-                } else if (w == 3) {
-                    selectionMode = true;
-                    selectedPaths.add(s.file.getAbsolutePath());
-                    updateSelectionUi();
-                    listAdapter.notifyDataSetChanged();
-                } else if (w == 4) {
-                    shareAudioFile(s.file);
-                } else if (w == 5) {
-                    confirmDeleteSongs(Collections.singletonList(s));
-                } else if (w == 6) {
-                    double mb = s.sizeBytes / 1048576.0;
-                    new AlertDialog.Builder(this)
-                        .setTitle("Audio Details")
-                        .setMessage("Title: " + s.title
-                            + "\nArtist: " + s.artist
-                            + "\nAlbum: " + s.album
-                            + "\nDuration: " + fmtDur(s.durationMs)
-                            + String.format(Locale.US, "\nSize: %.2f MB", mb)
-                            + "\nPath: " + s.file.getAbsolutePath())
-                        .setPositiveButton("OK", null)
-                        .show();
-                }
-            }).show();
+        String[] tags = {"\u25B6", "\u23ED", "+Q", "\u2611", "\u21E8", "\u2715", "i"};
+        int[] cols = {0xFF2563EB, 0xFF0EA5E9, 0xFF7C3AED, 0xFFF59E0B, 0xFF10B981, 0xFFDC2626, 0xFF64748B};
+        ActionBottomSheet.show(this, s.title, s.artist + " \u2022 " + fmtDur(s.durationMs), opts, tags, cols, w -> {
+            if (w == 0) playSongFromVisible(pos);
+            else if (w == 1) { ProAudioPlayer.enqueueNext(this, s.file); updateMiniPlayer(); }
+            else if (w == 2) { ProAudioPlayer.enqueueEndList(this, Collections.singletonList(s.file)); updateMiniPlayer(); }
+            else if (w == 3) { selectionMode = true; selectedPaths.add(s.file.getAbsolutePath()); updateSelectionUi(); listAdapter.notifyDataSetChanged(); }
+            else if (w == 4) shareAudioFile(s.file);
+            else if (w == 5) confirmDeleteSongs(Collections.singletonList(s));
+            else if (w == 6) {
+                double mb = s.sizeBytes / 1048576.0;
+                ModernDialogSheet.showInfo(this, "Audio Details",
+                    "Title: " + s.title + "\nArtist: " + s.artist + "\nAlbum: " + s.album
+                    + "\nDuration: " + fmtDur(s.durationMs) + String.format(Locale.US, "\nSize: %.2f MB", mb)
+                    + "\nPath: " + s.file.getAbsolutePath(), "OK");
+            }
+        });
     }
 
     private void shareAudioFile(final File f) {

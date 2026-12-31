@@ -434,8 +434,16 @@ byml_txt = open(os.path.join(REPO, ".github/workflows/build.yml"), encoding="utf
 if not os.path.exists(vsec_p) or "verify_security_scan.py" not in byml_txt:
     errors.append("[v31.1 Security] scripts/verify_security_scan.py missing or not wired into build.yml")
 
+# === v31.2 EXTREME: UNIFIED FLAGSHIP SHEETS ACROSS LOCKER, AUDIO, MEDIA & BROWSER ===
+mds_v312 = read_f("ModernDialogSheet.java")
+for need, msg in [("showInfo(", "missing showInfo"), ("showSecretInput(", "missing showSecretInput"), ("showDualPasswordInput(", "missing showDualPasswordInput")]:
+    if need not in mds_v312: errors.append(f"[v31.2 ModernDialogSheet] {msg}")
+for jf in ("DownloadsLibraryActivity.java", "PrivateLockerActivity.java", "DeviceAudioLibraryActivity.java", "DeviceMediaLibrariesActivity.java", "BrowserSnifferActivity.java"):
+    if "AlertDialog.Builder" in read_f(jf):
+        errors.append(f"[v31.2 Unified UI] Legacy AlertDialog.Builder still present in {jf}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v31.1 Extreme ModernDialogSheet, Light tab contrast, CI Security Scanner & core guards verified OK!")
+print("[PASS] All v31.2 Unified Flagship Bottom Sheets (27 dialogs migrated across Locker/Audio/Media/Browser) & core guards verified OK!")

@@ -1102,37 +1102,25 @@ public class DeviceMediaLibrariesActivity extends Activity {
             "Theme: " + (darkTheme ? "Switch to Light (VLC)" : "Switch to Dark"),
             "Rescan device media"
         };
-        new AlertDialog.Builder(this)
-            .setTitle("VLC Options")
-            .setItems(opts, (d, w) -> {
-                if (w == 0) {
-                    groupVideosEnabled = !groupVideosEnabled;
-                    getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("group_videos", groupVideosEnabled).apply();
-                    drillVideoGroupTitle = null;
-                    drillVideoGroupItems.clear();
-                    rebuildFilteredData();
-                } else if (w == 1) {
-                    videoGridMode = !videoGridMode;
-                    getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("grid_mode", videoGridMode).apply();
-                    listAdapter.notifyDataSetChanged();
-                } else if (w == 2) {
-                    String[] sOpts = {"Date (Newest)", "Name (A-Z)", "Size (Largest)"};
-                    new AlertDialog.Builder(this)
-                        .setTitle("Sort by")
-                        .setItems(sOpts, (d2, sw) -> {
-                            sortBy = sw;
-                            sortAsc = (sw == 1);
-                            rebuildFilteredData();
-                        })
-                        .show();
-                } else if (w == 3) {
-                    getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("dark_theme", !darkTheme).apply();
-                    recreate();
-                } else if (w == 4) {
-                    scanAllDeviceMedia();
-                }
-            })
-            .show();
+        ActionBottomSheet.show(this, "Library Options", "View, Sort & Display Controls", opts, new String[]{"GP", "VW", "SR", "TH", "\u21BB"}, new int[]{0xFF2563EB, 0xFF0EA5E9, 0xFF7C3AED, 0xFFF59E0B, 0xFF10B981}, w -> {
+            if (w == 0) {
+                groupVideosEnabled = !groupVideosEnabled;
+                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("group_videos", groupVideosEnabled).apply();
+                drillVideoGroupTitle = null; drillVideoGroupItems.clear(); rebuildFilteredData();
+            } else if (w == 1) {
+                videoGridMode = !videoGridMode;
+                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("grid_mode", videoGridMode).apply();
+                listAdapter.notifyDataSetChanged();
+            } else if (w == 2) {
+                ActionBottomSheet.show(this, "Sort by", "Order choose karein", new String[]{"Date (Newest)", "Name (A-Z)", "Size (Largest)"}, new String[]{"DT", "AZ", "MB"}, new int[]{0xFF2563EB, 0xFF10B981, 0xFF7C3AED}, sw -> {
+                    sortBy = sw; sortAsc = (sw == 1); rebuildFilteredData();
+                });
+            } else if (w == 3) {
+                getSharedPreferences(PREF_UI, MODE_PRIVATE).edit().putBoolean("dark_theme", !darkTheme).apply(); recreate();
+            } else if (w == 4) {
+                scanAllDeviceMedia();
+            }
+        });
     }
 
     private void resumeLastOrFirstVideo() {
@@ -1667,21 +1655,16 @@ public class DeviceMediaLibrariesActivity extends Activity {
                     GlyphView moreOver = new GlyphView(this, "more", Color.WHITE);
                     moreOver.setOnClickListener(v -> {
                         String[] gOpts = {"Play all (" + entry.groupItems.size() + ")", "Open group"};
-                        new AlertDialog.Builder(this)
-                            .setTitle(entry.groupTitle)
-                            .setItems(gOpts, (di, w) -> {
-                                if (w == 0) {
-                                    List<File> fs = new ArrayList<>();
-                                    List<String> ts = new ArrayList<>();
-                                    for (MediaItem gm : entry.groupItems) { fs.add(gm.file); ts.add(cleanVideoTitle(gm.title)); }
-                                    ProVideoPlayer.showQueue(this, fs, ts, 0, f -> shareFile(f, "video/*"));
-                                } else {
-                                    drillVideoGroupTitle = entry.groupTitle;
-                                    drillVideoGroupItems.clear();
-                                    drillVideoGroupItems.addAll(entry.groupItems);
-                                    rebuildFilteredData();
-                                }
-                            }).show();
+                        ActionBottomSheet.show(this, entry.groupTitle, entry.groupItems.size() + " videos in group", gOpts, new String[]{"\u25B6", "OP"}, new int[]{0xFF2563EB, 0xFF10B981}, w -> {
+                            if (w == 0) {
+                                List<File> fs = new ArrayList<>(); List<String> ts = new ArrayList<>();
+                                for (MediaItem gm : entry.groupItems) { fs.add(gm.file); ts.add(cleanVideoTitle(gm.title)); }
+                                ProVideoPlayer.showQueue(this, fs, ts, 0, f -> shareFile(f, "video/*"));
+                            } else {
+                                drillVideoGroupTitle = entry.groupTitle; drillVideoGroupItems.clear();
+                                drillVideoGroupItems.addAll(entry.groupItems); rebuildFilteredData();
+                            }
+                        });
                     });
                     FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP | Gravity.END);
                     mlp.topMargin = dp(4);
@@ -2306,40 +2289,40 @@ public class DeviceMediaLibrariesActivity extends Activity {
             if (sel.size() == 1) {
                 opts.add("Rename / Edit"); keys.add("rename");
             }
-            new AlertDialog.Builder(this)
-                .setTitle(sel.size() + " file(s) selected")
-                .setItems(opts.toArray(new String[0]), (d, w) -> {
-                    String k = keys.get(w);
-                    if ("queue".equals(k)) {
-                        exitSelectionMode();
-                        ProVideoPlayer.enqueueEndVideos(this, files, titles);
-                    } else if ("playlist".equals(k)) {
-                        addMultipleToPlaylistDialog(sel);
-                    } else if ("lock".equals(k)) {
-                        PrivateLockerActivity.verifyPinAndRun(this, sel.size() + " File(s) Lock Karne Ke Liye PIN Dalein", () -> {
-                            int moved = 0;
-                            HashSet<String> removed = new HashSet<>();
-                            for (MediaItem m : sel) {
-                                if (PrivateLockerActivity.moveFileToLocker(this, m.file, m.file.getName(), m.file.getAbsolutePath(), lockerType, mime)) {
-                                    moved++;
-                                    removed.add(m.file.getAbsolutePath());
-                                }
+            String[] mTags = new String[keys.size()]; int[] mCols = new int[keys.size()];
+            for (int ti = 0; ti < keys.size(); ti++) {
+                String tk = keys.get(ti);
+                if ("queue".equals(tk)) { mTags[ti] = "+Q"; mCols[ti] = 0xFF2563EB; }
+                else if ("playlist".equals(tk)) { mTags[ti] = "PL"; mCols[ti] = 0xFF10B981; }
+                else if ("lock".equals(tk)) { mTags[ti] = "LK"; mCols[ti] = 0xFF7C3AED; }
+                else { mTags[ti] = "\u270E"; mCols[ti] = 0xFFF59E0B; }
+            }
+            ActionBottomSheet.show(this, sel.size() + " file(s) selected", "Media Library Actions", opts.toArray(new String[0]), mTags, mCols, w -> {
+                String k = keys.get(w);
+                if ("queue".equals(k)) {
+                    exitSelectionMode(); ProVideoPlayer.enqueueEndVideos(this, files, titles);
+                } else if ("playlist".equals(k)) {
+                    addMultipleToPlaylistDialog(sel);
+                } else if ("lock".equals(k)) {
+                    PrivateLockerActivity.verifyPinAndRun(this, sel.size() + " File(s) Lock Karne Ke Liye PIN Dalein", () -> {
+                        int moved = 0; HashSet<String> removed = new HashSet<>();
+                        for (MediaItem m : sel) {
+                            if (PrivateLockerActivity.moveFileToLocker(this, m.file, m.file.getName(), m.file.getAbsolutePath(), lockerType, mime)) {
+                                moved++; removed.add(m.file.getAbsolutePath());
                             }
-                            if (!removed.isEmpty()) {
-                                allVideos.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
-                                allImages.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
-                                allPdfs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
-                            }
-                            exitSelectionMode();
-                            rebuildFilteredData();
-                            Toast.makeText(this, moved + " file(s) Private Locker mein lock ho gayi!", Toast.LENGTH_SHORT).show();
-                        });
-                    } else if ("rename".equals(k) && sel.size() == 1) {
-                        renameSingleMediaItem(sel.get(0));
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                        }
+                        if (!removed.isEmpty()) {
+                            allVideos.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                            allImages.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                            allPdfs.removeIf(x -> removed.contains(x.file.getAbsolutePath()));
+                        }
+                        exitSelectionMode(); rebuildFilteredData();
+                        Toast.makeText(this, moved + " file(s) Private Locker mein lock ho gayi!", Toast.LENGTH_SHORT).show();
+                    });
+                } else if ("rename".equals(k) && sel.size() == 1) {
+                    renameSingleMediaItem(sel.get(0));
+                }
+            });
         }
     }
 
@@ -2348,28 +2331,20 @@ public class DeviceMediaLibrariesActivity extends Activity {
         int dot = oldName.lastIndexOf('.');
         String stem = dot > 0 ? oldName.substring(0, dot) : oldName;
         final String ext = dot > 0 ? oldName.substring(dot) : "";
-        final EditText et = new EditText(this);
-        et.setText(stem);
-        et.setPadding(dp(16), dp(12), dp(16), dp(12));
-        new AlertDialog.Builder(this)
-            .setTitle("Rename File")
-            .setView(et)
-            .setPositiveButton("Save", (d, w) -> {
-                String clean = et.getText().toString().trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
+        ModernDialogSheet.showInput(
+            this, "Rename File", ext.isEmpty() ? "" : ("Extension " + ext + " safe rahega"), stem, "Naya file naam likhein", "Save",
+            raw -> {
+                String clean = raw.trim().replaceAll("[^a-zA-Z0-9_ .-]", "");
                 if (clean.isEmpty()) return;
                 File dst = new File(item.file.getParentFile(), clean + ext);
                 if (dst.exists()) { Toast.makeText(this, "Is naam ki file pehle se hai", Toast.LENGTH_SHORT).show(); return; }
                 if (item.file.renameTo(dst)) {
                     android.media.MediaScannerConnection.scanFile(this, new String[]{item.file.getAbsolutePath(), dst.getAbsolutePath()}, null, null);
-                    exitSelectionMode();
-                    scanAllDeviceMedia();
+                    exitSelectionMode(); scanAllDeviceMedia();
                     Toast.makeText(this, "Renamed!", Toast.LENGTH_SHORT).show();
-                } else {
-                    Toast.makeText(this, "Rename nahi ho paya", Toast.LENGTH_SHORT).show();
-                }
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+                } else { Toast.makeText(this, "Rename nahi ho paya", Toast.LENGTH_SHORT).show(); }
+            }
+        );
     }
 
     private void addMultipleToPlaylistDialog(final List<MediaItem> items) {
@@ -2406,28 +2381,21 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 } catch (Throwable ignored) {}
             };
 
-            new AlertDialog.Builder(this)
-                .setTitle("Add " + items.size() + " video(s) to Playlist")
-                .setItems(names.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) {
-                        final EditText et = new EditText(this);
-                        et.setHint("Playlist name");
-                        et.setPadding(dp(18), dp(12), dp(18), dp(12));
-                        new AlertDialog.Builder(this)
-                            .setTitle("New Playlist")
-                            .setView(et)
-                            .setPositiveButton("Create & Add", (d2, w2) -> {
-                                String nm = et.getText().toString().trim();
-                                if (!nm.isEmpty()) saveAll.accept(nm);
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                    } else {
-                        saveAll.accept(names.get(which));
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+            String[] pTags = new String[names.size()]; int[] pCols = new int[names.size()];
+            for (int pi = 0; pi < names.size(); pi++) {
+                pTags[pi] = (pi == 0) ? "+" : "PL";
+                pCols[pi] = (pi == 0) ? 0xFF10B981 : 0xFF2563EB;
+            }
+            ActionBottomSheet.show(this, "Add " + items.size() + " video(s) to Playlist", "Existing playlist chunein ya nayi banayein", names.toArray(new String[0]), pTags, pCols, which -> {
+                if (which == 0) {
+                    ModernDialogSheet.showInput(this, "New Playlist", "Apni nayi video playlist ka naam likhein", "", "Playlist name", "Create & Add", rawNm -> {
+                        String nm = rawNm.trim();
+                        if (!nm.isEmpty()) saveAll.accept(nm);
+                    });
+                } else {
+                    saveAll.accept(names.get(which));
+                }
+            });
         } catch (Throwable ignored) {}
     }
 
@@ -2454,28 +2422,23 @@ public class DeviceMediaLibrariesActivity extends Activity {
     }
 
     private void confirmDeleteMediaItems(final List<MediaItem> sel) {
-        new AlertDialog.Builder(this)
-            .setTitle("Delete " + sel.size() + " file(s)?")
-            .setMessage("Yeh selected files Gallery, VLC aur My Downloads sab jagah se permanently delete ho jayengi.")
-            .setPositiveButton("Delete", (d, w) -> {
-                List<File> files = new ArrayList<>(sel.size());
-                HashSet<String> removed = new HashSet<>();
-                for (MediaItem m : sel) {
-                    files.add(m.file);
-                    removed.add(m.file.getAbsolutePath());
-                }
+        ModernDialogSheet.showConfirm(
+            this, "Delete " + sel.size() + " file(s)?",
+            "Yeh selected files Gallery, VLC aur My Downloads sab jagah se permanently delete ho jayengi.",
+            "Delete", true,
+            () -> {
+                List<File> files = new ArrayList<>(sel.size()); HashSet<String> removed = new HashSet<>();
+                for (MediaItem m : sel) { files.add(m.file); removed.add(m.file.getAbsolutePath()); }
                 exitSelectionMode();
                 MediaDeleteHelper.Result r = MediaDeleteHelper.deleteFilesPermanently(this, files, REQ_MED_DEL);
                 if (r.awaitingSystemConfirm) return;
                 allVideos.removeIf(x -> removed.contains(x.file.getAbsolutePath()) || !x.file.exists());
                 allImages.removeIf(x -> removed.contains(x.file.getAbsolutePath()) || !x.file.exists());
                 allPdfs.removeIf(x -> removed.contains(x.file.getAbsolutePath()) || !x.file.exists());
-                lastMediaSyncVer = MediaDeleteHelper.getChangeVersion();
-                rebuildFilteredData();
+                lastMediaSyncVer = MediaDeleteHelper.getChangeVersion(); rebuildFilteredData();
                 Toast.makeText(this, r.deletedCount + " file(s) sab jagah se delete ho gayi!", Toast.LENGTH_SHORT).show();
-            })
-            .setNegativeButton("Cancel", null)
-            .show();
+            }
+        );
     }
 
     @Override
@@ -2488,52 +2451,42 @@ public class DeviceMediaLibrariesActivity extends Activity {
     }
 
     private void showItemMenu(final MediaItem item, final int pos) {
-        String[] opts = (item.type == TYPE_VIDEO)
+        boolean isVid = (item.type == TYPE_VIDEO);
+        String[] opts = isVid
             ? new String[]{"Play", "Play next", "Add to queue", "Select multiple", "Play as audio", "Share", "Delete", "Video information"}
             : new String[]{"Open", "Select multiple", "Share", "Delete", "File details"};
-        new AlertDialog.Builder(this)
-            .setTitle(item.title)
-            .setItems(opts, (d, w) -> {
-                if (item.type == TYPE_VIDEO) {
-                    if (w == 0) openVideoPlayer(item);
-                    else if (w == 1) ProVideoPlayer.enqueueNextVideos(this, Collections.singletonList(item.file), Collections.singletonList(item.title));
-                    else if (w == 2) ProVideoPlayer.enqueueEndVideos(this, Collections.singletonList(item.file), Collections.singletonList(item.title));
-                    else if (w == 3) { selectionMode = true; selectedPaths.add(item.file.getAbsolutePath()); buildVideoGridEntries(); updateSelectionUi(); listAdapter.notifyDataSetChanged(); }
-                    else if (w == 4) ProAudioPlayer.show(this, item.file, item.title, () -> shareFile(item.file, "video/*"));
-                    else if (w == 5) shareFile(item.file, "video/*");
-                    else if (w == 6) confirmDeleteMediaItems(Collections.singletonList(item));
-                    else showFileDetails(item);
-                } else {
-                    if (w == 0) {
-                        if (item.type == TYPE_IMAGE) openImageViewer(pos);
-                        else openPdfViewer(item);
-                    } else if (w == 1) {
-                        selectionMode = true;
-                        selectedPaths.add(item.file.getAbsolutePath());
-                        updateSelectionUi();
-                        listAdapter.notifyDataSetChanged();
-                    } else if (w == 2) {
-                        shareFile(item.file, item.type == TYPE_IMAGE ? "image/*" : "application/pdf");
-                    } else if (w == 3) {
-                        confirmDeleteMediaItems(Collections.singletonList(item));
-                    } else {
-                        showFileDetails(item);
-                    }
-                }
-            }).show();
+        String[] tags = isVid
+            ? new String[]{"\u25B6", "\u23ED", "+Q", "\u2611", "\u266A", "\u21E8", "\u2715", "i"}
+            : new String[]{"\u25B6", "\u2611", "\u21E8", "\u2715", "i"};
+        int[] cols = isVid
+            ? new int[]{0xFF2563EB, 0xFF0EA5E9, 0xFF7C3AED, 0xFFF59E0B, 0xFF10B981, 0xFF059669, 0xFFDC2626, 0xFF64748B}
+            : new int[]{0xFF2563EB, 0xFFF59E0B, 0xFF10B981, 0xFFDC2626, 0xFF64748B};
+        ActionBottomSheet.show(this, item.title, item.folderName + " \u2022 " + fmtSize(item.sizeBytes), opts, tags, cols, w -> {
+            if (isVid) {
+                if (w == 0) openVideoPlayer(item);
+                else if (w == 1) ProVideoPlayer.enqueueNextVideos(this, Collections.singletonList(item.file), Collections.singletonList(item.title));
+                else if (w == 2) ProVideoPlayer.enqueueEndVideos(this, Collections.singletonList(item.file), Collections.singletonList(item.title));
+                else if (w == 3) { selectionMode = true; selectedPaths.add(item.file.getAbsolutePath()); buildVideoGridEntries(); updateSelectionUi(); listAdapter.notifyDataSetChanged(); }
+                else if (w == 4) ProAudioPlayer.show(this, item.file, item.title, () -> shareFile(item.file, "video/*"));
+                else if (w == 5) shareFile(item.file, "video/*");
+                else if (w == 6) confirmDeleteMediaItems(Collections.singletonList(item));
+                else showFileDetails(item);
+            } else {
+                if (w == 0) { if (item.type == TYPE_IMAGE) openImageViewer(pos); else openPdfViewer(item); }
+                else if (w == 1) { selectionMode = true; selectedPaths.add(item.file.getAbsolutePath()); updateSelectionUi(); listAdapter.notifyDataSetChanged(); }
+                else if (w == 2) shareFile(item.file, item.type == TYPE_IMAGE ? "image/*" : "application/pdf");
+                else if (w == 3) confirmDeleteMediaItems(Collections.singletonList(item));
+                else showFileDetails(item);
+            }
+        });
     }
 
     private void showFileDetails(MediaItem item) {
-        new AlertDialog.Builder(this)
-            .setTitle("File Details")
-            .setMessage("Name: " + item.title
-                + "\nSize: " + fmtSize(item.sizeBytes)
-                + (item.durationMs > 0 ? ("\nDuration: " + fmtDur(item.durationMs)) : "")
-                + (item.width > 0 ? ("\nResolution: " + item.width + " x " + item.height) : "")
-                + "\nFolder: " + item.folderName
-                + "\nPath: " + item.file.getAbsolutePath())
-            .setPositiveButton("OK", null)
-            .show();
+        ModernDialogSheet.showInfo(this, "File Details",
+            "Name: " + item.title + "\nSize: " + fmtSize(item.sizeBytes)
+            + (item.durationMs > 0 ? ("\nDuration: " + fmtDur(item.durationMs)) : "")
+            + (item.width > 0 ? ("\nResolution: " + item.width + " x " + item.height) : "")
+            + "\nFolder: " + item.folderName + "\nPath: " + item.file.getAbsolutePath(), "OK");
     }
 
     private Uri queryMediaStoreUriSafe(File f) {
