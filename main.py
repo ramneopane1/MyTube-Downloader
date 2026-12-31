@@ -5247,7 +5247,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="31.2"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="31.3"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5271,7 +5271,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "31.2")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "31.3")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9197,7 +9197,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v31.2"
+        self.title = "MyTube Downloader v31.3"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9220,7 +9220,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v31.2", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v31.3", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9392,7 +9392,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v31.2", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v31.3", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -9982,7 +9982,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v31.2"
+                ver_s = "v31.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -10159,7 +10159,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v31.2"
+                ver_s = "v31.3"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -10910,6 +10910,17 @@ class MyTubeApp(App):
         self.last_saved_uri = media_uri; self.last_saved_mime = media_mime
         btn_txt = "MP3 / Audio Player Kholo" if str(media_mime or "").startswith("audio/") else "Video Player Kholo"
         if media_uri: self.play_btn.text = btn_txt; self.play_btn.height = dp(52); self.play_btn.opacity = 1; self.play_btn.disabled = False
+        if ANDROID_READY:
+            try:
+                _act = self._get_android_activity()
+                if _act is not None:
+                    _hsb = autoclass('com.clipflowapps.clipflowsaver.HomeSheetBridge')
+                    _lst = OverlayClickListener(lambda u=media_uri, m=media_mime: Clock.schedule_once(lambda *_: open_downloaded_media(u, m), 0)) if media_uri else None
+                    self._home_sheet_listeners = [_lst] if _lst else []
+                    _hsb.showCompleteSheet(_act, JString(str(saved_path or "")), JString(btn_txt if media_uri else ""), _lst)
+                    return
+            except Exception:
+                pass
         box = BoxLayout(orientation="vertical", spacing=dp(12), padding=dp(16))
         msg = Label(text=f"Download Complete!\n\nSaved: {saved_path}", font_size="15sp", halign="center", valign="middle")
         msg.bind(size=msg.setter("text_size")); box.add_widget(msg)
@@ -11269,13 +11280,13 @@ class MyTubeApp(App):
                 _draw_cnt = [0]
                 def _on_first_draw_v307(*_):
                     _draw_cnt[0] += 1
-                    if _draw_cnt[0] >= 2:
+                    if _draw_cnt[0] >= 3:
                         self._first_frame_done_v307 = True
                         try: _SWin.unbind(on_draw=_on_first_draw_v307)
                         except Exception: pass
-                        Clock.schedule_once(_dismiss_cold_splash_v307, 0.08)
+                        Clock.schedule_once(_dismiss_cold_splash_v307, 0.12)
                 _SWin.bind(on_draw=_on_first_draw_v307)
-                Clock.schedule_once(_dismiss_cold_splash_v307, 1.9)
+                Clock.schedule_once(_dismiss_cold_splash_v307, 3.0)
             except Exception:
                 Clock.schedule_once(_dismiss_cold_splash_v307, 1.2)
             Clock.schedule_once(self._auto_resume_interrupted_jobs_v309, 3.8)
@@ -11453,6 +11464,14 @@ class MyTubeApp(App):
 
 
     def _open_eq_sound_popup(self):
+        if ANDROID_READY:
+            try:
+                _act = self._get_android_activity()
+                if _act is not None:
+                    autoclass('com.clipflowapps.clipflowsaver.HomeSheetBridge').showEqAndSleepSheet(_act)
+                    return
+            except Exception:
+                pass
         try:
             from jnius import autoclass
             from kivy.uix.popup import Popup
@@ -11530,7 +11549,7 @@ class MyTubeApp(App):
         if ANDROID_READY:
             try:
                 _sip = autoclass('com.clipflowapps.clipflowsaver.SplashInitProvider')
-                if getattr(self, '_first_frame_done_v307', False) or getattr(self, '_app_in_bg', False):
+                if getattr(self, '_app_in_bg', False):
                     _sip.dismissNow()
                     if _pa_now is not None:
                         _sip.stripNativePresplash(_pa_now)
@@ -11775,7 +11794,29 @@ class MyTubeApp(App):
             for _w in list(_Win.children):
                 if isinstance(_w, _MV):
                     return
-            short = re.sub(r"^https?://(www\.)?", "", u)[:52]
+            short = re.sub(r"^https?://(www\.)?", "", u)[:58]
+            if ANDROID_READY:
+                try:
+                    _act = self._get_android_activity()
+                    if _act is not None:
+                        _hsb = autoclass('com.clipflowapps.clipflowsaver.HomeSheetBridge')
+                        def _go_dl_nat(*_):
+                            self._dismissed_clip_url = u
+                            self.dismiss_clipboard_banner()
+                            if getattr(self, "url_input", None) is not None:
+                                self.url_input.text = u
+                            try: self.start_fetch_in_app(override_url=u)
+                            except Exception: pass
+                        def _dismiss_nat(*_):
+                            self._dismissed_clip_url = u
+                            self.dismiss_clipboard_banner()
+                        _l1 = OverlayClickListener(lambda: Clock.schedule_once(_go_dl_nat, 0))
+                        _l2 = OverlayClickListener(lambda: Clock.schedule_once(_dismiss_nat, 0))
+                        self._home_sheet_listeners = [_l1, _l2]
+                        _hsb.showClipboardSheet(_act, JString(str(platform or "Media")), JString(short), _l1, _l2)
+                        return
+                except Exception:
+                    pass
             box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
             lbl = Label(
                 text=f"{platform} Link Detect Hua!\n\n{short}",
@@ -12444,6 +12485,40 @@ class MyTubeApp(App):
         self.fetch_btn.disabled = False
         self.reopen_btn.height = dp(48); self.reopen_btn.opacity = 1; self.reopen_btn.disabled = False
         if self.active_download_count() == 0: self.set_status("")
+        if ANDROID_READY and items:
+            try:
+                _act = self._get_android_activity()
+                if _act is not None:
+                    _hsb = autoclass('com.clipflowapps.clipflowsaver.HomeSheetBridge')
+                    _norm_items = []
+                    _j_list = []
+                    for _raw_q in items:
+                        _tq = tuple(_raw_q)
+                        if len(_tq) < 7: _tq = _tq + (None,) * (7 - len(_tq))
+                        _norm_items.append(_tq[:7])
+                        _j_list.append({"k": str(_tq[0] or "v"), "l": str(_tq[1] or "Download")})
+                    def _on_pick_native():
+                        try:
+                            _idx = int(_hsb.getLastPickedIndex())
+                        except Exception:
+                            _idx = -1
+                        if 0 <= _idx < len(_norm_items):
+                            _k, _lbl, _fid, _nm, _afid, _oe, _br = _norm_items[_idx]
+                            self.start_download_bg(url, _k, _fid, _nm, _afid, _oe, _br, title, used_client, from_overlay=False, custom_headers=custom_headers)
+                            show_toast("Turbo download shuru ho gaya...")
+                    _pick_lst = OverlayClickListener(lambda: Clock.schedule_once(lambda *_: _on_pick_native(), 0))
+                    self._home_sheet_listeners = [_pick_lst]
+                    _hsb.showQualitySheet(
+                        _act,
+                        JString(str(title or "Quality Chuno")[:90]),
+                        JString(str(meta or "")),
+                        JString(str(thumb or "")),
+                        JString(json.dumps(_j_list)),
+                        _pick_lst,
+                    )
+                    return
+            except Exception:
+                pass
         box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(12))
         if thumb: box.add_widget(AsyncImage(source=thumb, size_hint_y=None, height=dp(145)))
         t_lbl = Label(text=title[:70], size_hint_y=None, height=dp(44), font_size="14sp", halign="center")

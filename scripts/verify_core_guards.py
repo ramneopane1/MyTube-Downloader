@@ -442,8 +442,31 @@ for jf in ("DownloadsLibraryActivity.java", "PrivateLockerActivity.java", "Devic
     if "AlertDialog.Builder" in read_f(jf):
         errors.append(f"[v31.2 Unified UI] Legacy AlertDialog.Builder still present in {jf}")
 
+# === v31.3 EXTREME: ZERO-BLACK SYNC SPLASH + 2-FRAME PIXELCOPY GATE + UNIFIED NATIVE HOME SHEETS ===
+hsb_path = os.path.join(REPO, "java_src/com/clipflowapps/clipflowsaver/HomeSheetBridge.java")
+if not os.path.exists(hsb_path):
+    errors.append("[v31.3 UI] HomeSheetBridge.java missing")
+else:
+    hsb_txt = open(hsb_path, encoding="utf-8").read()
+    for need, msg in [("showQualitySheet(", "missing showQualitySheet"), ("showClipboardSheet(", "missing showClipboardSheet"), ("showCompleteSheet(", "missing showCompleteSheet"), ("showEqAndSleepSheet(", "missing showEqAndSleepSheet")]:
+        if need not in hsb_txt: errors.append(f"[v31.3 HomeSheetBridge] {msg}")
+for need, msg in [
+    ("prepareSurfaceUnderSplash(", "SplashInitProvider missing opaque-phase presplash/systembar prep"),
+    ("waitForNonBlackAndDismissResumeVeil(", "SplashInitProvider missing PixelCopy resume-veil gate"),
+    ("if (Looper.myLooper() == Looper.getMainLooper()) attachJob.run();", "SplashInitProvider missing synchronous cold-splash attach"),
+]:
+    if need not in sip_txt: errors.append(f"[v31.3 Splash] {msg}")
+_mp_v313 = open(os.path.join(REPO, "main.py"), encoding="utf-8", errors="ignore").read()
+for need, msg in [
+    ("HomeSheetBridge", "main.py missing native HomeSheetBridge integration"),
+    ("showQualitySheet(", "main.py show_quality_popup missing flagship native sheet"),
+    ("showClipboardSheet(", "main.py _show_clipboard_detect_popup missing flagship native sheet"),
+    ("showEqAndSleepSheet(", "main.py _open_eq_sound_popup missing flagship native sheet"),
+]:
+    if need not in _mp_v313: errors.append(f"[v31.3 main.py] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v31.2 Unified Flagship Bottom Sheets (27 dialogs migrated across Locker/Audio/Media/Browser) & core guards verified OK!")
+print("[PASS] All v31.3 Zero-Black Sync Splash + 2-Frame PixelCopy Gate, Unified Native Home Sheets & core guards verified OK!")

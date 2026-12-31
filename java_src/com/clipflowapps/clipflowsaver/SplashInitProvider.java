@@ -59,30 +59,115 @@ public class SplashInitProvider extends ContentProvider {
     };
 
     private static volatile int sColdProbeGen = 0;
+    private static volatile int sResumeProbeGen = 0;
+    private static volatile boolean sPresplashStrippedUnderSplash = false;
     private static final Runnable sDelayedFadeRun = new Runnable() {
         @Override public void run() {
-            waitForNonBlackSurfaceAndDismiss(++sColdProbeGen, 0);
+            waitForNonBlackSurfaceAndDismiss(++sColdProbeGen, 0, 0);
         }
     };
 
-    private static void syncHostWindowBgBeforeFade(Activity host) {
-        if (host == null || host.isFinishing()) return;
+    private static void prepareSurfaceUnderSplash(Activity host) {
+        if (host == null || host.isFinishing() || sPresplashStrippedUnderSplash) return;
+        sPresplashStrippedUnderSplash = true;
         try {
+            java.lang.reflect.Method rm = host.getClass().getMethod("removeLoadingScreen");
+            rm.invoke(host);
+        } catch (Throwable ignored) {}
+        try {
+            boolean isLight = ThemeSyncManager.isLight(host);
+            int bgCol = isLight ? 0xFFF5F6FA : 0xFF141414;
             android.view.Window w = host.getWindow();
             if (w != null) {
-                boolean isLight = ThemeSyncManager.isLight(host);
-                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(isLight ? 0xFFF5F6FA : 0xFF141414));
+                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bgCol));
+                ThemeSyncManager.syncSystemBars(host);
+                View content = w.findViewById(android.R.id.content);
+                if (content != null) {
+                    content.setBackgroundColor(bgCol);
+                    stripPresplashViewsRecursive(content, 0);
+                }
             }
-            ThemeSyncManager.syncSystemBars(host);
         } catch (Throwable ignored) {}
     }
 
-    private static void waitForNonBlackSurfaceAndDismiss(final int gen, final int attempt) {
+    private static void waitForNonBlackSurfaceAndDismiss(final int gen, final int attempt, final int goodStreak) {
         if (gen != sColdProbeGen || sDismissing || (sSplashView == null && !sSplashBlockingLock)) return;
         final Activity host = sHostActivity;
-        if (host == null || host.isFinishing() || Build.VERSION.SDK_INT < 24 || attempt >= 38) {
-            syncHostWindowBgBeforeFade(host);
+        if (host == null || host.isFinishing() || Build.VERSION.SDK_INT < 24 || attempt >= 65) {
+            prepareSurfaceUnderSplash(host);
             dismissInternal(true);
+            return;
+        }
+        if (attempt == 0) {
+            prepareSurfaceUnderSplash(host);
+        }
+        try {
+            android.view.Window w = host.getWindow();
+            View content = (w != null) ? w.findViewById(android.R.id.content) : null;
+            final android.view.SurfaceView sv = findSurfaceView(content, 0);
+            if (sv == null || sv.getWidth() < 32 || sv.getHeight() < 32
+                || sv.getHolder() == null || sv.getHolder().getSurface() == null || !sv.getHolder().getSurface().isValid()) {
+                MAIN.postDelayed(new Runnable() {
+                    @Override public void run() { waitForNonBlackSurfaceAndDismiss(gen, attempt + 1, 0); }
+                }, 40L);
+                return;
+            }
+            final android.graphics.Bitmap probe = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888);
+            android.view.PixelCopy.request(sv, probe, new android.view.PixelCopy.OnPixelCopyFinishedListener() {
+                @Override
+                public void onPixelCopyFinished(int copyResult) {
+                    boolean frameOk = false;
+                    try {
+                        if (copyResult == android.view.PixelCopy.SUCCESS) {
+                            int nonBlack = 0;
+                            int[] px = new int[256];
+                            probe.getPixels(px, 0, 16, 0, 0, 16, 16);
+                            for (int i = 0; i < px.length; i++) {
+                                int c = px[i];
+                                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                                if (r > 8 || g > 8 || b > 8) {
+                                    nonBlack++;
+                                    if (nonBlack >= 120) { frameOk = true; break; }
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        try { probe.recycle(); } catch (Throwable ignored) {}
+                    }
+                    if (gen != sColdProbeGen || sDismissing || (sSplashView == null && !sSplashBlockingLock)) return;
+                    if (frameOk) {
+                        final int nextStreak = goodStreak + 1;
+                        if (nextStreak >= 2) {
+                            sv.postOnAnimation(new Runnable() {
+                                @Override public void run() {
+                                    if (gen == sColdProbeGen) dismissInternal(true);
+                                }
+                            });
+                        } else {
+                            MAIN.postDelayed(new Runnable() {
+                                @Override public void run() { waitForNonBlackSurfaceAndDismiss(gen, attempt + 1, nextStreak); }
+                            }, 55L);
+                        }
+                    } else {
+                        MAIN.postDelayed(new Runnable() {
+                            @Override public void run() { waitForNonBlackSurfaceAndDismiss(gen, attempt + 1, 0); }
+                        }, 40L);
+                    }
+                }
+            }, MAIN);
+        } catch (Throwable ignored) {
+            dismissInternal(true);
+        }
+    }
+
+    private static void waitForNonBlackAndDismissResumeVeil(final int gen, final int attempt) {
+        if (gen != sResumeProbeGen) return;
+        final android.widget.ImageView iv = sResumeVeil;
+        if (iv == null || sResumeVeilFading) return;
+        final Activity host = sHostActivity;
+        if (host == null || host.isFinishing() || Build.VERSION.SDK_INT < 24 || attempt >= 14) {
+            dismissResumeVeilInternal(true);
             return;
         }
         try {
@@ -92,15 +177,14 @@ public class SplashInitProvider extends ContentProvider {
             if (sv == null || sv.getWidth() < 32 || sv.getHeight() < 32
                 || sv.getHolder() == null || sv.getHolder().getSurface() == null || !sv.getHolder().getSurface().isValid()) {
                 MAIN.postDelayed(new Runnable() {
-                    @Override public void run() { waitForNonBlackSurfaceAndDismiss(gen, attempt + 1); }
-                }, 38L);
+                    @Override public void run() { waitForNonBlackAndDismissResumeVeil(gen, attempt + 1); }
+                }, 35L);
                 return;
             }
             final android.graphics.Bitmap probe = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888);
             android.view.PixelCopy.request(sv, probe, new android.view.PixelCopy.OnPixelCopyFinishedListener() {
-                @Override
-                public void onPixelCopyFinished(int copyResult) {
-                    boolean ready = false;
+                @Override public void onPixelCopyFinished(int copyResult) {
+                    boolean ok = false;
                     try {
                         if (copyResult == android.view.PixelCopy.SUCCESS) {
                             int nonBlack = 0;
@@ -109,9 +193,9 @@ public class SplashInitProvider extends ContentProvider {
                             for (int i = 0; i < px.length; i++) {
                                 int c = px[i];
                                 int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-                                if (r > 10 || g > 10 || b > 10) {
+                                if (r > 8 || g > 8 || b > 8) {
                                     nonBlack++;
-                                    if (nonBlack >= 10) { ready = true; break; }
+                                    if (nonBlack >= 100) { ok = true; break; }
                                 }
                             }
                         }
@@ -119,24 +203,15 @@ public class SplashInitProvider extends ContentProvider {
                     } finally {
                         try { probe.recycle(); } catch (Throwable ignored) {}
                     }
-                    if (gen != sColdProbeGen || sDismissing || (sSplashView == null && !sSplashBlockingLock)) return;
-                    if (ready) {
-                        syncHostWindowBgBeforeFade(host);
-                        sv.postOnAnimation(new Runnable() {
-                            @Override public void run() {
-                                if (gen == sColdProbeGen) dismissInternal(true);
-                            }
-                        });
-                    } else {
-                        MAIN.postDelayed(new Runnable() {
-                            @Override public void run() { waitForNonBlackSurfaceAndDismiss(gen, attempt + 1); }
-                        }, 35L);
-                    }
+                    if (gen != sResumeProbeGen) return;
+                    if (ok) dismissResumeVeilInternal(true);
+                    else MAIN.postDelayed(new Runnable() {
+                        @Override public void run() { waitForNonBlackAndDismissResumeVeil(gen, attempt + 1); }
+                    }, 35L);
                 }
             }, MAIN);
         } catch (Throwable ignored) {
-            syncHostWindowBgBeforeFade(host);
-            dismissInternal(true);
+            dismissResumeVeilInternal(true);
         }
     }
 
@@ -312,14 +387,20 @@ public class SplashInitProvider extends ContentProvider {
     }
 
     private static void attachToActivity(final Activity activity) {
-        MAIN.post(new Runnable() {
+        Runnable attachJob = new Runnable() {
             @Override public void run() {
                 if (activity == null || activity.isFinishing() || sDismissing) {
                     sSplashBlockingLock = false;
                     return;
                 }
                 try {
-                    View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+                    sPresplashStrippedUnderSplash = false;
+                    android.view.Window win = activity.getWindow();
+                    if (win != null) {
+                        win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
+                        ThemeSyncManager.syncSystemBars(activity);
+                    }
+                    View decor = win != null ? win.getDecorView() : null;
                     if (!(decor instanceof ViewGroup)) {
                         sSplashBlockingLock = false;
                         return;
@@ -338,6 +419,7 @@ public class SplashInitProvider extends ContentProvider {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     ));
+                    sv.bringToFront();
                     sSplashView = sv;
                     sShownAtMs = SystemClock.uptimeMillis();
                     MAIN.removeCallbacks(sForceTimeoutRun);
@@ -346,7 +428,9 @@ public class SplashInitProvider extends ContentProvider {
                     sSplashBlockingLock = false;
                 }
             }
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) attachJob.run();
+        else MAIN.post(attachJob);
     }
 
     public static void dismissWhenReady() {
@@ -356,8 +440,9 @@ public class SplashInitProvider extends ContentProvider {
                 long elapsed = SystemClock.uptimeMillis() - sShownAtMs;
                 long rem = MIN_SHOW_MS - elapsed;
                 MAIN.removeCallbacks(sDelayedFadeRun);
+                prepareSurfaceUnderSplash(sHostActivity);
                 if (rem <= 0L) {
-                    waitForNonBlackSurfaceAndDismiss(++sColdProbeGen, 0);
+                    waitForNonBlackSurfaceAndDismiss(++sColdProbeGen, 0, 0);
                 } else {
                     MAIN.postDelayed(sDelayedFadeRun, rem);
                 }
@@ -590,7 +675,7 @@ public class SplashInitProvider extends ContentProvider {
     public static void dismissResumeVeil() {
         MAIN.post(new Runnable() {
             @Override public void run() {
-                dismissResumeVeilInternal(true);
+                waitForNonBlackAndDismissResumeVeil(++sResumeProbeGen, 0);
             }
         });
     }
@@ -647,7 +732,7 @@ public class SplashInitProvider extends ContentProvider {
                 }
             } catch (Throwable ignored) {}
         }
-        if (sHostActivity != null) stripNativePresplash(sHostActivity);
+        if (sHostActivity != null && !sPresplashStrippedUnderSplash) stripNativePresplash(sHostActivity);
     }
 
     @Override public Cursor query(Uri u, String[] p, String s, String[] sa, String so) { return null; }
