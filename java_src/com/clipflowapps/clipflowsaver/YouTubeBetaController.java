@@ -1669,6 +1669,61 @@ public class YouTubeBetaController {
         mainHandler.postDelayed(doSeek, 480L);
     }
 
+    private void exportOfflineDebugReport() {
+        if (act == null || act.isFinishing()) return;
+        Toast.makeText(act, "YouTube Hub debug file save ho rahi hai...", Toast.LENGTH_SHORT).show();
+        final String curUrl = (webView != null && webView.getUrl() != null) ? webView.getUrl() : "";
+        final StringBuilder base = new StringBuilder();
+        base.append("URL: ").append(curUrl)
+            .append("\nState: vid=").append(currentVid)
+            .append(" playing=").append(currentVideoPlaying)
+            .append(" posMs=").append(currentVideoPosMs)
+            .append(" pipActive=").append(pipActive)
+            .append(" fullscreen=").append(customView != null)
+            .append(" browseWebViewAlive=").append(browseWebView != null)
+            .append(" autoBgHandedOff=").append(autoBgHandedOff);
+        if (mainContainer != null) {
+            base.append("\nMainContainer: ").append(mainContainer.getWidth()).append("x").append(mainContainer.getHeight());
+        }
+        if (pullContainer != null) {
+            base.append(" | PullContainer: scale=").append(pullContainer.getScaleX())
+                .append(" tx=").append(pullContainer.getTranslationX())
+                .append(" ty=").append(pullContainer.getTranslationY());
+        }
+        if (actionPill != null) {
+            base.append("\nActionPill: vis=").append(actionPill.getVisibility() == View.VISIBLE ? "VISIBLE" : "GONE")
+                .append(" rect=[").append(actionPill.getLeft()).append(",").append(actionPill.getTop())
+                .append("-").append(actionPill.getRight()).append(",").append(actionPill.getBottom()).append("]");
+        }
+        final boolean[] fired = {false};
+        final java.util.function.Consumer<String> finishExport = domInfo -> {
+            if (fired[0]) return;
+            fired[0] = true;
+            String snapTxt = base.toString() + "\nDOM/PlayerProbe: " + (domInfo != null ? domInfo : "(timeout)");
+            MyTubeLogger.log(act, "INFO", "yt_hub", "manual_debug_export vid=" + currentVid, -1L);
+            MyTubeLogger.exportOfflineDebugReportAsync(act, "YouTubeHub", snapTxt);
+        };
+        if (webView != null && Build.VERSION.SDK_INT >= 19) {
+            String js = "(function(){try{"
+                + "var p=document.querySelector('#player-container-id,#movie_player,.player-container');"
+                + "var h=document.querySelector('ytm-mobile-topbar-renderer,#header-bar');"
+                + "var v=document.querySelector('video');"
+                + "var pr=p?p.getBoundingClientRect():null;var hr=h?h.getBoundingClientRect():null;"
+                + "var pc=p?getComputedStyle(p):null;"
+                + "return 'vp='+window.innerWidth+'x'+window.innerHeight+' sy='+Math.round(window.scrollY||0)+' sx='+Math.round(window.scrollX||0)"
+                + "+(hr?' hdrTop='+Math.round(hr.top)+' hdrH='+Math.round(hr.height):' hdr=none')"
+                + "+(pr?' plyTop='+Math.round(pr.top)+' plyH='+Math.round(pr.height)+' plyTr='+(pc?pc.transform:'?'):' ply=none')"
+                + "+(v?' vid='+v.videoWidth+'x'+v.videoHeight+' paused='+v.paused+' t='+Math.round(v.currentTime||0)+'/'+(Math.round(v.duration||0))+' rs='+v.readyState:' vid=none');"
+                + "}catch(e){return 'js_err:'+e;}})();";
+            try {
+                webView.evaluateJavascript(js, val -> finishExport.accept(val != null ? val : "null"));
+                mainHandler.postDelayed(() -> finishExport.accept("(js_timeout)"), 650L);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        finishExport.accept("(no_webview)");
+    }
+
     private void launchNativeDownload() {
         if (currentVid.length() != 11) {
             Toast.makeText(act, "Pehle koi YouTube video kholein", Toast.LENGTH_SHORT).show();
@@ -1924,12 +1979,45 @@ public class YouTubeBetaController {
                 if (vid.isEmpty()) { lastVisitedPathKey = atStub ? "shorts_stub" : "other"; updateVideoContext("", "", ""); }
                 else { lastVisitedPathKey = "media:" + vid; updateVideoContext(vid, currentTitle, currentAuthor); }
             }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                try {
+                    if (Build.VERSION.SDK_INT >= 23 && request != null && request.isForMainFrame() && error != null) {
+                        MyTubeLogger.logError(act, "yt_net", "code=" + error.getErrorCode() + " desc=" + error.getDescription() + " url=" + request.getUrl());
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                try {
+                    boolean crash = (Build.VERSION.SDK_INT >= 26 && detail != null && detail.didCrash());
+                    MyTubeLogger.logError(act, "yt_renderer", "render_process_gone didCrash=" + crash);
+                } catch (Throwable ignored) {}
+                return super.onRenderProcessGone(view, detail);
+            }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public android.graphics.Bitmap getDefaultVideoPoster() {
                 return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888);
+            }
+
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage cm) {
+                try {
+                    if (cm != null && (cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR
+                        || cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.WARNING)) {
+                        String msg = cm.message();
+                        if (msg != null && !msg.contains("Permissions-Policy")) {
+                            MyTubeLogger.log(act, cm.messageLevel().name(), "yt_js", msg + " (L" + cm.lineNumber() + ")", -1L);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                return super.onConsoleMessage(cm);
             }
 
             @Override
@@ -1949,6 +2037,7 @@ public class YouTubeBetaController {
                 }
                 customView = view;
                 customViewCallback = callback;
+                MyTubeLogger.log(act, "INFO", "yt_hub", "enter_fullscreen vid=" + currentVid, -1L);
                 fsZoomScale = 1.0f;
                 fsLastStableZoom = 1.0f;
                 fsPinching = false;
@@ -2047,6 +2136,7 @@ public class YouTubeBetaController {
         btnAudio.setTypeface(null, Typeface.BOLD);
         btnAudio.setPadding(dp(12), dp(7), dp(12), dp(7));
         btnAudio.setOnClickListener(v -> launchNativeBgAudio());
+        btnAudio.setOnLongClickListener(v -> { exportOfflineDebugReport(); return true; });
 
         View div = new View(act);
         div.setBackgroundColor(0xFF404040);
@@ -2058,6 +2148,7 @@ public class YouTubeBetaController {
         btnDl.setTypeface(null, Typeface.BOLD);
         btnDl.setPadding(dp(12), dp(7), dp(12), dp(7));
         btnDl.setOnClickListener(v -> launchNativeDownload());
+        btnDl.setOnLongClickListener(v -> { exportOfflineDebugReport(); return true; });
 
         TextView btnPip = new TextView(act);
         pipPillBtn = btnPip;
@@ -2067,6 +2158,7 @@ public class YouTubeBetaController {
         btnPip.setTypeface(null, Typeface.BOLD);
         btnPip.setPadding(dp(11), dp(7), dp(11), dp(7));
         btnPip.setOnClickListener(v -> minimizeCurrentVideoToPip());
+        btnPip.setOnLongClickListener(v -> { exportOfflineDebugReport(); return true; });
 
         View divPip = new View(act);
         pipPillDiv = divPip;
@@ -2212,6 +2304,7 @@ public class YouTubeBetaController {
 
     private void exitFullscreen() {
         if (customView == null) return;
+        MyTubeLogger.log(act, "INFO", "yt_hub", "exit_fullscreen vid=" + currentVid, -1L);
         mainHandler.removeCallbacks(hideZoomBadgeTask);
         fsZoomScale = 1.0f; fsLastStableZoom = 1.0f; fsPinching = false;
         applyWebVideoZoom(1.0f, 1.25f, false);

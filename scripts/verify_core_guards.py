@@ -494,8 +494,24 @@ for need, msg in [
 ]:
     if need not in ytb_v315: errors.append(f"[v31.5 YTHub] {msg}")
 
+# === v31.6 EXTREME: OFFLINE IN-APP YOUTUBE HUB & DIAGNOSTICS DEBUGGER (NO ADB / NO WI-FI) ===
+mtl_v316 = read_f("MyTubeLogger.java")
+for need, msg in [
+    ("captureOwnLogcat(", "MyTubeLogger missing offline own-PID logcat capture"),
+    ("exportOfflineDebugReport(", "MyTubeLogger missing MediaStore Downloads offline report exporter"),
+    ("Save Full Debug Report to Download/", "MyTubeLogger Diagnostics dialog missing 1-tap Save to Download button"),
+]:
+    if need not in mtl_v316: errors.append(f"[v31.6 OfflineDbg] {msg}")
+ytb_v316 = read_f("YouTubeBetaController.java")
+for need, msg in [
+    ("exportOfflineDebugReport()", "YouTubeBetaController missing offline debug export + DOM player probe"),
+    ("onConsoleMessage(", "YouTubeBetaController missing WebChromeClient JS error capture"),
+    ("onRenderProcessGone(", "YouTubeBetaController missing WebView render-process crash capture"),
+]:
+    if need not in ytb_v316: errors.append(f"[v31.6 OfflineDbg] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v31.5 Zero-Black Splash, YT Hub Fullscreen/RAM/Pill/BgAudio & core guards verified OK!")
+print("[PASS] All v31.6 Offline In-App Debugger (No ADB/Wi-Fi), DOM Probe & core guards verified OK!")

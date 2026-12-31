@@ -197,12 +197,150 @@ public class MyTubeLogger {
         });
     }
 
+    public static String captureMemorySummary() {
+        try {
+            Runtime rt = Runtime.getRuntime();
+            long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024L * 1024L);
+            long maxMb = rt.maxMemory() / (1024L * 1024L);
+            android.os.Debug.MemoryInfo mi = new android.os.Debug.MemoryInfo();
+            android.os.Debug.getMemoryInfo(mi);
+            return "JavaHeap=" + usedMb + "/" + maxMb + "MB"
+                + " | TotalPSS=" + (mi.getTotalPss() / 1024) + "MB"
+                + " (Dalvik=" + (mi.dalvikPss / 1024) + "MB, Native=" + (mi.nativePss / 1024) + "MB, Other/Gfx=" + (mi.otherPss / 1024) + "MB)"
+                + " | PID=" + android.os.Process.myPid();
+        } catch (Throwable t) {
+            return "(mem unavailable: " + t.getClass().getSimpleName() + ")";
+        }
+    }
+
+    public static String captureOwnLogcat(int maxLines) {
+        Process proc = null;
+        try {
+            int lim = Math.max(80, Math.min(600, maxLines));
+            proc = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "threadtime", "-t", String.valueOf(lim * 2)});
+            List<String> kept = new ArrayList<>();
+            try (BufferedReader br = new BufferedReader(new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String ln;
+                while ((ln = br.readLine()) != null) {
+                    if (ln.contains("CameraInjector:") || ln.contains("getMiuiFreeformStackInfo")
+                        || ln.contains("BLASTBufferQueue:") || ln.contains("PipelineWatcher:")) continue;
+                    kept.add(redact(ln));
+                    if (kept.size() > lim) kept.remove(0);
+                }
+            }
+            if (kept.isEmpty()) return "(Own-PID logcat khali hai)";
+            StringBuilder sb = new StringBuilder(kept.size() * 90);
+            for (String l : kept) sb.append(l).append('\n');
+            return sb.toString().trim();
+        } catch (Throwable t) {
+            return "(Own-PID logcat error: " + t.getMessage() + ")";
+        } finally {
+            try { if (proc != null) proc.destroy(); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static String exportOfflineDebugReport(Context ctx, String sourceTag, String extraSnapshot) {
+        if (ctx == null) return null;
+        Context appCtx = ctx.getApplicationContext();
+        String ver = "?";
+        try {
+            android.content.pm.PackageInfo pi = appCtx.getPackageManager().getPackageInfo(appCtx.getPackageName(), 0);
+            if (pi != null && pi.versionName != null) ver = pi.versionName;
+        } catch (Throwable ignored) {}
+        String tsNow = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        String tsFile = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        String fileName = "MyTube_Debug_" + tsFile + ".txt";
+
+        StringBuilder sb = new StringBuilder(16384);
+        sb.append("=== MYTUBE OFFLINE IN-APP DEBUG REPORT (NO ADB / NO WI-FI) ===\n");
+        sb.append("Source: ").append(sourceTag != null ? sourceTag : "App")
+          .append(" | APK: v").append(ver)
+          .append(" | Android: ").append(android.os.Build.VERSION.RELEASE)
+          .append(" (API ").append(android.os.Build.VERSION.SDK_INT).append(")\n");
+        sb.append("Device: ").append(android.os.Build.MANUFACTURER).append(" ").append(android.os.Build.MODEL)
+          .append(" | Captured: ").append(tsNow).append("\n");
+        sb.append("Memory: ").append(captureMemorySummary()).append("\n");
+        if (extraSnapshot != null && !extraSnapshot.trim().isEmpty()) {
+            sb.append("\n--- 1) LIVE VIEW / YOUTUBE HUB SNAPSHOT ---\n");
+            sb.append(extraSnapshot.trim()).append("\n");
+        }
+        sb.append("\n--- 2) LATENCY SUMMARY (p50 / p95 / max) ---\n");
+        sb.append(getLatencySummary()).append("\n");
+        sb.append("\n--- 3) MYTUBE STRUCTURED EVENTS (latest 100) ---\n");
+        sb.append(readRecentEvents(appCtx, 100)).append("\n");
+        sb.append("\n--- 4) OWN-PID LIVE LOGCAT (latest 320 filtered lines) ---\n");
+        sb.append(captureOwnLogcat(320)).append("\n");
+
+        byte[] data = sb.toString().getBytes(StandardCharsets.UTF_8);
+
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            try {
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                android.net.Uri uri = appCtx.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) {
+                    try (java.io.OutputStream os = appCtx.getContentResolver().openOutputStream(uri)) {
+                        if (os != null) {
+                            os.write(data);
+                            os.flush();
+                            return "Download/" + fileName;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        try {
+            File dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+            if (dl != null && (dl.exists() || dl.mkdirs())) {
+                File out = new File(dl, fileName);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(data);
+                    fos.flush();
+                }
+                return "Download/" + fileName;
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            File ext = appCtx.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS);
+            if (ext != null && (ext.exists() || ext.mkdirs())) {
+                File out = new File(ext, fileName);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(data);
+                    fos.flush();
+                }
+                return out.getAbsolutePath();
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    public static void exportOfflineDebugReportAsync(final Context ctx, final String sourceTag, final String extraSnapshot) {
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final android.os.Handler mainH = new android.os.Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            final String saved = exportOfflineDebugReport(appCtx, sourceTag, extraSnapshot);
+            mainH.post(() -> {
+                if (saved != null) {
+                    Toast.makeText(appCtx, "Debug file save ho gayi: " + saved, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(appCtx, "Debug file save fail ho gaya", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }, "mt-offline-dbg-export").start();
+    }
+
     public static void showDiagnosticsDialog(final Activity act) {
         if (act == null || act.isFinishing()) return;
-        final String report = "=== LATENCY (p50 / p95 / max) ===\n"
+        final String report = "=== MEMORY ===\n" + captureMemorySummary()
+            + "\n\n=== LATENCY (p50 / p95 / max) ===\n"
             + getLatencySummary()
             + "\n\n=== STRUCTURED EVENTS (latest first) ===\n"
-            + readRecentEvents(act, 40);
+            + readRecentEvents(act, 50);
         int pad = Math.round(14 * act.getResources().getDisplayMetrics().density);
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -210,11 +348,31 @@ public class MyTubeLogger {
         box.setPadding(pad, pad, pad, pad / 2);
 
         TextView head = new TextView(act);
-        head.setText("Diagnostics & P95 Latency Logs");
+        head.setText("Offline Diagnostics & Debug Export");
         head.setTextColor(Color.WHITE);
         head.setTextSize(16f);
         head.setTypeface(null, Typeface.BOLD);
         box.addView(head);
+
+        TextView saveBtn = new TextView(act);
+        saveBtn.setText("Save Full Debug Report to Download/ (.txt)");
+        saveBtn.setTextColor(Color.WHITE);
+        saveBtn.setTextSize(13f);
+        saveBtn.setTypeface(null, Typeface.BOLD);
+        saveBtn.setGravity(android.view.Gravity.CENTER);
+        saveBtn.setPadding(pad, Math.round(10 * act.getResources().getDisplayMetrics().density), pad, Math.round(10 * act.getResources().getDisplayMetrics().density));
+        android.graphics.drawable.GradientDrawable sbg = new android.graphics.drawable.GradientDrawable();
+        sbg.setColor(0xFF2563EB);
+        sbg.setCornerRadius(Math.round(10 * act.getResources().getDisplayMetrics().density));
+        saveBtn.setBackground(sbg);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Math.round(10 * act.getResources().getDisplayMetrics().density);
+        slp.bottomMargin = Math.round(6 * act.getResources().getDisplayMetrics().density);
+        saveBtn.setOnClickListener(v -> {
+            Toast.makeText(act, "Offline debug report ban rahi hai...", Toast.LENGTH_SHORT).show();
+            exportOfflineDebugReportAsync(act, "Diagnostics", "");
+        });
+        box.addView(saveBtn, slp);
 
         ScrollView sv = new ScrollView(act);
         TextView tv = new TextView(act);
@@ -227,7 +385,7 @@ public class MyTubeLogger {
         sv.addView(tv);
         box.addView(sv, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            Math.round(320 * act.getResources().getDisplayMetrics().density)
+            Math.round(300 * act.getResources().getDisplayMetrics().density)
         ));
 
         new AlertDialog.Builder(act)
