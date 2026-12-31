@@ -30,7 +30,7 @@ import android.widget.FrameLayout;
 
 public class SplashInitProvider extends ContentProvider {
     private static final long MIN_SHOW_MS = 950L;
-    private static final long MAX_SHOW_MS = 6500L;
+    private static final long MAX_SHOW_MS = 16000L;
     private static final long FADE_MS = 220L;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -93,7 +93,7 @@ public class SplashInitProvider extends ContentProvider {
     private static void waitForNonBlackSurfaceAndDismiss(final int gen, final int attempt, final int goodStreak) {
         if (gen != sColdProbeGen || sDismissing || (sSplashView == null && !sSplashBlockingLock)) return;
         final Activity host = sHostActivity;
-        if (host == null || host.isFinishing() || Build.VERSION.SDK_INT < 24 || attempt >= 65) {
+        if (host == null || host.isFinishing() || Build.VERSION.SDK_INT < 24 || attempt >= 250) {
             prepareSurfaceUnderSplash(host);
             dismissInternal(true);
             return;
@@ -279,11 +279,14 @@ public class SplashInitProvider extends ContentProvider {
                         if (activity == null) return;
                         String cls = activity.getClass().getName();
                         if ("org.kivy.android.PythonActivity".equals(cls)) {
-                            if (savedInstanceState != null || sSplashShownOnce || isSilentShareIntent(activity.getIntent())) {
+                            boolean liveHostExists = (sHostActivity != null && !sHostActivity.isFinishing()
+                                && (Build.VERSION.SDK_INT < 17 || !sHostActivity.isDestroyed()));
+                            if ((sSplashShownOnce && liveHostExists) || isSilentShareIntent(activity.getIntent())) {
                                 sSplashShownOnce = true;
                                 sSplashBlockingLock = false;
                                 return;
                             }
+                            sPresplashStrippedUnderSplash = false;
                             sSplashShownOnce = true;
                             sDismissing = false;
                             sHostActivity = activity;

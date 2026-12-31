@@ -476,8 +476,26 @@ for jf in ("ProAudioPlayer.java", "WhatsAppStatusActivity.java", "YMusicDownload
     if "AlertDialog.Builder" in read_f(jf):
         errors.append(f"[v31.4 Unified UI] Legacy AlertDialog.Builder still present in {jf}")
 
+# === v31.5 EXTREME: ZERO-BLACK POST-UPDATE/RECREATE SPLASH + YT HUB FULLSCREEN/RAM/PILL/BG-AUDIO FIX ===
+sip_v315 = read_f("SplashInitProvider.java")
+for need, msg in [
+    ("MAX_SHOW_MS = 16000L", "SplashInitProvider MAX_SHOW_MS must be >= 16s for slow post-update unpack"),
+    ("attempt >= 250", "SplashInitProvider PixelCopy cold probe must wait up to 250 attempts"),
+    ("boolean liveHostExists", "SplashInitProvider must re-attach splash when previous PythonActivity is finished/destroyed"),
+]:
+    if need not in sip_v315: errors.append(f"[v31.5 Splash] {msg}")
+ytb_v315 = read_f("YouTubeBetaController.java")
+for need, msg in [
+    ("releaseBrowseWebView()", "YouTubeBetaController missing browseWebView destroy/RAM-leak cleanup"),
+    ("WindowInsets.Type.statusBars()", "YouTubeBetaController missing Android 16 WindowInsetsController fullscreen/exit"),
+    ("window.dispatchEvent(new Event('resize'))", "YouTubeBetaController exitFullscreen missing player dock reflow"),
+    ("pillLp.bottomMargin = dp(84);", "YouTubeBetaController actionPill bottomMargin must clear Mix bar"),
+    ("bgHandoffGen", "YouTubeBetaController onPause missing AudioFocus-safe delayed bg handoff"),
+]:
+    if need not in ytb_v315: errors.append(f"[v31.5 YTHub] {msg}")
+
 if errors:
     print("!!! CORE STABILITY GUARD FAILED !!!")
     for e in errors: print(" - " + e)
     sys.exit(1)
-print("[PASS] All v31.4 Android 16 HID fix, Zero-Stall Cold-Start, 21 Unified Flagship Sheets & core guards verified OK!")
+print("[PASS] All v31.5 Zero-Black Splash, YT Hub Fullscreen/RAM/Pill/BgAudio & core guards verified OK!")
