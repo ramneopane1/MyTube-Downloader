@@ -5451,7 +5451,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="32.6"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="32.7"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5475,7 +5475,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "32.6")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "32.7")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9227,7 +9227,7 @@ class IosTileCard(_IosBtnBehav, _IosWidgetBase):
                 card_bd = (pr, pg, pb, 0.28)
         elif st == "ios":
             ar, ag, ab, _ = self._accent_rgba
-            card_bg = (1.0, 1.0, 1.0, 1.0) if is_l else (0.082, 0.090, 0.110, 1.0)
+            card_bg = (1.0, 1.0, 1.0, 1.0) if is_l else (0.110, 0.110, 0.118, 1.0)
             card_bd = (ar, ag, ab, 0.22 if is_l else 0.30)
         else:
             card_bg = (1.0, 1.0, 1.0, 1.0) if is_l else (0.125, 0.125, 0.130, 1.0)
@@ -9401,7 +9401,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v32.6"
+        self.title = "MyTube Downloader v32.7"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9420,11 +9420,11 @@ class MyTubeApp(App):
         self._accent_key = self._load_accent_key()
 
         # 1) Flagship Header (MyTube + subtitle on left, 3-way Theme Capsule on right)
-        header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(8))
+        header_row = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(48), spacing=dp(8))
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v32.6", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v32.7", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9446,12 +9446,12 @@ class MyTubeApp(App):
             on_style=self._on_ui_style_selected_v274,
             on_open_themes=self._on_open_phone_themes_v274,
             size_hint_y=None,
-            height=dp(32),
+            height=dp(36),
         )
         root.add_widget(self._style_bar)
 
         # Compact Accent Palette Bar
-        self._accent_card = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(30), padding=[dp(12), dp(3), dp(10), dp(3)], spacing=dp(6))
+        self._accent_card = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(34), padding=[dp(12), dp(4), dp(10), dp(4)], spacing=dp(6))
         self._accent_lbl = Label(text="Accent Color", size_hint_x=None, width=dp(90), font_size="12sp", bold=True, halign="left", valign="middle")
         self._accent_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         self.accent_bar = AccentPaletteBar(initial_accent=self._accent_key, on_change=self._on_accent_selected, size_hint=(1, 1))
@@ -9480,7 +9480,7 @@ class MyTubeApp(App):
         hero_hdr.add_widget(hero_txt)
         self._hero_card.add_widget(hero_hdr)
 
-        self._url_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(52), padding=[dp(4), dp(2), dp(4), dp(2)])
+        self._url_wrap = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(58), padding=[dp(4), dp(2), dp(4), dp(2)])
         self.url_input = TextInput(hint_text="Paste YouTube, Reels, TeraBox or Playlist link...", multiline=True, size_hint=(1, 1), font_size="14.5sp", padding=[dp(10), dp(10)])
         self.url_input.bind(text=lambda _, v: self.on_url_text_change(v))
         self._url_wrap.add_widget(self.url_input)
@@ -9549,7 +9549,7 @@ class MyTubeApp(App):
         root.add_widget(self._explore_hdr_lbl)
 
         from kivy.uix.gridlayout import GridLayout as _FlagshipGrid
-        tools_grid = _FlagshipGrid(cols=2, spacing=dp(10), size_hint_y=None, row_default_height=dp(96), row_force_default=True)
+        tools_grid = _FlagshipGrid(cols=2, spacing=dp(12), size_hint_y=None, row_default_height=dp(104), row_force_default=True)
         tools_grid.bind(minimum_height=tools_grid.setter("height"))
         self._tools_grid = tools_grid
 
@@ -9596,7 +9596,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v32.6", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v32.7", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -10143,18 +10143,16 @@ class MyTubeApp(App):
             if sbar is not None:
                 sbar.set_state(style, is_light_ui=is_light, acc_rgba=acc_rgba)
 
-            # M3_CLEAN_HOME_V32 — Clean Material 3 Obsidian / Daylight Home UI
             tgrid = getattr(self, "_tools_grid", None)
             if tgrid is not None:
-                tgrid.row_default_height = dp(96)
-                tgrid.spacing = dp(10)
-            _tile_h = dp(96)
-            _tile_acc = ((0.35, 0.38, 0.44, 1.0) if is_light else (0.32, 0.35, 0.42, 1.0)) if style == "ios" else acc_rgba
+                tgrid.row_default_height = dp(104)
+                tgrid.spacing = dp(12)
+            _tile_h = dp(104)
             for _t in getattr(self, "_flagship_tiles", []):
                 _t.size_hint_y = None
                 _t.height = _tile_h
                 if hasattr(_t, "apply_ios_theme"):
-                    _t.apply_ios_theme(is_light=is_light, ui_style=style, phone_tint=phone_tint, accent_rgba=_tile_acc)
+                    _t.apply_ios_theme(is_light=is_light, ui_style=style, phone_tint=phone_tint, accent_rgba=acc_rgba)
                     Clock.schedule_once(_t._redraw_trig, 0)
 
             if style == "classic":
@@ -10167,42 +10165,42 @@ class MyTubeApp(App):
 
             if style == "phone" and phone_tint is not None:
                 win_bg = (
-                    (0.952 + r * 0.024, 0.954 + g * 0.024, 0.964 + b * 0.024, 1.0)
+                    (0.942 + r * 0.036, 0.942 + g * 0.036, 0.952 + b * 0.036, 1.0)
                     if is_light
-                    else (0.036 + r * 0.028, 0.040 + g * 0.028, 0.050 + b * 0.028, 1.0)
+                    else (0.020 + r * 0.045, 0.020 + g * 0.045, 0.028 + b * 0.045, 1.0)
                 )
                 card_bg = (
-                    (min(1.0, 0.980 + r * 0.020), min(1.0, 0.980 + g * 0.020), min(1.0, 0.984 + b * 0.020), 1.0)
+                    (min(1.0, 0.972 + r * 0.028), min(1.0, 0.972 + g * 0.028), min(1.0, 0.972 + b * 0.028), 1.0)
                     if is_light
-                    else (0.078 + r * 0.032, 0.084 + g * 0.032, 0.102 + b * 0.032, 1.0)
+                    else (0.095 + r * 0.055, 0.095 + g * 0.055, 0.105 + b * 0.055, 1.0)
                 )
-                card_bd = (r, g, b, 0.12 if is_light else 0.16)
+                card_bd = (r, g, b, 0.18 if is_light else 0.28)
             else:
-                win_bg = (0.961, 0.965, 0.976, 1.0) if is_light else (0.043, 0.047, 0.059, 1.0)
-                card_bg = (1.0, 1.0, 1.0, 1.0) if is_light else (0.082, 0.090, 0.110, 1.0)
-                card_bd = (0.0, 0.0, 0.0, 0.075) if is_light else (1.0, 1.0, 1.0, 0.075)
+                win_bg = (0.949, 0.949, 0.969, 1.0) if is_light else (0.0, 0.0, 0.0, 1.0)
+                card_bg = (1.0, 1.0, 1.0, 1.0) if is_light else (0.110, 0.110, 0.118, 1.0)
+                card_bd = (r, g, b, 0.22 if is_light else 0.30)
 
             Window.clearcolor = win_bg
-            root.padding = [dp(16), dp(12), dp(16), dp(20)]
+            root.padding = [dp(15), dp(14), dp(15), dp(18)]
             root.spacing = dp(10)
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v32.6"
+                ver_s = "v32.7"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
                 hdr_lbl.markup = False
                 hdr_lbl.text = "MyTube"
-                hdr_lbl.font_size = sp(25)
+                hdr_lbl.font_size = sp(27)
                 hdr_lbl.bold = True
-                hdr_lbl.color = (0.05, 0.06, 0.09, 1.0) if is_light else (0.96, 0.97, 0.99, 1.0)
-                hdr_lbl.height = dp(28)
+                hdr_lbl.color = (0.0, 0.0, 0.0, 1.0) if is_light else (1.0, 1.0, 1.0, 1.0)
+                hdr_lbl.height = dp(32)
             sub_lbl = getattr(self, "_header_sub_lbl", None)
             if sub_lbl is not None:
-                tag_txt = f"{phone_src} Sync" if style == "phone" else "Material Studio"
+                tag_txt = f"{phone_src} Sync" if style == "phone" else "iOS Studio"
                 sub_lbl.text = f"{tag_txt} · {ver_s}"
-                sub_lbl.color = (0.44, 0.47, 0.54, 1.0) if is_light else (0.56, 0.60, 0.68, 1.0)
+                sub_lbl.color = (r * 0.85, g * 0.85, b * 0.85, 1.0) if is_light else (min(1.0, r + 0.22), min(1.0, g + 0.22), min(1.0, b + 0.22), 1.0)
 
             sw = getattr(self, "theme_switch", None)
             if sw is not None:
@@ -10211,75 +10209,72 @@ class MyTubeApp(App):
 
             acard = getattr(self, "_accent_card", None)
             if acard is not None:
-                self._ios_paint_box_v274(acard, card_bg, card_bd, rad_dp=14, shadow_light=is_light)
+                self._ios_paint_box_v274(acard, card_bg, card_bd, rad_dp=15, shadow_light=is_light)
             albl = getattr(self, "_accent_lbl", None)
             if albl is not None:
                 albl.text = "Accent"
-                albl.color = (0.42, 0.44, 0.50, 1.0) if is_light else (0.58, 0.62, 0.68, 1.0)
+                albl.color = (0.36, 0.36, 0.40, 1.0) if is_light else (0.64, 0.64, 0.68, 1.0)
 
             hcard = getattr(self, "_hero_card", None)
             if hcard is not None:
-                hcard.padding = [dp(15), dp(14), dp(15), dp(15)]
-                hcard.spacing = dp(10)
-                self._ios_paint_box_v274(hcard, card_bg, card_bd, rad_dp=22, shadow_light=is_light)
+                hcard.padding = [dp(16), dp(15), dp(16), dp(16)]
+                hcard.spacing = dp(11)
+                self._ios_paint_box_v274(hcard, card_bg, card_bd, rad_dp=24, shadow_light=is_light)
             hbadge = getattr(self, "_hero_badge", None)
             if hbadge is not None:
                 hbadge.set_style(acc_rgba, is_light)
             mpbox = getattr(self, "mini_player_box", None)
             if mpbox is not None:
-                self._ios_paint_box_v274(mpbox, card_bg, (r, g, b, 0.35), rad_dp=16, shadow_light=is_light)
+                self._ios_paint_box_v274(mpbox, card_bg, (r, g, b, 0.55), rad_dp=16, shadow_light=is_light)
             mpbtn = getattr(self, "mini_play_btn", None)
             if mpbtn is not None:
                 self._ios_style_btn_v274(mpbtn, acc_rgba, None, (1.0, 1.0, 1.0, 1.0), h_dp=None, rad_dp=10, f_sp=12)
             ht = getattr(self, "_hero_title_lbl", None)
             if ht is not None:
-                ht.font_size = sp(16)
-                ht.color = (0.05, 0.06, 0.09, 1.0) if is_light else (0.96, 0.97, 0.99, 1.0)
+                ht.font_size = sp(16.5)
+                ht.color = (0.02, 0.02, 0.04, 1.0) if is_light else (0.98, 0.98, 1.0, 1.0)
             hs = getattr(self, "_hero_sub_lbl", None)
             if hs is not None:
-                hs.color = (0.46, 0.49, 0.55, 1.0) if is_light else (0.56, 0.60, 0.68, 1.0)
+                hs.color = (0.52, 0.52, 0.56, 1.0) if is_light else (0.58, 0.58, 0.63, 1.0)
 
             uwrap = getattr(self, "_url_wrap", None)
-            u_bg = (0.945, 0.952, 0.966, 1.0) if is_light else (0.051, 0.059, 0.075, 1.0)
-            u_bd = (0.0, 0.0, 0.0, 0.085) if is_light else (1.0, 1.0, 1.0, 0.095)
+            u_bg = (0.945, 0.945, 0.962, 1.0) if is_light else (0.173, 0.173, 0.180, 1.0)
             if uwrap is not None:
-                self._ios_paint_box_v274(uwrap, u_bg, u_bd, rad_dp=14)
+                self._ios_paint_box_v274(uwrap, u_bg, (r, g, b, 0.18) if style == "phone" else None, rad_dp=15)
             uin = getattr(self, "url_input", None)
             if uin is not None:
                 uin.background_normal = ""
                 uin.background_active = ""
                 uin.background_color = (0, 0, 0, 0)
-                uin.foreground_color = (0.05, 0.06, 0.09, 1.0) if is_light else (0.96, 0.97, 0.99, 1.0)
-                uin.hint_text_color = (0.52, 0.55, 0.62, 1.0) if is_light else (0.48, 0.52, 0.60, 1.0)
+                uin.foreground_color = (0.04, 0.04, 0.06, 1.0) if is_light else (0.98, 0.98, 1.0, 1.0)
+                uin.hint_text_color = (0.55, 0.55, 0.59, 1.0) if is_light else (0.54, 0.54, 0.58, 1.0)
                 uin.cursor_color = acc_rgba
-                uin.padding = [dp(12), dp(10), dp(12), dp(9)]
+                uin.padding = [dp(12), dp(11), dp(12), dp(10)]
 
-            paste_bg = (r, g, b, 0.11 if is_light else 0.16)
-            paste_bd = (r, g, b, 0.22 if is_light else 0.26)
-            paste_tx = (r * 0.82, g * 0.82, b * 0.82, 1.0) if is_light else (min(1.0, r + 0.30), min(1.0, g + 0.30), min(1.0, b + 0.30), 1.0)
-            self._ios_style_btn_v274(paste_btn, paste_bg, paste_bd, paste_tx, h_dp=38, rad_dp=12, f_sp=13.2)
+            paste_bg = (r, g, b, 0.13 if is_light else 0.22)
+            paste_tx = (r * 0.85, g * 0.85, b * 0.85, 1.0) if is_light else (min(1.0, r + 0.26), min(1.0, g + 0.26), min(1.0, b + 0.26), 1.0)
+            self._ios_style_btn_v274(paste_btn, paste_bg, None, paste_tx, h_dp=40, rad_dp=14, f_sp=13.5)
 
-            clr_bg = (0.0, 0.0, 0.0, 0.045) if is_light else (1.0, 1.0, 1.0, 0.055)
-            clr_bd = (0.0, 0.0, 0.0, 0.08) if is_light else (1.0, 1.0, 1.0, 0.085)
-            clr_tx = (0.82, 0.22, 0.20, 1.0) if is_light else (0.92, 0.50, 0.48, 1.0)
-            self._ios_style_btn_v274(clear_btn, clr_bg, clr_bd, clr_tx, h_dp=38, rad_dp=12, f_sp=13.2)
+            clr_bg = (1.0, 0.231, 0.188, 0.12 if is_light else 0.20)
+            clr_tx = (0.92, 0.18, 0.14, 1.0) if is_light else (1.0, 0.42, 0.38, 1.0)
+            self._ios_style_btn_v274(clear_btn, clr_bg, None, clr_tx, h_dp=40, rad_dp=14, f_sp=13.5)
 
             self._ios_style_btn_v274(
                 getattr(self, "fetch_btn", None),
                 acc_rgba, None, (1.0, 1.0, 1.0, 1.0),
-                h_dp=46, rad_dp=14, f_sp=15, shadow_light=is_light, gloss=False
+                h_dp=50, rad_dp=17, f_sp=15.5, shadow_light=is_light, gloss=True
             )
 
             ehdr = getattr(self, "_explore_hdr_lbl", None)
             if ehdr is not None:
-                ehdr.font_size = sp(16.5)
-                ehdr.color = (0.05, 0.06, 0.09, 1.0) if is_light else (0.94, 0.96, 0.99, 1.0)
+                ehdr.font_size = sp(18)
+                ehdr.color = (0.0, 0.0, 0.0, 1.0) if is_light else (1.0, 1.0, 1.0, 1.0)
 
-            upd_tx = (0.36, 0.40, 0.48, 1.0) if is_light else (0.72, 0.76, 0.84, 1.0)
+            upd_tx = (r * 0.88, g * 0.88, b * 0.88, 1.0) if is_light else (min(1.0, r + 0.24), min(1.0, g + 0.24), min(1.0, b + 0.24), 1.0)
             self._ios_style_btn_v274(
                 getattr(self, "update_btn", None),
                 card_bg, card_bd, upd_tx,
-                h_dp=42, rad_dp=14, f_sp=13.5, shadow_light=is_light
+                h_dp=48, rad_dp=16, f_sp=14, shadow_light=is_light
             )
         except Exception:
             pass
@@ -10368,7 +10363,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v32.6"
+                ver_s = "v32.7"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
