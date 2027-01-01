@@ -62,10 +62,7 @@ public class YouTubeBetaController {
         + "ytm-upsell-dialog-renderer,ytm-statement-banner-renderer,ytm-brand-video-singleton-renderer,"
         + ".ytm-autonav-bar-upsell,.open-in-app-banner,.yt-spec-dialog-layout,ytm-app-banner-renderer,"
         + "button[aria-label=\"Open App\"],a[aria-label=\"Open App\"],.ytp-ad-overlay-container,"
-        + ".ytp-ad-message-container,#player-ads,.video-ads .ytp-ad-module,#progress,yt-page-navigation-progress,ytm-progress-bar,.progress-bar-line,.progress-bar-played,.ytp-unmute,.ytp-unmute-inner,.ytp-unmute-box{display:none!important;opacity:0!important;height:0!important;pointer-events:none!important;}"
-        + "ytm-pivot-bar-renderer{background-color:var(--yt-spec-base-background,#0f0f0f)!important;opacity:1!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;z-index:999!important;}"
-        + "ytm-mobile-topbar-renderer,#header-bar,ytm-feed-filter-chip-bar-renderer{background-color:var(--yt-spec-base-background,#0f0f0f)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}"
-        + ".video-thumbnail-bg,ytm-thumbnail-cover{background-color:var(--yt-spec-additive-background,rgba(128,128,128,0.14))!important;}';"
+        + ".ytp-ad-message-container,#player-ads,.video-ads .ytp-ad-module,#progress,yt-page-navigation-progress,ytm-progress-bar,.progress-bar-line,.progress-bar-played,.ytp-unmute,.ytp-unmute-inner,.ytp-unmute-box{display:none!important;opacity:0!important;height:0!important;pointer-events:none!important;} .video-thumbnail-bg,.media-item-thumbnail-container,.yt-core-image-content-mode-scale-aspect-fill,ytm-thumbnail-cover{background-color:#141414!important;}';"
         + "function ensureCss(){"
         + "  try{"
         + "    if(!document.getElementById('mt-beta-css')){"
@@ -265,12 +262,10 @@ public class YouTubeBetaController {
         + "      var ub=document.querySelector('.ytp-unmute,.ytp-unmute-inner');if(ub){try{ub.click();}catch(e){}}"
         + "      if(adSpdByUs){try{v.playbackRate=1;}catch(e){}adSpdByUs=false;}"
         + "      if(location.pathname.indexOf('/watch')===0&&!v.paused&&!v.ended){"
-        + "        var _cv=getVid(location.href);"
-        + "        if(_cv&&_cv!==window.__mtStVid){window.__mtStVid=_cv;window.__mtStCt=0;window.__mtStAt=Date.now();window.__mtStN=0;}"
         + "        var ct=v.currentTime||0,nowT=Date.now();"
-        + "        if(v.readyState<3&&ct>0.5&&Math.abs(ct-(window.__mtStCt||0))<0.05){"
+        + "        if(v.readyState<3&&Math.abs(ct-(window.__mtStCt||0))<0.05){"
         + "          if(!window.__mtStAt)window.__mtStAt=nowT;"
-        + "          if((nowT-window.__mtStAt)>5200&&(window.__mtStN||0)<2){"
+        + "          if((nowT-window.__mtStAt)>4200&&(window.__mtStN||0)<2){"
         + "            window.__mtStN=(window.__mtStN||0)+1;window.__mtStAt=nowT;"
         + "            try{v.currentTime=Math.max(0.05,ct+0.05);var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}"
         + "          }"
@@ -334,7 +329,7 @@ public class YouTubeBetaController {
         + "reportTop();"
         + "setInterval(reportTop,400);"
         + "sweep();"
-        + "setInterval(sweep,350);"
+        + "setInterval(sweep,200);"
         + "})();";
 
     private final Activity act;
@@ -399,16 +394,7 @@ public class YouTubeBetaController {
     private volatile long pipScrubFinishDur = 240L;
     private WebView browseWebView;
     private volatile boolean pipLiveScrubbing = false;
-    private volatile long pipToggleGuardUntilMs = 0L;
     private Runnable pendingPrewarmTask = null;
-    private static final String BROWSE_CLEAN_JS =
-        "(function(){try{"
-        + "if(!document.getElementById('mt-br-css')){var s=document.createElement('style');s.id='mt-br-css';"
-        + "s.textContent='video,ytm-promoted-sparkles-web-renderer,ytm-promoted-video-renderer,ad-slot-renderer,ytm-ad-slot-renderer,ytm-in-feed-ad-layout-renderer,ytm-mealbar-promo-renderer,ytm-app-banner-renderer,.open-in-app-banner{display:none!important;opacity:0!important;pointer-events:none!important;}"
-        + "ytm-pivot-bar-renderer,ytm-mobile-topbar-renderer,#header-bar,ytm-feed-filter-chip-bar-renderer{background-color:var(--yt-spec-base-background,#0f0f0f)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}';"
-        + "(document.head||document.documentElement).appendChild(s);}"
-        + "var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();vs[i].muted=true;vs[i].removeAttribute('src');}catch(e){}}"
-        + "}catch(e){}})();";
     private volatile int liveVidDurMs = 0, pipClipTop = 0, pipClipBottom = 0, pipLiveVTop = 0, pipLiveVH = 0;
     private volatile float liveVidTopFrac = -1f, liveVidHeightFrac = -1f, pipClipRadius = 0f, pipLiveScale = 0.52f, lastScrubProgress = 0f;
     private android.animation.ValueAnimator pipLiveAnim = null;
@@ -488,11 +474,8 @@ public class YouTubeBetaController {
             browseWebView = new WebView(act);
             browseWebView.setBackgroundColor(ThemeSyncManager.isLight(act) ? 0xFFFFFFFF : 0xFF0F0F0F);
             browseWebView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-            browseWebView.setVerticalScrollBarEnabled(false);
-            browseWebView.setHorizontalScrollBarEnabled(false);
             WebSettings bs = browseWebView.getSettings();
             bs.setJavaScriptEnabled(true); bs.setDomStorageEnabled(true); bs.setDatabaseEnabled(true);
-            bs.setMediaPlaybackRequiresUserGesture(true);
             bs.setUseWideViewPort(true); bs.setLoadWithOverviewMode(true); bs.setUserAgentString(MOBILE_UA);
             bs.setSupportZoom(false); bs.setBuiltInZoomControls(false);
             bs.setAllowFileAccess(false); bs.setAllowContentAccess(false);
@@ -501,27 +484,13 @@ public class YouTubeBetaController {
             if (Build.VERSION.SDK_INT >= 21) bs.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             try { CookieManager cm = CookieManager.getInstance(); cm.setAcceptCookie(true); if (Build.VERSION.SDK_INT >= 21) cm.setAcceptThirdPartyCookies(browseWebView, true); } catch (Throwable ignored) {}
             browseWebView.setWebViewClient(new WebViewClient() {
-                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                    if (Build.VERSION.SDK_INT >= 21 && r != null && r.getUrl() != null && isAdUrl(r.getUrl().toString())) {
-                        return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream("".getBytes(StandardCharsets.UTF_8)));
-                    }
-                    return super.shouldInterceptRequest(v, r);
-                }
                 @Override public void onReceivedSslError(WebView v, android.webkit.SslErrorHandler h, android.net.http.SslError e) { try { h.cancel(); } catch (Throwable ignored) {} }
                 @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return handleBrowseNavUrl((r != null && r.getUrl() != null) ? r.getUrl().toString() : ""); }
                 @Override public boolean shouldOverrideUrlLoading(WebView v, String u) { return handleBrowseNavUrl(u); }
-                @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap fav) {
-                    super.onPageStarted(v, url, fav);
-                    if (Build.VERSION.SDK_INT >= 19) { try { v.evaluateJavascript(BROWSE_CLEAN_JS, null); } catch (Throwable ignored) {} }
-                }
-                @Override public void onPageFinished(WebView v, String url) {
-                    super.onPageFinished(v, url);
-                    if (Build.VERSION.SDK_INT >= 19) { try { v.evaluateJavascript(BROWSE_CLEAN_JS, null); } catch (Throwable ignored) {} }
-                }
                 @Override public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
                     super.doUpdateVisitedHistory(v, url, isReload);
-                    if (Build.VERSION.SDK_INT >= 19) { try { v.evaluateJavascript(BROWSE_CLEAN_JS, null); } catch (Throwable ignored) {} }
                     if (pipActive && isWatchOrShortsUrl(url)) {
+                        try { v.evaluateJavascript("(function(){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();}catch(e){}}})();", null); } catch (Throwable ignored) {}
                         final String tu = url;
                         mainHandler.post(() -> {
                             try { if (browseWebView != null) { if (browseWebView.canGoBack()) browseWebView.goBack(); else browseWebView.loadUrl("https://m.youtube.com"); } } catch (Throwable ignored) {}
@@ -539,16 +508,15 @@ public class YouTubeBetaController {
     private static boolean isWatchOrShortsUrl(String u) { return u != null && (u.contains("/watch") || u.contains("/shorts/") || u.contains("/live/")); }
     private boolean handleBrowseNavUrl(String u) { if (isWatchOrShortsUrl(u)) { openUrlFromBrowseWhileInPip(u); return true; } return false; }
 
-    private void hideBrowseWebViewKeepWarm() {
-        if (browseWebView == null) return;
-        try { browseWebView.setVisibility(View.GONE); } catch (Throwable ignored) {}
-    }
-
     private void releaseBrowseWebView() {
         if (browseWebView == null) return;
         final WebView bw = browseWebView;
         browseWebView = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 19) bw.evaluateJavascript("(function(){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();}catch(e){}}})();", null);
+        } catch (Throwable ignored) {}
         try { bw.stopLoading(); } catch (Throwable ignored) {}
+        try { bw.onPause(); } catch (Throwable ignored) {}
         try { bw.loadUrl("about:blank"); } catch (Throwable ignored) {}
         try { bw.setVisibility(View.GONE); } catch (Throwable ignored) {}
         try { if (bw.getParent() instanceof ViewGroup) ((ViewGroup) bw.getParent()).removeView(bw); } catch (Throwable ignored) {}
@@ -560,7 +528,7 @@ public class YouTubeBetaController {
         cancelPipLiveAnim(); pipSessionGen++; pipActive = false; pipLiveScrubbing = false; pipPausedForBg = false;
         setWebViewPipCleanCss(false); resetPullContainerFromPip();
         if (pipCard != null) { pipCard.animate().cancel(); pipCard.setVisibility(View.GONE); pipCard.setAlpha(1f); }
-        hideBrowseWebViewKeepWarm();
+        releaseBrowseWebView();
         String nv = extractVidFromUrl(url);
         if (nv != null && nv.length() == 11) { currentVid = nv; currentVideoPosMs = 0; }
         allowExternalNavUntilMs = System.currentTimeMillis() + 6000L;
@@ -570,42 +538,58 @@ public class YouTubeBetaController {
     private void setWebViewPipCleanCss(boolean en) {
         if (webView == null || Build.VERSION.SDK_INT < 19) return;
         String js = en
-            ? "(function(){try{var s=document.getElementById('__mt_pip_css');if(!s){s=document.createElement('style');s.id='__mt_pip_css';"
-              + "s.textContent='html,body{overflow:hidden!important;background:#000!important;margin:0!important;padding:0!important;}"
-              + "#player-container-id,#movie_player,.html5-video-player,.html5-video-container{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;transform:none!important;background:#000!important;border:0!important;box-shadow:none!important;z-index:2147483640!important;}"
-              + "#movie_player video,.html5-video-player video,video.html5-main-video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;object-fit:cover!important;transform:none!important;}"
-              + ".player-controls-content,.ytp-chrome-top,.ytp-chrome-bottom,.ytm-autonav-bar,.ytm-paid-content-overlay-renderer,.player-controls-background,ytm-mobile-topbar-renderer,#header-bar,ytm-pivot-bar-renderer{display:none!important;opacity:0!important;pointer-events:none!important;}';"
-              + "document.head.appendChild(s);}window.dispatchEvent(new Event('resize'));}catch(e){}})();"
-            : "(function(){try{var s=document.getElementById('__mt_pip_css');if(s&&s.parentNode)s.parentNode.removeChild(s);window.dispatchEvent(new Event('resize'));}catch(e){}})();";
+            ? "(function(){try{var s=document.getElementById('__mt_pip_css');if(!s){s=document.createElement('style');s.id='__mt_pip_css';s.textContent='.player-controls-content,.ytp-chrome-top,.ytp-chrome-bottom,.ytm-autonav-bar,.ytm-paid-content-overlay-renderer,.player-controls-background{opacity:0 !important;pointer-events:none !important;}#player-container-id,#movie_player,.html5-video-player{background:#000!important;border:0!important;box-shadow:none!important;}';document.head.appendChild(s);}}catch(e){}})();"
+            : "(function(){try{var s=document.getElementById('__mt_pip_css');if(s&&s.parentNode)s.parentNode.removeChild(s);}catch(e){}})();";
         try { webView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
     }
 
     private void cancelPipLiveAnim() { if (pipLiveAnim != null) { try { pipLiveAnim.cancel(); } catch (Throwable ignored) {} pipLiveAnim = null; } }
 
     private void computeLivePipGeometry() {
-        int scrW = (mainContainer != null && mainContainer.getWidth() > 0) ? mainContainer.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
-        pipW = Math.min(dp(202), Math.round(scrW * 0.54f));
-        pipH = Math.max(dp(96), Math.round(pipW * 9f / 16f));
-        if (pipCard != null && pipCard.getLayoutParams() != null && (pipCard.getLayoutParams().width != pipW || pipCard.getLayoutParams().height != pipH)) {
-            ViewGroup.LayoutParams lp = pipCard.getLayoutParams(); lp.width = pipW; lp.height = pipH; pipCard.setLayoutParams(lp);
+        int pw = (mainContainer != null && mainContainer.getWidth() > 0) ? mainContainer.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+        int ph = (mainContainer != null && mainContainer.getHeight() > 0) ? mainContainer.getHeight() : act.getResources().getDisplayMetrics().heightPixels;
+        int vTop = dp(48), vH = Math.round(pw * 9f / 16f);
+        if (liveVidHeightFrac > 0.12f && liveVidHeightFrac < 0.75f && ph > 0) {
+            int mH = Math.round(liveVidHeightFrac * ph), mT = Math.max(0, Math.round(Math.max(0f, liveVidTopFrac) * ph));
+            if (mH >= dp(120) && mT + mH <= ph) { vTop = mT; vH = mH; }
+        }
+        pipLiveVTop = vTop; pipLiveVH = vH; pipLiveScale = (float) pipW / (float) Math.max(1, pw);
+        int tH = Math.max(dp(92), Math.min(dp(168), Math.round(vH * pipLiveScale)));
+        pipH = tH;
+        if (pipCard != null && pipCard.getLayoutParams() != null && pipCard.getLayoutParams().height != tH) {
+            ViewGroup.LayoutParams lp = pipCard.getLayoutParams(); lp.width = pipW; lp.height = tH; pipCard.setLayoutParams(lp);
         }
     }
 
     private void ensurePullPipOutline() {
         if (pullContainer == null || Build.VERSION.SDK_INT < 21) return;
-        pullContainer.setClipToOutline(false);
+        pullContainer.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View v, android.graphics.Outline o) {
+                int w = v.getWidth(), h = v.getHeight();
+                if ((pipActive || pipLiveScrubbing) && pipClipBottom > pipClipTop && w > 0) { int ix = Math.max(2, dp(1)); o.setRoundRect(ix, pipClipTop + 1, Math.max(ix + 1, w - ix), Math.min(h, pipClipBottom - 1), pipClipRadius); }
+                else o.setRect(0, 0, w, h);
+            }
+        });
     }
 
     private void applyLivePipFraction(float p, float destX, float destY) {
         if (pullContainer == null) return;
         float cl = Math.max(0f, Math.min(1f, p));
-        pullContainer.setTranslationY(cl * dp(92));
-        pullContainer.setAlpha(1f - cl * 0.14f);
+        int ph = (mainContainer != null && mainContainer.getHeight() > 0) ? mainContainer.getHeight() : act.getResources().getDisplayMetrics().heightPixels;
+        float sc = 1f + (pipLiveScale - 1f) * cl;
+        pipClipTop = Math.round(pipLiveVTop * cl);
+        pipClipBottom = Math.round(ph + ((pipLiveVTop + pipLiveVH) - ph) * cl);
+        pipClipRadius = (dp(14) / Math.max(0.25f, sc)) * cl;
+        pullContainer.setPivotX(0f); pullContainer.setPivotY(0f);
+        pullContainer.setScaleX(sc); pullContainer.setScaleY(sc);
+        pullContainer.setTranslationX(destX * cl);
+        pullContainer.setTranslationY(pipLiveVTop * (1f - sc) + (destY - pipLiveVTop) * cl);
+        if (Build.VERSION.SDK_INT >= 21) { pullContainer.setClipToOutline(cl > 0.005f); pullContainer.setElevation(dp(8) * cl); pullContainer.invalidateOutline(); }
     }
 
     private void syncLivePipPosition(float sx, float sy, float a) {
         if (pipCard != null) { pipCard.setTranslationX(sx); pipCard.setTranslationY(sy); pipCard.setAlpha(a); }
-        if (pullContainer != null) { pullContainer.setTranslationX(sx); pullContainer.setTranslationY(sy); pullContainer.setAlpha(a); }
+        if (pullContainer != null) { pullContainer.setTranslationX(sx); pullContainer.setTranslationY(sy - pipLiveVTop * pipLiveScale); pullContainer.setAlpha(a); }
     }
 
     private void animateLivePipMove(final float toX, final float toY, final float toA, long durMs, final Runnable endAct) {
@@ -623,18 +607,8 @@ public class YouTubeBetaController {
     private void resetPullContainerFromPip() {
         if (pullContainer == null) return;
         pullContainer.animate().cancel();
-        ViewGroup.LayoutParams rawLp = pullContainer.getLayoutParams();
-        if (rawLp instanceof FrameLayout.LayoutParams) {
-            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) rawLp;
-            if (flp.width != ViewGroup.LayoutParams.MATCH_PARENT || flp.height != ViewGroup.LayoutParams.MATCH_PARENT) {
-                flp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-                flp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-                flp.gravity = Gravity.NO_GRAVITY;
-                pullContainer.setLayoutParams(flp);
-            }
-        }
         pullContainer.setScaleX(1f); pullContainer.setScaleY(1f); pullContainer.setTranslationX(0f); pullContainer.setTranslationY(0f); pullContainer.setAlpha(1f);
-        if (Build.VERSION.SDK_INT >= 21) { pullContainer.setClipToOutline(false); pullContainer.setElevation(0f); }
+        if (Build.VERSION.SDK_INT >= 21) { pullContainer.setClipToOutline(false); pullContainer.setElevation(0f); pullContainer.invalidateOutline(); }
     }
 
     private void updateLivePipProgressBar(int posMs) {
@@ -651,56 +625,37 @@ public class YouTubeBetaController {
         if (currentVid == null || currentVid.length() != 11 || customView != null || pullContainer == null) return;
         if (pipCard == null) initInAppPipOverlay();
         if (pipCard == null) return;
-        cancelPipLiveAnim();
-        ProAudioPlayer.pauseIfPlayingExternal();
-        ensureBrowseWebView();
+        cancelPipLiveAnim(); ProAudioPlayer.pauseIfPlayingExternal(); ensureBrowseWebView();
         if (browseWebView != null) browseWebView.setVisibility(View.VISIBLE);
-        computeLivePipGeometry();
-        int pw = (mainContainer != null && mainContainer.getWidth() > 0)
-            ? (mainContainer.getWidth() - mainContainer.getPaddingLeft() - mainContainer.getPaddingRight())
-            : act.getResources().getDisplayMetrics().widthPixels;
-        int ph = (mainContainer != null && mainContainer.getHeight() > 0)
-            ? (mainContainer.getHeight() - mainContainer.getPaddingTop() - mainContainer.getPaddingBottom())
-            : act.getResources().getDisplayMetrics().heightPixels;
+        computeLivePipGeometry(); ensurePullPipOutline();
+        int pw = mainContainer != null ? mainContainer.getWidth() : act.getResources().getDisplayMetrics().widthPixels;
+        int ph = mainContainer != null ? mainContainer.getHeight() : act.getResources().getDisplayMetrics().heightPixels;
         float mrg = dp(10);
         final float dX = (pipDockedX >= 0f) ? Math.max(mrg, Math.min(pw - pipW - mrg, pipDockedX)) : Math.max(mrg, pw - pipW - mrg);
         final float dY = (pipDockedY >= 0f) ? Math.max(dp(56), Math.min(ph - pipH - dp(68), pipDockedY)) : Math.max(dp(56), ph - pipH - dp(68));
         pipDockedX = dX; pipDockedY = dY;
         pipSessionGen++; pipStartedAtMs = System.currentTimeMillis();
-        pipToggleGuardUntilMs = System.currentTimeMillis() + 900L;
-        pipActive = true; pipLiveScrubbing = false; pipPlaying = true; pipPrepared = true; pipPausedForBg = false;
+        pipActive = true; pipLiveScrubbing = false; pipPlaying = currentVideoPlaying; pipPrepared = true; pipPausedForBg = false;
         pipVid = currentVid; pipTitle = currentTitle.isEmpty() ? "YouTube Video" : currentTitle; pipAuthor = currentAuthor.isEmpty() ? "YouTube" : currentAuthor;
         pipLastKnownPosMs = Math.max(0, currentVideoPosMs); pipDurMs = Math.max(0, liveVidDurMs);
         if (actionPill != null) actionPill.setVisibility(View.GONE);
         setWebViewPipCleanCss(true);
-
-        // Real LayoutParams resize (zero scale / zero clipToOutline => zero black screen & zero flicker on HyperOS)
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(pipW, pipH, Gravity.TOP | Gravity.START);
-        pullContainer.setLayoutParams(plp);
-        pullContainer.setScaleX(1f); pullContainer.setScaleY(1f);
-        if (Build.VERSION.SDK_INT >= 21) { pullContainer.setClipToOutline(false); pullContainer.setElevation(dp(10)); }
-        pullContainer.bringToFront();
-
         if (pipTexture != null) pipTexture.setVisibility(View.GONE);
         if (pipThumbIv != null) pipThumbIv.setVisibility(View.GONE);
         if (pipSpinner != null) pipSpinner.setVisibility(View.GONE);
-        pipCard.setBackgroundColor(Color.TRANSPARENT);
-        pipCard.setScaleX(1f); pipCard.setScaleY(1f);
-        if (Build.VERSION.SDK_INT >= 21) pipCard.setElevation(dp(12));
-        pipCard.setVisibility(View.VISIBLE);
-        pipCard.bringToFront();
-        syncLivePipPosition(dX, dY, 1f);
+        pipCard.setBackgroundColor(Color.TRANSPARENT); pipCard.setScaleX(1f); pipCard.setScaleY(1f);
+        pipCard.setTranslationX(dX); pipCard.setTranslationY(dY); pipCard.setAlpha(0f); pipCard.setVisibility(View.VISIBLE); pipCard.bringToFront();
         updatePipPlayPauseIcon(); updateLivePipProgressBar(pipLastKnownPosMs);
-        try { if (webView != null) webView.onResume(); } catch (Throwable ignored) {}
-        kickPipWebViewPlayState(true);
-    }
-
-    private void kickPipWebViewPlayState(final boolean wantPlay) {
-        if (webView == null || Build.VERSION.SDK_INT < 19) return;
-        final String js = wantPlay
-            ? "(function(){try{var mp=document.getElementById('movie_player');if(mp&&mp.playVideo)mp.playVideo();var v=document.querySelector('#movie_player video,.html5-video-player video,video');if(v){v.muted=false;var p=v.play();if(p&&p.catch)p.catch(function(){});}}catch(e){}})();"
-            : "(function(){try{var mp=document.getElementById('movie_player');if(mp&&mp.pauseVideo)mp.pauseVideo();var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();}catch(e){}}}catch(e){}})();";
-        try { webView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+        android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(Math.max(0f, Math.min(1f, startFrac)), 1f);
+        pipLiveAnim = va; va.setDuration(Math.max(120L, animDurMs)); va.setInterpolator(new android.view.animation.DecelerateInterpolator(2.0f));
+        va.addUpdateListener(a -> { float f = (Float) a.getAnimatedValue(); applyLivePipFraction(f, dX, dY); if (pipCard != null) pipCard.setAlpha(Math.max(0f, Math.min(1f, (f - 0.55f) / 0.45f))); });
+        va.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator anim) {
+                if (pipLiveAnim == va) pipLiveAnim = null;
+                if (pipActive) { applyLivePipFraction(1f, dX, dY); syncLivePipPosition(dX, dY, 1f); if (pipCard != null) pipCard.bringToFront(); }
+            }
+        });
+        va.start();
     }
 
     private void initInAppPipOverlay() {
@@ -897,26 +852,18 @@ public class YouTubeBetaController {
     private void togglePipPlayPause() {
         if (!pipActive || webView == null) return;
         try {
-            final boolean wp = !pipPlaying;
-            pipPlaying = wp;
-            pipToggleGuardUntilMs = System.currentTimeMillis() + 1100L;
-            updatePipPlayPauseIcon();
-            if (wp) {
-                ProAudioPlayer.pauseIfPlayingExternal();
-                try { webView.onResume(); } catch (Throwable ignored) {}
-            }
-            kickPipWebViewPlayState(wp);
-            if (wp) {
-                mainHandler.postDelayed(() -> {
-                    if (pipActive && pipPlaying) kickPipWebViewPlayState(true);
-                }, 260L);
-            }
+            final boolean wp = !pipPlaying; pipPlaying = wp; updatePipPlayPauseIcon();
+            if (wp) ProAudioPlayer.pauseIfPlayingExternal();
+            String js = wp
+                ? "(function(){try{var v=document.querySelector('#movie_player video,.html5-video-player video,video');if(v){var p=v.play();if(p&&p.catch)p.catch(function(){});}}catch(e){}})();"
+                : "(function(){try{var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){try{vs[i].pause();}catch(e){}}}catch(e){}})();";
+            if (Build.VERSION.SDK_INT >= 19) webView.evaluateJavascript(js, null);
         } catch (Throwable ignored) {}
     }
 
     private void pausePipIfPlaying() {
         if (!pipActive || !pipPlaying) return;
-        try { pipLastKnownPosMs = Math.max(pipLastKnownPosMs, currentVideoPosMs); kickPipWebViewPlayState(false); pipPlaying = false; updatePipPlayPauseIcon(); } catch (Throwable ignored) {}
+        try { pipLastKnownPosMs = Math.max(pipLastKnownPosMs, currentVideoPosMs); pauseWebViewVideo(); pipPlaying = false; updatePipPlayPauseIcon(); } catch (Throwable ignored) {}
     }
 
     private void releasePipPlayers() {
@@ -927,10 +874,10 @@ public class YouTubeBetaController {
 
     private void finishCloseLivePipUi(boolean navAway) {
         pipActive = false; pipLiveScrubbing = false; pipPausedForBg = false;
-        setWebViewPipCleanCss(false); kickPipWebViewPlayState(false); currentVideoPlaying = false; resetPullContainerFromPip();
+        setWebViewPipCleanCss(false); pauseWebViewVideo(); currentVideoPlaying = false; resetPullContainerFromPip();
         if (pipCard != null) { pipCard.animate().cancel(); pipCard.setVisibility(View.GONE); pipCard.setScaleX(1f); pipCard.setScaleY(1f); pipCard.setAlpha(1f); }
         String bU = "";
-        if (browseWebView != null) { try { bU = browseWebView.getUrl() != null ? browseWebView.getUrl() : ""; } catch (Throwable ignored) {} hideBrowseWebViewKeepWarm(); }
+        if (browseWebView != null) { try { bU = browseWebView.getUrl() != null ? browseWebView.getUrl() : ""; } catch (Throwable ignored) {} releaseBrowseWebView(); }
         if (navAway && webView != null) {
             if (!bU.isEmpty() && bU.startsWith("https://m.youtube.com") && !isYtHomeRoot(bU) && !isWatchOrShortsUrl(bU)) { try { webView.loadUrl(bU); } catch (Throwable ignored) {} }
             else if (!goBackToNonWatchNoRefresh()) { clearHistoryOnNextHome = true; try { webView.loadUrl("https://m.youtube.com"); } catch (Throwable ignored) {} }
@@ -947,24 +894,27 @@ public class YouTubeBetaController {
     private void expandPipBackToYouTube() {
         if (!pipActive) return;
         cancelPipLiveAnim();
-        final boolean wasPlaying = pipPlaying;
-        pipActive = false; pipLiveScrubbing = false; pipPausedForBg = false;
+        final float fX = (pipCard != null) ? pipCard.getTranslationX() : pipDockedX, fY = (pipCard != null) ? pipCard.getTranslationY() : pipDockedY;
         if (pipCard != null) { pipCard.animate().cancel(); pipCard.setVisibility(View.GONE); }
-        hideBrowseWebViewKeepWarm();
-        resetPullContainerFromPip();
-        setWebViewPipCleanCss(false);
-        if (actionPill != null && currentVid.length() == 11) { actionPill.setVisibility(View.VISIBLE); actionPill.bringToFront(); }
-        if (wasPlaying) {
-            mainHandler.postDelayed(() -> {
-                if (!pipActive && currentVid.length() == 11) kickPipWebViewPlayState(true);
-            }, 140L);
-        }
+        setWebViewPipCleanCss(false); pipLiveScrubbing = true;
+        android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(1f, 0f);
+        pipLiveAnim = va; va.setDuration(240L); va.setInterpolator(new android.view.animation.DecelerateInterpolator(2.0f));
+        va.addUpdateListener(a -> applyLivePipFraction((Float) a.getAnimatedValue(), fX, fY));
+        va.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator anim) {
+                if (pipLiveAnim == va) pipLiveAnim = null;
+                pipActive = false; pipLiveScrubbing = false; pipPausedForBg = false; resetPullContainerFromPip();
+                releaseBrowseWebView();
+                if (actionPill != null && currentVid.length() == 11) actionPill.setVisibility(View.VISIBLE);
+            }
+        });
+        va.start();
     }
 
     private void minimizeCurrentVideoToPip() {
         if (currentVid == null || currentVid.length() != 11 || customView != null) return;
-        pipFromScrub = false;
-        enterLiveWebViewPip(0f, 180L);
+        final boolean fs = pipFromScrub; final long dur = fs ? pipScrubFinishDur : 260L; pipFromScrub = false;
+        enterLiveWebViewPip(fs ? lastScrubProgress : 0f, dur);
     }
 
     private boolean goBackToNonWatchNoRefresh() {
@@ -1508,7 +1458,7 @@ public class YouTubeBetaController {
         public void onVideoPlayState(final boolean playing, final int posMs) {
             currentVideoPlaying = playing;
             if (posMs >= 0) currentVideoPosMs = posMs;
-            if (pipActive) { if (System.currentTimeMillis() >= pipToggleGuardUntilMs) pipPlaying = playing; if (posMs >= 0) pipLastKnownPosMs = posMs; mainHandler.post(() -> { updatePipPlayPauseIcon(); updateLivePipProgressBar(posMs); }); }
+            if (pipActive) { pipPlaying = playing; if (posMs >= 0) pipLastKnownPosMs = posMs; mainHandler.post(() -> { updatePipPlayPauseIcon(); updateLivePipProgressBar(posMs); }); }
             mainHandler.post(() -> syncKeepScreenOn(false));
             if (playing && ProAudioPlayer.isPlayingOrPreparing()) {
                 final String vidNow = currentVid;
@@ -1568,7 +1518,7 @@ public class YouTubeBetaController {
                     ProAudioPlayer.prewarmOnlineVidAsync(act, _pwVid);
                 } catch (Throwable ignored) {}
             };
-            mainHandler.postDelayed(pendingPrewarmTask, 1800L);
+            mainHandler.postDelayed(pendingPrewarmTask, 1600L);
             if (!cleanVid.equals(currentVidThumbId)) {
                 final String tv = cleanVid; currentVidThumbId = tv;
                 new Thread(() -> {
@@ -1846,6 +1796,7 @@ public class YouTubeBetaController {
 
         root = new FrameLayout(act);
         root.setBackgroundColor(ytBgCol);
+        root.setFitsSystemWindows(true);
 
         final int pipSwipeSlop = ViewConfiguration.get(act).getScaledTouchSlop();
         mainContainer = new FrameLayout(act) {
@@ -1856,15 +1807,16 @@ public class YouTubeBetaController {
             private void beginVisualScrub() {
                 if (pipCard == null) initInAppPipOverlay();
                 if (pullContainer == null) return;
-                cancelPipLiveAnim(); pipLiveScrubbing = true;
-                computeLivePipGeometry();
+                cancelPipLiveAnim(); pipLiveScrubbing = true; ensureBrowseWebView();
+                if (browseWebView != null) browseWebView.setVisibility(View.VISIBLE);
+                computeLivePipGeometry(); ensurePullPipOutline();
                 if (actionPill != null) actionPill.setVisibility(View.GONE);
                 int pw = getWidth() > 0 ? getWidth() : act.getResources().getDisplayMetrics().widthPixels;
                 int ph = getHeight() > 0 ? getHeight() : act.getResources().getDisplayMetrics().heightPixels;
                 float mrg = dp(10);
                 scrubDestX = pipDockedX >= 0f ? Math.max(mrg, Math.min(pw - pipW - mrg, pipDockedX)) : Math.max(mrg, pw - pipW - mrg);
                 scrubDestY = pipDockedY >= 0f ? Math.max(dp(56), Math.min(ph - pipH - dp(68), pipDockedY)) : Math.max(dp(56), ph - pipH - dp(68));
-                scrubMaxDrag = Math.max(dp(180), dp(240));
+                scrubMaxDrag = Math.max(dp(180), scrubDestY - pipLiveVTop);
             }
 
             private void applyScrub(float dy) {
@@ -1882,7 +1834,7 @@ public class YouTubeBetaController {
                 va.addListener(new android.animation.AnimatorListenerAdapter() {
                     @Override public void onAnimationEnd(android.animation.Animator anim) {
                         if (pipLiveAnim == va) pipLiveAnim = null;
-                        if (!pipActive) { pipLiveScrubbing = false; resetPullContainerFromPip(); if (actionPill != null && currentVid.length() == 11) actionPill.setVisibility(View.VISIBLE); }
+                        if (!pipActive) { pipLiveScrubbing = false; resetPullContainerFromPip(); releaseBrowseWebView(); if (actionPill != null && currentVid.length() == 11) actionPill.setVisibility(View.VISIBLE); }
                     }
                 });
                 va.start();
@@ -1898,7 +1850,7 @@ public class YouTubeBetaController {
                 if (ev != null && !pipActive && customView == null && currentVid.length() == 11 && isWatchUrl()) {
                     int actM = ev.getActionMasked();
                     if (ev.getPointerCount() > 1) {
-                        if (swScrubbing) { pipLiveScrubbing = false; resetPullContainerFromPip(); }
+                        if (swScrubbing) { pipLiveScrubbing = false; resetPullContainerFromPip(); releaseBrowseWebView(); }
                         swTracking = false; swScrubbing = false;
                         if (swVt != null) { swVt.recycle(); swVt = null; }
                     } else if (actM == MotionEvent.ACTION_DOWN) {
@@ -1941,36 +1893,6 @@ public class YouTubeBetaController {
         root.addView(mainContainer, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
-        if (Build.VERSION.SDK_INT >= 20) {
-            mainContainer.setOnApplyWindowInsetsListener((v, insets) -> {
-                if (customView != null) {
-                    v.setPadding(0, 0, 0, 0);
-                    return insets;
-                }
-                int l = 0, t = 0, r = 0, b = 0;
-                try {
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        android.graphics.Insets sb = insets.getInsets(
-                            android.view.WindowInsets.Type.systemBars()
-                                | android.view.WindowInsets.Type.displayCutout()
-                                | android.view.WindowInsets.Type.ime()
-                        );
-                        l = Math.max(0, sb.left);
-                        t = Math.max(0, sb.top);
-                        r = Math.max(0, sb.right);
-                        b = Math.max(0, sb.bottom);
-                    } else {
-                        l = Math.max(0, insets.getSystemWindowInsetLeft());
-                        t = Math.max(0, insets.getSystemWindowInsetTop());
-                        r = Math.max(0, insets.getSystemWindowInsetRight());
-                        b = Math.max(0, insets.getSystemWindowInsetBottom());
-                    }
-                } catch (Throwable ignored) {}
-                v.setPadding(l, t, r, b);
-                return insets;
-            });
-            try { mainContainer.requestApplyInsets(); } catch (Throwable ignored) {}
-        }
 
         webView = acquireOrCreateWebView();
         webView.setBackgroundColor(ytBgCol);
@@ -2448,7 +2370,7 @@ public class YouTubeBetaController {
             try {
                 if (act == null || act.isFinishing() || customView != null) return;
                 if (root != null) { root.setPadding(0, 0, 0, 0); root.requestLayout(); }
-                if (mainContainer != null) { if (Build.VERSION.SDK_INT >= 20) mainContainer.requestApplyInsets(); mainContainer.requestLayout(); }
+                if (mainContainer != null) { mainContainer.setPadding(0, 0, 0, 0); mainContainer.requestLayout(); }
                 if (pullContainer != null) { pullContainer.setPadding(0, 0, 0, 0); if (!pipActive) resetPullContainerFromPip(); pullContainer.requestLayout(); }
                 if (act.getWindow() != null && act.getWindow().getDecorView() != null && Build.VERSION.SDK_INT >= 20) act.getWindow().getDecorView().requestApplyInsets();
                 ThemeSyncManager.syncSystemBars(act);
@@ -2507,14 +2429,13 @@ public class YouTubeBetaController {
         final boolean wasManualBg = manualBgLaunched;
         manualBgLaunched = false;
         try { if (webView != null) webView.onResume(); } catch (Throwable ignored) {}
-        try { if (browseWebView != null && browseWebView.getVisibility() == View.VISIBLE) browseWebView.onResume(); } catch (Throwable ignored) {}
+        try { if (browseWebView != null) browseWebView.onResume(); } catch (Throwable ignored) {}
         if (pipPausedForBg && pipActive) {
             pipPausedForBg = false; autoBgHandedOff = false; autoBgVid = "";
+            ProAudioPlayer.dismissActiveDialogIfAny();
             final int rMs = ProAudioPlayer.pauseIfSameOnlineVid(pipVid);
             ProAudioPlayer.pauseIfPlayingExternal();
-            pipPlaying = true;
-            pipToggleGuardUntilMs = System.currentTimeMillis() + 1000L;
-            updatePipPlayPauseIcon();
+            pipPlaying = true; updatePipPlayPauseIcon();
             seekAndPlayWebViewVideo(rMs >= 0 ? rMs : pipLastKnownPosMs);
         }
         if (wasManualBg && ProAudioPlayer.isPlayingOrPreparing()) {
@@ -2525,6 +2446,7 @@ public class YouTubeBetaController {
             final String handedVid = autoBgVid;
             autoBgHandedOff = false;
             autoBgVid = "";
+            ProAudioPlayer.dismissActiveDialogIfAny();
             final int resumeMs = ProAudioPlayer.pauseIfSameOnlineVid(handedVid);
             ProAudioPlayer.pauseIfPlayingExternal();
             if (webView != null && currentVid.length() == 11) {
@@ -2579,6 +2501,7 @@ public class YouTubeBetaController {
         }
         syncKeepScreenOn(true);
         try { if (webView != null) webView.onPause(); } catch (Throwable ignored) {}
+        try { if (browseWebView != null) browseWebView.onPause(); } catch (Throwable ignored) {}
     }
 
     public void onDestroy() {

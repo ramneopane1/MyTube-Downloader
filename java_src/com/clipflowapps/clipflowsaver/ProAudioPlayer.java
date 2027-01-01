@@ -309,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "32.9";
+            String curVer = "33.0";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -3002,22 +3002,37 @@ public class ProAudioPlayer {
         }
     }
 
+    private static boolean isCurrentTrackOnline() {
+        try {
+            if (queue != null && !queue.isEmpty() && curIdx >= 0 && curIdx < queue.size()) {
+                return isOnlineFile(queue.get(curIdx));
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
     private static PendingIntent buildDirectPlayerPi() {
         int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         if (sLaunchedFromYtHub && sAutoBgFromYtVideo) {
-            YMusicOnlineActivity.setNextLaunchYouTubeMode(true);
             Intent it = new Intent(appCtx, YMusicOnlineActivity.class);
             it.putExtra("yt_beta_mode", "youtube");
             it.putExtra("yt_return_from_bg", true);
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             return PendingIntent.getActivity(appCtx, 406, it, fl);
         }
-        if (sLaunchedFromYtHub && YouTubeBetaController.isActiveAlive()) {
+        if (sLaunchedFromYtHub) {
             Intent it = new Intent(appCtx, YMusicOnlineActivity.class);
             it.putExtra("yt_beta_mode", "youtube");
             it.putExtra("open_audio_player", true);
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             return PendingIntent.getActivity(appCtx, 407, it, fl);
+        }
+        if (isCurrentTrackOnline()) {
+            Intent it = new Intent(appCtx, YMusicOnlineActivity.class);
+            it.putExtra("yt_beta_mode", "ymusic");
+            it.putExtra("open_audio_player", true);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            return PendingIntent.getActivity(appCtx, 408, it, fl);
         }
         Intent it = new Intent(appCtx, DownloadsLibraryActivity.class);
         it.putExtra("open_audio_player", true);
@@ -3803,6 +3818,9 @@ public class ProAudioPlayer {
               .setShowWhen(false)
               .setContentIntent(buildDirectPlayerPi())
               .setDeleteIntent(actionPi(ACT_STOP, 404));
+            if (Build.VERSION.SDK_INT >= 21 && mediaSession != null) {
+                try { mediaSession.setSessionActivity(buildDirectPlayerPi()); } catch (Throwable ignored) {}
+            }
             if (Build.VERSION.SDK_INT >= 21) {
                 nb.setVisibility(Notification.VISIBILITY_PUBLIC)
                   .setCategory(Notification.CATEGORY_TRANSPORT);
@@ -5102,6 +5120,22 @@ public class ProAudioPlayer {
         } catch (Throwable ignored) {}
     }
 
+    public static void dismissActiveDialogIfAny() {
+        MAIN.post(() -> {
+            try {
+                if (activeDlgRef != null) {
+                    Dialog d = activeDlgRef.get();
+                    if (d != null && d.isShowing()) {
+                        replacingDlg = true;
+                        try { d.dismiss(); } catch (Throwable ignored) {}
+                        replacingDlg = false;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            dismissSheetForYouTubeReturn();
+        });
+    }
+
     private static boolean handleReturnToYouTubeVideoIfNeeded() {
         if (!sLaunchedFromYtHub) return false;
         final String vid = getCurrentOnlineVid();
@@ -5186,12 +5220,12 @@ public class ProAudioPlayer {
 
     public static void playOnlineFromYouTube(final Activity act, final String vid, final String title, final String artist, final int startPosMs, final YouTubeReturnCallback returnCb) {
         if (act == null || vid == null || vid.length() != 11) return;
-        ensureInit(act);
-        isPrivateMode = false;
-        activeVideoQuality = "Audio-only";
         sLaunchedFromYtHub = (returnCb != null);
         sAutoBgFromYtVideo = false;
         sYtReturnCb = returnCb;
+        ensureInit(act);
+        isPrivateMode = false;
+        activeVideoQuality = "Audio-only";
         radioSessionGen++;
         endlessLoading = false;
         queue.clear();
@@ -5270,14 +5304,14 @@ public class ProAudioPlayer {
 
     public static void playOnlineBackgroundSilent(final Activity act, final String vid, final String title, final String artist, final int startPosMs, final YouTubeReturnCallback returnCb) {
         if (act == null || vid == null || vid.length() != 11) return;
+        sLaunchedFromYtHub = true;
+        sAutoBgFromYtVideo = true;
+        if (returnCb != null) sYtReturnCb = returnCb;
         ensureInit(act);
         isPrivateMode = false;
         sSuppressedByExternal = false;
         sUserPausedFlag = false;
         activeVideoQuality = "Audio-only";
-        sLaunchedFromYtHub = true;
-        sAutoBgFromYtVideo = true;
-        if (returnCb != null) sYtReturnCb = returnCb;
         radioSessionGen++;
         endlessLoading = false;
         queue.clear();

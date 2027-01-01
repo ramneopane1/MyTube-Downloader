@@ -4224,6 +4224,7 @@ public class YMusicOnlineActivity extends Activity {
             boolean openAud = (intent != null) && intent.getBooleanExtra("open_audio_player", false);
             if (retFromBg) {
                 try { intent.removeExtra("yt_return_from_bg"); } catch (Throwable ignored) {}
+                ProAudioPlayer.dismissActiveDialogIfAny();
             } else if (openAud) {
                 try { intent.removeExtra("open_audio_player"); } catch (Throwable ignored) {}
                 mainHandler.post(() -> {
@@ -4238,6 +4239,15 @@ public class YMusicOnlineActivity extends Activity {
                 ytBetaCtrl.loadExternalUrl(extUrl);
             }
             AppLockManager.saveLastScreen(this, "youtube");
+        } else if (!wantYt && ytBetaCtrl == null) {
+            if (intent != null && intent.getBooleanExtra("open_audio_player", false)) {
+                try { intent.removeExtra("open_audio_player"); } catch (Throwable ignored) {}
+                mainHandler.post(() -> {
+                    if (!isFinishing() && ProAudioPlayer.hasActiveMedia()) {
+                        ProAudioPlayer.showCurrent(YMusicOnlineActivity.this, null);
+                    }
+                });
+            }
         } else if (!wantYt && ytBetaCtrl != null) {
             try { if (intent != null) { intent.removeExtra("yt_beta"); intent.removeExtra("yt_beta_mode"); } } catch (Throwable ignored) {}
             try { ytBetaCtrl.onDestroy(); } catch (Throwable ignored) {}
