@@ -1703,8 +1703,11 @@ public class YMusicOnlineActivity extends Activity {
                 ytLoginPillView.setLayoutParams(lp);
                 ytLoginPillView.setOnClickListener(v -> showYouTubeSignInDialog());
                 rootGroup.addView(ytLoginPillView);
+            } else if (ytLoginPillView.getParent() == null) {
+                rootGroup.addView(ytLoginPillView);
             }
             ytLoginPillView.setText(isSignedIn() ? "YT ✓" : "YT Login");
+            ytLoginPillView.setVisibility(searchMode ? View.GONE : View.VISIBLE);
             ytLoginPillView.bringToFront();
         } catch (Throwable ignored) {}
     }
@@ -3032,7 +3035,7 @@ public class YMusicOnlineActivity extends Activity {
         float r = dp(18);
         bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         sheet.setBackground(bg);
-        sheet.setPadding(dp(18), dp(14), dp(18), dp(20));
+        ThemeSyncManager.applyBottomNavInsets(sheet, dp(18), dp(14), dp(18), dp(20));
 
         TextView tvT = new TextView(this);
         tvT.setText(item.title);
@@ -3627,6 +3630,7 @@ public class YMusicOnlineActivity extends Activity {
     private void updateHeaderMode() {
         normalHeader.setVisibility(searchMode ? View.GONE : View.VISIBLE);
         searchHeader.setVisibility(searchMode ? View.VISIBLE : View.GONE);
+        if (ytLoginPillView != null) ytLoginPillView.setVisibility(searchMode ? View.GONE : View.VISIBLE);
         if (searchMode) {
             if (tabPager != null) tabPager.setVisibility(View.GONE);
             if (searchPage != null && searchPage.root != null) {
@@ -3804,8 +3808,33 @@ public class YMusicOnlineActivity extends Activity {
         }
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         if (Build.VERSION.SDK_INT >= 21 && getWindow() != null) {
-            getWindow().setStatusBarColor(BG_BAR);
-            getWindow().setNavigationBarColor(BG_MINI);
+            final Window ymWin = getWindow();
+            ymWin.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            ymWin.setStatusBarColor(BG_BAR);
+            ymWin.setNavigationBarColor(BG_MINI);
+            if (Build.VERSION.SDK_INT >= 29) {
+                try { ymWin.setNavigationBarContrastEnforced(false); } catch (Throwable ignored) {}
+            }
+            /* YM_DARK_BARS_A16 */
+            final Runnable applyYmDarkIcons = () -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        android.view.WindowInsetsController ic = ymWin.getInsetsController();
+                        if (ic != null) {
+                            int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                            ic.setSystemBarsAppearance(0, mask);
+                        }
+                    } else if (Build.VERSION.SDK_INT >= 23 && ymWin.getDecorView() != null) {
+                        int vis = ymWin.getDecorView().getSystemUiVisibility();
+                        int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+                        ymWin.getDecorView().setSystemUiVisibility(vis & ~flags);
+                    }
+                } catch (Throwable ignored) {}
+            };
+            applyYmDarkIcons.run();
+            if (ymWin.getDecorView() != null) ymWin.getDecorView().post(applyYmDarkIcons);
         }
         prefs = getSharedPreferences(PREF_YM, MODE_PRIVATE);
         ytCookie = SecureStorageHelper.getSecretString(this, PREF_YM, "yt_cookie");
@@ -4183,6 +4212,10 @@ public class YMusicOnlineActivity extends Activity {
         setIntent(intent);
         boolean wantYt = consumeLaunchYouTubeMode(intent);
         if (wantYt && ytBetaCtrl == null) {
+            if (ytLoginPillView != null) {
+                try { ytLoginPillView.setVisibility(View.GONE); } catch (Throwable ignored) {}
+                ytLoginPillView = null;
+            }
             ytBetaCtrl = new YouTubeBetaController(this, resolveLiveBridgePort());
             ytBetaCtrl.onCreate();
             AppLockManager.saveLastScreen(this, "youtube");

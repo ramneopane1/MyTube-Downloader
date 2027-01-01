@@ -1756,11 +1756,28 @@ public class YouTubeBetaController {
                 if (Build.VERSION.SDK_INT >= 26) { w.setColorMode(ActivityInfo.COLOR_MODE_DEFAULT); }
                 w.setStatusBarColor(ytBgCol);
                 w.setNavigationBarColor(ytBgCol);
-                if (Build.VERSION.SDK_INT >= 23) {
-                    int vis = w.getDecorView().getSystemUiVisibility();
-                    int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
-                    w.getDecorView().setSystemUiVisibility(ytLight ? (vis | lightFlags) : (vis & ~lightFlags));
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try { w.setNavigationBarContrastEnforced(false); } catch (Throwable ignored) {}
                 }
+                /* YT_BETA_A16_BARS_FIX */
+                final Runnable applyYtBars = () -> {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            android.view.WindowInsetsController ic = w.getInsetsController();
+                            if (ic != null) {
+                                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                                ic.setSystemBarsAppearance(ytLight ? mask : 0, mask);
+                            }
+                        } else if (Build.VERSION.SDK_INT >= 23) {
+                            int vis = w.getDecorView().getSystemUiVisibility();
+                            int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+                            w.getDecorView().setSystemUiVisibility(ytLight ? (vis | lightFlags) : (vis & ~lightFlags));
+                        }
+                    } catch (Throwable ignored) {}
+                };
+                applyYtBars.run();
+                if (w.getDecorView() != null) w.getDecorView().post(applyYtBars);
             }
         } catch (Throwable ignored) {}
 

@@ -175,7 +175,7 @@ public class YMusicDownloadSheet {
         float rTop = dp(act, 22);
         sheetBg.setCornerRadii(new float[]{rTop, rTop, rTop, rTop, 0, 0, 0, 0});
         sheet.setBackground(sheetBg);
-        sheet.setPadding(dp(act, 18), dp(act, 10), dp(act, 18), dp(act, 18));
+        ThemeSyncManager.applyBottomNavInsets(sheet, dp(act, 18), dp(act, 10), dp(act, 18), dp(act, 18));
 
         // Handle pill
         View handle = new View(act);
@@ -312,7 +312,10 @@ public class YMusicDownloadSheet {
         final Runnable[] refreshUi = new Runnable[1];
         refreshUi[0] = () -> {
             String ext = isVideoTab[0] ? ".mp4" : ("." + audioFmt[0]);
-            tvFileTitle.setText(curTitle[0] + ext);
+            /* DS_STRIP_EXT_FIX */
+            String cleanBase = (curTitle[0] != null ? curTitle[0] : vid).replaceAll("(?i)(\\.(mp4|mkv|webm|mp3|m4a|opus|aac|wav|flac|ogg))+$", "").trim();
+            if (cleanBase.isEmpty()) cleanBase = vid;
+            tvFileTitle.setText(cleanBase + ext);
 
             if (!isVideoTab[0]) {
                 tabAudio.setBackground(rounded(0xFF171717, 10, 0, 0, act));
@@ -434,7 +437,8 @@ public class YMusicDownloadSheet {
             final String fmt = isVideoTab[0] ? "mp4" : audioFmt[0];
             final String q = isVideoTab[0] ? videoQual[0] : audioBitrate[0];
             final String folder = isVideoTab[0] ? "video" : saveFolder[0];
-            final String fName = curTitle[0];
+            String _cleanFn = (curTitle[0] != null ? curTitle[0] : vid).replaceAll("(?i)(\\.(mp4|mkv|webm|mp3|m4a|opus|aac|wav|flac|ogg))+$", "").trim();
+            final String fName = _cleanFn.isEmpty() ? vid : _cleanFn;
             dlg.dismiss();
             startBridgeDownload(act.getApplicationContext(), bridgePort, vid, mode, fmt, q, folder, fName);
         });
@@ -442,7 +446,18 @@ public class YMusicDownloadSheet {
         refreshUi[0].run();
         dlg.setContentView(sheet);
         if (dlg.getWindow() != null) {
-            dlg.getWindow().setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            final Window dw = dlg.getWindow();
+            dw.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            /* DS_DARK_NAV_A16 */
+            try {
+                if (Build.VERSION.SDK_INT >= 21) {
+                    dw.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                    dw.setNavigationBarColor(BG_SHEET);
+                }
+                if (Build.VERSION.SDK_INT >= 30 && dw.getInsetsController() != null) {
+                    dw.getInsetsController().setSystemBarsAppearance(0, android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                }
+            } catch (Throwable ignored) {}
         }
         dlg.show();
 
