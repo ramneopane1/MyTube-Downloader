@@ -309,7 +309,7 @@ public class ProAudioPlayer {
         sUpgradeCleanChecked = true;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("mytube_audio_v94", Context.MODE_PRIVATE);
-            String curVer = "32.8";
+            String curVer = "32.9";
             if (curVer.equals(sp.getString("last_clean_ver", ""))) return;
             ONLINE_STREAM_CACHE.clear();
             VIDEO_FMT_CACHE.clear();
@@ -776,6 +776,7 @@ public class ProAudioPlayer {
         appCtx = act.getApplicationContext();
         isPrivateMode = false;
         sLaunchedFromYtHub = false;
+        sAutoBgFromYtVideo = false;
         sYtReturnCb = null;
         activeVideoQuality = "Audio-only";
         queue.clear();
@@ -3002,10 +3003,25 @@ public class ProAudioPlayer {
     }
 
     private static PendingIntent buildDirectPlayerPi() {
+        int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        if (sLaunchedFromYtHub && sAutoBgFromYtVideo) {
+            YMusicOnlineActivity.setNextLaunchYouTubeMode(true);
+            Intent it = new Intent(appCtx, YMusicOnlineActivity.class);
+            it.putExtra("yt_beta_mode", "youtube");
+            it.putExtra("yt_return_from_bg", true);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            return PendingIntent.getActivity(appCtx, 406, it, fl);
+        }
+        if (sLaunchedFromYtHub && YouTubeBetaController.isActiveAlive()) {
+            Intent it = new Intent(appCtx, YMusicOnlineActivity.class);
+            it.putExtra("yt_beta_mode", "youtube");
+            it.putExtra("open_audio_player", true);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            return PendingIntent.getActivity(appCtx, 407, it, fl);
+        }
         Intent it = new Intent(appCtx, DownloadsLibraryActivity.class);
         it.putExtra("open_audio_player", true);
         it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-        int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         return PendingIntent.getActivity(appCtx, 405, it, fl);
     }
 
@@ -5032,6 +5048,7 @@ public class ProAudioPlayer {
     }
     private static volatile YouTubeReturnCallback sYtReturnCb = null;
     private static volatile boolean sLaunchedFromYtHub = false;
+    private static volatile boolean sAutoBgFromYtVideo = false;
     private static volatile int sPendingStartPosMs = 0;
     private static volatile String sPendingStartVid = "";
     private static volatile int sInitialStartPosMs = 0;
@@ -5151,7 +5168,7 @@ public class ProAudioPlayer {
                     if (mp != null && prepared && vid.equals(getCurrentOnlineVid())) {
                         int dur = mp.getDuration();
                         int target = (dur > 2000) ? Math.min(startPosMs, dur - 1200) : startPosMs;
-                        if (target > 500) {
+                        if (target > 500 && Math.abs(mp.getCurrentPosition() - target) > 2000) {
                             mp.seekTo(target);
                             notifyUi();
                             try { syncSessionMetadata(); } catch (Throwable ignored) {}
@@ -5173,6 +5190,7 @@ public class ProAudioPlayer {
         isPrivateMode = false;
         activeVideoQuality = "Audio-only";
         sLaunchedFromYtHub = (returnCb != null);
+        sAutoBgFromYtVideo = false;
         sYtReturnCb = returnCb;
         radioSessionGen++;
         endlessLoading = false;
@@ -5197,6 +5215,7 @@ public class ProAudioPlayer {
         ensureInit(act);
         isPrivateMode = false;
         sLaunchedFromYtHub = false;
+        sAutoBgFromYtVideo = false;
         sYtReturnCb = null;
         sInitialStartPosMs = 0;
         sInitialStartVid = "";
@@ -5257,6 +5276,7 @@ public class ProAudioPlayer {
         sUserPausedFlag = false;
         activeVideoQuality = "Audio-only";
         sLaunchedFromYtHub = true;
+        sAutoBgFromYtVideo = true;
         if (returnCb != null) sYtReturnCb = returnCb;
         radioSessionGen++;
         endlessLoading = false;
@@ -5286,6 +5306,7 @@ public class ProAudioPlayer {
             sSuppressedByExternal = true;
             sUserPausedFlag = true;
             sStartingOnline = false;
+            sAutoBgFromYtVideo = false;
             try { mp.pause(); } catch (Throwable ignored) {}
             syncSessionStateForced(false);
             updateNotif();

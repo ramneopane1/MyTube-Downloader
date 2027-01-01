@@ -4220,6 +4220,18 @@ public class YMusicOnlineActivity extends Activity {
             ytBetaCtrl.onCreate();
             AppLockManager.saveLastScreen(this, "youtube");
         } else if (wantYt && ytBetaCtrl != null) {
+            boolean retFromBg = (intent != null) && intent.getBooleanExtra("yt_return_from_bg", false);
+            boolean openAud = (intent != null) && intent.getBooleanExtra("open_audio_player", false);
+            if (retFromBg) {
+                try { intent.removeExtra("yt_return_from_bg"); } catch (Throwable ignored) {}
+            } else if (openAud) {
+                try { intent.removeExtra("open_audio_player"); } catch (Throwable ignored) {}
+                mainHandler.post(() -> {
+                    if (!isFinishing() && ProAudioPlayer.hasActiveMedia()) {
+                        ProAudioPlayer.showCurrent(YMusicOnlineActivity.this, null);
+                    }
+                });
+            }
             String extUrl = (intent != null) ? intent.getStringExtra("yt_open_url") : null;
             if (extUrl != null && extUrl.startsWith("https://m.youtube.com")) {
                 try { intent.removeExtra("yt_open_url"); } catch (Throwable ignored) {}
