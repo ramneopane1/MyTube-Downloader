@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -174,33 +175,82 @@ public class ThemeSyncManager {
     @SuppressWarnings("deprecation")
     public static void syncSystemBars(Activity act) {
         if (act == null) return;
+        syncWindowBars(act.getWindow(), act, bgColor(act));
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void syncDialogBars(Window w, Context ctx) {
+        if (w == null || ctx == null) return;
+        syncWindowBars(w, ctx, Color.TRANSPARENT);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void syncWindowBars(final Window w, final Context ctx, final int barCol) {
+        if (w == null || ctx == null) return;
         try {
-            Window w = act.getWindow();
-            if (w == null) return;
-            boolean light = isLight(act);
-            int barCol = bgColor(act);
+            final boolean light = isLight(ctx);
             if (Build.VERSION.SDK_INT >= 21) {
                 w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                w.setStatusBarColor(barCol);
+                if (barCol != Color.TRANSPARENT) {
+                    w.setStatusBarColor(barCol);
+                }
                 w.setNavigationBarColor(barCol);
-            }
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController ic = w.getInsetsController();
-                if (ic != null) {
-                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                    ic.setSystemBarsAppearance(light ? mask : 0, mask);
-                }
-            } else if (Build.VERSION.SDK_INT >= 23) {
-                View dv = w.getDecorView();
-                if (dv != null) {
-                    int vis = dv.getSystemUiVisibility();
-                    int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                        | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
-                    dv.setSystemUiVisibility(light ? (vis | flags) : (vis & ~flags));
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try { w.setNavigationBarContrastEnforced(false); } catch (Throwable ignored) {}
                 }
             }
+            final Runnable applyIcons = new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            WindowInsetsController ic = w.getInsetsController();
+                            if (ic != null) {
+                                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                                ic.setSystemBarsAppearance(light ? mask : 0, mask);
+                            }
+                        } else if (Build.VERSION.SDK_INT >= 23) {
+                            View dv = w.getDecorView();
+                            if (dv != null) {
+                                int vis = dv.getSystemUiVisibility();
+                                int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                                    | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+                                dv.setSystemUiVisibility(light ? (vis | flags) : (vis & ~flags));
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            };
+            applyIcons.run();
+            View dv = w.getDecorView();
+            if (dv != null) dv.post(applyIcons);
         } catch (Throwable ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void applyBottomNavInsets(final View target, final int baseL, final int baseT, final int baseR, final int baseB) {
+        if (target == null) return;
+        target.setPadding(baseL, baseT, baseR, baseB);
+        if (Build.VERSION.SDK_INT >= 20) {
+            target.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override
+                public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                    int bot = 0;
+                    try {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.navigationBars() | WindowInsets.Type.ime());
+                            bot = sys.bottom;
+                        } else {
+                            bot = insets.getSystemWindowInsetBottom();
+                        }
+                    } catch (Throwable ignored) {}
+                    v.setPadding(baseL, baseT, baseR, baseB + Math.max(0, bot));
+                    return insets;
+                }
+            });
+            try { target.requestApplyInsets(); } catch (Throwable ignored) {}
+        }
     }
 
     public static void rethemeTextTree(View root, Context ctx) {
@@ -324,12 +374,18 @@ public class ThemeSyncManager {
         applyUniversalTree(root, act);
         try {
             final long[] lastPassMs = new long[]{0L};
+            final int[] lastSig = new int[]{(isLight(act) ? 1 : 0) ^ (getAccentColor(act) << 1)};
             root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
                 @Override
                 public boolean onPreDraw() {
                     long now = android.os.SystemClock.uptimeMillis();
-                    if (now - lastPassMs[0] >= 250L) {
+                    if (now - lastPassMs[0] >= 400L) {
                         lastPassMs[0] = now;
+                        int sig = (isLight(act) ? 1 : 0) ^ (getAccentColor(act) << 1);
+                        if (sig != lastSig[0]) {
+                            lastSig[0] = sig;
+                            syncSystemBars(act);
+                        }
                         applyUniversalTree(root, act);
                     }
                     return true;
@@ -391,6 +447,7 @@ public class ThemeSyncManager {
                     int col = csl.getDefaultColor();
                     int mapped = mapDarkSurfaceColor(ctx, col, false);
                     if (mapped != col) {
+                        gd = (GradientDrawable) gd.mutate();
                         gd.setColor(mapped);
                         if (light && mapped == Color.WHITE) {
                             gd.setStroke(Math.max(1, Math.round(density)), border);
@@ -402,6 +459,7 @@ public class ThemeSyncManager {
                     } else if (Color.alpha(mapped) >= 200) {
                         hasColoredOwnBg = true;
                         if (Boolean.TRUE.equals(v.getTag(TAG_STROKE_ADDED))) {
+                            gd = (GradientDrawable) gd.mutate();
                             gd.setStroke(0, 0);
                             v.setTag(TAG_STROKE_ADDED, null);
                         }

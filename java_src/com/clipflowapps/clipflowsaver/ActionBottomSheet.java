@@ -46,7 +46,7 @@ public class ActionBottomSheet {
         sActive = new WeakReference<>(dlg);
 
         FrameLayout outer = new FrameLayout(act);
-        outer.setBackgroundColor(Color.TRANSPARENT); outer.setPadding(dp(act, 12), dp(act, 16), dp(act, 12), dp(act, 14));
+        outer.setBackgroundColor(Color.TRANSPARENT); ThemeSyncManager.applyBottomNavInsets(outer, dp(act, 12), dp(act, 16), dp(act, 12), dp(act, 14));
 
         final LinearLayout sheet = new LinearLayout(act);
         sheet.setOrientation(LinearLayout.VERTICAL); sheet.setPadding(dp(act, 16), dp(act, 10), dp(act, 16), dp(act, 16));
@@ -135,7 +135,7 @@ public class ActionBottomSheet {
 
         Window win = dlg.getWindow();
         if (win != null) {
-            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT)); ThemeSyncManager.syncDialogBars(win, act);
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             win.setGravity(Gravity.BOTTOM); win.setWindowAnimations(0);
             try {
