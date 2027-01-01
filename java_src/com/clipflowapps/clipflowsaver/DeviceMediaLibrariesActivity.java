@@ -757,6 +757,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             TextView tv = new TextView(this);
             tv.setText(subNames[i]);
             tv.setSingleLine(true);
+            tv.setGravity(Gravity.CENTER);
             tv.setTextSize(13.5f);
             tv.setTypeface(null, Typeface.BOLD);
             tv.setPadding(0, dp(4), 0, dp(9));
@@ -765,7 +766,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             View line = new View(this);
             subTabLines[i] = line;
 
-            col.addView(tv);
+            col.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             col.addView(line, new LinearLayout.LayoutParams(dp(76), dp(3)));
             col.setOnClickListener(v -> {
                 videoSubTab = idx;
@@ -795,7 +796,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         listView.setDividerHeight(0);
         listView.setDivider(null);
         listView.setClipToPadding(false);
-        listView.setPadding(0, dp(6), 0, dp(76));
+        listView.setPadding(0, dp(6), 0, dp(96));
         listAdapter = new BaseAdapter() {
             @Override public int getCount() {
                 if (isShowingMoreMenu()) return 6;
@@ -868,8 +869,9 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
         botNav = new LinearLayout(this);
         botNav.setOrientation(LinearLayout.HORIZONTAL);
+        botNav.setGravity(Gravity.CENTER_VERTICAL);
         botNav.setBackgroundColor(cSurface);
-        botNav.setPadding(0, dp(6), 0, dp(8));
+        botNav.setPadding(0, dp(7), 0, dp(10));
 
         String[] navTitles = {"Video", "Audio", "Browse", "Playlists", "More"};
         String[] navGlyphs = {"nav_video", "nav_audio", "nav_browse", "nav_playlist", "more_h"};
@@ -878,7 +880,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
             LinearLayout tab = new LinearLayout(this);
             tab.setOrientation(LinearLayout.VERTICAL);
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(0, dp(2), 0, dp(2));
+            tab.setPadding(dp(2), dp(2), dp(2), dp(2));
 
             GlyphView ic = new GlyphView(this, navGlyphs[i], cSub);
             navIcons[i] = ic;
@@ -888,9 +890,12 @@ public class DeviceMediaLibrariesActivity extends Activity {
             lbl.setText(navTitles[i]);
             lbl.setTextSize(11);
             lbl.setTextColor(cSub);
+            lbl.setGravity(Gravity.CENTER);
+            lbl.setSingleLine(true);
+            lbl.setEllipsize(TextUtils.TruncateAt.END);
             lbl.setPadding(0, dp(2), 0, 0);
             navLabels[i] = lbl;
-            tab.addView(lbl);
+            tab.addView(lbl, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             tab.setOnClickListener(v -> selectBottomTab(idx));
             botNav.addView(tab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -941,7 +946,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         fabPlay.setOnClickListener(v -> resumeLastOrFirstVideo());
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM | Gravity.END);
         flp.rightMargin = dp(18);
-        flp.bottomMargin = dp(72);
+        flp.bottomMargin = dp(76);
         outer.addView(fabPlay, flp);
 
         setContentView(outer);
