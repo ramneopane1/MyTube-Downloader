@@ -1258,10 +1258,22 @@ def _extract_terabox_public_v217(url, base_hdrs):
     if m_s2:
         surl_cands.append(m_s2.group(1))
     seen_s = []
+    seen_s1 = []
     for sc in surl_cands:
-        if sc and sc not in seen_s:
+        sc = str(sc or "").strip()
+        if not sc:
+            continue
+        bare = sc[1:] if (sc.startswith("1") and len(sc) > 8) else sc
+        pref = sc if sc.startswith("1") else ("1" + sc)
+        if bare and bare not in seen_s:
+            seen_s.append(bare)
+        if sc not in seen_s:
             seen_s.append(sc)
-    if not seen_s:
+        if pref and pref not in seen_s1:
+            seen_s1.append(pref)
+        if sc not in seen_s1:
+            seen_s1.append(sc)
+    if not seen_s and not seen_s1:
         return None
 
     js_token = ""
@@ -1294,6 +1306,38 @@ def _extract_terabox_public_v217(url, base_hdrs):
     if merged_ck:
         api_hdrs["Cookie"] = merged_ck
 
+    api_hosts = [host]
+    for _fh in ("www.1024terabox.com", "www.terabox.com"):
+        if _fh not in api_hosts:
+            api_hosts.append(_fh)
+
+    def _call_shorturlinfo(surl_val, dir_path=None):
+        p = {
+            "app_id": "250528",
+            "web": "1",
+            "channel": "dubox",
+            "clienttype": "0",
+            "shorturl": surl_val,
+        }
+        if dir_path:
+            p["dir"] = dir_path
+            p["page"] = "1"
+            p["num"] = "20"
+        else:
+            p["root"] = "1"
+        for _ah in api_hosts:
+            api_url = f"https://{_ah}/api/shorturlinfo?" + urlencode(p)
+            try:
+                r_obj = urllib.request.Request(api_url, headers=api_hdrs, method="GET")
+                with opener.open(r_obj, timeout=7) as rr:
+                    raw_j = rr.read(500000).decode("utf-8", "ignore")
+                data = json.loads(raw_j)
+                if isinstance(data, dict) and int(data.get("errno", -1)) == 0:
+                    return data
+            except Exception:
+                continue
+        return None
+
     def _call_list(surl_val, dir_path=None):
         p = {
             "app_id": "250528",
@@ -1304,18 +1348,12 @@ def _extract_terabox_public_v217(url, base_hdrs):
         }
         if js_token:
             p["jsToken"] = js_token
-        if dp_logid:
-            p["dp-logid"] = dp_logid
         if dir_path:
             p["dir"] = dir_path
             p["page"] = "1"
             p["num"] = "20"
         else:
             p["root"] = "1"
-        api_hosts = [host]
-        for _fh in ("www.1024terabox.com", "www.terabox.com"):
-            if _fh not in api_hosts:
-                api_hosts.append(_fh)
         for _ah in api_hosts:
             api_url = f"https://{_ah}/share/list?" + urlencode(p)
             try:
@@ -1331,11 +1369,30 @@ def _extract_terabox_public_v217(url, base_hdrs):
 
     jdata = None
     used_surl = ""
-    for sc in seen_s[:4]:
-        jdata = _call_list(sc, None)
-        if jdata and jdata.get("list"):
-            used_surl = sc
+    used_surl1 = ""
+    for sc1 in seen_s1[:3]:
+        sinfo = _call_shorturlinfo(sc1, None)
+        if sinfo and sinfo.get("list"):
+            jdata = sinfo
+            used_surl1 = sc1
+            used_surl = sc1[1:] if (sc1.startswith("1") and len(sc1) > 8) else sc1
             break
+    if not jdata or not jdata.get("list"):
+        for sc in seen_s[:3]:
+            ldata = _call_list(sc, None)
+            if ldata and ldata.get("list"):
+                jdata = ldata
+                used_surl = sc
+                break
+        if jdata and not jdata.get("sign"):
+            for sc1 in seen_s1[:2]:
+                sinfo = _call_shorturlinfo(sc1, None)
+                if sinfo:
+                    used_surl1 = sc1
+                    for _mk in ("shareid", "share_id", "uk", "sign", "timestamp"):
+                        if sinfo.get(_mk) and not jdata.get(_mk):
+                            jdata[_mk] = sinfo.get(_mk)
+                    break
     if not jdata or not jdata.get("list"):
         return None
 
@@ -1358,7 +1415,10 @@ def _extract_terabox_public_v217(url, base_hdrs):
         if m_ts: ts_val = m_ts.group(1)
 
     if len(items_raw) == 1 and str(items_raw[0].get("isdir") or "0") == "1" and items_raw[0].get("path"):
-        sub = _call_list(used_surl, str(items_raw[0]["path"]))
+        _sub_p = str(items_raw[0]["path"])
+        sub = _call_shorturlinfo(used_surl1, _sub_p) if used_surl1 else None
+        if not (sub and sub.get("list")):
+            sub = _call_list(used_surl, _sub_p)
         if sub and sub.get("list"):
             items_raw = list(sub.get("list") or [])
 
@@ -1416,18 +1476,20 @@ def _extract_terabox_public_v217(url, base_hdrs):
                     "uk": uk, "shareid": shareid, "type": q_tag,
                     "fid": fs_id, "sign": sign, "timestamp": ts_val,
                     "app_id": "250528", "web": "1", "channel": "dubox", "clienttype": "0",
+                    "isplayer": "1", "check_blue": "1",
                 }
                 if js_token:
                     sp["jsToken"] = js_token
                 su = f"https://{host}/share/streaming?" + urlencode(sp)
-                ok_s, is_hls_s, _, n_ck = _probe_cloud_media_v217(su, probe_hdrs, want_hls=True, timeout=4)
+                ok_s, is_hls_s, _, n_ck = _probe_cloud_media_v217(su, probe_hdrs, want_hls=True, timeout=5)
                 if ok_s and is_hls_s:
-                    if n_ck:
+                    if n_ck or latest_ck:
                         need_cookie_out = True
                     lbl = f"{short_nm} • {q_lbl}" if len(files) > 1 else f"Video {q_lbl} (Stream MP4)"
                     v_items.append(("v", lbl, f"__hls__|{ok_s}", False, None, "mp4", 0))
                     added_this = True
-                    break
+                    if len(files) > 1:
+                        break
         if (not added_this) and dlink.startswith("http"):
             if latest_ck:
                 need_cookie_out = True
@@ -5365,7 +5427,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="31.8"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="31.9"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5389,7 +5451,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "31.8")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "31.9")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9315,7 +9377,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v31.8"
+        self.title = "MyTube Downloader v31.9"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9338,7 +9400,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v31.8", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v31.9", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9510,7 +9572,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v31.8", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v31.9", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -10100,7 +10162,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v31.8"
+                ver_s = "v31.9"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -10277,7 +10339,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v31.8"
+                ver_s = "v31.9"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
