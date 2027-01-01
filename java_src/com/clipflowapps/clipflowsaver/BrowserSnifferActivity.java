@@ -543,9 +543,66 @@ public class BrowserSnifferActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ));
         setContentView(outerRoot);
-        android.content.Intent inIt = getIntent();
-        String extStart = (inIt != null) ? inIt.getStringExtra("start_url") : null;
-        boolean extKeep = (inIt != null) && inIt.getBooleanExtra("keep_session", false);
+        handleLaunchIntent(getIntent(), true);
+    }
+
+    public static void launchWithUrl(android.content.Context ctx, String startUrl, boolean keepSession) {
+        if (ctx == null) return;
+        try {
+            android.content.Intent intent = new android.content.Intent(ctx, BrowserSnifferActivity.class);
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (startUrl != null && !startUrl.trim().isEmpty()) {
+                String clean = startUrl.trim();
+                intent.putExtra("start_url", clean);
+                try { intent.setData(Uri.parse(clean)); } catch (Throwable ignored) {}
+            }
+            intent.putExtra("keep_session", keepSession);
+            ctx.startActivity(intent);
+        } catch (Throwable ignored) {}
+    }
+
+    private String extractStartUrlFromIntent(android.content.Intent inIt) {
+        if (inIt == null) return null;
+        try {
+            String s = inIt.getStringExtra("start_url");
+            if (s != null && !s.trim().isEmpty()) return s.trim();
+        } catch (Throwable ignored) {}
+        try {
+            CharSequence cs = inIt.getCharSequenceExtra("start_url");
+            if (cs != null && !cs.toString().trim().isEmpty()) return cs.toString().trim();
+        } catch (Throwable ignored) {}
+        try {
+            android.os.Bundle ex = inIt.getExtras();
+            if (ex != null && ex.containsKey("start_url")) {
+                Object raw = ex.get("start_url");
+                if (raw instanceof CharSequence) {
+                    String sv = raw.toString().trim();
+                    if (!sv.isEmpty()) return sv;
+                } else if (raw instanceof char[]) {
+                    String sv = new String((char[]) raw).trim();
+                    if (!sv.isEmpty()) return sv;
+                } else if (raw instanceof byte[]) {
+                    String sv = new String((byte[]) raw, "UTF-8").trim();
+                    if (!sv.isEmpty()) return sv;
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            String ds = inIt.getDataString();
+            if (ds != null && !ds.trim().isEmpty()) {
+                String low = ds.trim().toLowerCase(Locale.US);
+                if (low.startsWith("https://") || low.startsWith("http://")) return ds.trim();
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private void handleLaunchIntent(android.content.Intent inIt, boolean allowSavedFallback) {
+        String extStart = extractStartUrlFromIntent(inIt);
+        boolean extKeep = false;
+        try {
+            if (inIt != null) extKeep = inIt.getBooleanExtra("keep_session", false);
+        } catch (Throwable ignored) {}
         if (extStart != null && !extStart.trim().isEmpty()) {
             String cleanStart = extStart.trim();
             if (extKeep || isCloudShareUrl(cleanStart)) {
@@ -553,9 +610,16 @@ public class BrowserSnifferActivity extends Activity {
                 applyCloudWebSettings();
             }
             loadInputUrl(cleanStart);
-        } else {
+        } else if (allowSavedFallback) {
             loadInputUrl(loadSavedLastUrl());
         }
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleLaunchIntent(intent, false);
     }
 
     private boolean cloudMode = false;
@@ -766,12 +830,15 @@ public class BrowserSnifferActivity extends Activity {
         if (raw == null) return;
         String q = raw.trim();
         if (q.isEmpty()) return;
+        String qLow = q.toLowerCase(Locale.US);
         String target;
-        if (q.startsWith("https://")) target = q;
-        else if (q.startsWith("http://")) target = "https://" + q.substring(7);
+        if (qLow.startsWith("https://")) target = "https://" + q.substring(8);
+        else if (qLow.startsWith("http://")) target = "https://" + q.substring(7);
         else if (q.contains(".") && !q.contains(" ")) target = "https://" + q;
         else target = "https://www.google.com/search?q=" + Uri.encode(q);
         hideKeyboard();
+        currentPageUrl = target;
+        if (urlBar != null) urlBar.setText(target);
         if (isCloudShareUrl(target)) { cloudMode = true; applyCloudWebSettings(); }
         lastManualNavMsV90 = System.currentTimeMillis(); webView.loadUrl(target);
     }
