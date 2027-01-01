@@ -5446,7 +5446,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="32.1"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="32.2"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5470,7 +5470,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "32.1")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "32.2")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -9396,7 +9396,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v32.1"
+        self.title = "MyTube Downloader v32.2"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9419,7 +9419,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v32.1", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v32.2", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9591,7 +9591,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v32.1", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v32.2", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -10181,7 +10181,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v32.1"
+                ver_s = "v32.2"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -10358,7 +10358,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v32.1"
+                ver_s = "v32.2"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:
@@ -13007,7 +13007,7 @@ class MyTubeApp(App):
                 _req = urllib.request.Request(_furl, headers=_hdrs)
                 _out_dir = os.path.join("/sdcard/Download/MyTube", "PDF" if _fext == "pdf" else ("MP3" if _fext in ("mp3", "m4a", "aac", "opus", "wav", "ogg") else ("Photos" if _fext in ("jpg", "jpeg", "png", "webp", "gif") else ("Files" if _fext in ("zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "tar", "gz", "bin") else "Video"))))
                 os.makedirs(_out_dir, exist_ok=True)
-                _fname = f"{base_name[:50]}_{int(time.time())}.{_fext}"
+                _fname = f"{(re.sub(r'(?i)(?:\.(?:mp4|mkv|webm|mov|avi|m4v|3gp|mp3|m4a|opus|aac|wav|flac|ogg|jpg|jpeg|png|webp|pdf))+$', '', str(base_name or '')).strip(' ._') or 'MyTube_Media')[:50]}_{int(time.time())}.{_fext}"
                 _out_path = os.path.join(_out_dir, _fname)
                 _last_t = 0.0
                 def _on_direct_prog(_g, _t, _spd):
@@ -13285,7 +13285,7 @@ class MyTubeApp(App):
                 else: raise RuntimeError(f"MP3 convert failed: {err}")
 
             elif needs_merge and audio_fid:
-                final_filename = f"{base_name}.{target_ext}"
+                final_filename = f"{re.sub(r'(?i)(?:\.(?:mp4|mkv|webm|mov|avi|m4v|3gp|mp3|m4a|opus|aac|wav|flac|ogg|jpg|jpeg|png|webp|pdf))+$', '', str(base_name or '')).strip(' ._') or 'MyTube_Media'}.{target_ext}"
                 v_prefix = os.path.join(wdir, f"v_{uid}"); a_prefix = os.path.join(wdir, f"a_{uid}")
                 set_job_stage("Turbo HD...", "Turbo Video + Audio...", -1)
                 _fb_done = False
@@ -13341,7 +13341,7 @@ class MyTubeApp(App):
                     if not _fb_files:
                         raise _vm_ex
                     _fb_ext = os.path.splitext(_fb_files[0])[1].lstrip(".").lower() or target_ext
-                    final_filename = f"{base_name}.{_fb_ext}"
+                    final_filename = f"{re.sub(r'(?i)(?:\.(?:mp4|mkv|webm|mov|avi|m4v|3gp|mp3|m4a|opus|aac|wav|flac|ogg|jpg|jpeg|png|webp|pdf))+$', '', str(base_name or '')).strip(' ._') or 'MyTube_Media'}.{_fb_ext}"
                     local_out = os.path.join(wdir, f"out_{uid}.{_fb_ext}")
                     os.replace(_fb_files[0], local_out)
                     _fb_done = True
@@ -13375,7 +13375,7 @@ class MyTubeApp(App):
                         try: os.remove(p)
                         except Exception: pass
             else:
-                final_filename = f"{base_name}.{target_ext}"; set_job_stage("Downloading...", "Downloading...", -1)
+                final_filename = f"{re.sub(r'(?i)(?:\.(?:mp4|mkv|webm|mov|avi|m4v|3gp|mp3|m4a|opus|aac|wav|flac|ogg|jpg|jpeg|png|webp|pdf))+$', '', str(base_name or '')).strip(' ._') or 'MyTube_Media'}.{target_ext}"; set_job_stage("Downloading...", "Downloading...", -1)
                 if fid == "__direct__":
                     try: download_direct_http(url, local_out, custom_headers, check_cancelled, lambda dl, tot: emit_progress("Downloading", dl, tot))
                     except DownloadCancelled: raise

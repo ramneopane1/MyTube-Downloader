@@ -152,8 +152,12 @@ public class DeviceMediaLibrariesActivity extends Activity {
     private LinearLayout selectionBar;
     private TextView tvSelCount;
     private static final int REQ_MED_DEL = 1005;
+    private static final int REQ_PICK_PDF = 1009;
     private TextView btnSelAll;
     private TextView btnTopSelect;
+    private GlyphView btnResume;
+    private LinearLayout pdfPermBox;
+    private boolean lastAllFilesGranted = false;
     private LinearLayout botNav;
     private LinearLayout multiActionBar;
     private final TextView[] multiActionBtns = new TextView[5];
@@ -649,7 +653,7 @@ public class DeviceMediaLibrariesActivity extends Activity {
         btnSearch.setOnClickListener(v -> toggleSearchBar());
         topBar.addView(btnSearch, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        GlyphView btnResume = new GlyphView(this, "history_play", cText);
+        btnResume = new GlyphView(this, "history_play", cText);
         btnResume.setOnClickListener(v -> resumeLastOrFirstVideo());
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(40), dp(40));
         rlp.leftMargin = dp(2);
@@ -789,8 +793,59 @@ public class DeviceMediaLibrariesActivity extends Activity {
         tvEmpty.setTextColor(cSub);
         tvEmpty.setTextSize(14);
         tvEmpty.setGravity(Gravity.CENTER);
-        tvEmpty.setPadding(dp(20), dp(48), dp(20), dp(20));
+        tvEmpty.setPadding(dp(20), dp(40), dp(20), dp(14));
         root.addView(tvEmpty);
+
+        pdfPermBox = new LinearLayout(this);
+        pdfPermBox.setOrientation(LinearLayout.VERTICAL);
+        pdfPermBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        pdfPermBox.setPadding(dp(20), dp(6), dp(20), dp(16));
+        pdfPermBox.setVisibility(View.GONE);
+
+        TextView tvPdfHint = new TextView(this);
+        tvPdfHint.setText("Device ki saari PDFs (Download, WhatsApp, Docs) dekhne ke liye All Files Access on karein:");
+        tvPdfHint.setTextColor(cSub);
+        tvPdfHint.setTextSize(12.5f);
+        tvPdfHint.setGravity(Gravity.CENTER);
+        pdfPermBox.addView(tvPdfHint);
+
+        LinearLayout pdfBtnRow = new LinearLayout(this);
+        pdfBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        pdfBtnRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams pbrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pbrLp.topMargin = dp(10);
+
+        TextView btnAllowFiles = new TextView(this);
+        btnAllowFiles.setText("Allow All Files Access");
+        btnAllowFiles.setTextColor(Color.WHITE);
+        btnAllowFiles.setTextSize(13f);
+        btnAllowFiles.setTypeface(null, Typeface.BOLD);
+        btnAllowFiles.setPadding(dp(14), dp(9), dp(14), dp(9));
+        GradientDrawable afBg = new GradientDrawable();
+        afBg.setColor(ORANGE);
+        afBg.setCornerRadius(dp(18));
+        btnAllowFiles.setBackground(afBg);
+        btnAllowFiles.setOnClickListener(v -> requestAllFilesAccessForPdf());
+        pdfBtnRow.addView(btnAllowFiles);
+
+        TextView btnPickPdf = new TextView(this);
+        btnPickPdf.setText("Open PDF");
+        btnPickPdf.setTextColor(ORANGE);
+        btnPickPdf.setTextSize(13f);
+        btnPickPdf.setTypeface(null, Typeface.BOLD);
+        btnPickPdf.setPadding(dp(14), dp(9), dp(14), dp(9));
+        GradientDrawable ppBg = new GradientDrawable();
+        ppBg.setColor(cCard);
+        ppBg.setCornerRadius(dp(18));
+        ppBg.setStroke(dp(1), ORANGE);
+        btnPickPdf.setBackground(ppBg);
+        btnPickPdf.setOnClickListener(v -> launchSystemPdfPicker());
+        LinearLayout.LayoutParams pplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pplp.leftMargin = dp(8);
+        pdfBtnRow.addView(btnPickPdf, pplp);
+
+        pdfPermBox.addView(pdfBtnRow, pbrLp);
+        root.addView(pdfPermBox);
 
         listView = new ListView(this);
         listView.setDividerHeight(0);
@@ -951,8 +1006,88 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
         setContentView(outer);
         ThemeSyncManager.attachLiveThemeObserver(this, outer);
+        lastAllFilesGranted = hasAllFilesAccess();
         updateNavStyles();
         checkPermAndScan();
+    }
+
+    private boolean hasAllFilesAccess() {
+        return Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
+    }
+
+    private void requestAllFilesAccessForPdf() {
+        if (Build.VERSION.SDK_INT < 30) {
+            scanAllDeviceMedia();
+            return;
+        }
+        try {
+            Intent it = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            it.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(it);
+        } catch (Throwable t) {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            } catch (Throwable t2) {
+                Toast.makeText(this, "Settings mein All Files Access on karein", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void launchSystemPdfPicker() {
+        try {
+            Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            it.addCategory(Intent.CATEGORY_OPENABLE);
+            it.setType("application/pdf");
+            startActivityForResult(it, REQ_PICK_PDF);
+        } catch (Throwable t) {
+            Toast.makeText(this, "PDF picker open nahi hua", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openPickedPdfUri(final Uri uri) {
+        if (uri == null) return;
+        SCAN_POOL.submit(() -> {
+            java.io.InputStream in = null;
+            java.io.FileOutputStream fos = null;
+            try {
+                String disp = "Document.pdf";
+                Cursor c = null;
+                try {
+                    c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null);
+                    if (c != null && c.moveToFirst()) {
+                        String n = c.getString(0);
+                        if (n != null && !n.trim().isEmpty()) disp = n.trim();
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) try { c.close(); } catch (Throwable ignored) {}
+                }
+                if (!disp.toLowerCase(Locale.US).endsWith(".pdf")) disp = disp + ".pdf";
+                String safeNm = disp.replaceAll("[^a-zA-Z0-9._\\- ]+", "_");
+                File outDir = new File(getCacheDir(), "picked_pdfs");
+                if (!outDir.exists()) outDir.mkdirs();
+                final File outFile = new File(outDir, safeNm);
+                in = getContentResolver().openInputStream(uri);
+                if (in == null) return;
+                fos = new java.io.FileOutputStream(outFile);
+                byte[] buf = new byte[16384];
+                int nRead;
+                while ((nRead = in.read(buf)) > 0) fos.write(buf, 0, nRead);
+                fos.flush();
+                final String finalDisp = disp;
+                MAIN.post(() -> {
+                    if (!isFinishing()) {
+                        MediaItem mi = new MediaItem(TYPE_PDF, 0L, outFile, finalDisp, 0L, System.currentTimeMillis() / 1000L, outFile.length(), 0, 0);
+                        openPdfViewer(mi);
+                    }
+                });
+            } catch (Throwable t) {
+                MAIN.post(() -> Toast.makeText(this, "PDF open nahi ho payi", Toast.LENGTH_SHORT).show());
+            } finally {
+                if (in != null) try { in.close(); } catch (Throwable ignored) {}
+                if (fos != null) try { fos.close(); } catch (Throwable ignored) {}
+            }
+        });
     }
 
     @Override
@@ -984,8 +1119,10 @@ public class DeviceMediaLibrariesActivity extends Activity {
             allVideos.removeIf(x -> x.file == null || !x.file.exists() || PrivateLockerActivity.isFileHiddenByLocker(lkKeysR, lkNamesR, x.file));
             allImages.removeIf(x -> x.file == null || !x.file.exists() || PrivateLockerActivity.isFileHiddenByLocker(lkKeysR, lkNamesR, x.file));
             allPdfs.removeIf(x -> x.file == null || !x.file.exists() || PrivateLockerActivity.isFileHiddenByLocker(lkKeysR, lkNamesR, x.file));
+            boolean nowAll = hasAllFilesAccess();
             long ver = MediaDeleteHelper.getChangeVersion();
-            if (ver != lastMediaSyncVer) {
+            if (nowAll != lastAllFilesGranted || ver != lastMediaSyncVer) {
+                lastAllFilesGranted = nowAll;
                 lastMediaSyncVer = ver;
                 scanAllDeviceMedia();
             } else {
@@ -1321,7 +1458,10 @@ public class DeviceMediaLibrariesActivity extends Activity {
                 new File("/sdcard/Documents"),
                 new File("/sdcard/Pictures"),
                 new File("/sdcard/Movies"),
-                new File("/sdcard/DCIM")
+                new File("/sdcard/DCIM"),
+                new File("/sdcard/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents"),
+                new File("/sdcard/WhatsApp/Media/WhatsApp Documents"),
+                new File("/sdcard/Telegram")
             };
             for (File r : roots) walkFallback(r, 0, vids, imgs, pdfs);
             vids.values().removeIf(m -> isHiddenOrTrashedFile(m.file));
@@ -1453,8 +1593,14 @@ public class DeviceMediaLibrariesActivity extends Activity {
         coneView.setVisibility(showBack ? View.GONE : View.VISIBLE);
         backView.setVisibility(showBack ? View.VISIBLE : View.GONE);
         subTabBar.setVisibility((bottomTab == 0 && drillFolderPath == null && drillPlaylistName == null && drillVideoGroupTitle == null) ? View.VISIBLE : View.GONE);
-        fabPlay.setVisibility((activeLib == TYPE_VIDEO && !isShowingMoreMenu() && !selectionMode) ? View.VISIBLE : View.GONE);
-        if (btnTopSelect != null) btnTopSelect.setVisibility((!isShowingMoreMenu() && !isShowingPlaylistsList() && !isShowingFolderList()) ? View.VISIBLE : View.GONE);
+        boolean isVidMode = (activeLib == TYPE_VIDEO && !isShowingMoreMenu());
+        fabPlay.setVisibility((isVidMode && !selectionMode) ? View.VISIBLE : View.GONE);
+        if (btnResume != null) btnResume.setVisibility(isVidMode ? View.VISIBLE : View.GONE);
+        if (pdfPermBox != null) {
+            boolean showPdfPerm = (activeLib == TYPE_PDF && !isShowingMoreMenu() && Build.VERSION.SDK_INT >= 30 && !hasAllFilesAccess());
+            pdfPermBox.setVisibility(showPdfPerm ? View.VISIBLE : View.GONE);
+        }
+        tvHeaderTitle.setTextSize((activeLib == TYPE_PDF || activeLib == TYPE_IMAGE) ? 17.5f : 20f);
 
         if (drillVideoGroupTitle != null) tvHeaderTitle.setText(drillVideoGroupTitle);
         else if (drillPlaylistName != null) tvHeaderTitle.setText(drillPlaylistName);
@@ -1539,6 +1685,10 @@ public class DeviceMediaLibrariesActivity extends Activity {
             if (visibleItems.isEmpty()) {
                 tvEmpty.setText(isScanning && !scanDone ? "Discovering device media..." : "Koi file nahi mili");
             }
+        }
+        if (btnTopSelect != null) {
+            boolean canSelect = (!isShowingMoreMenu() && !isShowingPlaylistsList() && !isShowingFolderList() && !visibleItems.isEmpty());
+            btnTopSelect.setVisibility(canSelect ? View.VISIBLE : View.GONE);
         }
         listAdapter.notifyDataSetChanged();
     }
@@ -2448,6 +2598,10 @@ public class DeviceMediaLibrariesActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_PICK_PDF && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            openPickedPdfUri(data.getData());
+            return;
+        }
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_MED_DEL || requestCode == PrivateLockerActivity.REQ_DELETE_ORIG) {
             MediaDeleteHelper.bumpChangeVersion();
