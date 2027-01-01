@@ -141,6 +141,8 @@ public class BrowserSnifferActivity extends Activity {
     private int savedCutoutMode = -1;
 
     private WebView webView;
+    private WebPullRefreshLayout webPullRefresh;
+    private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private EditText urlBar;
     private ProgressBar progressBar;
     private Button sniffBtn;
@@ -305,6 +307,279 @@ public class BrowserSnifferActivity extends Activity {
         if (v == null || android.os.Build.VERSION.SDK_INT < 19) return;
         String js = "(function(){if(window.__mtPop90)return;window.__mtPop90=1;window.open=function(){return null;};var sr=['google.','bing.com','duckduckgo.com','yahoo.com','yandex.','brave.com'];var h=location.hostname.toLowerCase();var isS=sr.some(function(s){return h.indexOf(s)!==-1;});document.addEventListener('click',function(e){try{var t=e.target;if(t&&t.nodeType===1){var cs=getComputedStyle(t);var r=t.getBoundingClientRect();if(!isS&&(cs.position==='fixed'||cs.position==='absolute')&&parseInt(cs.zIndex||'0',10)>=999&&r.width>innerWidth*0.6&&r.height>innerHeight*0.4&&(cs.opacity==='0'||(t.innerText||'').trim()==='')&&t.tagName!=='VIDEO'&&!t.querySelector('video')){e.preventDefault();e.stopPropagation();t.remove();return;}}var a=t&&t.closest?t.closest('a[href]'):null;if(a&&!isS){var ah=a.href||'';if(ah.indexOf('http')===0){var u=new URL(ah);var r1=h.split('.').slice(-2).join('.');var r2=u.hostname.toLowerCase().split('.').slice(-2).join('.');if(r1===r2){if(a.target==='_blank')a.removeAttribute('target');}else if(a.target==='_blank'){e.preventDefault();e.stopPropagation();}}}}catch(x){}},true);})();";
         try { v.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+    }
+
+    private void injectPreRollAdBypassJs(android.webkit.WebView v) {
+        if (v == null || android.os.Build.VERSION.SDK_INT < 19 || !adBlockEnabled || cloudMode) return;
+        String js = "(function(){"
+            + "if(window.__mtAdSkipV32)return;window.__mtAdSkipV32=1;"
+            + "var h=(location.hostname||'').toLowerCase();"
+            + "var sh=['google.','bing.com','duckduckgo.com','yahoo.com','yandex.','youtube.com','instagram.com','facebook.com'];"
+            + "for(var i=0;i<sh.length;i++){if(h.indexOf(sh[i])!==-1)return;}"
+            + "var uKeys=['exoclick','exosrv','realsrv','magsrv','tsyndicate','trafficjunky','juicyads','adsterra','hilltopads','clickadu','clickadilla','twinrdengine','adspyglass','trafficstars','doubleclick','googlesyndication','preroll','pre-roll','/vast','vpaid','/ads/'];"
+            + "var cKeys=['ad-showing','ad-playing','ad-interrupting','fluid_ad','vast_','vpaid','preroll','pre-roll','fp-ad','kt-ad','ima-ad','ad_container','ad-container','ad_overlay','ad-overlay','skip-ad','skip_ad'];"
+            + "var skSel='.vast_skip_button,.fp_skip_button,.fluid_ad_skip,.fp-ad-skip,.kt-skip,.skip-ad,.skip_ad,.ad-skip,.ad_skip,.vjs-ad-skip,.jw-skip,[class*=skip-ad],[class*=skip_ad],[class*=skipAd],[id*=skip-ad],[id*=skip_ad]';"
+            + "function hk(s,a){if(!s)return false;var l=String(s).toLowerCase();for(var i=0;i<a.length;i++){if(l.indexOf(a[i])!==-1)return true;}return false;}"
+            + "function vis(el){if(!el)return false;try{var r=el.getBoundingClientRect();if(r.width<4||r.height<4)return false;var cs=getComputedStyle(el);return cs.display!=='none'&&cs.visibility!=='hidden'&&cs.opacity!=='0';}catch(e){return false;}}"
+            + "function clkSkip(){var f=false;try{var els=document.querySelectorAll(skSel);for(var i=0;i<els.length;i++){if(vis(els[i])){f=true;try{els[i].click();}catch(e){}}}var bs=document.querySelectorAll('button,a,div,span');for(var j=0;j<bs.length&&j<320;j++){var b=bs[j];if(!b||b.children.length>2)continue;var tx=(b.textContent||'').trim().toLowerCase();if(!tx||tx.length>18)continue;if(tx==='skip'||tx==='skip ad'||tx==='skip ads'||tx==='skip video'||tx.indexOf('skip ad')===0||tx==='close ad'){if(vis(b)){f=true;try{b.click();}catch(e){}}}}}catch(e){}return f;}"
+            + "function isAdVid(v,hs){if(!v)return false;try{var s=(v.currentSrc||v.src||'').toLowerCase();if(hk(s,uKeys))return true;var p=v;for(var d=0;d<6&&p;d++){var ic=((p.id||'')+' '+(typeof p.className==='string'?p.className:'')).toLowerCase();if(hk(ic,cKeys))return true;p=p.parentElement;}var rt=v.parentElement&&v.parentElement.parentElement?v.parentElement.parentElement:v.parentElement;if(rt){var ae=rt.querySelector('.vast_skip_button,.fp_skip_button,.fluid_ad_cta,.fp-ad-cta,.vast_video_loading,[class*=vast_],[class*=preroll],[class*=ad_skip],[class*=skip-ad]');if(ae&&vis(ae))return true;}if(hs&&v.duration&&isFinite(v.duration)&&v.duration>2&&v.duration<=65)return true;}catch(e){}return false;}"
+            + "function endAd(v){try{if(!v.muted){v.muted=true;v.__mtAdMuted=1;}try{if(v.playbackRate<16){v.playbackRate=16;v.__mtAdSpd=1;}}catch(e){}var d=v.duration;if(d&&isFinite(d)&&d>1&&d<=95){if(v.currentTime<d-0.15){try{v.currentTime=d-0.05;}catch(e){}}var nw=Date.now();if(Math.abs((v.currentTime||0)-(v.__mtLCt||-1))<0.08){if(!v.__mtSAt)v.__mtSAt=nw;if(nw-v.__mtSAt>900){v.__mtSAt=nw;try{v.currentTime=d;}catch(e){}try{v.dispatchEvent(new Event('ended'));}catch(e){}}}else{v.__mtLCt=v.currentTime||0;v.__mtSAt=nw;}}else if(v.readyState===0||v.networkState===3){try{v.dispatchEvent(new Event('error'));v.dispatchEvent(new Event('ended'));}catch(e){}}}catch(e){}}"
+            + "function sw(){try{var hs=clkSkip();var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++){var v=vs[i];if(isAdVid(v,hs)){endAd(v);}else{if(v.__mtAdMuted){try{v.muted=false;}catch(e){}v.__mtAdMuted=0;}if(v.__mtAdSpd){try{v.playbackRate=1;}catch(e){}v.__mtAdSpd=0;}}}}catch(e){}}"
+            + "sw();setInterval(sw,350);})();";
+        try { v.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+    }
+
+    private boolean isPreRollAdUrl(String u) {
+        if (u == null || u.isEmpty()) return false;
+        String low = u.toLowerCase(Locale.US);
+        String[] bad = new String[]{
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+            "exoclick.com", "exosrv.com", "realsrv.com", "magsrv.com",
+            "trafficjunky", "juicyads", "popads", "adsterra",
+            "propellerads", "hilltopads", "clickadu", "clickadilla",
+            "ad-maven", "admaven", "tsyndicate", "adspyglass",
+            "trafficstars", "twinrdengine", "ero-advertising", "plugrush",
+            "/vast", "vast.xml", "vast=", "vpaid", "preroll", "pre-roll",
+            "/ads/", "/adserver", "/ad_xml", "adtag", "/banners/", "/banner/"
+        };
+        for (String b : bad) {
+            if (low.contains(b)) return true;
+        }
+        return false;
+    }
+
+    private boolean isVastOrXmlAdUrl(String u) {
+        if (u == null || u.isEmpty()) return false;
+        String low = u.toLowerCase(Locale.US);
+        String path = low;
+        int qi = path.indexOf('?');
+        if (qi >= 0) path = path.substring(0, qi);
+        if (path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".png")
+                || path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".gif")
+                || path.endsWith(".webp") || path.endsWith(".mp4") || path.endsWith(".webm")) {
+            return false;
+        }
+        if (low.contains("vast") || low.contains("vpaid") || low.contains("preroll")
+                || low.contains("pre-roll") || low.contains("adtag") || low.contains("instream")
+                || low.contains("outstream") || low.contains("ad_xml") || path.endsWith(".xml")) {
+            return true;
+        }
+        return low.contains("realsrv.com") || low.contains("exosrv.com") || low.contains("magsrv.com")
+                || low.contains("exoclick.com") || low.contains("tsyndicate.com")
+                || low.contains("trafficjunky") || low.contains("juicyads")
+                || low.contains("adspyglass") || low.contains("trafficstars");
+    }
+
+    private WebResourceResponse buildBlockedAdResponse(String reqUrl) {
+        String low = reqUrl != null ? reqUrl.toLowerCase(Locale.US) : "";
+        String path = low;
+        int qi = path.indexOf('?');
+        if (qi >= 0) path = path.substring(0, qi);
+        String mime = "text/plain";
+        String body = "";
+        if (isVastOrXmlAdUrl(reqUrl)) {
+            mime = "application/xml";
+            body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><VAST version=\"3.0\"/>";
+        } else if (path.endsWith(".js")) {
+            mime = "application/javascript";
+            body = "/*blocked*/";
+        } else if (path.endsWith(".css")) {
+            mime = "text/css";
+            body = "";
+        } else if (path.endsWith(".json")) {
+            mime = "application/json";
+            body = "{}";
+        }
+        byte[] bytes;
+        try { bytes = body.getBytes("UTF-8"); } catch (Exception e) { bytes = new byte[0]; }
+        if (Build.VERSION.SDK_INT >= 21) {
+            java.util.HashMap<String, String> hdrs = new java.util.HashMap<>();
+            hdrs.put("Access-Control-Allow-Origin", "*");
+            hdrs.put("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            hdrs.put("Access-Control-Allow-Headers", "*");
+            hdrs.put("Cache-Control", "no-store");
+            return new WebResourceResponse(mime, "UTF-8", 200, "OK", hdrs, new ByteArrayInputStream(bytes));
+        }
+        return new WebResourceResponse(mime, "UTF-8", new ByteArrayInputStream(bytes));
+    }
+
+    private class BrowserRefreshIconView extends View {
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path arrow = new android.graphics.Path();
+        BrowserRefreshIconView(android.content.Context c) { super(c); }
+        @Override protected void onDraw(android.graphics.Canvas cv) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float r = dp(10);
+            p.setColor(0xFFF2F6FF);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(dp(2));
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            cv.drawArc(new android.graphics.RectF(cx - r, cy - r, cx + r, cy + r), 35, 285, false, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            arrow.reset();
+            arrow.moveTo(cx + r - dp(2), cy - dp(5));
+            arrow.lineTo(cx + r + dp(4), cy - dp(1));
+            arrow.lineTo(cx + r - dp(3), cy + dp(2));
+            arrow.close();
+            cv.drawPath(arrow, p);
+        }
+    }
+
+    private class WebPullRefreshLayout extends FrameLayout {
+        private final FrameLayout badge;
+        private final BrowserRefreshIconView icon;
+        private final int touchSlop;
+        private boolean dragging = false;
+        private boolean refreshing = false;
+        private boolean multiTouch = false;
+        private boolean hapticDone = false;
+        private float downX = 0f;
+        private float dragStartY = 0f;
+        private float curPull = 0f;
+        private Runnable onRefreshCb;
+
+        private final Runnable spinTask = new Runnable() {
+            @Override public void run() {
+                if (!refreshing) return;
+                icon.setRotation((icon.getRotation() + 18f) % 360f);
+                uiHandler.postDelayed(this, 20);
+            }
+        };
+
+        private final Runnable timeoutTask = new Runnable() {
+            @Override public void run() {
+                if (refreshing) finishRefreshing();
+            }
+        };
+
+        WebPullRefreshLayout(android.content.Context c) {
+            super(c);
+            touchSlop = Math.max(dp(8), android.view.ViewConfiguration.get(c).getScaledTouchSlop());
+            badge = new FrameLayout(c);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(Color.parseColor("#242A36"));
+            bg.setCornerRadius(dp(22));
+            bg.setStroke(dp(1), Color.parseColor("#1976D2"));
+            badge.setBackground(bg);
+            if (Build.VERSION.SDK_INT >= 21) badge.setElevation(dp(10));
+            icon = new BrowserRefreshIconView(c);
+            badge.addView(icon, new LayoutParams(dp(36), dp(36), Gravity.CENTER));
+            badge.setTranslationY(-dp(60));
+            badge.setVisibility(View.INVISIBLE);
+        }
+
+        void attachIndicatorOnTop() {
+            addView(badge, new LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        }
+
+        void setOnRefreshListener(Runnable cb) { this.onRefreshCb = cb; }
+
+        private boolean isAtTop() {
+            if (customView != null || webView == null) return false;
+            return webView.getScrollY() <= 2 && !webView.canScrollVertically(-1);
+        }
+
+        @Override public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+            if (disallowIntercept && !multiTouch && isAtTop()) return;
+            super.requestDisallowInterceptTouchEvent(disallowIntercept);
+        }
+
+        @Override public boolean onInterceptTouchEvent(android.view.MotionEvent ev) {
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                multiTouch = false;
+                downX = ev.getX();
+                dragStartY = ev.getY();
+                dragging = false;
+                hapticDone = false;
+                curPull = 0f;
+                return false;
+            } else if (act == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+                multiTouch = true;
+                dragging = false;
+                return false;
+            } else if (act == android.view.MotionEvent.ACTION_MOVE) {
+                if (refreshing || multiTouch || ev.getPointerCount() > 1) return false;
+                if (!isAtTop()) {
+                    dragStartY = ev.getY();
+                    return false;
+                }
+                float pullDy = ev.getY() - dragStartY;
+                if (pullDy < 0f) {
+                    dragStartY = ev.getY();
+                    return false;
+                }
+                float dx = Math.abs(ev.getX() - downX);
+                if (pullDy > touchSlop * 1.6f && pullDy > dx * 1.8f) {
+                    dragging = true;
+                    dragStartY = ev.getY();
+                    return true;
+                }
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+                multiTouch = false;
+            }
+            return false;
+        }
+
+        @Override public boolean onTouchEvent(android.view.MotionEvent ev) {
+            if (!dragging || refreshing) return super.onTouchEvent(ev);
+            if (ev.getPointerCount() > 1) {
+                dragging = false;
+                multiTouch = true;
+                hideBadge();
+                return false;
+            }
+            int act = ev.getActionMasked();
+            if (act == android.view.MotionEvent.ACTION_MOVE) {
+                float dy = Math.max(0f, ev.getY() - dragStartY);
+                curPull = Math.min(dp(110), dy * 0.54f);
+                badge.setVisibility(View.VISIBLE);
+                badge.setTranslationY(curPull - dp(44));
+                icon.setRotation(curPull * 3.6f);
+                if (curPull >= dp(42) && !hapticDone) {
+                    hapticDone = true;
+                    try { performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); } catch (Throwable ignored) {}
+                }
+                return true;
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                dragging = false;
+                multiTouch = false;
+                if (curPull >= dp(42)) startRefreshing();
+                else hideBadge();
+                return true;
+            }
+            return true;
+        }
+
+        private void startRefreshing() {
+            refreshing = true;
+            badge.setVisibility(View.VISIBLE);
+            badge.animate().translationY(dp(16)).setDuration(140)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            uiHandler.removeCallbacks(spinTask);
+            uiHandler.post(spinTask);
+            uiHandler.removeCallbacks(timeoutTask);
+            uiHandler.postDelayed(timeoutTask, 10000);
+            if (onRefreshCb != null) onRefreshCb.run();
+        }
+
+        private void hideBadge() {
+            curPull = 0f;
+            badge.animate().translationY(-dp(60)).setDuration(170).withEndAction(new Runnable() {
+                @Override public void run() {
+                    if (!refreshing) badge.setVisibility(View.INVISIBLE);
+                }
+            }).start();
+        }
+
+        void finishRefreshing() {
+            uiHandler.removeCallbacks(timeoutTask);
+            if (!refreshing) return;
+            refreshing = false;
+            uiHandler.removeCallbacks(spinTask);
+            hideBadge();
+        }
     }
 
     private boolean isAdUrl(String reqUrl) {
@@ -492,10 +767,22 @@ public class BrowserSnifferActivity extends Activity {
         progressBar.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(3)));
         root.addView(progressBar);
 
+        webPullRefresh = new WebPullRefreshLayout(this);
+        webPullRefresh.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
         webView = new WebView(this);
-        webView.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        webView.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setupWebView();
-        root.addView(webView);
+        webPullRefresh.addView(webView);
+        webPullRefresh.attachIndicatorOnTop();
+        webPullRefresh.setOnRefreshListener(new Runnable() {
+            @Override public void run() {
+                if (webView != null) {
+                    lastManualNavMsV90 = System.currentTimeMillis();
+                    webView.reload();
+                }
+            }
+        });
+        root.addView(webPullRefresh);
 
         LinearLayout bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -677,6 +964,8 @@ public class BrowserSnifferActivity extends Activity {
             @Override public void onProgressChanged(WebView view, int newProgress) {
                 if (newProgress < 100) { progressBar.setVisibility(View.VISIBLE); progressBar.setProgress(newProgress); }
                 else { progressBar.setVisibility(View.GONE); }
+                if (newProgress >= 45 && adBlockEnabled && !cloudMode) { injectPreRollAdBypassJs(view); }
+                if (newProgress >= 95 && webPullRefresh != null) { webPullRefresh.finishRefreshing(); }
             }
             @Override public void onReceivedTitle(WebView view, String title) {
                 if (title != null && !title.trim().isEmpty()) currentPageTitle = title.trim();
@@ -759,7 +1048,9 @@ public class BrowserSnifferActivity extends Activity {
                 if (url != null && isCloudShareUrl(url)) { preserveCloudCookies(BrowserSnifferActivity.this, url); }
 
                 super.onPageFinished(view, url);
-            if (adBlockEnabled && !cloudMode) injectAntiPopJsV90(view);
+                if (webPullRefresh != null) webPullRefresh.finishRefreshing();
+                if (adBlockEnabled && !cloudMode) injectAntiPopJsV90(view);
+                if (adBlockEnabled && !cloudMode) injectPreRollAdBypassJs(view);
                 if (url != null && url.startsWith("https://")) { currentPageUrl = url; urlBar.setText(url); saveLastUrl(url); }
                 if (view.getTitle() != null && !view.getTitle().trim().isEmpty()) currentPageTitle = view.getTitle().trim();
                 injectDomScan(view);
@@ -771,29 +1062,17 @@ public class BrowserSnifferActivity extends Activity {
             }
 
             
-    private boolean isPreRollAdUrl(String u) {
-        if (u == null) return false;
-        String low = u.toLowerCase();
-        String[] bad = new String[]{
-            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-            "exoclick.com", "trafficjunky", "juicyads", "popads", "adsterra",
-            "propellerads", "hilltopads", "clickadu", "ad-maven", "tsyndicate",
-            "vast", "vpaid", "preroll", "pre-roll", "/ads/", "/adserver", "banner"
-        };
-        for (String b : bad) {
-            if (low.contains(b)) return true;
-        }
-        return false;
-    }
-
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                try { String _reqU = request.getUrl().toString(); if (adBlockEnabled && isPreRollAdUrl(_reqU)) { return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0])); } } catch (Exception ignored) {}
                 try {
                     if (request != null && request.getUrl() != null) {
                         String reqUrl = request.getUrl().toString();
-                        if (adBlockEnabled && isAdUrl(reqUrl)) {
-                            blockedAdsCount.incrementAndGet();
-                            return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                        boolean isMain = false;
+                        try { isMain = request.isForMainFrame(); } catch (Throwable ignored) {}
+                        if (adBlockEnabled && !isMain && !(cloudMode && isCloudAllowedHost(reqUrl))) {
+                            if (isPreRollAdUrl(reqUrl) || isAdUrl(reqUrl)) {
+                                blockedAdsCount.incrementAndGet();
+                                return buildBlockedAdResponse(reqUrl);
+                            }
                         }
                         considerMediaUrl(reqUrl, request.getRequestHeaders(), false);
                     }
@@ -984,7 +1263,7 @@ public class BrowserSnifferActivity extends Activity {
     private void considerMediaUrl(String reqUrl, Map<String, String> headers, boolean fromDom) {
         if (reqUrl == null || !reqUrl.startsWith("https://")) return;
         String lower = reqUrl.toLowerCase(Locale.US);
-        if (lower.contains("googlevideo.com/videoplayback") || isAdUrl(reqUrl)) return;
+        if (lower.contains("googlevideo.com/videoplayback") || isAdUrl(reqUrl) || isPreRollAdUrl(reqUrl)) return;
 
         String pathOnly = lower;
         int qIdx = pathOnly.indexOf('?'); if (qIdx >= 0) pathOnly = pathOnly.substring(0, qIdx);
@@ -1323,6 +1602,7 @@ else if (kind == null && cloudMode) {
     }
 
     @Override protected void onDestroy() {
+        try { uiHandler.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
         try { exitFullscreen(); } catch (Throwable ignored) {}
         clearBrowserSessionOnly();
         wipeBrowserDataSilently();
