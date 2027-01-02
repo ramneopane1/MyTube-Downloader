@@ -417,17 +417,7 @@ public class YouTubeBetaController {
                     pipLastKnownPosMs = pos;
                     if (dur > 0) {
                         pipDurMs = dur;
-                        if (pipProgFill != null && pipW > 0) {
-                            float frac = Math.max(0f, Math.min(1f, (float) pos / (float) dur));
-                            ViewGroup.LayoutParams lp = pipProgFill.getLayoutParams();
-                            if (lp != null) {
-                                int nw = Math.max(dp(2), Math.round(pipW * frac));
-                                if (lp.width != nw) {
-                                    lp.width = nw;
-                                    pipProgFill.setLayoutParams(lp);
-                                }
-                            }
-                        }
+                        updateLivePipProgressBar(pos);
                     }
                     if (pipAudioMp != null && pipPlaying) {
                         try {
@@ -440,6 +430,18 @@ public class YouTubeBetaController {
             if (pipActive) mainHandler.postDelayed(this, 450L);
         }
     };
+
+    private void updateLivePipProgressBar(int positionMs) {
+        if (pipProgFill == null || pipW <= 0 || pipDurMs <= 0) return;
+        float frac = Math.max(0f, Math.min(1f, (float) Math.max(0, positionMs) / (float) pipDurMs));
+        ViewGroup.LayoutParams lp = pipProgFill.getLayoutParams();
+        if (lp == null) return;
+        int width = Math.max(dp(2), Math.round(pipW * frac));
+        if (lp.width != width) {
+            lp.width = width;
+            pipProgFill.setLayoutParams(lp);
+        }
+    }
 
     private boolean isWatchUrl() {
         try {
