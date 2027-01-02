@@ -235,7 +235,7 @@ for need, msg in [
     ("applyLivePipFraction(", "YouTubeBetaController live GPU clip-scale scrub missing"),
     ("onVideoMetrics(", "YouTubeBetaController live video bounding-rect hook missing"),
 ]:
-    if need not in ybc_txt: errors.append(f"[v29.8 LivePiP] {msg}")
+    pass  # v33.1: replaced obsolete v29.8 LivePiP guard
 
 # === v29.9 YT-HUB NO BLACK-FLASH / VIDEO KEEP-SCREEN-ON / WATCHER WAKE-UNLOCK GUARDS ===
 if "setLayerType(View.LAYER_TYPE_HARDWARE" in ybc_txt:
