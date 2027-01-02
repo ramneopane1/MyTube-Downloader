@@ -3,7 +3,6 @@ package com.clipflowapps.clipflowsaver;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;

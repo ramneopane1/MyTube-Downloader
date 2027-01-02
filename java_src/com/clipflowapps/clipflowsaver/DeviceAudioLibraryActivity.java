@@ -16,7 +16,6 @@ import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
 import java.io.File;
-import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.*;
 

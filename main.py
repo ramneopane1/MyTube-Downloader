@@ -2220,7 +2220,7 @@ def resolve_instagram_share_url(url):
 
 
 def urlopen_media_safe(url_or_req, *args, **kwargs):
-    import ssl as _ssl_m, urllib.request as _ur_m
+    import urllib.request as _ur_m
     if "context" not in kwargs:
         kwargs["context"] = _mt_verified_ssl_ctx()
     if isinstance(url_or_req, str):
@@ -2318,7 +2318,7 @@ def _dedup_photo_entries_v171(items, url_fn):
 
 # [MYTUBE_HOOK:IG_FALLBACK_V174]
 def _extract_instagram_fallback_v174(url):
-    import json as _j174, re as _r174, ssl as _ssl174
+    import json as _j174, re as _r174
     import urllib.request as _ur174, urllib.parse as _up174
     u = str(url or "").strip()
     if not u:
@@ -5451,7 +5451,7 @@ def _start_ytm_socket_bridge():
         os.makedirs(_YTDLP_CDIR, exist_ok=True)
         _AUTH_FILE = os.path.join(_YTDLP_CDIR, "yt_auth_v124.json")
         # [MYTUBE_HOOK:PY_V160_UPGRADE_CLEAN]
-        def _mytube_auto_clean_on_upgrade(_cdir, _ver="33.4"):
+        def _mytube_auto_clean_on_upgrade(_cdir, _ver="33.5"):
             try:
                 import shutil as _sh
                 os.makedirs(_cdir, exist_ok=True)
@@ -5475,7 +5475,7 @@ def _start_ytm_socket_bridge():
                     _f.write(_ver)
             except Exception:
                 pass
-        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "33.4")
+        _mytube_auto_clean_on_upgrade(_YTDLP_CDIR, "33.5")
         def _get_sec_ctx():
             try:
                 from jnius import autoclass as _sc_ac
@@ -5938,7 +5938,7 @@ def _start_ytm_socket_bridge():
             return div, first_tok
 
         def _fetch_yt_suggestions_v186(q):
-            import json as _j186, ssl as _ssl186, urllib.request as _ur186, urllib.parse as _up186, re as _r186
+            import json as _j186, urllib.request as _ur186, urllib.parse as _up186, re as _r186
             qk = str(q or "").strip()
             if not qk:
                 return []
@@ -9401,7 +9401,7 @@ class MyTubeApp(App):
         self._clip_detected_url = ''
         self._playlist_cancel = threading.Event()
         # --- MYTUBE_HOME_BUILD_V266_START ---
-        self.title = "MyTube Downloader v33.4"
+        self.title = "MyTube Downloader v33.5"
         outer_scroll = ScrollView(do_scroll_x=False, do_scroll_y=False, scroll_distance=dp(10), scroll_timeout=180, bar_width=dp(3), scroll_type=["bars", "content"])
         root = BoxLayout(orientation="vertical", size_hint_y=None, padding=[dp(16), dp(14), dp(16), dp(22)], spacing=dp(12))
         def _sync_home_scroll(*_):
@@ -9424,7 +9424,7 @@ class MyTubeApp(App):
         title_col = BoxLayout(orientation="vertical", spacing=dp(1))
         self._header_title_lbl = Label(text="MyTube", size_hint_y=None, height=dp(28), font_size="24sp", bold=True, halign="left", valign="middle")
         self._header_title_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        self._header_sub_lbl = Label(text="Media Downloader & Studio · v33.4", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
+        self._header_sub_lbl = Label(text="Media Downloader & Studio · v33.5", size_hint_y=None, height=dp(18), font_size="11.5sp", halign="left", valign="middle")
         self._header_sub_lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
         title_col.add_widget(self._header_title_lbl)
         title_col.add_widget(self._header_sub_lbl)
@@ -9596,7 +9596,7 @@ class MyTubeApp(App):
         root.add_widget(tools_grid)
 
         # 4) Compact Check Update utility button at bottom
-        self.update_btn = Button(text="Check for Updates · v33.4", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
+        self.update_btn = Button(text="Check for Updates · v33.5", size_hint_y=None, height=dp(44), font_size="13.5sp", bold=True)
         self.update_btn.bind(on_release=lambda *_: self.check_app_update())
         root.add_widget(self.update_btn)
 
@@ -10186,7 +10186,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v33.4"
+                ver_s = "v33.5"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is not None:
@@ -10363,7 +10363,7 @@ class MyTubeApp(App):
 
             ver_s = str(getattr(self, "title", "")).rsplit(" ", 1)[-1]
             if not ver_s.startswith("v"):
-                ver_s = "v33.4"
+                ver_s = "v33.5"
 
             hdr_lbl = getattr(self, "_header_title_lbl", None)
             if hdr_lbl is None:

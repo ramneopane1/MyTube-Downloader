@@ -1,7 +1,6 @@
 package com.clipflowapps.clipflowsaver;
 
 import android.app.Activity;
-import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;

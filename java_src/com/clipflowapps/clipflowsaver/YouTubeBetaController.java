@@ -2,7 +2,6 @@ package com.clipflowapps.clipflowsaver;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.MutableContextWrapper;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
@@ -37,7 +36,6 @@ import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 
 public class YouTubeBetaController {
     private static final String MOBILE_UA =
