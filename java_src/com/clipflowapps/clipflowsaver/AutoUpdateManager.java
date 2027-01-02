@@ -352,6 +352,7 @@ public class AutoUpdateManager {
                 }
             }
 
+            body = filterReleaseNoteMetadata(body);
             String curVer = getInstalledVersion(appCtx);
             if (!tag.isEmpty() && apkUrl.startsWith(ALLOWED_PREFIX) && isNewer(tag, curVer)) {
                 sPendingTag = tag;
@@ -400,7 +401,7 @@ public class AutoUpdateManager {
 
     private static String formatReleaseNotes(String rawBody) {
         if (rawBody != null) {
-            String cleaned = rawBody.replace("\r", "").trim();
+            String cleaned = filterReleaseNoteMetadata(rawBody);
             if (!cleaned.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
                 int count = 0;
@@ -415,6 +416,23 @@ public class AutoUpdateManager {
             }
         }
         return "• Faster media playback & instant resume\n• Dynamic update changelog & bug fixes\n• Smoother overall app performance";
+    }
+
+    private static String filterReleaseNoteMetadata(String rawBody) {
+        if (rawBody == null || rawBody.isEmpty()) return "";
+        StringBuilder filtered = new StringBuilder();
+        for (String line : rawBody.replace("\r", "").split("\n")) {
+            String lower = line.toLowerCase(Locale.US);
+            if (lower.contains("co-authored-by")
+                    || lower.contains("signed-off-by")
+                    || lower.contains("copilot")
+                    || lower.contains("noreply.github.com")) {
+                continue;
+            }
+            if (filtered.length() > 0) filtered.append('\n');
+            filtered.append(line);
+        }
+        return filtered.toString().trim();
     }
 
     private static void showForceUpdatePopup(final Activity act, final String tag, final String apkUrl, final String notes) {
@@ -1126,6 +1144,7 @@ public class AutoUpdateManager {
             sp.edit().putBoolean("shown_" + tag, true).apply();
             cleanStaleUpdateApks(act.getApplicationContext());
             String saved = sp.getString("notes_" + tag, "");
+            saved = filterReleaseNoteMetadata(saved);
             if (saved == null || saved.trim().isEmpty()) {
                 saved = "• Online audio/video ab 1-2 second mein instant play hoga (16s delay khatam)\n"
                       + "• Load hote waqt screen par Connecting / Buffering status dikhega\n"

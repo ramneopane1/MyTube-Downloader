@@ -38,6 +38,9 @@ must("redirConn.setUseCaches(false);" in aum and "conn.setUseCaches(false);" in 
 must('else if (loc != null && (loc.endsWith("/releases") || loc.endsWith("/releases/")))' in aum, "AutoUpdateManager must fall back to the release API when latest redirect has no tag")
 must("lastHttpCode == 200" not in aum, "AutoUpdateManager must not report latest on an unparsed HTTP 200 response")
 must("sManualCheckQueued" in aum and "sManualCheckActRef" in aum, "AutoUpdateManager must queue manual checks that overlap an automatic check")
+must("filterReleaseNoteMetadata(" in aum and all(term in aum.lower() for term in ("co-authored-by", "signed-off-by", "copilot", "noreply.github.com")), "AutoUpdateManager release-note metadata filter missing")
+wf_lower = wf.lower()
+must(all(term in wf_lower for term in ("co-authored-by", "signed-off-by", "copilot", "noreply[.]github[.]com")), "GitHub Release notes metadata filter missing")
 
 # 3) FastMediaPlayer & ProAudioPlayer playback lock
 fmp = read_text("java_src/com/clipflowapps/clipflowsaver/FastMediaPlayer.java") or ""

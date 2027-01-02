@@ -235,7 +235,7 @@ jobs:
           cp "$RAW_APK" bin/unsigned.apk
           zip -d bin/unsigned.apk "META-INF/*" 2>/dev/null || true
           "$ZIPALIGN" -p -f 4 bin/unsigned.apk bin/aligned.apk
-          OUT_APK="bin/MyTube_v33.3.apk"
+          OUT_APK="bin/MyTube_v33.4.apk"
           "$APKSIGNER" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --ks clipflow.keystore --ks-key-alias "$KS_ALIAS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" --out "$OUT_APK" bin/aligned.apk
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$OUT_APK")
           echo "$VERIFY_OUT"
@@ -269,11 +269,30 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -e
-          TAG="v33.3"
+          TAG="v33.4"
           REL_APK="bin/MyTube_${TAG}.apk"
           REL_SHA="${REL_APK}.sha256"
           test -f "$REL_APK" || { echo "ERROR: $REL_APK missing!"; exit 1; }
           test -f "$REL_SHA" || sha256sum "$REL_APK" | awk '{print toupper($1)}' > "$REL_SHA"
           gh release delete "$TAG" -R ramneopane1/MyTube-Releases -y 2>/dev/null || true
-          python3 -c 'import subprocess, re; msg = subprocess.check_output(["git", "log", "-1", "--pretty=%B"], text=True).strip(); lines = [re.sub(r"^v[0-9]+[.][0-9]+:\s*", "", l.strip()) for l in msg.splitlines() if l.strip()]; bullets = []; [bullets.extend([p.strip() for p in re.split(r"\s*[+&;]\s*", l) if p.strip()]) for l in lines]; open("/tmp/rel_notes.txt", "w").write("\n".join("- " + b for b in bullets[:6]))'
+          python3 - <<'PY'
+          import re
+          import subprocess
+
+          msg = subprocess.check_output(["git", "log", "-1", "--pretty=%B"], text=True)
+          blocked = re.compile(r"(?:co-authored-by|signed-off-by|copilot|noreply[.]github[.]com)", re.IGNORECASE)
+          lines = []
+          for raw_line in msg.splitlines():
+              line = raw_line.strip()
+              if not line or blocked.search(line):
+                  continue
+              lines.append(re.sub(r"^v[0-9]+[.][0-9]+:\s*", "", line))
+
+          bullets = []
+          for line in lines:
+              bullets.extend(part.strip() for part in re.split(r"\s*[+&;]\s*", line) if part.strip())
+          with open("/tmp/rel_notes.txt", "w", encoding="utf-8") as rel_notes:
+              if bullets:
+                  rel_notes.write("\n".join("- " + bullet for bullet in bullets[:6]) + "\n")
+          PY
           gh release create "$TAG" "$REL_APK" "$REL_SHA" -R ramneopane1/MyTube-Releases --title "MyTube ${TAG}" --notes-file /tmp/rel_notes.txt
