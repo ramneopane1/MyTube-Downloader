@@ -34,6 +34,10 @@ must(ver in mp, f"main.py version string out of sync with {ver}")
 aum = read_text("java_src/com/clipflowapps/clipflowsaver/AutoUpdateManager.java") or ""
 must("launchApkInstallerView(act != null ? act : appCtx);" in aum, "AutoUpdateManager 1-arg launchApkInstallerView fix missing")
 must("launchApkInstallerView(act != null ? act : appCtx, apkFile);" not in aum, "AutoUpdateManager broken 2-arg call detected")
+must("redirConn.setUseCaches(false);" in aum and "conn.setUseCaches(false);" in aum, "AutoUpdateManager release checks must bypass cached responses")
+must('else if (loc != null && (loc.endsWith("/releases") || loc.endsWith("/releases/")))' in aum, "AutoUpdateManager must fall back to the release API when latest redirect has no tag")
+must("lastHttpCode == 200" not in aum, "AutoUpdateManager must not report latest on an unparsed HTTP 200 response")
+must("sManualCheckQueued" in aum and "sManualCheckActRef" in aum, "AutoUpdateManager must queue manual checks that overlap an automatic check")
 
 # 3) FastMediaPlayer & ProAudioPlayer playback lock
 fmp = read_text("java_src/com/clipflowapps/clipflowsaver/FastMediaPlayer.java") or ""

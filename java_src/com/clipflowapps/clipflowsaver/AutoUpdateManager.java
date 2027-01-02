@@ -53,6 +53,9 @@ public class AutoUpdateManager {
     private static volatile boolean sChecking = false;
     private static volatile boolean sDownloading = false;
     private static volatile long sLastCheckMs = 0L;
+    private static final Object CHECK_LOCK = new Object();
+    private static boolean sManualCheckQueued = false;
+    private static WeakReference<Activity> sManualCheckActRef = new WeakReference<>(null);
     private static volatile String sPendingTag = "";
     private static volatile String sPendingUrl = "";
     private static volatile String sPendingNotes = "";
@@ -248,25 +251,34 @@ public class AutoUpdateManager {
     }
 
     private static void checkReleaseSync(final Activity act, final boolean manual) {
-        if (sChecking) return;
-        sChecking = true;
+        synchronized (CHECK_LOCK) {
+            if (sChecking) {
+                if (manual && act != null && !act.isFinishing()) {
+                    sManualCheckQueued = true;
+                    sManualCheckActRef = new WeakReference<>(act);
+                }
+                return;
+            }
+            sChecking = true;
+        }
         Context appCtx = act.getApplicationContext();
         HttpURLConnection conn = null;
         try {
             String tag = "";
             String body = "MyTube ka naya update available hai.";
             String apkUrl = "";
-            int lastHttpCode = 0;
-
             // 1. Primary (Zero Rate-Limit, No HTTP 403): Direct GitHub /releases/latest 302 redirect
             try {
                 HttpURLConnection redirConn = (HttpURLConnection) new URL(RELEASE_WEB_LATEST).openConnection();
+                redirConn.setUseCaches(false);
                 redirConn.setInstanceFollowRedirects(false);
                 redirConn.setRequestMethod("GET");
                 redirConn.setConnectTimeout(12000);
                 redirConn.setReadTimeout(12000);
+                redirConn.setRequestProperty("Cache-Control", "no-cache, no-store");
+                redirConn.setRequestProperty("Pragma", "no-cache");
                 redirConn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36");
-                lastHttpCode = redirConn.getResponseCode();
+                redirConn.getResponseCode();
                 String loc = redirConn.getHeaderField("Location");
                 redirConn.disconnect();
 
@@ -288,7 +300,7 @@ public class AutoUpdateManager {
                             } catch (Throwable ignored) {}
                         }
                     }
-                } else if (lastHttpCode == 200 || (loc != null && loc.endsWith("/releases"))) {
+                } else if (loc != null && (loc.endsWith("/releases") || loc.endsWith("/releases/"))) {
                     if (manual) postToast(appCtx, "Aap latest version v" + getInstalledVersion(appCtx) + " par hain!");
                     return;
                 }
@@ -298,10 +310,13 @@ public class AutoUpdateManager {
             if (tag.isEmpty()) {
                 URL url = new URL(RELEASE_API);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setUseCaches(false);
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(12000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("Cache-Control", "no-cache, no-store");
+                conn.setRequestProperty("Pragma", "no-cache");
                 conn.setRequestProperty("User-Agent", "MyTube-Updater");
 
                 int code = conn.getResponseCode();
@@ -363,7 +378,19 @@ public class AutoUpdateManager {
             if (conn != null) {
                 try { conn.disconnect(); } catch (Throwable ignored) {}
             }
-            sChecking = false;
+            Activity queuedManualAct = null;
+            synchronized (CHECK_LOCK) {
+                sChecking = false;
+                if (sManualCheckQueued) {
+                    queuedManualAct = sManualCheckActRef.get();
+                    sManualCheckQueued = false;
+                    sManualCheckActRef = new WeakReference<>(null);
+                }
+            }
+            if (queuedManualAct != null && !queuedManualAct.isFinishing()) {
+                final Activity nextAct = queuedManualAct;
+                MAIN.post(() -> new Thread(() -> checkReleaseSync(nextAct, true), "mytube-update-check").start());
+            }
         }
     }
 

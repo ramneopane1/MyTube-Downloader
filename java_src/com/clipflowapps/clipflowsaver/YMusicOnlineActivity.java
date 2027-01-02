@@ -4154,7 +4154,13 @@ public class YMusicOnlineActivity extends Activity {
 
     @Override
     protected void onResume() {
-        if (ytBetaCtrl != null) { super.onResume(); AppLockManager.ensureLockedIfNeeded(this); ytBetaCtrl.onResume(); return; }
+        if (ytBetaCtrl != null) {
+            super.onResume();
+            AppLockManager.ensureLockedIfNeeded(this);
+            try { AutoUpdateManager.onActivityResumed(this); } catch (Throwable ignored) {}
+            ytBetaCtrl.onResume();
+            return;
+        }
         super.onResume(); AppLockManager.ensureLockedIfNeeded(this); attachYouTubeLoginPill();
         try { AutoUpdateManager.onActivityResumed(this); } catch (Throwable ignored) {}
         tickerRunning = true;
