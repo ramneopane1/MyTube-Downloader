@@ -76,7 +76,7 @@ The bump script increments `major.0` after a `.9` minor and updates matching ver
 
 ## Repository-specific conventions
 
-- Version `X.Y` must stay synchronized across `buildozer.spec`, `main.py`, `.github/workflows/build.yml`, and relevant Java/update/UI constants. The current build is 33.5. Prefer `scripts/bump_version.py` instead of manual version replacement.
+- Version `X.Y` must stay synchronized across `buildozer.spec`, `main.py`, `.github/workflows/build.yml`, and relevant Java/update/UI constants. The current build is 33.6. Prefer `scripts/bump_version.py` instead of manual version replacement.
 - User-facing GitHub Release notes and app update/What's New popups must omit entire lines containing `Co-authored-by`, `Signed-off-by`, `Copilot`, or `noreply.github.com`. Keep the release workflow, updater parser, and local `commit-msg` hook filters aligned.
 - Preserve stability markers and hook names in source (`MYTUBE_HOOK:*`, `PY_V...`, `PAP_*`, `FMP_*`). Several scripts verify exact markers and forbidden regressions.
 - Do not remove or weaken the AppLock, accidental-touch, playback/watchdog, range streaming, updater, TLS, WebView, private-vault, or local-bridge guards.

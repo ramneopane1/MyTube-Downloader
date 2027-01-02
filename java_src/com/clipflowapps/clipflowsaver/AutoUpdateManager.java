@@ -63,6 +63,8 @@ public class AutoUpdateManager {
     private static WeakReference<AlertDialog> sDialogRef = new WeakReference<>(null);
     private static WeakReference<Activity> sActiveActRef = new WeakReference<>(null);
     private static WeakReference<Activity> sDialogOwnerRef = new WeakReference<>(null);
+    private static WeakReference<TextView> sReleaseNotesTvRef = new WeakReference<>(null);
+    private static String sReleaseNotesViewTag = "";
 
     public static void onActivityResumed(final Activity act) {
         if (act == null || act.isFinishing()) return;
@@ -76,7 +78,7 @@ public class AutoUpdateManager {
                 final String b = sPendingNotes.isEmpty() ? "MyTube ka naya update available hai." : sPendingNotes;
                 act.runOnUiThread(() -> showForceUpdatePopup(act, t, u, b));
             }
-        } else if (!sChecking && !sDownloading && (System.currentTimeMillis() - sLastCheckMs > 45000L)) {
+        } else if (!sChecking && !sDownloading && (System.currentTimeMillis() - sLastCheckMs > 5000L)) {
             initAndCheck(act);
         }
     }
@@ -230,7 +232,7 @@ public class AutoUpdateManager {
         }
 
         long now = System.currentTimeMillis();
-        if (sChecking || (now - sLastAutoCheckMs) < 25000L) return;
+        if (sChecking || (now - sLastAutoCheckMs) < 5000L) return;
         sLastAutoCheckMs = now;
         new Thread(() -> checkReleaseSync(act, false)).start();
     }
@@ -238,6 +240,9 @@ public class AutoUpdateManager {
     public static void checkManual(final Activity act) {
         if (act != null) sActiveActRef = new WeakReference<>(act);
         if (act == null || act.isFinishing()) return;
+        long now = System.currentTimeMillis();
+        sLastCheckMs = now;
+        sLastAutoCheckMs = now;
         cancelOldBackgroundJob(act.getApplicationContext());
         act.runOnUiThread(() -> Toast.makeText(act, "Update check ho raha hai...", Toast.LENGTH_SHORT).show());
         new Thread(() -> checkReleaseSync(act, true)).start();
@@ -266,9 +271,11 @@ public class AutoUpdateManager {
             String tag = "";
             String body = "MyTube ka naya update available hai.";
             String apkUrl = "";
+            boolean fetchNotesAsync = false;
             // 1. Primary (Zero Rate-Limit, No HTTP 403): Direct GitHub /releases/latest 302 redirect
             try {
-                HttpURLConnection redirConn = (HttpURLConnection) new URL(RELEASE_WEB_LATEST).openConnection();
+                String latestUrl = RELEASE_WEB_LATEST + "?t=" + System.currentTimeMillis();
+                HttpURLConnection redirConn = (HttpURLConnection) new URL(latestUrl).openConnection();
                 redirConn.setUseCaches(false);
                 redirConn.setInstanceFollowRedirects(false);
                 redirConn.setRequestMethod("GET");
@@ -293,10 +300,7 @@ public class AutoUpdateManager {
                         tag = t;
                         apkUrl = ALLOWED_PREFIX + "releases/download/" + tag + "/MyTube_" + tag + ".apk";
                         if (isNewer(tag, getInstalledVersion(appCtx))) {
-                            try {
-                                String _fn = fetchReleaseNotesForTag(tag);
-                                if (!_fn.isEmpty()) body = _fn;
-                            } catch (Throwable ignored) {}
+                            fetchNotesAsync = true;
                         }
                     }
                 } else if (loc != null && (loc.endsWith("/releases") || loc.endsWith("/releases/"))) {
@@ -307,7 +311,7 @@ public class AutoUpdateManager {
 
             // 2. Fallback: GitHub REST API
             if (tag.isEmpty()) {
-                URL url = new URL(RELEASE_API);
+                URL url = new URL(RELEASE_API + "?t=" + System.currentTimeMillis());
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setUseCaches(false);
                 conn.setRequestMethod("GET");
@@ -366,6 +370,7 @@ public class AutoUpdateManager {
                         showForceUpdatePopup(act, fTag, fUrl, fBody);
                     }
                 });
+                if (fetchNotesAsync) fetchReleaseNotesAsync(fTag, appCtx);
             } else {
                 sPendingTag = "";
                 sPendingUrl = "";
@@ -415,6 +420,23 @@ public class AutoUpdateManager {
             }
         }
         return "• Faster media playback & instant resume\n• Dynamic update changelog & bug fixes\n• Smoother overall app performance";
+    }
+
+    private static void fetchReleaseNotesAsync(final String tag, final Context appCtx) {
+        new Thread(() -> {
+            String notes = filterReleaseNoteMetadata(fetchReleaseNotesForTag(tag));
+            if (notes.isEmpty() || !tag.equals(sPendingTag)) return;
+            sPendingNotes = notes;
+            appCtx.getSharedPreferences("mytube_upd_notes", Context.MODE_PRIVATE)
+                .edit().putString("notes_" + tag, notes).apply();
+            MAIN.post(() -> {
+                AlertDialog dialog = sDialogRef.get();
+                TextView notesTv = sReleaseNotesTvRef.get();
+                if (dialog != null && dialog.isShowing() && tag.equals(sReleaseNotesViewTag) && notesTv != null) {
+                    notesTv.setText(formatReleaseNotes(notes).trim());
+                }
+            });
+        }, "mytube-release-notes").start();
     }
 
     private static String filterReleaseNoteMetadata(String rawBody) {
@@ -518,6 +540,8 @@ public class AutoUpdateManager {
         msgTv.setTextSize(12.5f);
         msgTv.setLineSpacing(dp(targetAct, 3), 1.0f);
         notesCard.addView(msgTv);
+        sReleaseNotesTvRef = new WeakReference<>(msgTv);
+        sReleaseNotesViewTag = tag;
 
         LinearLayout.LayoutParams nclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nclp.setMargins(0, dp(targetAct, 12), 0, dp(targetAct, 12));
@@ -590,6 +614,10 @@ public class AutoUpdateManager {
         };
         dlg.setOnDismissListener(d -> {
             if (sShimmerTask != null) MAIN.removeCallbacks(sShimmerTask);
+            if (tag.equals(sReleaseNotesViewTag)) {
+                sReleaseNotesTvRef = new WeakReference<>(null);
+                sReleaseNotesViewTag = "";
+            }
         });
 
         laterBtn.setOnClickListener(v -> {
