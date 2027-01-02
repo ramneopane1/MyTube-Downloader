@@ -65,6 +65,7 @@ must("PY_V163_ACCIDENTAL_TOUCH_GUARD" in mp and "_mt_guard_move" in mp and "_mt_
 ytc = read_text("java_src/com/clipflowapps/clipflowsaver/YouTubeBetaController.java") or ""
 must(bool(ytc), "YouTubeBetaController.java missing")
 must("AD_BLOCK_PATTERNS" in ytc and "launchNativeBgAudio" in ytc and "launchNativeDownload" in ytc, "YouTubeBetaController ad-block or BG Audio/Download pill missing")
+must("MYTUBE_HOOK:YTB_FULLSCREEN_SWIPE_TO_PIP" in ytc and "waitForPortraitLayout" in ytc, "YouTube fullscreen swipe-to-PiP lifecycle transition missing")
 
 ym = read_text("java_src/com/clipflowapps/clipflowsaver/YMusicOnlineActivity.java") or ""
 must("setNextLaunchYouTubeMode" in ym and "consumeLaunchYouTubeMode" in ym and "void onNewIntent" in ym, "YMusicOnlineActivity YouTube static mode switch missing")

@@ -349,6 +349,7 @@ public class YouTubeBetaController {
     private float fsZoomScale = 1.0f;
     private float fsLastStableZoom = 1.0f;
     private boolean fsPinching = false;
+    private int fullscreenPipTransitionGen = 0;
     private TextView fsZoomBadge;
     private final Runnable hideZoomBadgeTask = () -> {
         if (fsZoomBadge != null) fsZoomBadge.setVisibility(View.GONE);
@@ -2065,6 +2066,12 @@ public class YouTubeBetaController {
                     return;
                 }
                 customView = view;
+                fullscreenPipTransitionGen++;
+                fullscreenContainer.animate().cancel();
+                fullscreenContainer.setScaleX(1f);
+                fullscreenContainer.setScaleY(1f);
+                fullscreenContainer.setTranslationX(0f);
+                fullscreenContainer.setTranslationY(0f);
                 customViewCallback = callback;
                 MyTubeLogger.log(act, "INFO", "yt_hub", "enter_fullscreen vid=" + currentVid, -1L);
                 fsZoomScale = 1.0f;
@@ -2211,6 +2218,9 @@ public class YouTubeBetaController {
 
         fullscreenContainer = new FrameLayout(act) {
             private boolean sentCancel = false, pinchActive = false, pinchMoved = false;
+            private boolean swipeTracking = false, swipeActive = false;
+            private float swipeStartX, swipeStartY;
+            private android.view.VelocityTracker swipeVelocity;
             private float pinchStartSpan = 1f, pinchStartZoom = 1f;
             private final float pinchDeadzonePx = dp(12);
             private float calcSpan(android.view.MotionEvent ev) { return (float) Math.hypot(ev.getX(0) - ev.getX(1), ev.getY(0) - ev.getY(1)); }
@@ -2220,6 +2230,13 @@ public class YouTubeBetaController {
                 if (ev == null) return false;
                 int action = ev.getActionMasked(), cnt = ev.getPointerCount();
                 if (cnt >= 2) {
+                    if (swipeActive) {
+                        animate().cancel();
+                        animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(150L).start();
+                    }
+                    swipeTracking = false;
+                    swipeActive = false;
+                    if (swipeVelocity != null) { swipeVelocity.recycle(); swipeVelocity = null; }
                     if (!pinchActive) {
                         pinchActive = true; fsPinching = true; pinchMoved = false;
                         pinchStartSpan = Math.max(dp(20), calcSpan(ev)); pinchStartZoom = fsZoomScale;
@@ -2251,6 +2268,83 @@ public class YouTubeBetaController {
                         showZoomBadge(fsZoomScale <= 1.015f ? "Original (Fit to screen)" : (Math.abs(fsZoomScale - fill) <= 0.04f ? "Zoomed to fill" : String.format(java.util.Locale.US, "%.1fx Zoom", fsZoomScale)), true);
                     }
                     return true;
+                }
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    swipeStartX = ev.getX();
+                    swipeStartY = ev.getY();
+                    swipeTracking = customView != null && currentVid != null && currentVid.length() == 11 && isWatchUrl();
+                    swipeActive = false;
+                    if (swipeVelocity != null) { swipeVelocity.recycle(); swipeVelocity = null; }
+                    if (swipeTracking) {
+                        swipeVelocity = android.view.VelocityTracker.obtain();
+                        swipeVelocity.addMovement(ev);
+                    }
+                    return super.dispatchTouchEvent(ev);
+                }
+                if (action == android.view.MotionEvent.ACTION_MOVE && swipeActive) {
+                    float dx = ev.getX() - swipeStartX, dy = Math.max(0f, ev.getY() - swipeStartY);
+                    float progress = Math.max(0f, Math.min(1f, dy / Math.max(dp(180), getHeight() * 0.72f)));
+                    setPivotX(getWidth() * 0.5f);
+                    setPivotY(getHeight() * 0.5f);
+                    setTranslationX(dx * 0.24f);
+                    setTranslationY(dy * 0.62f);
+                    setScaleX(1f - 0.42f * progress);
+                    setScaleY(1f - 0.42f * progress);
+                    if (swipeVelocity != null) swipeVelocity.addMovement(ev);
+                    return true;
+                }
+                if (action == android.view.MotionEvent.ACTION_MOVE && swipeTracking) {
+                    if (swipeVelocity != null) swipeVelocity.addMovement(ev);
+                    float dx = ev.getX() - swipeStartX, dy = ev.getY() - swipeStartY;
+                    float slop = ViewConfiguration.get(act).getScaledTouchSlop();
+                    if (dy < -slop || (Math.abs(dx) > slop * 1.4f && Math.abs(dx) > Math.abs(dy))) {
+                        swipeTracking = false;
+                        if (swipeVelocity != null) { swipeVelocity.recycle(); swipeVelocity = null; }
+                    } else if (dy > slop * 1.5f && dy > Math.abs(dx) * 1.3f) {
+                        swipeTracking = false;
+                        swipeActive = true;
+                        sentCancel = true;
+                        android.view.MotionEvent cancel = android.view.MotionEvent.obtain(ev);
+                        cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                        float progress = Math.max(0f, Math.min(1f, dy / Math.max(dp(180), getHeight() * 0.72f)));
+                        setPivotX(getWidth() * 0.5f);
+                        setPivotY(getHeight() * 0.5f);
+                        setTranslationX(dx * 0.24f);
+                        setTranslationY(dy * 0.62f);
+                        setScaleX(1f - 0.42f * progress);
+                        setScaleY(1f - 0.42f * progress);
+                        return true;
+                    }
+                }
+                if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    if (swipeActive) {
+                        float dy = Math.max(0f, ev.getY() - swipeStartY);
+                        float vy = 0f;
+                        if (swipeVelocity != null) {
+                            swipeVelocity.addMovement(ev);
+                            swipeVelocity.computeCurrentVelocity(1000, dp(3500));
+                            vy = swipeVelocity.getYVelocity();
+                            swipeVelocity.recycle();
+                            swipeVelocity = null;
+                        }
+                        swipeActive = false;
+                        sentCancel = false;
+                        if (action == android.view.MotionEvent.ACTION_UP
+                                && (dy >= Math.max(dp(90), getHeight() * 0.18f) || (dy >= dp(42) && vy > dp(850)))) {
+                            finishFullscreenSwipeToPip();
+                        } else {
+                            animate().cancel();
+                            animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+                                .setDuration(180L)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                                .start();
+                        }
+                        return true;
+                    }
+                    swipeTracking = false;
+                    if (swipeVelocity != null) { swipeVelocity.recycle(); swipeVelocity = null; }
                 }
                 if (pinchActive) {
                     if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
@@ -2333,6 +2427,14 @@ public class YouTubeBetaController {
 
     private void exitFullscreen() {
         if (customView == null) return;
+        fullscreenPipTransitionGen++;
+        if (fullscreenContainer != null) {
+            fullscreenContainer.animate().cancel();
+            fullscreenContainer.setScaleX(1f);
+            fullscreenContainer.setScaleY(1f);
+            fullscreenContainer.setTranslationX(0f);
+            fullscreenContainer.setTranslationY(0f);
+        }
         MyTubeLogger.log(act, "INFO", "yt_hub", "exit_fullscreen vid=" + currentVid, -1L);
         mainHandler.removeCallbacks(hideZoomBadgeTask);
         fsZoomScale = 1.0f; fsLastStableZoom = 1.0f; fsPinching = false;
@@ -2393,6 +2495,47 @@ public class YouTubeBetaController {
         mainHandler.postDelayed(reflow, 180L);
         mainHandler.postDelayed(reflow, 450L);
         mainHandler.postDelayed(reflow, 850L);
+    }
+
+    // [MYTUBE_HOOK:YTB_FULLSCREEN_SWIPE_TO_PIP]
+    private void finishFullscreenSwipeToPip() {
+        if (customView == null || currentVid == null || currentVid.length() != 11 || !isWatchUrl()) return;
+        final String swipeVid = currentVid;
+        final int swipeGen = ++fullscreenPipTransitionGen;
+        fullscreenContainer.animate().cancel();
+        fullscreenContainer.setPivotX(fullscreenContainer.getWidth() * 0.5f);
+        fullscreenContainer.setPivotY(fullscreenContainer.getHeight() * 0.5f);
+        fullscreenContainer.animate()
+            .translationX(0f)
+            .translationY(Math.min(fullscreenContainer.getHeight() * 0.42f,
+                Math.max(fullscreenContainer.getTranslationY(), fullscreenContainer.getHeight() * 0.30f)))
+            .scaleX(0.52f)
+            .scaleY(0.52f)
+            .setDuration(140L)
+            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+            .withEndAction(() -> {
+                if (swipeGen != fullscreenPipTransitionGen || customView == null || act.isFinishing()) return;
+                exitFullscreen();
+                final int handoffGen = fullscreenPipTransitionGen;
+                final long timeoutAt = android.os.SystemClock.uptimeMillis() + 500L;
+                Runnable waitForPortraitLayout = new Runnable() {
+                    @Override public void run() {
+                        if (handoffGen != fullscreenPipTransitionGen || customView != null || act.isFinishing()
+                                || mainContainer == null || !swipeVid.equals(currentVid) || !isWatchUrl() || pipActive) return;
+                        int w = mainContainer.getWidth(), h = mainContainer.getHeight();
+                        boolean portraitReady = act.getResources().getConfiguration().orientation
+                            == android.content.res.Configuration.ORIENTATION_PORTRAIT && w > 0 && h > 0;
+                        if (!portraitReady && android.os.SystemClock.uptimeMillis() < timeoutAt) {
+                            mainHandler.postDelayed(this, 16L);
+                            return;
+                        }
+                        pipFromScrub = false;
+                        minimizeCurrentVideoToPip();
+                    }
+                };
+                mainHandler.post(waitForPortraitLayout);
+            })
+            .start();
     }
 
     public void onBackPressed() {
